@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart';
 
-/// 原生音频播放（MediaPlayer），走 xi/audio 通道。
+/// 原生音频播放/录音（MediaPlayer / AudioRecord），走 xi/audio 通道。
 class XiAudio {
   static const _ch = MethodChannel('xi/audio');
 
@@ -18,7 +18,6 @@ class XiAudio {
       await _ch.invokeMethod('stop');
     } catch (_) {}
   }
-}
 
   static Future<bool> startRecord() async {
     try {
@@ -36,3 +35,4 @@ class XiAudio {
       return null;
     }
   }
+}
