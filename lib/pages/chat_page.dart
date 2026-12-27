@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 
 class ChatPage extends StatefulWidget {
@@ -10,79 +12,225 @@ class ChatPage extends StatefulWidget {
 
 class _ChatPageState extends State<ChatPage> {
   final _controller = TextEditingController();
+  final _pinController = TextEditingController();
   final List<_Msg> _msgs = [];
+  StreamSubscription<Map<String, dynamic>>? _sub;
+  String _status = 'idle';
+  bool _needPin = false;
+  bool _busy = false;
 
-  void _send() {
+  @override
+  void initState() {
+    super.initState();
+    _boot();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _controller.dispose();
+    _pinController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _boot() async {
+    await XiApi.I.restore();
+    if (!mounted) return;
+    if (!XiApi.I.loggedIn) {
+      setState(() => _needPin = true);
+      return;
+    }
+    await _start();
+  }
+
+  Future<void> _start() async {
+    await _reload();
+    await _sub?.cancel();
+    _sub = XiApi.I.events().listen(_onEvent);
+  }
+
+  Future<void> _login() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final ok = await XiApi.I.login(_pinController.text);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!ok) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('暗号不对')));
+      return;
+    }
+    setState(() => _needPin = false);
+    await _start();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final list = await XiApi.I.history();
+      if (!mounted) return;
+      setState(() {
+        _msgs
+          ..clear()
+          ..addAll(list.map((m) => _Msg(
+                id: (m['id'] ?? '').toString(),
+                role: (m['role'] ?? 'assistant').toString(),
+                text: (m['text'] ?? '').toString(),
+                time: (m['time'] as num?)?.toInt() ?? 0,
+              )));
+      });
+    } catch (_) {}
+  }
+
+  void _onEvent(Map<String, dynamic> ev) {
+    if (!mounted) return;
+    final type = ev['type'];
+    if (type == 'status') {
+      final prev = _status;
+      final s = (ev['status'] ?? 'idle').toString();
+      setState(() => _status = s);
+      if (prev != 'idle' && s == 'idle') _reload();
+      if (prev == 'idle' && s == 'idle') _reload();
+      return;
+    }
+    if (type == 'update' || type == 'message') {
+      final m = ev['message'];
+      if (m is! Map) return;
+      final id = (m['id'] ?? '').toString();
+      final role = (m['role'] ?? 'assistant').toString();
+      final text = (m['text'] ?? '').toString();
+      if (id.isEmpty) return;
+      setState(() {
+        final i = _msgs.indexWhere((x) => x.id == id);
+        final time = (m['time'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
+        final msg = _Msg(id: id, role: role, text: text, time: time);
+        if (i >= 0) {
+          _msgs[i] = msg;
+        } else if (text.isNotEmpty) {
+          _msgs.add(msg);
+        }
+      });
+      return;
+    }
+    if (type == 'hello') {
+      _reload();
+    }
+  }
+
+  Future<void> _send() async {
     final text = _controller.text.trim();
-    if (text.isEmpty) return;
-    setState(() {
-      _msgs.add(_Msg(text, mine: true));
-      _controller.clear();
-    });
+    if (text.isEmpty || _busy) return;
+    _controller.clear();
+    setState(() => _busy = true);
+    try {
+      await XiApi.I.send(text);
+      setState(() => _status = 'thinking');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await _reload();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没发出去：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _stop() async {
+    try {
+      await XiApi.I.cancel();
+    } catch (_) {}
+  }
+
+  void _todo(String name) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('$name 后面会做')));
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_needPin) return _pinView();
+    final thinking = _status == 'thinking';
     return Scaffold(
       appBar: AppBar(
         backgroundColor: XiColors.bg,
         surfaceTintColor: Colors.transparent,
-        title: const Row(
+        titleSpacing: 0,
+        title: Row(
           children: [
-            CircleAvatar(radius: 16, backgroundColor: XiColors.primary, child: Text('汐', style: TextStyle(fontSize: 14, color: Colors.white))),
-            SizedBox(width: 8),
-            Text('汐', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
+            const CircleAvatar(
+                radius: 16,
+                backgroundColor: XiColors.primary,
+                child: Text('汐', style: TextStyle(fontSize: 14, color: Colors.white))),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('汐', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
+                Text(thinking ? '对方正在输入…' : '在线',
+                    style: const TextStyle(fontSize: 11, color: XiColors.muted)),
+              ],
+            ),
           ],
         ),
+        actions: [
+          if (thinking)
+            TextButton(onPressed: _stop, child: const Text('停下')),
+          IconButton(onPressed: _reload, icon: const Icon(Icons.refresh)),
+        ],
       ),
       body: Column(
         children: [
           Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-              reverse: true,
-              itemCount: _msgs.length,
-              itemBuilder: (_, i) {
-                final m = _msgs[_msgs.length - 1 - i];
-                return Align(
-                  alignment: m.mine ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.72),
-                    decoration: BoxDecoration(
-                      color: m.mine ? XiColors.primary : XiColors.surface,
-                      borderRadius: BorderRadius.circular(XiRadius.bubble),
-                    ),
-                    child: Text(m.text, style: TextStyle(color: m.mine ? Colors.white : XiColors.text, fontSize: 16)),
+            child: _msgs.isEmpty
+                ? const Center(
+                    child: Text('和汐说句话吧', style: TextStyle(color: XiColors.muted)))
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    itemCount: _msgs.length,
+                    itemBuilder: (_, i) => _bubble(_msgs[i]),
                   ),
-                );
-              },
-            ),
           ),
           SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+              padding: const EdgeInsets.fromLTRB(6, 6, 8, 10),
               child: Row(
                 children: [
-                  IconButton(onPressed: () {}, icon: const Icon(Icons.mic_none)),
+                  IconButton(onPressed: () => _todo('语音输入'), icon: const Icon(Icons.mic_none)),
                   Expanded(
                     child: TextField(
                       controller: _controller,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
                       decoration: InputDecoration(
                         hintText: '说点什么…',
                         filled: true,
                         fillColor: XiColors.surface,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(20), borderSide: BorderSide.none),
+                        contentPadding:
+                            const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(21),
+                            borderSide: const BorderSide(color: XiColors.line, width: 0.6)),
+                        enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(21),
+                            borderSide: const BorderSide(color: XiColors.line, width: 0.6)),
                       ),
                     ),
                   ),
-                  IconButton(onPressed: () {}, icon: const Icon(Icons.emoji_emotions_outlined)),
-                  IconButton(onPressed: () {}, icon: const Icon(Icons.add_circle_outline)),
-                  FilledButton.tonal(onPressed: _send, child: const Text('发送')),
+                  IconButton(onPressed: () => _todo('表情'), icon: const Icon(Icons.emoji_emotions_outlined)),
+                  IconButton(onPressed: () => _todo('附件'), icon: const Icon(Icons.add_circle_outline)),
+                  FilledButton(
+                    onPressed: _busy ? null : _send,
+                    style: FilledButton.styleFrom(
+                        backgroundColor: XiColors.accent,
+                        foregroundColor: XiColors.surface,
+                        minimumSize: const Size(48, 40),
+                        padding: const EdgeInsets.symmetric(horizontal: 12)),
+                    child: const Icon(Icons.send_rounded, size: 18),
+                  ),
                 ],
               ),
             ),
@@ -91,10 +239,68 @@ class _ChatPageState extends State<ChatPage> {
       ),
     );
   }
+
+  Widget _bubble(_Msg m) {
+    final mine = m.role == 'user';
+    return Align(
+      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.72),
+        decoration: BoxDecoration(
+          color: mine ? XiColors.primary : XiColors.surface,
+          borderRadius: BorderRadius.circular(XiRadius.bubble),
+          border: mine ? null : Border.all(color: XiColors.line, width: 0.6),
+        ),
+        child: Text(
+          m.text,
+          style: TextStyle(color: mine ? Colors.white : XiColors.text, fontSize: 16),
+        ),
+      ),
+    );
+  }
+
+  Widget _pinView() {
+    return Scaffold(
+      backgroundColor: XiColors.bg,
+      appBar: AppBar(
+        backgroundColor: XiColors.bg,
+        surfaceTintColor: Colors.transparent,
+        title: const Text('汐'),
+      ),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('连接汐',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: XiColors.primary)),
+              const SizedBox(height: 8),
+              const Text('输入连接暗号', style: TextStyle(color: XiColors.muted)),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _pinController,
+                obscureText: true,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(hintText: '暗号'),
+                onSubmitted: (_) => _login(),
+              ),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _login, child: const Text('连接')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _Msg {
+  final String id;
+  final String role;
   final String text;
-  final bool mine;
-  _Msg(this.text, {required this.mine});
+  final int time;
+  _Msg({required this.id, required this.role, required this.text, required this.time});
 }

@@ -1,0 +1,117 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+/// 汐网关（xiaoxi-unify）的 /api 客户端：登录、历史、发送、事件流。
+class XiApi {
+  static final XiApi I = XiApi._();
+  XiApi._();
+
+  static const _base = 'http://127.0.0.1:3082';
+  final HttpClient _http = HttpClient();
+  HttpClient? _sse;
+  String? _cookie;
+
+  File get _store => File('${Directory.systemTemp.path}/xi_auth.json');
+
+  bool get loggedIn => _cookie != null;
+
+  Future<void> _load() async {
+    try {
+      final j = jsonDecode(await _store.readAsString()) as Map<String, dynamic>;
+      final pin = j['pin'] as String?;
+      if (pin != null && await login(pin)) return;
+    } catch (_) {}
+    _cookie = null;
+  }
+
+  Future<bool> login(String pin) async {
+    final req = await _http.postUrl(Uri.parse('$_base/api/login'));
+    req.headers.contentType = ContentType.json;
+    req.write(jsonEncode({'pin': pin.trim()}));
+    final res = await req.close();
+    final body = await res.transform(utf8.decoder).join();
+    if (res.statusCode != 200) return false;
+    final sc = res.headers['set-cookie'];
+    if (sc == null || sc.isEmpty) return false;
+    _cookie = sc.first.split(';').first;
+    try {
+      await _store.writeAsString(jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
+    } catch (_) {}
+    return true;
+  }
+
+  Future<void> restore() async {
+    await _load();
+  }
+
+  Future<Map<String, dynamic>> _get(String path) async {
+    final req = await _http.getUrl(Uri.parse('$_base$path'));
+    if (_cookie != null) req.headers.set('cookie', _cookie!);
+    final res = await req.close();
+    final body = await res.transform(utf8.decoder).join();
+    final j = jsonDecode(body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw HttpException((j['error'] ?? '请求失败').toString());
+    }
+    return j;
+  }
+
+  Future<List<Map<String, dynamic>>> history({int limit = 200}) async {
+    final j = await _get('/api/history?limit=$limit');
+    return (j['messages'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<void> send(String text) async {
+    final req = await _http.postUrl(Uri.parse('$_base/api/send'));
+    req.headers.contentType = ContentType.json;
+    if (_cookie != null) req.headers.set('cookie', _cookie!);
+    req.write(jsonEncode({'text': text, 'client': 'app', 'async': true}));
+    final res = await req.close();
+    final body = await res.transform(utf8.decoder).join();
+    if (res.statusCode != 200) {
+      throw HttpException(body.isEmpty ? '没发出去' : body);
+    }
+  }
+
+  Future<void> cancel() async {
+    final req = await _http.postUrl(Uri.parse('$_base/api/cancel'));
+    req.headers.contentType = ContentType.json;
+    if (_cookie != null) req.headers.set('cookie', _cookie!);
+    req.write('{}');
+    await (await req.close()).drain<void>();
+  }
+
+  /// SSE 事件流，自动重连。
+  Stream<Map<String, dynamic>> events() async* {
+    while (true) {
+      try {
+        final c = HttpClient();
+        _sse = c;
+        final req = await c.getUrl(Uri.parse('$_base/api/events'));
+        req.headers.set('accept', 'text/event-stream');
+        req.headers.set('cache-control', 'no-cache');
+        if (_cookie != null) req.headers.set('cookie', _cookie!);
+        final res = await req.close();
+        if (res.statusCode != 200) {
+          await res.drain<void>();
+          throw HttpException('事件流 ${res.statusCode}');
+        }
+        await for (final line
+            in res.transform(utf8.decoder).transform(const LineSplitter())) {
+          if (!line.startsWith('data:')) continue;
+          final data = line.substring(5).trim();
+          if (data.isEmpty) continue;
+          try {
+            final j = jsonDecode(data);
+            if (j is Map) yield Map<String, dynamic>.from(j);
+          } catch (_) {}
+        }
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(seconds: 2));
+    }
+  }
+}
