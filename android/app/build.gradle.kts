@@ -36,6 +36,26 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+
+    // 自带引擎要靠 nativeLibraryDir 里的 proot/busybox 直接执行：
+    // 不能 strip 这些 .so，也要让系统把 .so 解压到磁盘。
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            keepDebugSymbols.addAll(
+                listOf(
+                    "**/libtawcroot.so",
+                    "**/libproot.so",
+                    "**/libproot-loader.so",
+                    "**/libbusybox.so",
+                    "**/libtalloc.so",
+                    "**/libandroid-shmem.so",
+                    "**/libandroid-selinux.so",
+                    "**/libpcre2-8.so"
+                )
+            )
+        }
+    }
 }
 
 kotlin {
