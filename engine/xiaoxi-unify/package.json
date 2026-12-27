@@ -1,0 +1,16 @@
+{
+  "name": "xiaoxi-unify",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "description": "小汐微信外壳的本体统一入口：在 DSH Go web profile 引擎内暴露旧 /api/* 契约并托管外壳静态页。",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  }
+}

@@ -1,0 +1,34 @@
+# 小汐本体统一入口（xiaoxi-unify）
+# 这是一个 Host-only Cordis bundle：不引入独立引擎、不注册客户端 UI。
+# 安装（需要用户确认，本轮不执行）：Plugins → Add plugin → 选择本目录，
+# 或由主代理调用 plugin_manager install_bundle 传入本目录绝对路径。
+- insert:
+    - id: xiaoxi-unify
+      name: xiaoxi-unify
+      config:
+        # 静态页挂载前缀（同一 3080 源，微信外壳加载 http://127.0.0.1:3080/xiaoxi/）
+        prefix: /xiaoxi
+        # 新微信外壳静态页目录（只读）
+        publicDir: /root/workspace/xiaoxi-wechat
+        # 旧 /api/* 契约端点（login/history/events/send/...）挂在精确路径，见 DESIGN.md
+        # 想绑定到 Web 端当前主会话就填它的 sessionId；留空 = 自动绑定最近活跃的非空普通会话并记住
+        sessionId: ''
+        # 优先选择该 cwd 的会话（留空不限制）
+        cwd: ''
+        # 沿用旧网关的 PIN 与 Cookie，老登录态可无缝带到 3080
+        pin: ''
+        pinFile: /root/workspace/xiaoxi-gateway/data/pin.txt
+        cookieName: xiaoxi_auth
+        # 插件自己的状态与上传文件（不碰本体记忆库 / 会话日志）
+        stateFile: /root/.dsh/xiaoxi-unify/state.json
+        uploadDir: /root/.dsh/xiaoxi-unify/uploads
+        maxBodyBytes: 83886080
+        maxUploadBytes: 67108864
+        # /api/events 是否转发 assistant-stream 增量（live 气泡）
+        streamAssistant: true
+        # 语音附件自动转写（先抽成 16k 单声道 wav，再走本体的 speechController）
+        voiceTranscribe: true
+        ffmpegPath: ffmpeg
+        # 朗读统一走 Breeze A 代理（与 DSH Go 共用同一个声音）
+        ttsUrl: http://127.0.0.1:9882/tts
+        ttsTimeoutMs: 90000

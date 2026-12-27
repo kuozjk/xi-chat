@@ -1,0 +1,210 @@
+/**
+ * Map DSH Session events (SessionWireEvent) to the old WeChat shell's message/SSE shapes.
+ * Event shapes verified against DSH 0.3.0-rc.2:
+ *   user/message      -> UserMessage { id, content, source }
+ *   assistant/message -> { turn, step, message: AssistantMessage, stream, usage?, interrupted? }
+ *   tool/call         -> { turn, step, callId, name, arguments }
+ *   turn/start|end    -> { turn } / { turn, reason }
+ *   session/title     -> { title, messageSeqs, source }
+ * Content blocks: { type:'text', text } | { type:'image', attachment } | { type:'file', attachment } | ...
+ */
+
+function extractText(content) {
+  if (!Array.isArray(content)) return ''
+  let out = ''
+  for (const block of content) {
+    if (block && block.type === 'text' && typeof block.text === 'string') out += block.text
+  }
+  return out
+}
+
+function extractAttachments(content, onRef) {
+  const atts = []
+  if (!Array.isArray(content)) return atts
+  for (const block of content) {
+    if (!block || !block.attachment) continue
+    const ref = block.attachment
+    const id = ref.attachmentId
+    if (!id) continue
+    if (block.type === 'image') {
+      atts.push({
+        id: String(id),
+        name: ref.name || 'image',
+        mime: ref.mediaType || 'image/png',
+        size: Number(ref.bytes) || 0,
+        kind: 'image',
+      })
+      onRef?.('image', ref)
+    } else if (block.type === 'file') {
+      atts.push({
+        id: String(id),
+        name: ref.name || 'file',
+        mime: guessMimeFromName(ref.name),
+        size: Number(ref.bytes) || 0,
+        kind: 'file',
+      })
+      onRef?.('file', ref)
+    }
+  }
+  return atts
+}
+
+function guessMimeFromName(name) {
+  const lower = String(name || '').toLowerCase()
+  if (lower.endsWith('.txt')) return 'text/plain'
+  if (lower.endsWith('.md')) return 'text/markdown'
+  if (lower.endsWith('.json')) return 'application/json'
+  if (lower.endsWith('.pdf')) return 'application/pdf'
+  if (lower.endsWith('.mp3')) return 'audio/mpeg'
+  if (lower.endsWith('.wav')) return 'audio/wav'
+  if (lower.endsWith('.webm')) return 'audio/webm'
+  if (lower.endsWith('.m4a')) return 'audio/mp4'
+  if (lower.endsWith('.mp4')) return 'video/mp4'
+  return 'application/octet-stream'
+}
+
+/**
+ * Map one durable session event to a WeChat shell event descriptor.
+ * @param {{ hooks?: { onRef?: Function, takeStreamId?: (seq: number) => string | undefined } }} [options]
+ * @returns {{ type: 'message', message: object } | { type: 'status', status: string } | { type: 'tool' } | { type: 'title', title: string } | null}
+ */
+export function mapEvent(event, options = {}) {
+  const hooks = options.hooks || {}
+  if (!event || typeof event !== 'object') return null
+  const { type, data, time } = event
+  switch (type) {
+    case 'user/message': {
+      const source = data?.source
+      if (source && source.kind !== 'user' && source.kind !== 'retry') return null
+      const text = extractText(data?.content)
+      const atts = extractAttachments(data?.content, hooks.onRef)
+      if (!text && atts.length === 0) return null
+      const rpcId = source && typeof source.rpcId === 'string' && source.rpcId ? source.rpcId : undefined
+      const id = rpcId || (data?.id ? String(data.id) : undefined)
+      if (!id) return null
+      const message = { id, role: 'user', text, time: Number(time) || Date.now() }
+      if (atts.length) message.attachments = atts
+      return { type: 'message', message }
+    }
+    case 'assistant/message': {
+      const msg = data?.message
+      if (!msg) return null
+      const text = extractText(msg.content)
+      const atts = extractAttachments(msg.content, hooks.onRef)
+      if (!text && atts.length === 0) return null
+      const streamId = hooks.takeStreamId?.(Number(event.seq))
+      const id = streamId || (msg.id ? String(msg.id) : undefined)
+      if (!id) return null
+      const message = { id, role: 'assistant', text, time: Number(time) || Date.now() }
+      if (atts.length) message.attachments = atts
+      return { type: 'message', message }
+    }
+    case 'turn/start':
+      return { type: 'status', status: 'thinking' }
+    case 'turn/end':
+      return { type: 'status', status: 'idle' }
+    case 'tool/call':
+      return { type: 'tool' }
+    case 'session/title': {
+      const title = data?.title
+      return typeof title === 'string' && title ? { type: 'title', title } : null
+    }
+    default:
+      return null
+  }
+}
+
+/** Collect seq ranges replaced by compaction so replaced surface messages are not shown twice. */
+function replacedSeqs(events) {
+  const skip = new Set()
+  for (const event of events) {
+    const op = event?.surfaceOp
+    if (op && op.op === 'replace' && Number.isFinite(op.startSeq) && Number.isFinite(op.endSeq)) {
+      for (let seq = op.startSeq; seq <= op.endSeq; seq++) skip.add(seq)
+    }
+  }
+  return skip
+}
+
+/** Map tool/call + tool/result events into compact work steps for native clients. */
+export function mapToolRecords(records) {
+  const entries = Array.isArray(records) ? records : []
+  const events = entries.map((entry) => entry?.event).filter(Boolean)
+  const calls = new Map()
+  const out = []
+  for (const event of events) {
+    if (event.type === 'tool/call') {
+      const data = event.data || {}
+      const id = String(data.callId || event.seq || '')
+      const item = {
+        id,
+        name: String(data.name || ''),
+        time: Number(event.time) || 0,
+        turn: Number(data.turn) || 0,
+        done: false,
+        error: false,
+        result: '',
+      }
+      if (id) calls.set(id, item)
+      out.push(item)
+    } else if (event.type === 'tool/result') {
+      const data = event.data || {}
+      const msg = data.message || {}
+      const id = String(msg.toolCallId || msg.callId || data.callId || '')
+      let item = calls.get(id)
+      if (!item) {
+        item = { id, name: '', time: Number(event.time) || 0, done: false, error: false, result: '' }
+        out.push(item)
+      }
+      item.done = true
+      item.error = Boolean(data.error || msg.isError || msg.error)
+      item.result = extractText(msg.content).slice(0, 1500)
+      if (!item.turn && Number(data.turn)) item.turn = Number(data.turn)
+    }
+  }
+  const maxTurn = out.reduce((m, item) => Math.max(m, Number(item.turn) || 0), 0)
+  return out
+    .filter((item) => item.id || item.name)
+    .filter((item) => !maxTurn || (Number(item.turn) || 0) === maxTurn)
+}
+
+/**
+ * Map a history page (SessionEventEntry[]) into old-shell messages in log order.
+ * @param {readonly object[]} records
+ * @param {{ onRef?: Function }} [hooks]
+ */
+export function mapHistoryRecords(records, hooks = {}) {
+  const entries = Array.isArray(records) ? records : []
+  const events = entries.map((entry) => entry?.event).filter(Boolean)
+  const skip = replacedSeqs(events)
+  const messages = []
+  const mapHooks = { onRef: hooks.onRef, takeStreamId: undefined }
+  for (const event of events) {
+    if (skip.has(event.seq)) continue
+    const mapped = mapEvent(event, { hooks: mapHooks })
+    if (mapped && mapped.type === 'message') messages.push(mapped.message)
+  }
+  return messages
+}
+
+/** Text from AssistantStreamRecord[] (snapshot baseline: packed runs or raw chunks). */
+export function textFromStreamRecords(records) {
+  let out = ''
+  if (!Array.isArray(records)) return out
+  for (const record of records) {
+    if (!record) continue
+    if ((record.type === 'text-chunks') && Array.isArray(record.texts)) out += record.texts.join('')
+    else if (record.type === 'chunk' && record.chunk?.type === 'text-delta') out += String(record.chunk.text || '')
+  }
+  return out
+}
+
+/** Extract a text delta from an assistant-stream chunk frame. */
+export function streamDeltaText(chunk) {
+  if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') return chunk.text
+  return ''
+}
+
+export function streamMessageId(attemptId) {
+  return `live:${attemptId}`
+}
