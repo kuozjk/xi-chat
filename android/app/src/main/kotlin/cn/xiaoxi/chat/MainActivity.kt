@@ -2,6 +2,7 @@ package cn.xiaoxi.chat
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaPlayer
@@ -224,6 +225,19 @@ class MainActivity : FlutterActivity() {
                             pendingPickResult = null
                             result.error("pick_failed", e.message, null)
                         }
+                    }
+                    "startOwnEngine" -> {
+                        val i = android.content.Intent(this, EngineService::class.java)
+                        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                        result.success(true)
+                    }
+                    "stopOwnEngine" -> {
+                        stopService(android.content.Intent(this, EngineService::class.java))
+                        result.success(true)
+                    }
+                    "getOwnPin" -> {
+                        val f = java.io.File(filesDir, "engine-pin.txt")
+                        result.success(if (f.exists()) f.readText().trim() else "")
                     }
                     else -> result.notImplemented()
                 }

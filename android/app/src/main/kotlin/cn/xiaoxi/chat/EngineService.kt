@@ -1,0 +1,186 @@
+package cn.xiaoxi.chat
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.os.IBinder
+import java.io.BufferedReader
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStreamReader
+
+/**
+ * 自带引擎（测试版，端口 3083）：首次从
+ * /sdcard/Download/DSH-Go/xiaoxi-rootfs-arm64-v8a.tar.xz 解包到应用私有目录，
+ * 之后用 proot 在应用里跑 DSH web。和旧汐 App 的 3082 共存。
+ */
+class EngineService : Service() {
+    private var engine: Process? = null
+    private var stopping = false
+    private val port = 3083
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        makeChannel()
+        startForeground(4242, buildNotification("正在准备运行环境…"))
+        Thread { runEngine() }.start()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "stop") {
+            stopping = true
+            try { engine?.destroy() } catch (_: Exception) {}
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        stopping = true
+        try { engine?.destroy() } catch (_: Exception) {}
+        super.onDestroy()
+    }
+
+    private fun makeChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel("xi-engine", "汐的运行环境", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        }
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "xi-engine")
+        else Notification.Builder(this)
+        return b.setContentTitle("汐")
+            .setContentText(text)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun setText(text: String) {
+        try {
+            getSystemService(NotificationManager::class.java).notify(4242, buildNotification(text))
+        } catch (_: Exception) {}
+    }
+
+    private fun log(line: String) {
+        try { File(filesDir, "engine.log").appendText(line + "\n") } catch (_: Exception) {}
+    }
+
+    private fun webToken(): String {
+        val f = File(filesDir, "web_token.txt")
+        return try {
+            if (!f.exists()) f.writeText(java.util.UUID.randomUUID().toString().replace("-", ""))
+            f.readText().trim()
+        } catch (_: Exception) { "xi-dev-token" }
+    }
+
+    private fun runEngine() {
+        try {
+            val rootfs = File(filesDir, "rootfs")
+            val marker = File(rootfs, ".xi-rootfs-ok")
+            if (!marker.exists()) {
+                setText("正在准备运行环境（第一次会久一点）…")
+                rootfs.mkdirs()
+                val tar = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "DSH-Go/xiaoxi-rootfs-arm64-v8a.tar.xz"
+                )
+                if (!tar.exists()) {
+                    setText("缺少运行环境包（下载目录 DSH-Go 里）")
+                    log("missing " + tar.absolutePath)
+                    return
+                }
+                val busybox = File(filesDir, "busybox")
+                if (!busybox.exists()) {
+                    assets.open("busybox").use { inp ->
+                        FileOutputStream(busybox).use { inp.copyTo(it) }
+                    }
+                    busybox.setExecutable(true)
+                }
+                val extract = ProcessBuilder(
+                    busybox.absolutePath, "tar", "-xJf", tar.absolutePath, "-C", rootfs.absolutePath
+                ).redirectErrorStream(true)
+                extract.environment()["LD_LIBRARY_PATH"] = applicationInfo.nativeLibraryDir
+                val ep = extract.start()
+                BufferedReader(InputStreamReader(ep.inputStream)).useLines { it.forEach { l -> log(l) } }
+                val code = ep.waitFor()
+                if (code != 0) {
+                    setText("解包失败（$code）")
+                    return
+                }
+                marker.createNewFile()
+            }
+            if (stopping) return
+            val pinDir = File(rootfs, "root/workspace/xiaoxi-gateway/data")
+            val pinFile = File(pinDir, "pin.txt")
+            if (!pinFile.exists()) {
+                pinDir.mkdirs()
+                pinFile.writeText((100000 + java.util.Random().nextInt(900000)).toString())
+            }
+            try {
+                File(filesDir, "engine-pin.txt").writeText(pinFile.readText().trim())
+            } catch (_: Exception) {}
+            val patch = File(rootfs, "root/.xiaoxi-custom.patch.yml")
+            if (!patch.exists()) patch.writeText("[]\n")
+            setText("正在启动汐…")
+            val proot = File(applicationInfo.nativeLibraryDir, "libtawcroot.so")
+            val tmp = File(filesDir, "proot-tmp")
+            tmp.mkdirs()
+            val shm = File(rootfs, "var/lib/dsh-app/shm")
+            shm.mkdirs()
+            val empty = File(rootfs, "var/lib/dsh-app/empty")
+            empty.mkdirs()
+            val cmd = "cd /root && exec /usr/local/bin/dsh web " +
+                "--patch /etc/dsh-app/dsh-web.patch.yml " +
+                "--patch /opt/dsh-app/speech.patch.yml " +
+                "--patch /opt/dsh-app/auth/auth.patch.yml " +
+                "--patch /opt/dsh-app/search.patch.yml " +
+                "--patch /opt/dsh-app/phone/phone.patch.yml " +
+                "--patch /root/.xiaoxi-custom.patch.yml " +
+                "--host 127.0.0.1 --port $port --no-open"
+            val pb = ProcessBuilder(
+                proot.absolutePath, "-s", "-r", rootfs.absolutePath,
+                "-b", "/proc:/proc", "-b", "/dev:/dev", "-b", "/sys:/sys",
+                "-b", "/system:/system", "-b", "/apex:/apex",
+                "-b", "/storage/emulated/0:/sdcard", "-b", "/storage:/storage",
+                "-b", shm.absolutePath + ":/dev/shm",
+                "-b", empty.absolutePath + ":/sys/fs/selinux",
+                "--", "/usr/bin/env", "-i",
+                "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash",
+                "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                "LANG=C.UTF-8", "TERM=xterm", "TMPDIR=/tmp", "DSH_HOME=/root/.dsh",
+                "DEEPSEEK_API_KEY=", "XIAOXI_LLM_API_KEY=",
+                "XIAOXI_WEB_TOKEN=" + webToken(),
+                "/bin/sh", "-c", cmd
+            ).redirectErrorStream(true)
+            pb.environment()["LD_LIBRARY_PATH"] = applicationInfo.nativeLibraryDir
+            pb.environment()["PROOT_TMP_DIR"] = tmp.absolutePath
+            pb.environment()["PROOT_NO_SECCOMP"] = "1"
+            val p = pb.start()
+            engine = p
+            setText("汐已启动（端口 $port）")
+            BufferedReader(InputStreamReader(p.inputStream)).useLines { it.forEach { l -> log(l) } }
+            val code = p.waitFor()
+            if (!stopping) setText("汐退出了（$code）")
+        } catch (e: Exception) {
+            log(e.stackTraceToString())
+            setText("启动失败：" + e.message)
+        }
+    }
+}

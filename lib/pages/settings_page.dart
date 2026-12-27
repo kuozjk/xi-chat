@@ -1,11 +1,68 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../api/xi_api.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import 'model_page.dart';
 import 'permission_page.dart';
 
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  static const _ch = MethodChannel('xi/audio');
+
+  Future<void> _startOwnEngine() async {
+    try {
+      await _ch.invokeMethod('startOwnEngine');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('正在准备自带引擎（第一次解包要几分钟）。好了之后把引擎地址切到 3083 试试')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('启动没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _pickBase() async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('引擎地址'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3082'),
+            child: const Text('3082 · 旧汐 App 的引擎'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3083'),
+            child: const Text('3083 · 自带引擎（测试）'),
+          ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    await XiApi.setBase(picked);
+    String pinHint = '';
+    if (picked.endsWith('3083')) {
+      try {
+        final pin = await _ch.invokeMethod<String>('getOwnPin');
+        if (pin != null && pin.isNotEmpty) pinHint = ' 新暗号：$pin';
+      } catch (_) {}
+    }
+    setState(() {});
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('切好了，回消息页重进汐（可能要重新输暗号）。$pinHint')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +107,32 @@ class SettingsPage extends StatelessWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const PermissionPage())),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text('引擎（测试）', style: TextStyle(fontSize: 13, color: xi.muted)),
+          const SizedBox(height: 8),
+          Card(
+            elevation: 0,
+            color: xi.surface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: xi.line, width: 0.6)),
+            child: Column(
+              children: [
+                ListTile(
+                  title: const Text('自带引擎（3083）'),
+                  subtitle: const Text('首次要解包运行环境，会慢一点'),
+                  trailing: TextButton(onPressed: _startOwnEngine, child: const Text('启动')),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('当前连的引擎'),
+                  subtitle: Text(XiApi.base, style: TextStyle(fontSize: 12, color: xi.muted)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _pickBase,
                 ),
               ],
             ),

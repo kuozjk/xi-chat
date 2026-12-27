@@ -7,12 +7,14 @@ class XiApi {
   static final XiApi I = XiApi._();
   XiApi._();
 
-  static const _base = 'http://127.0.0.1:3082';
+  static String _base = 'http://127.0.0.1:3082';
+  static String get base => _base;
   final HttpClient _http = HttpClient();
   HttpClient? _sse;
   String? _cookie;
 
-  File get _store => File('${Directory.systemTemp.path}/xi_auth.json');
+  File get _store => File('${Directory.systemTemp.path}/xi_auth_${Uri.parse(_base).port}.json');
+  File get _baseFile => File('${Directory.systemTemp.path}/xi_base.txt');
 
   bool get loggedIn => _cookie != null;
   String? get cookie => _cookie;
@@ -43,7 +45,22 @@ class XiApi {
   }
 
   Future<void> restore() async {
+    try {
+      final s = (await _baseFile.readAsString()).trim();
+      if (s.startsWith('http')) _base = s;
+    } catch (_) {}
     await _load();
+  }
+
+  static Future<void> setBase(String url) async {
+    var b = url.trim();
+    while (b.endsWith('/')) {
+      b = b.substring(0, b.length - 1);
+    }
+    _base = b;
+    try {
+      await File('${Directory.systemTemp.path}/xi_base.txt').writeAsString(b);
+    } catch (_) {}
   }
 
   Future<Map<String, dynamic>> _get(String path) async {
