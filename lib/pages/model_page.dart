@@ -68,8 +68,38 @@ class _ModelPageState extends State<ModelPage> {
 
   Future<void> _pick(String groupId, Map<String, dynamic> model) async {
     final id = (model['id'] ?? '').toString();
+    String? effort;
+    final reasoning = model['reasoning'];
+    if (reasoning is Map) {
+      final raw = reasoning['efforts'];
+      final efforts = raw is List
+          ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+          : <Map<String, dynamic>>[];
+      if (efforts.isNotEmpty) {
+        final picked = await showDialog<String>(
+          context: context,
+          builder: (ctx) => SimpleDialog(
+            title: const Text('想多久'),
+            children: [
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, ''),
+                child: const Text('默认'),
+              ),
+              for (final e in efforts)
+                SimpleDialogOption(
+                  onPressed: () =>
+                      Navigator.pop(ctx, (e['id'] ?? '').toString()),
+                  child: Text((e['name'] ?? e['id'] ?? '').toString()),
+                ),
+            ],
+          ),
+        );
+        if (picked == null) return;
+        if (picked.isNotEmpty) effort = picked;
+      }
+    }
     try {
-      await XiApi.I.setModel(groupId, id);
+      await XiApi.I.setModel(groupId, id, reasoningEffort: effort);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('换好了')));

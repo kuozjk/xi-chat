@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
+import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import 'model_page.dart';
@@ -100,6 +101,20 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          Text('对话字号', style: TextStyle(fontSize: 13, color: xi.muted)),
+          const SizedBox(height: 8),
+          AnimatedBuilder(
+            animation: AppPrefs.I,
+            builder: (_, __) => Wrap(
+              spacing: 8,
+              children: [
+                _sizeChip(context, '标准', 1.0),
+                _sizeChip(context, '大', 1.15),
+                _sizeChip(context, '特大', 1.3),
+              ],
+            ),
+          ),
           const SizedBox(height: 24),
           Text('使用', style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 8),
@@ -164,6 +179,17 @@ class _SettingsPageState extends State<SettingsPage> {
           Text('其他设置后面做', style: TextStyle(fontSize: 12, color: xi.muted)),
         ],
       ),
+    );
+  }
+
+  Widget _sizeChip(BuildContext context, String label, double scale) {
+    final xi = context.xi;
+    final selected = (AppPrefs.I.textScale - scale).abs() < 0.01;
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      selectedColor: xi.accent.withValues(alpha: 0.25),
+      onSelected: (_) => AppPrefs.I.setTextScale(scale),
     );
   }
 
