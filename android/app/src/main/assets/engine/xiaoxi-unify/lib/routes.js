@@ -1473,6 +1473,32 @@ async function handleEvents(plugin, req, res, url) {
   }
 }
 
+/* --------------------------------------------------------------- memory */
+
+async function handleMemory(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  let memories = []
+  try {
+    const raw = readFileSync('/root/.dsh/fish-memory/ws_--root-workspace--.json', 'utf8')
+    const j = JSON.parse(raw)
+    memories = (Array.isArray(j.memories) ? j.memories : [])
+      .map((m) => ({
+        id: String(m.id || ''),
+        text: String(m.text || ''),
+        at: m.at || null,
+        category: String(m.category || ''),
+        importance: typeof m.importance === 'number' ? m.importance : null,
+        tags: Array.isArray(m.tags) ? m.tags.slice(0, 6) : [],
+      }))
+      .filter((m) => m.text)
+      .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+      .slice(0, 200)
+  } catch {
+    throw new HttpError(500, '记忆文件读不出来')
+  }
+  sendJson(res, 200, { ok: true, items: memories })
+}
+
 /* ----------------------------------------------------------- permissions */
 
 async function permissionPayload(plugin, sessionId) {
@@ -1600,6 +1626,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/raw', byMethod({ GET: (req, res, url) => handleRawFile(plugin, req, res, url) })),
     route('exact', '/api/model', byMethod({ GET: (req, res, url) => handleModel(plugin, req, res, url), POST: (req, res, url) => handleModel(plugin, req, res, url) })),
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
+    route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
     route('exact', '/api/models', byMethod({ GET: (req, res) => handleModels(plugin, req, res) })),
     route('exact', '/api/skills', byMethod({ GET: (req, res) => handleSkills(plugin, req, res) })),
     route('exact', '/api/skills/toggle', byMethod({ POST: (req, res) => handleSkillToggle(plugin, req, res) })),

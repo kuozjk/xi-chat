@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
+import 'memory_page.dart';
 import 'settings_page.dart';
 
 class MyXiPage extends StatelessWidget {
@@ -79,9 +80,12 @@ class MyXiPage extends StatelessWidget {
                   ),
                   Divider(height: 1, color: xi.line),
                   ListTile(
-                    title: const Text('人设和记忆'),
-                    subtitle: Text('改名字、性格、称呼和回忆（后面接上引擎）',
+                    title: const Text('记忆'),
+                    subtitle: Text('汐记着的事',
                         style: TextStyle(fontSize: 12, color: xi.muted)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const MemoryPage())),
                   ),
                 ],
               ),
