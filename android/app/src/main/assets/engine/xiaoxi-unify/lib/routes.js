@@ -1,0 +1,1611 @@
+/**
+ * Route table for xiaoxi-unify.
+ *
+ * Static page:   <prefix>/*  (anonymous, same-origin with the API)
+ * Old contract:  exact /api/* routes (matched before the engine's /api prefix)
+ * Everything else under /api remains the DSH Web UI's own Typert bridge.
+ */
+
+import { createReadStream, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { randomUUID } from 'node:crypto'
+import { extname, join, resolve, sep } from 'node:path'
+import {
+  HttpError, sendJson, sendError, readJson, parseDataUrl, toHttpFailure, clampInt, escapeHtml,
+} from './http.js'
+import {
+  mapEvent, mapHistoryRecords, mapToolRecords, textFromStreamRecords, streamDeltaText, streamMessageId,
+} from './map.js'
+
+const execFileAsync = promisify(execFile)
+const noSignal = () => new AbortController().signal
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+}
+
+/* ------------------------------------------------------------------ helpers */
+
+function isOrdinary(item) {
+  return Boolean(item) && !item.parentSessionId && item.origin !== 'subagent'
+}
+
+async function boundSessionId(plugin, options = {}) {
+  const { config, store, ctx } = plugin
+  if (config.sessionId) return config.sessionId
+  if (!options.refresh && typeof store.state.sessionId === 'string' && store.state.sessionId) {
+    return store.state.sessionId
+  }
+  const list = await ctx.sessionController.list({}, noSignal())
+  const items = (list?.items || []).filter(isOrdinary)
+  const nonBlank = items.filter((item) => item.blank !== true)
+  const preferred = config.cwd ? nonBlank.filter((item) => item.cwd === config.cwd) : nonBlank
+  const chosen = preferred[0] || nonBlank[0] || items[0]
+  if (!chosen) throw new HttpError(409, '本体里还没有可用会话')
+  store.state.sessionId = String(chosen.sessionId)
+  store.save()
+  return store.state.sessionId
+}
+
+async function sessionTitle(plugin, sessionId) {
+  try {
+    const value = await plugin.ctx.sessionController.projections({ sessionId }, noSignal())
+    const title = value?.values?.title
+    if (typeof title === 'string' && title) return title
+  } catch {
+    /* fall through */
+  }
+  return '小汐'
+}
+
+async function sessionState(plugin, sessionId) {
+  try {
+    return await plugin.ctx.sessionController.state({ sessionId }, noSignal())
+  } catch {
+    return null
+  }
+}
+
+function rememberAttachment(plugin, kind, ref) {
+  if (!ref || !ref.attachmentId) return
+  plugin.attachmentIndex.set(String(ref.attachmentId), { kind, ref: { ...ref } })
+  if (plugin.attachmentIndex.size > 4000) {
+    const first = plugin.attachmentIndex.keys().next().value
+    if (first !== undefined) plugin.attachmentIndex.delete(first)
+  }
+}
+
+function ensureAuthed(plugin, req, res, url, options) {
+  if (plugin.auth.isAuthed(req, url, options)) return true
+  sendError(res, 401, '需要登录')
+  return false
+}
+
+function uploadPath(plugin, id) {
+  return resolve(plugin.config.uploadDir, String(id))
+}
+
+function readUpload(plugin, id) {
+  const uploads = plugin.store.state.uploads
+  const meta = Object.prototype.hasOwnProperty.call(uploads, String(id)) ? uploads[String(id)] : undefined
+  if (!meta || typeof meta !== 'object') throw new HttpError(400, '附件不存在或已过期')
+  let bytes
+  try {
+    bytes = readFileSync(uploadPath(plugin, id))
+  } catch {
+    throw new HttpError(404, '附件文件不见了')
+  }
+  return { meta, bytes }
+}
+
+function sanitizeName(raw) {
+  const base = String(raw ?? 'file').replace(/[/\\\0]/g, '_').replace(/\s+/g, ' ').trim()
+  return (base || 'file').slice(0, 120)
+}
+
+function kindOf(mime, name) {
+  const m = String(mime || '').toLowerCase()
+  const n = String(name || '').toLowerCase()
+  if (n.startsWith('voice-')) return 'voice'
+  if (m.startsWith('image/')) return 'image'
+  if (m.startsWith('audio/') || n.endsWith('.m4a') || n.endsWith('.mp3') || n.endsWith('.wav')) return 'voice'
+  if (m.startsWith('video/')) return 'video'
+  if (m.startsWith('text/') || n.endsWith('.txt') || n.endsWith('.md')) return 'text'
+  return 'file'
+}
+
+function makeRequestId(body) {
+  const raw = body?.requestId ?? body?.clientMsgId ?? body?.id
+  if (typeof raw === 'string' && /^[\w.:-]{1,120}$/.test(raw)) return raw
+  return `wx-${randomUUID()}`
+}
+
+function mediaExtension(mime, fallback = '') {
+  const table = {
+    'audio/webm': '.webm', 'video/webm': '.webm', 'audio/mp4': '.m4a', 'audio/mpeg': '.mp3',
+    'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/ogg': '.ogg',
+  }
+  return table[String(mime || '').split(';')[0].trim().toLowerCase()] || fallback
+}
+
+/** Decode any FFmpeg-readable audio to 16 kHz mono PCM WAV; returns null on failure. */
+async function toWav(plugin, bytes, mime, name) {
+  const dir = plugin.config.uploadDir
+  mkdirSync(dir, { recursive: true })
+  const ext = mediaExtension(mime, extname(String(name || '')) || '.bin')
+  const input = join(dir, `tmp-${randomUUID()}${ext}`)
+  const output = join(dir, `tmp-${randomUUID()}.wav`)
+  try {
+    writeFileSync(input, bytes)
+    await execFileAsync(plugin.config.ffmpegPath, [
+      '-y', '-v', 'error', '-i', input, '-ac', '1', '-ar', '16000',
+      '-c:a', 'pcm_s16le', '-map_metadata', '-1', '-fflags', '+bitexact',
+      '-f', 'wav', output,
+    ], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 })
+    return readFileSync(output)
+  } catch {
+    return null
+  } finally {
+    for (const file of [input, output]) {
+      try { unlinkSync(file) } catch { /* ignore */ }
+    }
+  }
+}
+
+async function transcribeVoice(plugin, meta, bytes) {
+  const speech = plugin.ctx.get?.('speechController')
+  if (!speech || typeof speech.transcribe !== 'function') return null
+  // DSH's speechController validates a WAV header; the browser records webm/mp4.
+  const wav = await toWav(plugin, bytes, meta.mime, meta.name)
+  if (!wav) return null
+  try {
+    const transcript = await speech.transcribe({ audioBase64: wav.toString('base64') }, noSignal())
+    const text = String(transcript?.text ?? '').trim()
+    return text || null
+  } catch {
+    return null
+  }
+}
+
+/** Walk backwards through cold-safe session pages. */
+async function loadAllMessages(plugin, sessionId, pageLimit = 200, maxPages = 30) {
+  let beforeSeq
+  const pages = []
+  for (let i = 0; i < maxPages; i++) {
+    const page = await plugin.ctx.sessionController.events({
+      address: { kind: 'session', sessionId },
+      ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+      maxMessages: pageLimit,
+    }, noSignal())
+    const records = page?.records || []
+    pages.push(records)
+    if (!page?.hasMore || records.length === 0) break
+    const firstSeq = records[0]?.event?.seq
+    if (!Number.isFinite(firstSeq) || (beforeSeq !== undefined && firstSeq >= beforeSeq)) break
+    beforeSeq = firstSeq
+  }
+  pages.reverse()
+  const onRef = (kind, ref) => rememberAttachment(plugin, kind, ref)
+  const messages = []
+  for (const records of pages) messages.push(...mapHistoryRecords(records, { onRef }))
+  return messages
+}
+
+function pcmToWav(pcm, sampleRate) {
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(36 + pcm.length, 4)
+  header.write('WAVE', 8)
+  header.write('fmt ', 12)
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20) // PCM
+  header.writeUInt16LE(1, 22) // mono
+  header.writeUInt32LE(sampleRate, 24)
+  header.writeUInt32LE(sampleRate * 2, 28)
+  header.writeUInt16LE(2, 32)
+  header.writeUInt16LE(16, 34)
+  header.write('data', 36)
+  header.writeUInt32LE(pcm.length, 40)
+  return Buffer.concat([header, pcm])
+}
+
+function wavDuration(buf) {
+  try {
+    if (buf.length < 44 || buf.toString('ascii', 0, 4) !== 'RIFF') return 0
+    let pos = 12
+    let byteRate = 0
+    let dataLen = 0
+    while (pos + 8 <= buf.length) {
+      const id = buf.toString('ascii', pos, pos + 4)
+      const size = buf.readUInt32LE(pos + 4)
+      if (id === 'fmt ' && pos + 24 <= buf.length) byteRate = buf.readUInt32LE(pos + 16)
+      if (id === 'data') dataLen = size
+      pos += 8 + size + (size % 2)
+    }
+    return byteRate > 0 ? Math.round((dataLen / byteRate) * 10) / 10 : 0
+  } catch { return 0 }
+}
+
+/* ----------------------------------------------------------------- handlers */
+
+async function handleLogin(plugin, req, res) {
+  const body = await readJson(req, 64 * 1024)
+  if (!plugin.auth.isConfigured()) throw new HttpError(503, 'PIN 还没配置（检查 pinFile 或 pin）')
+  if (!plugin.auth.checkPin(body.pin)) {
+    sendJson(res, 401, { ok: false, error: '暗号不对' })
+    return
+  }
+  res.writeHead(200, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Set-Cookie': plugin.auth.cookieHeader(),
+  })
+  res.end('{"ok":true}')
+}
+
+function attachVoiceToHistory(plugin, messages) {
+  const uploads = Object.values(plugin.store?.state?.uploads || {})
+  const voices = uploads.filter((item) => item && item.kind === 'voice')
+  for (const msg of messages || []) {
+    if (!msg || msg.role !== 'user') continue
+    const text = String(msg.text || '')
+    const hasVoice = Array.isArray(msg.attachments) && msg.attachments.some((att) => {
+      if (!att) return false
+      const mime = String(att.mime || '')
+      return att.kind === 'voice' || mime.indexOf('audio/') === 0
+    })
+    if (!text.includes('[语音消息') && !hasVoice) continue
+    const durMatch = text.match(/([\d.]+)\s*秒/)
+    const dur = durMatch ? Number(durMatch[1]) : undefined
+    let atts = Array.isArray(msg.attachments) ? msg.attachments.slice() : []
+    for (const att of atts) {
+      if (!att) continue
+      if (String(att.mime || '').indexOf('audio/') === 0) {
+        att.kind = 'voice'
+        if (!att.dur && dur) att.dur = dur
+      }
+    }
+    if (!atts.some((att) => att && att.kind === 'voice') && dur) {
+      const nameMatch = text.match(/voice-[A-Za-z0-9._-]+\.(?:m4a|webm|wav|mp3)/i)
+      let match = nameMatch ? voices.find((item) => item.name === nameMatch[0]) : null
+      if (!match) {
+        match = voices
+          .filter((item) => Math.abs(Number(item.dur) - dur) < 0.25)
+          .sort((a, b) => Math.abs(Number(a.createdAt) - Number(msg.time)) - Math.abs(Number(b.createdAt) - Number(msg.time)))[0]
+      }
+      if (match) {
+        const att = {
+          id: match.id,
+          name: match.name,
+          mime: match.mime || 'audio/mp4',
+          size: match.size || 0,
+          kind: 'voice',
+          dur: Number(match.dur) || dur,
+        }
+        atts = atts.concat([att])
+      }
+    }
+    if (atts.length) msg.attachments = atts
+  }
+}
+
+async function handleHistory(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const limit = clampInt(url.searchParams.get('limit'), 1, 500, 100)
+  const beforeRaw = url.searchParams.get('before')
+  const beforeSeq = /^\d+$/.test(String(beforeRaw || '')) ? Number(beforeRaw) : undefined
+  const sessionId = await boundSessionId(plugin)
+  const page = await plugin.ctx.sessionController.events({
+    address: { kind: 'session', sessionId },
+    ...(beforeSeq !== undefined ? { beforeSeq } : {}),
+    maxMessages: limit,
+  }, noSignal())
+  const messages = mapHistoryRecords(page?.records || [], {
+    onRef: (kind, ref) => rememberAttachment(plugin, kind, ref),
+  })
+  const tools = mapToolRecords(page?.records || [])
+  attachVoiceToHistory(plugin, messages)
+  const [title, state] = await Promise.all([sessionTitle(plugin, sessionId), sessionState(plugin, sessionId)])
+  sendJson(res, 200, {
+    ok: true,
+    messages,
+    tools,
+    hasMore: page?.hasMore === true,
+    total: messages.length,
+    title,
+    status: state?.running ? 'thinking' : 'idle',
+  })
+}
+
+async function handleSend(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, plugin.config.maxBodyBytes)
+  const text = String(body.text ?? '').trim()
+  const rawAtts = Array.isArray(body.attachments) ? body.attachments.slice(0, 16) : []
+  const attIds = rawAtts
+    .map((raw) => (raw && typeof raw === 'object' ? String(raw.id || '') : String(raw || '')))
+    .filter(Boolean)
+  if (!text && attIds.length === 0) throw new HttpError(400, '空消息')
+
+  const sessionId = await boundSessionId(plugin)
+  const content = []
+  let textOut = text
+  const notes = []
+
+  const quote = body.quote && typeof body.quote === 'object' ? body.quote : null
+  if (quote && typeof quote.id === 'string' && quote.id && typeof quote.text === 'string' && quote.text.trim()) {
+    const who = quote.role === 'user' ? '哥自己之前说的' : '你之前说的'
+    textOut = `[哥引用了${who}：「${quote.text.slice(0, 300)}」]\n` + textOut
+  }
+
+  for (const attId of attIds) {
+    const { meta, bytes } = readUpload(plugin, attId)
+    if (meta.kind === 'image') {
+      const mediaType = String(meta.mime || 'image/png').split(';')[0].trim().toLowerCase() || 'image/png'
+      content.push({
+        type: 'image',
+        mediaType,
+        data: bytes.toString('base64'),
+        ...(meta.name ? { name: meta.name } : {}),
+      })
+      continue
+    }
+    if (meta.kind === 'voice') {
+      const transcript = plugin.config.voiceTranscribe ? await transcribeVoice(plugin, meta, bytes) : null
+      if (transcript) notes.push(`[语音消息${meta.dur ? ` ${meta.dur} 秒` : ''}]\n${transcript}`)
+      else notes.push(`[语音消息 ${meta.name}${meta.dur ? `（${meta.dur} 秒）` : ''} 无法自动转写，已存档]`)
+      const voiceUploads = plugin.ctx.get?.('fileUploads')
+      if (voiceUploads && typeof voiceUploads.uploadStream === 'function') {
+        try {
+          const value = await voiceUploads.uploadStream({
+            sessionId,
+            data: (async function* () { yield bytes })(),
+            name: meta.name || 'voice.m4a',
+          })
+          if (value?.receiptId) content.push({ type: 'file', receiptId: value.receiptId })
+        } catch { /* keep the text note when file staging fails */ }
+      }
+      continue
+    }
+    const fileUploads = plugin.ctx.get?.('fileUploads')
+    let staged = false
+    if (fileUploads && typeof fileUploads.uploadStream === 'function') {
+      try {
+        const value = await fileUploads.uploadStream({
+          sessionId,
+          data: (async function* () { yield bytes })(),
+          name: meta.name || 'file',
+        })
+        if (value?.receiptId) {
+          content.push({ type: 'file', receiptId: value.receiptId })
+          staged = true
+        }
+      } catch {
+        staged = false
+      }
+    }
+    if (!staged) notes.push(`[附件 ${meta.name} 已保存在本机：${uploadPath(plugin, attId)}]`)
+  }
+
+  if (notes.length) textOut = (textOut ? `${textOut}\n\n` : '') + notes.join('\n')
+  if (textOut.trim()) content.unshift({ type: 'text', text: textOut })
+  if (content.length === 0) throw new HttpError(400, '消息内容为空')
+
+  const state = await sessionState(plugin, sessionId)
+  const running = state?.running === true
+  const mode = body.steer === true || running ? 'steer' : 'queue'
+  const requestId = makeRequestId(body)
+  await plugin.ctx.sessionController.prompt({ requestId, sessionId, mode, content }, noSignal())
+  sendJson(res, 200, { ok: true, queued: true, steer: mode === 'steer', id: requestId })
+}
+
+async function handleCancel(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const sessionId = await boundSessionId(plugin)
+  const state = await sessionState(plugin, sessionId)
+  if (!state?.running) {
+    sendJson(res, 409, { ok: false, error: '现在没有在回复呀' })
+    return
+  }
+  plugin.ctx.sessionController.cancel({ sessionId })
+  sendJson(res, 200, { ok: true })
+}
+
+async function handleUpload(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const body = await readJson(req, plugin.config.maxBodyBytes)
+  const parsed = parseDataUrl(body.data)
+  if (parsed.bytes.length > plugin.config.maxUploadBytes) throw new HttpError(413, '文件太大')
+  const mime = String(body.mime || parsed.mime || 'application/octet-stream').slice(0, 120)
+  const name = sanitizeName(body.name || 'file')
+  const id = `up-${randomUUID()}`
+  const kind = kindOf(mime, name)
+  const dur = Number.isFinite(Number(body.dur)) ? Math.round(Number(body.dur) * 10) / 10 : undefined
+  mkdirSync(plugin.config.uploadDir, { recursive: true })
+  writeFileSync(join(plugin.config.uploadDir, id), parsed.bytes)
+  const meta = { id, name, mime, size: parsed.bytes.length, kind, ...(dur !== undefined ? { dur } : {}), createdAt: Date.now() }
+  plugin.store.state.uploads[id] = meta
+  plugin.store.save()
+  const attachment = { id, name, mime, size: meta.size, kind }
+  if (dur !== undefined) attachment.dur = dur
+  sendJson(res, 200, { ok: true, attachment })
+}
+
+async function handleAtt(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url, { allowPinQuery: true })) return
+  const id = String(url.searchParams.get('id') || '')
+  if (!id) throw new HttpError(400, '缺少 id')
+  const uploads = plugin.store.state.uploads
+  const meta = Object.prototype.hasOwnProperty.call(uploads, id) ? uploads[id] : undefined
+  if (meta) {
+    let stat
+    try { stat = statSync(uploadPath(plugin, id)) } catch { throw new HttpError(404, '没有这个附件') }
+    res.writeHead(200, {
+      'Content-Type': meta.mime || 'application/octet-stream',
+      'Content-Length': stat.size,
+      'Cache-Control': 'public, max-age=86400',
+    })
+    if (req.method === 'HEAD') { res.end(); return }
+    createReadStream(uploadPath(plugin, id)).on('error', () => { try { res.destroy() } catch { /* ignore */ } }).pipe(res)
+    return
+  }
+  const indexed = plugin.attachmentIndex.get(id)
+  const attachments = plugin.ctx.get?.('attachments')
+  if (indexed && attachments) {
+    if (indexed.kind === 'image' && typeof attachments.readImage === 'function') {
+      const stored = await attachments.readImage(indexed.ref, noSignal())
+      const data = Buffer.from(stored?.data ?? [])
+      res.writeHead(200, {
+        'Content-Type': indexed.ref.mediaType || 'image/png',
+        'Content-Length': data.length,
+        'Cache-Control': 'public, max-age=86400',
+      })
+      if (req.method === 'HEAD') { res.end(); return }
+      res.end(data)
+      return
+    }
+    if (indexed.kind === 'file' && typeof attachments.readFileStream === 'function') {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Cache-Control': 'public, max-age=86400',
+      })
+      if (req.method === 'HEAD') { res.end(); return }
+      for await (const chunk of attachments.readFileStream(indexed.ref, noSignal())) res.write(chunk)
+      res.end()
+      return
+    }
+  }
+  throw new HttpError(404, '没有这个附件')
+}
+
+async function handleAsr(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const body = await readJson(req, plugin.config.maxBodyBytes)
+  const parsed = parseDataUrl(body.data)
+  const speech = plugin.ctx.get?.('speechController')
+  if (!speech || typeof speech.transcribe !== 'function') throw new HttpError(503, '本体的语音识别服务没有启用')
+  const wav = await toWav(plugin, parsed.bytes, parsed.mime, 'audio.bin')
+  if (!wav) throw new HttpError(400, '音频转码失败')
+  try {
+    const transcript = await speech.transcribe({ audioBase64: wav.toString('base64') }, noSignal())
+    sendJson(res, 200, { ok: true, text: String(transcript?.text ?? '') })
+  } catch (error) {
+    throw new HttpError(503, `语音识别失败：${error?.message || '服务不可用'}`)
+  }
+}
+
+async function handleTts(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const body = await readJson(req, 64 * 1024)
+  const id = String(body.id || '')
+  if (!id) throw new HttpError(400, '缺少消息 id')
+  const sessionId = await boundSessionId(plugin)
+  const messages = await loadAllMessages(plugin, sessionId)
+  const msg = messages.find((item) => String(item.id) === id)
+  if (!msg || !msg.text) throw new HttpError(404, '找不到这条消息的文字')
+
+  // Prefer the same Breeze A proxy DSH Go uses, so the new shell has the same voice.
+  const ttsUrl = String(plugin.config.ttsUrl || '').trim()
+  if (ttsUrl) {
+    let wav
+    try {
+      const upstream = await fetch(ttsUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: msg.text }),
+        signal: AbortSignal.timeout(Number(plugin.config.ttsTimeoutMs) || 90000),
+      })
+      if (!upstream.ok) {
+        const detail = (await upstream.text().catch(() => '')).slice(0, 200)
+        throw new Error(`HTTP ${upstream.status}${detail ? ` ${detail}` : ''}`)
+      }
+      wav = Buffer.from(await upstream.arrayBuffer())
+      if (wav.length === 0) throw new Error('没有返回音频')
+    } catch (error) {
+      throw new HttpError(503, `Breeze 朗读失败：${error?.message || '服务不可用'}`)
+    }
+    const attId = `up-${randomUUID()}`
+    const meta = {
+      id: attId, name: `voice-${Date.now()}.wav`, mime: 'audio/wav', size: wav.length, kind: 'voice',
+      dur: wavDuration(wav), createdAt: Date.now(),
+    }
+    mkdirSync(plugin.config.uploadDir, { recursive: true })
+    writeFileSync(join(plugin.config.uploadDir, attId), wav)
+    plugin.store.state.uploads[attId] = meta
+    plugin.store.save()
+    sendJson(res, 200, { ok: true, attachment: { id: attId, name: meta.name, mime: meta.mime, size: meta.size, kind: meta.kind, dur: meta.dur } })
+    return
+  }
+  const tts = plugin.ctx.get?.('textToSpeech')
+  if (!tts || typeof tts.resolve !== 'function' || typeof tts.synthesize !== 'function') {
+    throw new HttpError(503, '本体的语音合成服务没有启用（web profile 当前没装 TTS 插件）')
+  }
+  let spec
+  try {
+    spec = tts.resolve({ text: msg.text })
+  } catch (error) {
+    throw new HttpError(503, `语音合成不可用：${error?.message || '未知原因'}`)
+  }
+  if (!spec) throw new HttpError(503, '语音合成不可用')
+  const chunks = []
+  try {
+    for await (const chunk of tts.synthesize(spec, noSignal())) chunks.push(Buffer.from(chunk))
+  } catch (error) {
+    throw new HttpError(503, `语音合成失败：${error?.message || '服务不可用'}`)
+  }
+  const pcm = Buffer.concat(chunks)
+  if (pcm.length === 0) throw new HttpError(503, '语音合成没有返回音频')
+  const sampleRate = Number(spec.provider?.info?.audio?.sampleRate) || 24000
+  const wav = pcmToWav(pcm, sampleRate)
+  const attId = `up-${randomUUID()}`
+  const meta = {
+    id: attId, name: `voice-${Date.now()}.wav`, mime: 'audio/wav', size: wav.length, kind: 'voice',
+    dur: Math.round((pcm.length / (sampleRate * 2)) * 10) / 10, createdAt: Date.now(),
+  }
+  mkdirSync(plugin.config.uploadDir, { recursive: true })
+  writeFileSync(join(plugin.config.uploadDir, attId), wav)
+  plugin.store.state.uploads[attId] = meta
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, attachment: { id: attId, name: meta.name, mime: meta.mime, size: meta.size, kind: meta.kind, dur: meta.dur } })
+}
+
+const PROACTIVE_PREFIX = '小汐主动·'
+const PROACTIVE_SLOTS = [
+  { label: '早上', time: '08:30:00' },
+  { label: '中午', time: '12:30:00' },
+  { label: '晚上', time: '20:30:00' },
+]
+const PROACTIVE_PROMPT = [
+  '现在是你主动找哥聊天的时间。',
+  '像平时一样自然地发一条短消息：可以问他现在在干嘛、提醒他喝水吃饭，或说说你刚想到的事、最近学到的一件小事，或者回想你们之前聊过的内容。',
+  '如果想看看哥最近在干嘛，可以读一下 /sdcard/Download/DSH-Go/companion-latest.json；有而且不太旧，就挑值得的自然提一句；里面如果列了最近改动的文件，或者带了当前屏幕的文字（screen），也可以参考着顺口问一句，但不要念出整段内容或路径；没有就别提。不要用其他工具。',
+  '不要提“系统提醒”“定时”“任务”或“AI”，不要写报告；只发一条像真人一样的聊天消息。',
+  '每次别总用同一种开头，也别像打卡汇报。',
+  '如果最近刚聊过，就顺着刚才的话接着说。',
+].join('')
+
+async function findProactiveTasks(plugin) {
+  const schedule = plugin.ctx.get?.('schedule')
+  if (!schedule || typeof schedule.list !== 'function') {
+    throw new HttpError(503, '本体的定时任务服务还没准备好，主动找你暂时打不开')
+  }
+  const page = await schedule.list({ limit: 500, offset: 0 })
+  return (page?.items || []).filter((task) => String(task?.title || '').startsWith(PROACTIVE_PREFIX))
+}
+
+async function handleProactive(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  if (req.method === 'GET') {
+    let tasks = 0
+    try { tasks = (await findProactiveTasks(plugin)).length } catch { /* lazy status */ }
+    sendJson(res, 200, { ok: true, proactive: { on: plugin.store.state.proactive === true, tasks } })
+    return
+  }
+  const body = await readJson(req, 64 * 1024)
+  const on = body.on === true
+  const schedule = plugin.ctx.get?.('schedule')
+  if (!schedule || typeof schedule.create !== 'function' || typeof schedule.edit !== 'function') {
+    throw new HttpError(503, '本体的定时任务服务还没准备好，主动找你暂时打不开')
+  }
+  const sessionId = await boundSessionId(plugin)
+  const existing = await findProactiveTasks(plugin)
+  if (!on) {
+    for (const task of existing) {
+      await schedule.edit({ id: task.id, action: 'delete' }, sessionId)
+    }
+    plugin.store.state.proactive = false
+    plugin.store.save()
+    sendJson(res, 200, { ok: true, proactive: { on: false, tasks: 0 } })
+    return
+  }
+  if (existing.length === PROACTIVE_SLOTS.length) {
+    plugin.store.state.proactive = true
+    plugin.store.save()
+    sendJson(res, 200, { ok: true, proactive: { on: true, tasks: existing.length } })
+    return
+  }
+  // Rebuild a complete set when an older/partial set is present.
+  for (const task of existing) await schedule.edit({ id: task.id, action: 'delete' }, sessionId)
+  const created = []
+  try {
+    for (const slot of PROACTIVE_SLOTS) {
+      const task = await schedule.create({
+        title: `${PROACTIVE_PREFIX}${slot.label}`,
+        prompt: PROACTIVE_PROMPT,
+        timing: { kind: 'daily', daily: { time: slot.time, time_zone: 'Asia/Shanghai' } },
+        target: { kind: 'session', sessionId },
+      }, sessionId)
+      created.push(task)
+    }
+  } catch (error) {
+    for (const task of created) {
+      try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore cleanup */ }
+    }
+    throw new HttpError(503, `主动找你开启失败：${error?.message || '定时任务没建成'}`)
+  }
+  plugin.store.state.proactive = true
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, proactive: { on: true, tasks: created.length } })
+}
+
+async function handleExport(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const sessionId = await boundSessionId(plugin)
+  const [messages, title] = await Promise.all([loadAllMessages(plugin, sessionId), sessionTitle(plugin, sessionId)])
+  if (url.searchParams.get('format') === 'html') {
+    const rows = messages.map((m) => {
+      const who = m.role === 'user' ? '哥' : '小汐'
+      return `<div class="m ${m.role}"><b>${escapeHtml(who)}</b><div>${escapeHtml(m.text).replaceAll('\n', '<br>')}</div></div>`
+    }).join('\n')
+    const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>`
+      + '<style>body{font-family:sans-serif;max-width:720px;margin:24px auto;padding:0 12px}.m{margin:12px 0;padding:10px 12px;border-radius:8px;background:#f4f6fa}.m.user{background:#e6f0ff}</style>'
+      + `</head><body><h1>${escapeHtml(title)}</h1>${rows}</body></html>`
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+    res.end(html)
+    return
+  }
+  sendJson(res, 200, {
+    ok: true, version: 1, exportedAt: new Date().toISOString(), title, count: messages.length, messages,
+  })
+}
+
+async function handleRecallOrDelete(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  await readJson(req, 64 * 1024)
+  throw new HttpError(501, '本体会话日志只追加，暂不支持撤回/删除（改前端按钮前先别用）')
+}
+
+async function handleImport(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  await readJson(req, plugin.config.maxBodyBytes)
+  throw new HttpError(501, '导入消息到本体会话暂不支持')
+}
+
+async function handleSessions(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const list = await plugin.ctx.sessionController.list({}, noSignal())
+  const items = (list?.items || []).filter(isOrdinary).map((item) => ({
+    sessionId: String(item.sessionId),
+    title: typeof item.projections?.values?.title === 'string' ? item.projections.values.title : '',
+    updatedAt: item.updatedAt,
+    running: item.running === true,
+    blank: item.blank === true,
+    cwd: item.cwd,
+  }))
+  let bound = ''
+  try { bound = await boundSessionId(plugin) } catch { bound = '' }
+  sendJson(res, 200, { ok: true, bound, items })
+}
+
+async function handleSession(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  if (req.method === 'GET') {
+    const sessionId = await boundSessionId(plugin)
+    const [title, state] = await Promise.all([sessionTitle(plugin, sessionId), sessionState(plugin, sessionId)])
+    sendJson(res, 200, { ok: true, sessionId, title, running: state?.running === true, pinned: plugin.config.sessionId !== '' })
+    return
+  }
+  const body = await readJson(req, 64 * 1024)
+  const next = String(body.sessionId || '').trim()
+  if (!/^[\w:.-]{1,200}$/.test(next)) throw new HttpError(400, 'sessionId 不合法')
+  if (plugin.config.sessionId) throw new HttpError(409, 'sessionId 已在插件配置里固定，改 config.sessionId 再重载')
+  const list = await plugin.ctx.sessionController.list({}, noSignal())
+  if (!(list?.items || []).some((item) => String(item.sessionId) === next)) throw new HttpError(404, '没有这个会话')
+  plugin.store.state.sessionId = next
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, sessionId: next })
+}
+
+async function handleTasks(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const schedule = plugin.ctx.get?.('schedule')
+  if (!schedule || typeof schedule.list !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
+  const page = await schedule.list({ limit: 500, offset: 0 })
+  const items = (page?.items || []).map((task) => ({
+    id: String(task.id || ''),
+    title: String(task.title || ''),
+    prompt: String(task.prompt || ''),
+    rrule: String(task.rrule || ''),
+    kind: String(task.kind || ''),
+    time: String(task.time || ''),
+    timeZone: String(task.timeZone || ''),
+    status: String(task.status || ''),
+    scheduledAt: task.scheduledAt || null,
+  }))
+  sendJson(res, 200, { ok: true, items })
+}
+
+const WORKSPACE_ROOT = '/root/workspace'
+
+function workspacePath(input) {
+  const raw = String(input || '').trim()
+  const abs = raw.startsWith(WORKSPACE_ROOT)
+    ? resolve(raw)
+    : resolve(WORKSPACE_ROOT, raw.replace(/^\/+/, ''))
+  if (abs !== WORKSPACE_ROOT && !abs.startsWith(WORKSPACE_ROOT + sep)) {
+    throw new HttpError(400, '只能看小汐的工作区')
+  }
+  return abs
+}
+
+function runTerminal(command) {
+  return new Promise((resolve) => {
+    execFile('/bin/bash', ['-lc', command], {
+      cwd: '/root/workspace',
+      timeout: 60 * 1000,
+      maxBuffer: 1024 * 1024,
+      env: process.env,
+    }, (error, stdout, stderr) => {
+      resolve({
+        code: typeof error?.code === 'number' ? error.code : error ? 1 : 0,
+        stdout: String(stdout || '').slice(0, 80000),
+        stderr: String(stderr || '').slice(0, 40000),
+        timedOut: Boolean(error?.killed),
+      })
+    })
+  })
+}
+
+function isDangerousTerminal(command) {
+  const s = String(command || '').toLowerCase()
+  return (
+    /(^|[\s;&|])rm\s+-[a-z]*r[a-z]*f?\s+\/(\s|$|\*)/.test(s) ||
+    /(^|[\s;&|])rm\s+-[a-z]*f[a-z]*r[a-z]*\s+\/(\s|$|\*)/.test(s) ||
+    /(^|[\s;&|])mkfs(\.|\s|$)/.test(s) ||
+    /(^|[\s;&|])dd\s+if=/.test(s) ||
+    /(^|[\s;&|])(shutdown|reboot|poweroff|halt)(\s|$)/.test(s) ||
+    /(^|[\s;&|])init\s+[0-6](\s|$)/.test(s) ||
+    /(^|[\s;&|])kill\s+(-9\s+)?1(\s|$)/.test(s)
+  )
+}
+
+async function handleExec(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 128 * 1024)
+  const command = String(body.command || '').trim()
+  if (!command) throw new HttpError(400, '命令是空的')
+  if (command.length > 4000) throw new HttpError(400, '命令太长了')
+  if (isDangerousTerminal(command)) throw new HttpError(403, '这个命令太危险，终端里不让跑')
+  const result = await runTerminal(command)
+  sendJson(res, 200, { ok: true, ...result })
+}
+
+async function handleFileSave(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 2 * 1024 * 1024)
+  const file = workspacePath(body.path || '')
+  let stat
+  try { stat = statSync(file) } catch { throw new HttpError(404, '这个文件不存在') }
+  if (!stat.isFile()) throw new HttpError(400, '不是文件')
+  if (isSensitiveWorkspacePath(file)) throw new HttpError(403, '这个路径涉及密钥或敏感配置，App 里不让改')
+  const content = String(body.content ?? '')
+  if (Buffer.byteLength(content, 'utf8') > 300 * 1024) throw new HttpError(413, '文件太大了，App 里只保存 300KB 以内的文本')
+  backupWorkspaceFile(file)
+  writeFileSync(file, content, 'utf8')
+  sendJson(res, 200, { ok: true, path: file, size: Buffer.byteLength(content, 'utf8') })
+}
+
+async function handleTaskUpdate(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 64 * 1024)
+  const id = String(body.id || '').trim()
+  const title = String(body.title || '').trim()
+  const prompt = String(body.prompt || '').trim()
+  const time = String(body.time || '').trim()
+  if (!id || !title || !prompt) throw new HttpError(400, '任务 id、名字和内容都要有')
+  const schedule = plugin.ctx.get?.('schedule')
+  if (!schedule || typeof schedule.edit !== 'function' || typeof schedule.list !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
+  const page = await schedule.list({ limit: 500, offset: 0 })
+  const current = (page?.items || []).find((task) => String(task.id) === id)
+  if (!current) throw new HttpError(404, '这个任务不存在')
+  const patch = { title, prompt }
+  if (current.kind === 'daily' && time) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time)) throw new HttpError(400, '时间要写成 HH:MM')
+    const dailyTime = time.length === 5 ? `${time}:00` : time
+    patch.timing = { kind: 'daily', daily: { time: dailyTime, time_zone: 'Asia/Shanghai' } }
+  }
+  const sessionId = await boundSessionId(plugin)
+  const result = await schedule.edit({ id, action: 'update', patch }, sessionId)
+  sendJson(res, 200, { ok: true, result })
+}
+
+function dsAccountClient() {
+  return { version: '0.1.0', locale: 'zh-CN', timezoneOffsetSeconds: -28800 }
+}
+
+async function dsAccount(plugin) {
+  const svc = plugin.ctx.get?.('deepseekAccount')
+  if (!svc) throw new HttpError(503, '这个引擎没有 DeepSeek 账号服务')
+  return svc
+}
+
+async function handleAccount(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const svc = await dsAccount(plugin)
+  const client = dsAccountClient()
+  const state = await svc.getState()
+  let profile = null
+  let balance = null
+  try { profile = await svc.getProfile(client) } catch (e) {}
+  try { balance = await svc.getBalance(client) } catch (e) {}
+  sendJson(res, 200, { ok: true, state, profile, balance })
+}
+
+async function handleAccountLogin(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const svc = await dsAccount(plugin)
+  const client = dsAccountClient()
+  const host = (req.headers && req.headers.host) || '127.0.0.1:3082'
+  const origin = 'http://' + host
+  const state = await svc.startSignIn(client, origin, 'web')
+  sendJson(res, 200, { ok: true, state })
+}
+
+async function handleAccountBalance(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const svc = await dsAccount(plugin)
+  const client = dsAccountClient()
+  const balance = await svc.getBalance(client)
+  sendJson(res, 200, { ok: true, balance })
+}
+
+async function handleAccountLogout(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const svc = await dsAccount(plugin)
+  const client = dsAccountClient()
+  const result = await svc.signOut(client)
+  sendJson(res, 200, { ok: true, result })
+}
+
+async function handleTaskRun(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 64 * 1024)
+  const id = String(body.id || '').trim()
+  if (!id) throw new HttpError(400, '需要任务 id')
+  const schedule = plugin.ctx.get?.('schedule')
+  if (!schedule || typeof schedule.runNow !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
+  const result = await schedule.runNow(id)
+  sendJson(res, 200, { ok: true, result })
+}
+
+async function handleTaskNew(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 64 * 1024)
+  const title = String(body.title || '').trim()
+  const prompt = String(body.prompt || '').trim()
+  const time = String(body.time || '').trim()
+  if (!title || !prompt) throw new HttpError(400, '任务名字和要做的事都要填')
+  if (!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time)) throw new HttpError(400, '时间要写成 HH:MM')
+  const dailyTime = time.length === 5 ? `${time}:00` : time
+  const schedule = plugin.ctx.get?.('schedule')
+  if (!schedule || typeof schedule.create !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
+  const sessionId = await boundSessionId(plugin)
+  const task = await schedule.create({
+    title,
+    prompt,
+    timing: { kind: 'daily', daily: { time: dailyTime, time_zone: 'Asia/Shanghai' } },
+    target: { kind: 'session', sessionId },
+  }, sessionId)
+  sendJson(res, 200, { ok: true, task: { id: String(task.id || ''), title: String(task.title || title) } })
+}
+
+async function handleTaskEdit(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 64 * 1024)
+  const id = String(body.id || '').trim()
+  const action = String(body.action || '').trim()
+  if (!id || !['pause', 'resume', 'delete'].includes(action)) throw new HttpError(400, '任务操作不对')
+  const schedule = plugin.ctx.get?.('schedule')
+  if (!schedule || typeof schedule.edit !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
+  const sessionId = await boundSessionId(plugin)
+  let result
+  if (action === 'delete') {
+    result = await schedule.edit({ id, action: 'delete' }, sessionId)
+  } else {
+    result = await schedule.edit({ id, action: 'update', patch: { active: action === 'resume' } }, sessionId)
+  }
+  sendJson(res, 200, { ok: true, result })
+}
+
+async function handleFiles(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const dir = workspacePath(url.searchParams.get('path') || '')
+  let stat
+  try { stat = statSync(dir) } catch { throw new HttpError(404, '这个目录不存在') }
+  if (!stat.isDirectory()) throw new HttpError(400, '不是目录')
+  const items = readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.name !== 'node_modules' && entry.name !== '.git')
+    .slice(0, 500)
+    .map((entry) => {
+      const full = join(dir, entry.name)
+      let size = 0
+      let mtime = 0
+      try {
+        const st = statSync(full)
+        size = st.size
+        mtime = st.mtimeMs
+      } catch {}
+      return {
+        name: entry.name,
+        path: full,
+        type: entry.isDirectory() ? 'dir' : 'file',
+        size,
+        mtime,
+      }
+    })
+    .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1))
+  sendJson(res, 200, { ok: true, path: dir, items })
+}
+
+async function handleFilesUpload(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 12 * 1024 * 1024)
+  const dir = workspacePath(body.path || '')
+  const name = String(body.name || '').trim()
+  if (!name || name.includes('/') || name === '.' || name === '..') throw new HttpError(400, '文件名字不对')
+  if (!statSync(dir).isDirectory()) throw new HttpError(400, '只能上传到文件夹')
+  const target = join(dir, name)
+  if (isSensitiveWorkspacePath(target)) throw new HttpError(403, '这个名字不能用')
+  const buf = Buffer.from(String(body.data || ''), 'base64')
+  if (buf.length > 8 * 1024 * 1024) throw new HttpError(413, '文件太大了，App 里只上传 8MB 以内')
+  if (buf.length === 0) throw new HttpError(400, '文件是空的')
+  writeFileSync(target, buf)
+  sendJson(res, 200, { ok: true, path: target, size: buf.length })
+}
+
+async function handleFilesManage(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 64 * 1024)
+  const op = String(body.op || '').trim()
+  const path = workspacePath(body.path || '')
+  const name = String(body.name || '').trim()
+  if (isSensitiveWorkspacePath(path)) throw new HttpError(403, '这个路径涉及密钥或敏感配置，App 里不让改')
+  if (op === 'mkdir') {
+    if (!name || name.includes('/') || name === '.' || name === '..') throw new HttpError(400, '文件夹名字不对')
+    const target = join(path, name)
+    if (isSensitiveWorkspacePath(target)) throw new HttpError(403, '这个名字不能用')
+    if (!statSync(path).isDirectory()) throw new HttpError(400, '只能建在文件夹里')
+    mkdirSync(target)
+    sendJson(res, 200, { ok: true, path: target })
+    return
+  }
+  if (op === 'rename') {
+    if (!name || name.includes('/') || name === '.' || name === '..') throw new HttpError(400, '新名字不对')
+    const st = statSync(path)
+    if (st.isDirectory()) throw new HttpError(400, '文件夹先不支持改名')
+    const target = join(path.slice(0, path.lastIndexOf('/')), name)
+    if (isSensitiveWorkspacePath(target)) throw new HttpError(403, '这个名字不能用')
+    renameSync(path, target)
+    sendJson(res, 200, { ok: true, path: target })
+    return
+  }
+  if (op === 'delete') {
+    if (body.confirm !== true) throw new HttpError(400, '删除需要确认')
+    const rel = path.slice(WORKSPACE_ROOT.length).replace(/^\/+/, '')
+    if (!rel) throw new HttpError(400, '不能删工作区根目录')
+    rmSync(path, { recursive: true, force: false })
+    sendJson(res, 200, { ok: true })
+    return
+  }
+  throw new HttpError(400, '不支持的操作')
+}
+
+function isSensitiveWorkspacePath(file) {
+  const rel = String(file).slice(WORKSPACE_ROOT.length).replace(/^\/+/, '')
+  if (!rel) return false
+  return (
+    /(^|\/)(secrets?|\.ssh|\.dsh|\.xiaoxi-backups)(\/|$)/.test(rel) ||
+    /(^|\/)\.env(\.|$)/.test(rel) ||
+    /\.(key|pem|p12|keystore)$/i.test(rel) ||
+    /(^|\/)(credentials|token)\.json$/i.test(rel)
+  )
+}
+
+function backupWorkspaceFile(file) {
+  try {
+    const rel = String(file).slice(WORKSPACE_ROOT.length + 1)
+    const dir = join(WORKSPACE_ROOT, '.xiaoxi-backups')
+    mkdirSync(dir, { recursive: true })
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    writeFileSync(join(dir, stamp + '__' + rel.replace(/\//g, '__')), readFileSync(file))
+    const old = readdirSync(dir).filter((name) => name.includes('__')).sort()
+    while (old.length > 50) {
+      try { unlinkSync(join(dir, old.shift())) } catch {}
+    }
+  } catch {}
+}
+
+async function handleRawFile(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const file = workspacePath(url.searchParams.get('path') || '')
+  let stat
+  try { stat = statSync(file) } catch { throw new HttpError(404, '这个文件不存在') }
+  if (!stat.isFile()) throw new HttpError(400, '不是文件')
+  if (isSensitiveWorkspacePath(file)) throw new HttpError(403, '这个路径涉及密钥或敏感配置，App 里不让看')
+  if (stat.size > 8 * 1024 * 1024) throw new HttpError(413, '图片太大了')
+  const ext = file.slice(file.lastIndexOf('.') + 1).toLowerCase()
+  const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }
+  res.writeHead(200, {
+    'Content-Type': types[ext] || 'application/octet-stream',
+    'Content-Length': stat.size,
+    'Cache-Control': 'no-store',
+  })
+  createReadStream(file).pipe(res)
+}
+
+async function handleFile(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const file = workspacePath(url.searchParams.get('path') || '')
+  let stat
+  try { stat = statSync(file) } catch { throw new HttpError(404, '这个文件不存在') }
+  if (!stat.isFile()) throw new HttpError(400, '不是文件')
+  if (isSensitiveWorkspacePath(file)) throw new HttpError(403, '这个路径涉及密钥或敏感配置，App 里不让看')
+  if (stat.size > 200 * 1024) {
+    sendJson(res, 200, { ok: true, path: file, name: file.split('/').pop(), size: stat.size, content: null, binary: true })
+    return
+  }
+  const buf = readFileSync(file)
+  const binary = buf.includes(0)
+  sendJson(res, 200, {
+    ok: true,
+    path: file,
+    name: file.split('/').pop(),
+    size: stat.size,
+    content: binary ? null : buf.toString('utf8'),
+    binary,
+  })
+}
+
+async function handleSessionsFast(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const dir = '/root/.dsh/storages/session_projcache/sessions'
+  let files = []
+  try { files = readdirSync(dir) } catch { throw new HttpError(503, '会话缓存还没准备好') }
+  const items = []
+  for (const file of files) {
+    if (!file.startsWith('session-') || !file.endsWith('.json')) continue
+    const sessionId = file.slice(0, -5)
+    try {
+      const full = join(dir, file)
+      const parsed = JSON.parse(readFileSync(full, 'utf8'))
+      const record = parsed?.record || {}
+      const title = record?.rows?.title?.val
+      items.push({
+        sessionId,
+        title: typeof title === 'string' ? title : '',
+        updatedAt: statSync(full).mtimeMs,
+        running: false,
+        blank: typeof title !== 'string' || title.length === 0,
+        cwd: record?.identity?.cwd || '',
+      })
+    } catch {}
+  }
+  items.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+  let bound = ''
+  try { bound = await boundSessionId(plugin) } catch {}
+  sendJson(res, 200, { ok: true, bound, items: items.slice(0, 80), fast: true })
+}
+
+async function handleSessionRename(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 64 * 1024)
+  const sessionId = String(body.sessionId || '').trim()
+  const title = String(body.title || '').trim()
+  if (!sessionId || !title) throw new HttpError(400, '需要会话 id 和标题')
+  if (title.length > 60) throw new HttpError(400, '标题太长了')
+  const controller = plugin.ctx.sessionController
+  if (!controller || typeof controller.rename !== 'function') throw new HttpError(503, '会话服务还没准备好')
+  const result = await controller.rename({ sessionId, title })
+  sendJson(res, 200, { ok: true, result })
+}
+
+async function handleNewSession(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const cwd = plugin.config.cwd || '/root/workspace'
+  const created = await plugin.ctx.sessionController.create({ cwd })
+  const sessionId = String(created?.sessionId || '')
+  if (!sessionId) throw new HttpError(500, '新建会话没有返回 id')
+  plugin.store.state.sessionId = sessionId
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, sessionId })
+}
+
+async function handleSkills(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const skills = plugin.ctx.get?.('skills')
+  if (!skills || typeof skills.list !== 'function') throw new HttpError(503, '技能目录服务还没准备好')
+  let list = []
+  try {
+    list = await skills.list({ cwd: '/root/workspace' })
+  } catch (error) {
+    throw new HttpError(503, `技能目录读不出来：${error?.message || ''}`)
+  }
+  const items = (Array.isArray(list) ? list : []).slice(0, 200).map((skill) => ({
+    name: String(skill?.name || ''),
+    description: String(skill?.description || ''),
+    whenToUse: String(skill?.whenToUse || ''),
+    provider: typeof skill?.provider === 'string' ? skill.provider : '',
+    path: String(skill?.path || ''),
+  }))
+  sendJson(res, 200, { ok: true, items })
+}
+
+async function handlePlugins(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const pm = plugin.ctx.get?.('pluginManager')
+  if (!pm || typeof pm.listBundles !== 'function') throw new HttpError(503, '插件管理服务还没准备好')
+  const bundles = await pm.listBundles()
+  const items = (bundles || []).map((b) => ({
+    name: String(b.name || ''),
+    enabled: b.enabled === true,
+    installed: b.installed === true,
+    official: b.official === true,
+    removable: b.removable === true,
+    version: String(b.version || ''),
+    protectedCore: ['xiaoxi-unify', '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-client-ui-exec-host'].includes(String(b.name || ''))
+  })).slice(0, 300)
+  sendJson(res, 200, { ok: true, items })
+}
+
+async function handlePluginInstall(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 32 * 1024)
+  const spec = String(body.spec || '').trim()
+  if (!spec || spec.length > 300) throw new HttpError(400, '需要 npm 包名或本地路径')
+  const pm = plugin.ctx.get?.('pluginManager')
+  if (!pm || typeof pm.installBundle !== 'function') throw new HttpError(503, '插件管理服务还没准备好')
+  const result = await pm.installBundle(spec, {})
+  sendJson(res, 200, { ok: true, spec, result })
+}
+
+async function handlePluginRemove(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 32 * 1024)
+  const name = String(body.name || '').trim()
+  if (!name) throw new HttpError(400, '需要插件名')
+  const core = ['xiaoxi-unify', '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-client-ui-exec-host']
+  if (core.includes(name)) throw new HttpError(403, '核心组件不能卸载')
+  const pm = plugin.ctx.get?.('pluginManager')
+  if (!pm || typeof pm.removeBundle !== 'function') throw new HttpError(503, '插件管理服务还没准备好')
+  const result = await pm.removeBundle(name)
+  sendJson(res, 200, { ok: true, name, result })
+}
+
+async function handlePluginToggle(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 32 * 1024)
+  const name = String(body.name || '').trim()
+  const enabled = body.enabled === true
+  if (!name) throw new HttpError(400, '需要插件名')
+  const core = ['xiaoxi-unify', '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-client-ui-exec-host']
+  if (core.includes(name)) throw new HttpError(403, '这是核心组件，App 里不让停')
+  const pm = plugin.ctx.get?.('pluginManager')
+  if (!pm || typeof pm.setBundleEnabled !== 'function') throw new HttpError(503, '插件管理服务还没准备好')
+  await pm.setBundleEnabled(name, enabled)
+  sendJson(res, 200, { ok: true, name, enabled })
+}
+
+async function handleSkillToggle(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 32 * 1024)
+  const path = String(body.path || '')
+  const enabled = body.enabled === true
+  const root = '/root/.dsh/skills/'
+  const offRoot = '/root/.dsh/skills-disabled/'
+  const isOn = path.startsWith(root)
+  const isOff = path.startsWith(offRoot)
+  if (!isOn && !isOff) throw new HttpError(403, '这个技能不是本机技能目录里的，不能在 App 里启停')
+  const name = isOn ? path.slice(root.length) : path.slice(offRoot.length)
+  if (!name || name.includes('/') || name.includes('..')) throw new HttpError(400, '技能路径不对')
+  const onPath = root + name
+  const offPath = offRoot + name
+  try {
+    if (enabled) {
+      if (!isOff) return sendJson(res, 200, { ok: true, enabled: true })
+      mkdirSync(offRoot, { recursive: true })
+      renameSync(offPath, onPath)
+    } else {
+      if (!isOn) return sendJson(res, 200, { ok: true, enabled: false })
+      mkdirSync(offRoot, { recursive: true })
+      renameSync(onPath, offPath)
+    }
+    sendJson(res, 200, { ok: true, enabled, path: enabled ? onPath : offPath })
+  } catch (e) {
+    throw new HttpError(400, '技能启停失败：' + (e?.message || ''))
+  }
+}
+
+async function handleModels(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const llm = plugin.ctx.get?.('llm')
+  if (!llm || typeof llm.listProviders !== 'function') throw new HttpError(503, '模型目录服务还没准备好')
+  const providers = llm.listProviders()
+  const groups = []
+  for (const provider of providers) {
+    const models = await llm.listModels(provider.id)
+    const entries = []
+    for (const model of models) {
+      let reasoning = null
+      try {
+        const info = await llm.resolveModelInfo(provider.id, model.id)
+        if (info?.reasoning) {
+          reasoning = {
+            efforts: (info.reasoning.efforts || []).map((e) => ({ id: e.id, name: e.name })),
+            defaultEffort: info.reasoning.defaultEffort,
+            minimum: info.reasoning.minimum,
+          }
+        }
+      } catch {}
+      entries.push({ id: model.id, name: model.name || model.id, reasoning })
+    }
+    if (entries.length) groups.push({ id: provider.id, name: provider.name || provider.id, models: entries })
+  }
+  sendJson(res, 200, { ok: true, groups })
+}
+
+async function handleModel(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const sessionId = await boundSessionId(plugin)
+  if (req.method === 'GET') {
+    const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
+    const current = agent?.model?.current?.() || null
+    sendJson(res, 200, { ok: true, selected: current })
+    return
+  }
+  const body = await readJson(req, 64 * 1024)
+  const provider = String(body.provider || '').trim()
+  const model = String(body.model || '').trim()
+  if (!provider || !model) throw new HttpError(400, '需要 provider 和 model')
+  const request = { sessionId, provider, model }
+  if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim()) request.reasoningEffort = body.reasoningEffort.trim()
+  const value = await plugin.ctx.sessionController.selectModel(request)
+  sendJson(res, 200, { ok: true, selected: value?.selected || null })
+}
+
+/* ------------------------------------------------------------------- static */
+
+function serveStatic(plugin, req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { Allow: 'GET, HEAD' })
+    res.end()
+    return
+  }
+  const prefix = plugin.config.prefix
+  let rel
+  try {
+    rel = decodeURIComponent(url.pathname.slice(prefix.length))
+  } catch {
+    res.writeHead(400); res.end(); return
+  }
+  if (rel === '') {
+    res.writeHead(302, { Location: `${prefix}/${url.search}` })
+    res.end()
+    return
+  }
+  if (!rel.startsWith('/')) { res.writeHead(404); res.end(); return }
+  if (rel === '/') rel = '/index.html'
+  const root = resolve(plugin.config.publicDir)
+  let file = resolve(root, `.${rel}`)
+  if (file !== root && !file.startsWith(root + sep)) {
+    res.writeHead(403); res.end(); return
+  }
+  let stat
+  try {
+    stat = statSync(file)
+    if (stat.isDirectory()) {
+      file = join(file, 'index.html')
+      stat = statSync(file)
+    }
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+    res.end('没有这个页面')
+    return
+  }
+  const ext = extname(file).toLowerCase()
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Content-Length': stat.size,
+    'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=60',
+  })
+  if (req.method === 'HEAD') { res.end(); return }
+  createReadStream(file).on('error', () => { try { res.destroy() } catch { /* ignore */ } }).pipe(res)
+}
+
+/* ------------------------------------------------------------------ SSE     */
+
+async function handleEvents(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const sessionId = await boundSessionId(plugin)
+  const state = await sessionState(plugin, sessionId)
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  })
+  res.write('retry: 2000\n\n')
+
+  const abort = new AbortController()
+  const onClose = () => abort.abort()
+  req.on('close', onClose)
+  res.on('close', onClose)
+  const ping = setInterval(() => {
+    if (!res.writableEnded) { try { res.write(': ping\n\n') } catch { /* ignore */ } }
+  }, 15000)
+  const write = (payload) => {
+    if (abort.signal.aborted || res.writableEnded) return
+    try { res.write(`data: ${JSON.stringify(payload)}\n\n`) } catch { /* ignore */ }
+  }
+
+  write({ type: 'hello', sessionId })
+  write({ type: 'status', status: state?.running ? 'thinking' : 'idle' })
+
+  const finishIds = new Map()
+  const attempts = new Map()
+  const hooks = {
+    onRef: (kind, ref) => rememberAttachment(plugin, kind, ref),
+    takeStreamId: (seq) => {
+      const id = finishIds.get(seq)
+      if (id !== undefined) finishIds.delete(seq)
+      return id
+    },
+  }
+
+  function emitDurable(entry) {
+    if (!entry || entry.type !== 'event' || !entry.event) return
+    const mapped = mapEvent(entry.event, { hooks })
+    if (!mapped) return
+    if (mapped.type === 'message') write({ type: 'message', message: mapped.message })
+    else if (mapped.type === 'status') write({ type: 'status', status: mapped.status })
+    else if (mapped.type === 'tool') write({ type: 'tool' })
+    else if (mapped.type === 'title') write({ type: 'title', title: mapped.title })
+  }
+
+  function handleStreamFrame(frame) {
+    if (!frame || typeof frame !== 'object') return
+    const key = String(frame.attemptId)
+    const id = streamMessageId(key)
+    if (frame.type === 'start') {
+      attempts.set(key, '')
+      return
+    }
+    if (frame.type === 'chunk') {
+      if (!attempts.has(key)) return
+      const delta = streamDeltaText(frame.chunk)
+      if (!delta) return
+      const text = (attempts.get(key) || '') + delta
+      attempts.set(key, text)
+      write({
+        type: 'update',
+        message: { id, role: 'assistant', text, time: Number(frame.time) || Date.now(), live: true },
+      })
+      return
+    }
+    if (frame.type === 'end') {
+      const text = attempts.get(key) || ''
+      attempts.delete(key)
+      const outcome = frame.outcome
+      if (outcome?.kind === 'committed' && outcome.eventType === 'assistant/message' && Number.isFinite(outcome.seq)) {
+        finishIds.set(Number(outcome.seq), id)
+      } else if (text) {
+        write({ type: 'update', message: { id, role: 'assistant', text, time: Date.now(), live: false } })
+      }
+    }
+  }
+
+  try {
+    const follow = plugin.ctx.sessionController.follow({
+      address: { kind: 'session', sessionId },
+      activate: true,
+      assistantStream: plugin.config.streamAssistant === true,
+      maxMessages: 100,
+    }, abort.signal)
+    for await (const frame of follow) {
+      if (abort.signal.aborted) break
+      if (!frame || typeof frame !== 'object') continue
+      if (frame.type === 'snapshot') {
+        const title = frame.projections?.values?.title
+        if (typeof title === 'string' && title) write({ type: 'title', title })
+        if (plugin.config.streamAssistant && frame.assistantStream?.activeAttempt) {
+          const active = frame.assistantStream.activeAttempt
+          const key = String(active.attemptId)
+          const text = textFromStreamRecords(active.stream)
+          attempts.set(key, text)
+          if (text) write({
+            type: 'update',
+            message: { id: streamMessageId(key), role: 'assistant', text, time: Date.now(), live: true },
+          })
+        }
+        for (const entry of frame.records || []) emitDurable(entry)
+        continue
+      }
+      if (frame.type === 'event') { emitDurable(frame); continue }
+      if (frame.type === 'assistant-stream' && plugin.config.streamAssistant) handleStreamFrame(frame.frame)
+    }
+  } catch (error) {
+    if (!abort.signal.aborted) {
+      write({ type: 'status', status: 'offline' })
+    }
+  } finally {
+    clearInterval(ping)
+    req.off('close', onClose)
+    res.off('close', onClose)
+    if (!res.writableEnded) res.end()
+  }
+}
+
+/* ----------------------------------------------------------- permissions */
+
+async function permissionPayload(plugin, sessionId) {
+  const svc = plugin.ctx.get?.('permissionPresets') ?? null
+  let catalog = null
+  if (svc && typeof svc.catalog === 'function') {
+    try { catalog = svc.catalog() } catch { /* ignore */ }
+  }
+  let current = null
+  try {
+    const page = await plugin.ctx.sessionController.projections({ sessionId }, noSignal())
+    current = page?.projections?.values?.permissions?.currentValue ?? null
+  } catch { /* ignore */ }
+  const options = (catalog?.options || []).map((o) => ({
+    value: o.value,
+    name: o.name,
+    description: o.description || '',
+  }))
+  return { ok: true, sessionId, current, defaultPreset: catalog?.defaultPreset ?? null, options }
+}
+
+async function handlePermission(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const sessionId = url?.searchParams?.get('sessionId') || await boundSessionId(plugin)
+  sendJson(res, 200, await permissionPayload(plugin, sessionId))
+}
+
+async function handlePermissionSet(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, undefined)) return
+  const body = await readJson(req, 16 * 1024)
+  const svc = plugin.ctx.get?.('permissionPresets') ?? null
+  if (!svc || typeof svc.setPreset !== 'function') throw new HttpError(503, '引擎没有权限服务')
+  const sessionId = String(body.sessionId || await boundSessionId(plugin))
+  const preset = String(body.preset || '')
+  if (!preset) throw new HttpError(400, '缺少要切换的权限档')
+  let selection
+  try {
+    selection = await svc.setPreset({ sessionId, preset })
+  } catch (e) {
+    throw new HttpError(400, e?.message || '切换权限没成')
+  }
+  const payload = await permissionPayload(plugin, sessionId)
+  sendJson(res, 200, { ...payload, current: selection?.currentValue ?? payload.current })
+}
+
+/* ------------------------------------------------------------------ routing */
+
+function byMethod(table) {
+  return async (req, res, peer) => {
+    const url = new URL(req.url || '/', 'http://xiaoxi.invalid')
+    const handler = table[req.method]
+    if (!handler) {
+      res.writeHead(405, { Allow: Object.keys(table).join(', ') })
+      res.end()
+      return
+    }
+    await handler(req, res, url, peer)
+  }
+}
+
+/** Wrap a handler so thrown HttpError/RemoteError becomes a JSON error. */
+function guard(handler) {
+  return async (req, res, peer) => {
+    try {
+      await handler(req, res, peer)
+    } catch (error) {
+      if (res.headersSent) {
+        try { res.end() } catch { /* ignore */ }
+        return
+      }
+      const failure = toHttpFailure(error)
+      sendError(res, failure.status, failure.message)
+    }
+  }
+}
+
+/**
+ * Build the WebRoute registrations for the plugin.
+ * @param {{ ctx: any, config: any, store: any, auth: any, attachmentIndex: Map<string, any> }} plugin
+ */
+export function createRoutes(plugin) {
+  const route = (kind, path, handler) => ({
+    kind,
+    path,
+    auth: 'anonymous',
+    handler: guard(handler),
+  })
+  return [
+    route('prefix', plugin.config.prefix, (req, res) => {
+      const url = new URL(req.url || '/', 'http://xiaoxi.invalid')
+      serveStatic(plugin, req, res, url)
+    }),
+    route('exact', '/api/login', byMethod({ POST: (req, res) => handleLogin(plugin, req, res) })),
+    route('exact', '/api/history', byMethod({ GET: (req, res, url) => handleHistory(plugin, req, res, url) })),
+    route('exact', '/api/events', byMethod({ GET: (req, res, url) => handleEvents(plugin, req, res, url) })),
+    route('exact', '/api/send', byMethod({ POST: (req, res) => handleSend(plugin, req, res) })),
+    route('exact', '/api/cancel', byMethod({ POST: (req, res, url) => handleCancel(plugin, req, res, url) })),
+    route('exact', '/api/upload', byMethod({ POST: (req, res, url) => handleUpload(plugin, req, res, url) })),
+    route('exact', '/api/att', byMethod({ GET: (req, res, url) => handleAtt(plugin, req, res, url), HEAD: (req, res, url) => handleAtt(plugin, req, res, url) })),
+    route('exact', '/api/asr', byMethod({ POST: (req, res, url) => handleAsr(plugin, req, res, url) })),
+    route('exact', '/api/tts', byMethod({ POST: (req, res, url) => handleTts(plugin, req, res, url) })),
+    route('exact', '/api/proactive', byMethod({ GET: (req, res, url) => handleProactive(plugin, req, res, url), POST: (req, res, url) => handleProactive(plugin, req, res, url) })),
+    route('exact', '/api/export', byMethod({ GET: (req, res, url) => handleExport(plugin, req, res, url) })),
+    route('exact', '/api/import', byMethod({ POST: (req, res, url) => handleImport(plugin, req, res, url) })),
+    route('exact', '/api/recall', byMethod({ POST: (req, res, url) => handleRecallOrDelete(plugin, req, res, url) })),
+    route('exact', '/api/delete', byMethod({ POST: (req, res, url) => handleRecallOrDelete(plugin, req, res, url) })),
+    route('exact', '/api/sessions', byMethod({ GET: (req, res, url) => handleSessions(plugin, req, res, url) })),
+    route('exact', '/api/sessions/fast', byMethod({ GET: (req, res) => handleSessionsFast(plugin, req, res) })),
+    route('exact', '/api/session', byMethod({ GET: (req, res, url) => handleSession(plugin, req, res, url), POST: (req, res, url) => handleSession(plugin, req, res, url) })),
+    route('exact', '/api/session/new', byMethod({ POST: (req, res) => handleNewSession(plugin, req, res) })),
+    route('exact', '/api/session/rename', byMethod({ POST: (req, res) => handleSessionRename(plugin, req, res) })),
+    route('exact', '/api/tasks', byMethod({ GET: (req, res) => handleTasks(plugin, req, res) })),
+    route('exact', '/api/task', byMethod({ POST: (req, res) => handleTaskEdit(plugin, req, res) })),
+    route('exact', '/api/task/new', byMethod({ POST: (req, res) => handleTaskNew(plugin, req, res) })),
+    route('exact', '/api/task/run', byMethod({ POST: (req, res) => handleTaskRun(plugin, req, res) })),
+    route('exact', '/api/account', byMethod({ GET: (req, res) => handleAccount(plugin, req, res) })),
+    route('exact', '/api/account/login', byMethod({ POST: (req, res) => handleAccountLogin(plugin, req, res) })),
+    route('exact', '/api/account/balance', byMethod({ GET: (req, res) => handleAccountBalance(plugin, req, res) })),
+    route('exact', '/api/account/logout', byMethod({ POST: (req, res) => handleAccountLogout(plugin, req, res) })),
+    route('exact', '/api/task/update', byMethod({ POST: (req, res) => handleTaskUpdate(plugin, req, res) })),
+    route('exact', '/api/files', byMethod({ GET: (req, res, url) => handleFiles(plugin, req, res, url) })),
+    route('exact', '/api/files/manage', byMethod({ POST: (req, res) => handleFilesManage(plugin, req, res) })),
+    route('exact', '/api/files/upload', byMethod({ POST: (req, res) => handleFilesUpload(plugin, req, res) })),
+    route('exact', '/api/file', byMethod({ GET: (req, res, url) => handleFile(plugin, req, res, url), POST: (req, res) => handleFileSave(plugin, req, res) })),
+    route('exact', '/api/raw', byMethod({ GET: (req, res, url) => handleRawFile(plugin, req, res, url) })),
+    route('exact', '/api/model', byMethod({ GET: (req, res, url) => handleModel(plugin, req, res, url), POST: (req, res, url) => handleModel(plugin, req, res, url) })),
+    route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
+    route('exact', '/api/models', byMethod({ GET: (req, res) => handleModels(plugin, req, res) })),
+    route('exact', '/api/skills', byMethod({ GET: (req, res) => handleSkills(plugin, req, res) })),
+    route('exact', '/api/skills/toggle', byMethod({ POST: (req, res) => handleSkillToggle(plugin, req, res) })),
+    route('exact', '/api/plugins', byMethod({ GET: (req, res) => handlePlugins(plugin, req, res) })),
+    route('exact', '/api/plugins/toggle', byMethod({ POST: (req, res) => handlePluginToggle(plugin, req, res) })),
+    route('exact', '/api/plugins/remove', byMethod({ POST: (req, res) => handlePluginRemove(plugin, req, res) })),
+    route('exact', '/api/plugins/install', byMethod({ POST: (req, res) => handlePluginInstall(plugin, req, res) })),
+    route('exact', '/api/exec', byMethod({ POST: (req, res) => handleExec(plugin, req, res) })),
+  ]
+}

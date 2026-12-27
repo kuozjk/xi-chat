@@ -160,6 +160,20 @@ class EngineService : Service() {
             } catch (_: Exception) {}
             val patch = File(rootfs, "root/.xiaoxi-custom.patch.yml")
             if (!patch.exists()) patch.writeText("[]\n")
+            // 自带运行环境里的网关插件可能是旧版：用 APK 里带的新版覆盖（带权限接口等）。
+            val syncMarker = File(filesDir, "plugin-sync-v1")
+            if (!syncMarker.exists()) {
+                try {
+                    val dest = File(rootfs, "root/workspace/xiaoxi-unify/lib/routes.js")
+                    dest.parentFile?.mkdirs()
+                    assets.open("engine/xiaoxi-unify/lib/routes.js").use { inp ->
+                        FileOutputStream(dest).use { outp -> inp.copyTo(outp) }
+                    }
+                    syncMarker.createNewFile()
+                } catch (e: Exception) {
+                    log("plugin sync failed: " + e.message)
+                }
+            }
             setText("正在启动汐…")
             val proot = File(applicationInfo.nativeLibraryDir, "libtawcroot.so")
             val tmp = File(filesDir, "proot-tmp")
