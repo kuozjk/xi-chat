@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../audio/xi_audio.dart';
 import '../api/xi_api.dart';
+import '../chat/message_split.dart';
 import '../theme/tokens.dart';
 
 class ChatPage extends StatefulWidget {
@@ -18,6 +19,10 @@ class _ChatPageState extends State<ChatPage> {
   final _controller = TextEditingController();
   final _pinController = TextEditingController();
   final List<_Msg> _msgs = [];
+  final Map<String, List<String>> _parts = {};
+  final Map<String, int> _shown = {};
+  final Set<String> _revealing = {};
+  int _revealActive = 0;
   final _scroll = ScrollController();
   bool _showJump = false;
   bool _nearBottom = true;
@@ -111,19 +116,63 @@ class _ChatPageState extends State<ChatPage> {
     try {
       final list = await XiApi.I.history();
       if (!mounted) return;
-      setState(() {
-        _msgs
-          ..clear()
-          ..addAll(list.map((m) => _Msg(
+      final oldShown = Map<String, int>.from(_shown);
+      final oldLen = <String, int>{for (final e in _parts.entries) e.key: e.value.length};
+      final msgs = list
+          .map((m) => _Msg(
                 id: (m['id'] ?? '').toString(),
                 role: (m['role'] ?? 'assistant').toString(),
                 text: (m['text'] ?? '').toString(),
                 time: (m['time'] as num?)?.toInt() ?? 0,
                 attachments: _atts(m['attachments']),
-              )));
+              ))
+          .toList();
+      setState(() {
+        _msgs
+          ..clear()
+          ..addAll(msgs);
+        _parts.clear();
+        _shown.clear();
+        for (final m in _msgs) {
+          final parts = m.role == 'assistant' ? splitReply(m.text) : <String>[m.text];
+          _parts[m.id] = parts;
+          if (oldShown.containsKey(m.id) && oldLen[m.id] == parts.length) {
+            _shown[m.id] = oldShown[m.id]!.clamp(0, parts.length);
+          } else {
+            _shown[m.id] = parts.length;
+          }
+        }
       });
       _maybeFollow();
     } catch (_) {}
+  }
+
+  Future<void> _maybeStartReveal(String id) async {
+    if (_revealing.contains(id)) return;
+    final p0 = _parts[id];
+    if (p0 == null || p0.length <= 1) return;
+    if ((_shown[id] ?? p0.length) >= p0.length) return;
+    _revealing.add(id);
+    _revealActive++;
+    if (mounted) setState(() {});
+    try {
+      while (true) {
+        final parts = _parts[id];
+        if (parts == null) break;
+        final cur = _shown[id] ?? 0;
+        if (cur >= parts.length) break;
+        final len = parts[cur].length;
+        final ms = (len * 140).clamp(500, 4200).toInt();
+        await Future<void>.delayed(Duration(milliseconds: ms));
+        if (!mounted || !_parts.containsKey(id)) break;
+        setState(() => _shown[id] = ((_shown[id] ?? 0) + 1).clamp(0, parts.length));
+        _maybeFollow();
+      }
+    } finally {
+      _revealing.remove(id);
+      _revealActive--;
+      if (mounted) setState(() {});
+    }
   }
 
   void _onEvent(Map<String, dynamic> ev) {
@@ -141,6 +190,7 @@ class _ChatPageState extends State<ChatPage> {
     if (type == 'update' || type == 'message') {
       final m = ev['message'];
       if (m is! Map) return;
+      if (m['live'] == true) return;
       final id = (m['id'] ?? '').toString();
       final role = (m['role'] ?? 'assistant').toString();
       final text = (m['text'] ?? '').toString();
@@ -148,18 +198,22 @@ class _ChatPageState extends State<ChatPage> {
       setState(() {
         final i = _msgs.indexWhere((x) => x.id == id);
         final time = (m['time'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
-        final msg = _Msg(
-            id: id,
-            role: role,
-            text: text,
-            time: time,
-            attachments: _atts(m['attachments']));
+        final msg = _Msg(id: id, role: role, text: text, time: time, attachments: _atts(m['attachments']));
         if (i >= 0) {
           _msgs[i] = msg;
         } else if (text.isNotEmpty) {
           _msgs.add(msg);
         }
+        final parts = role == 'assistant' ? splitReply(text) : <String>[text];
+        final known = _parts.containsKey(id);
+        _parts[id] = parts;
+        if (!known) {
+          _shown[id] = (role == 'assistant' && parts.length > 1) ? 0 : parts.length;
+        } else {
+          _shown[id] = (_shown[id] ?? parts.length).clamp(0, parts.length);
+        }
       });
+      if (role == 'assistant') _maybeStartReveal(id);
       _maybeFollow();
       return;
     }
@@ -203,6 +257,19 @@ class _ChatPageState extends State<ChatPage> {
   Widget build(BuildContext context) {
     if (_needPin) return _pinView();
     final thinking = _status == 'thinking';
+    final typing = thinking || _revealActive > 0;
+    final rows = <_Row>[];
+    for (final m in _msgs) {
+      final parts = m.role == 'assistant' ? _parts[m.id] : null;
+      if (parts != null && parts.length > 1) {
+        final n = (_shown[m.id] ?? parts.length).clamp(0, parts.length);
+        for (var i = 0; i < n; i++) {
+          rows.add(_Row(m, parts[i], i == parts.length - 1));
+        }
+      } else {
+        rows.add(_Row(m, null, true));
+      }
+    }
     return Scaffold(
       appBar: AppBar(
         backgroundColor: context.xi.bg,
@@ -219,7 +286,7 @@ class _ChatPageState extends State<ChatPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('汐', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
-                Text(_recording ? '正在听…' : (thinking ? '对方正在输入…' : '在线'),
+                Text(_recording ? '正在听…' : (typing ? '对方正在输入…' : '在线'),
                     style: TextStyle(fontSize: 11, color: context.xi.muted)),
               ],
             ),
@@ -236,16 +303,17 @@ class _ChatPageState extends State<ChatPage> {
           Column(
             children: [
           Expanded(
-            child: _msgs.isEmpty
+            child: rows.isEmpty
                 ? Center(
                     child: Text('和汐说句话吧', style: TextStyle(color: context.xi.muted)))
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    itemCount: _msgs.length + (thinking && (_msgs.isEmpty || _msgs.last.role == 'user') ? 1 : 0),
+                    itemCount: rows.length + (thinking && (_msgs.isEmpty || _msgs.last.role == 'user') && _revealActive == 0 ? 1 : 0),
                     itemBuilder: (_, i) {
-                      if (i >= _msgs.length) return _typing();
-                      return _bubble(_msgs[i]);
+                      if (i >= rows.length) return _typing();
+                      final r = rows[i];
+                      return _bubble(r.msg, text: r.text, showAttachments: r.showAtt);
                     },
                   ),
           ),
@@ -334,8 +402,9 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Widget _bubble(_Msg m) {
+  Widget _bubble(_Msg m, {String? text, bool showAttachments = true}) {
     final mine = m.role == 'user';
+    final shown = text ?? m.text;
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
       child: GestureDetector(
@@ -354,12 +423,13 @@ class _ChatPageState extends State<ChatPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (m.text.isNotEmpty)
+            if (shown.isNotEmpty)
               Text(
-                m.text,
+                shown,
                 style: TextStyle(color: mine ? context.xi.onMine : context.xi.text, fontSize: 16),
               ),
-            for (final a in m.attachments) _attView(a, mine),
+            if (showAttachments)
+              for (final a in m.attachments) _attView(a, mine),
           ],
         ),
       ),
@@ -404,11 +474,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _readAloud(_Msg m) async {
-    if (m.id.startsWith('live:')) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('等汐说完再读')));
-      return;
-    }
+    if (m.text.trim().isEmpty) return;
     try {
       final j = await XiApi.I.tts(m.id);
       final att = j['attachment'];
@@ -588,6 +654,13 @@ class _ChatPageState extends State<ChatPage> {
       ),
     );
   }
+}
+
+class _Row {
+  final _Msg msg;
+  final String? text;
+  final bool showAtt;
+  _Row(this.msg, this.text, this.showAtt);
 }
 
 class _Msg {
