@@ -729,6 +729,11 @@ class _ChatPageState extends State<ChatPage> {
 
   void _showMsgMenu(_Msg m) {
     final hasText = m.text.trim().isNotEmpty;
+    final imgs = m.attachments
+        .where((a) =>
+            (a['kind'] ?? '').toString() == 'image' ||
+            (a['mime'] ?? '').toString().startsWith('image/'))
+        .toList();
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: context.xi.surface,
@@ -757,6 +762,15 @@ class _ChatPageState extends State<ChatPage> {
                   setState(() => _quote = m);
                 },
               ),
+            if (imgs.isNotEmpty)
+              ListTile(
+                leading: Icon(Icons.download_rounded, color: ctx.xi.text),
+                title: const Text('保存图片'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _saveImage(imgs.first);
+                },
+              ),
             if (hasText && m.role != 'user')
               ListTile(
                 leading: Icon(Icons.volume_up_outlined, color: ctx.xi.text),
@@ -770,6 +784,25 @@ class _ChatPageState extends State<ChatPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _saveImage(Map<String, dynamic> a) async {
+    final id = (a['id'] ?? '').toString();
+    final name = (a['name'] ?? 'image.png').toString();
+    final mime = (a['mime'] ?? 'image/png').toString();
+    try {
+      final bytes = await XiApi.I.attachmentBytes(id);
+      final ok = await XiAudio.saveBytes(name, mime, base64Encode(bytes));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(ok ? '存好了' : '没保存')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('保存没成：$e')));
+      }
+    }
   }
 
   Future<void> _readAloud(_Msg m) async {

@@ -26,10 +26,30 @@ class MainActivity : FlutterActivity() {
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveContent: String? = null
+    private var pendingBytesResult: MethodChannel.Result? = null
+    private var pendingBytesData: ByteArray? = null
     private val recLock = Object()
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7008) {
+            val r = pendingBytesResult
+            pendingBytesResult = null
+            val bytes = pendingBytesData
+            pendingBytesData = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null || bytes == null) {
+                r?.success(false)
+                return
+            }
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                r?.success(true)
+            } catch (e: Exception) {
+                r?.error("save_failed", e.message, null)
+            }
+            return
+        }
         if (requestCode == 7007) {
             val r = pendingSaveResult
             pendingSaveResult = null
@@ -320,6 +340,35 @@ class MainActivity : FlutterActivity() {
                         val i = android.content.Intent(this, EngineService::class.java)
                         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
                         result.success(true)
+                    }
+                    "saveBytes" -> {
+                        if (pendingBytesResult != null) {
+                            result.error("busy", "正在保存", null)
+                            return@setMethodCallHandler
+                        }
+                        val name = call.argument<String>("name") ?: "file"
+                        val mime = call.argument<String>("mime") ?: "application/octet-stream"
+                        val b64 = call.argument<String>("base64") ?: ""
+                        val bytes = try {
+                            android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                        } catch (e: Exception) {
+                            result.error("bad_data", "数据不对", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingBytesResult = result
+                        pendingBytesData = bytes
+                        val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                            type = mime
+                            putExtra(android.content.Intent.EXTRA_TITLE, name)
+                        }
+                        try {
+                            startActivityForResult(intent, 7008)
+                        } catch (e: Exception) {
+                            pendingBytesResult = null
+                            pendingBytesData = null
+                            result.error("save_failed", e.message, null)
+                        }
                     }
                     "saveText" -> {
                         if (pendingSaveResult != null) {

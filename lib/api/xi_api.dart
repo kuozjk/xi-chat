@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// 汐网关（xiaoxi-unify）的 /api 客户端：登录、历史、发送、事件流。
 class XiApi {
@@ -148,6 +149,21 @@ class XiApi {
   }
 
   Future<Map<String, dynamic>> exportChat() => _get('/api/export');
+
+  Future<List<int>> attachmentBytes(String id) async {
+    final req = await _http.getUrl(Uri.parse('$_base/api/att?id=$id'));
+    if (_cookie != null) req.headers.set('cookie', _cookie!);
+    final res = await req.close();
+    if (res.statusCode != 200) {
+      await res.drain<void>();
+      throw HttpException('下载失败（${res.statusCode}）');
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in res) {
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
+  }
 
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
 
