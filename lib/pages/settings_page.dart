@@ -45,17 +45,17 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final j = await XiApi.I.exportChat();
       final now = DateTime.now();
-      final name = 'xi-chat-backup-'
-          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}.json';
+      final mm = now.month.toString().padLeft(2, '0');
+      final dd = now.day.toString().padLeft(2, '0');
+      final name = 'xi-chat-backup-${now.year}$mm$dd.json';
       final ok = await _ch.invokeMethod<bool>('saveText', {
         'name': name,
         'content': jsonEncode(j),
       });
       if (!mounted) return;
+      final count = j['count'] ?? 0;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok == true
-              ? '备份好了（${j['count'] ?? 0} 条消息）'
-              : '没保存'));
+          content: Text(ok == true ? '备份好了（$count 条消息）' : '没保存')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
