@@ -511,7 +511,13 @@ class _ChatPageState extends State<ChatPage> {
                     onLongPressStart: (_) => _startRecord(),
                     onLongPressEnd: (_) => _stopRecordSend(),
                     child: IconButton(
-                      onPressed: () => _todo('按住说话，松开发送'),
+                      onPressed: () {
+                        if (_recording) {
+                          _stopRecordSend();
+                        } else {
+                          _startRecord();
+                        }
+                      },
                       icon: Icon(_recording ? Icons.mic : Icons.mic_none,
                           color: _recording ? context.xi.danger : null),
                     ),
@@ -765,18 +771,21 @@ class _ChatPageState extends State<ChatPage> {
     if (isImage) {
       return Padding(
         padding: const EdgeInsets.only(top: 6),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Image.network(
-            'http://127.0.0.1:3082/api/att?id=$id',
-            headers: {'cookie': XiApi.I.cookie ?? ''},
-            width: 200,
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) => Container(
+        child: GestureDetector(
+          onTap: () => _openImage(id),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.network(
+              'http://127.0.0.1:3082/api/att?id=$id',
+              headers: {'cookie': XiApi.I.cookie ?? ''},
               width: 200,
-              height: 120,
-              color: const Color(0xFFEAF3FB),
-              child: const Center(child: Icon(Icons.broken_image_outlined)),
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Container(
+                width: 200,
+                height: 120,
+                color: context.xi.soft,
+                child: Icon(Icons.broken_image_outlined, color: context.xi.muted),
+              ),
             ),
           ),
         ),
@@ -804,6 +813,30 @@ class _ChatPageState extends State<ChatPage> {
         ],
       ),
     );
+  }
+
+  void _openImage(String id) {
+    final url = 'http://127.0.0.1:3082/api/att?id=$id';
+    final headers = {'cookie': XiApi.I.cookie ?? ''};
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: const Text('图片')),
+        body: Center(
+          child: InteractiveViewer(
+            maxScale: 4,
+            child: Image.network(
+              url,
+              headers: headers,
+              loadingBuilder: (_, child, progress) => progress == null
+                  ? child
+                  : const Center(child: CircularProgressIndicator(color: Colors.white)),
+              errorBuilder: (_, __, ___) => const Text('图片打不开', style: TextStyle(color: Colors.white70)),
+            ),
+          ),
+        ),
+      ),
+    ));
   }
 
   Widget _typing() {

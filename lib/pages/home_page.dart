@@ -122,6 +122,34 @@ class _ChatsTabState extends State<_ChatsTab> {
     }
   }
 
+  Future<void> _rename(String sessionId, String title) async {
+    final ctl = TextEditingController(text: title);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('改个名字'),
+        content: TextField(controller: ctl, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
+            child: const Text('好'),
+          ),
+        ],
+      ),
+    );
+    if (next == null || next.isEmpty || next == title) return;
+    try {
+      await XiApi.I.renameSession(sessionId, next);
+      _load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('改名没成')));
+      }
+    }
+  }
+
   String _time(dynamic v) {
     if (v == null) return '';
     if (v is num) {
@@ -180,6 +208,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                       ? Text('当前', style: TextStyle(fontSize: 11, color: xi.primary))
                       : null,
                   onTap: () => _open(item['sessionId'].toString()),
+                  onLongPress: () => _rename(item['sessionId'].toString(), (item['title'] ?? '').toString()),
                 ),
           ],
         ),
