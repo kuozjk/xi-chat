@@ -109,6 +109,23 @@ class XiApi {
     return _post('/api/tts', {'id': messageId});
   }
 
+  Future<Map<String, dynamic>> models() => _get('/api/models');
+
+  Future<Map<String, dynamic>> currentModel() => _get('/api/model');
+
+  Future<void> setModel(String provider, String model, {String? reasoningEffort}) async {
+    final body = <String, dynamic>{'provider': provider, 'model': model};
+    if (reasoningEffort != null && reasoningEffort.isNotEmpty) {
+      body['reasoningEffort'] = reasoningEffort;
+    }
+    await _post('/api/model', body);
+  }
+
+  Future<Map<String, dynamic>> permission() => _get('/api/permission');
+
+  Future<Map<String, dynamic>> setPermission(String preset) =>
+      _post('/api/permission', {'preset': preset});
+
   Future<Map<String, dynamic>> sessionInfo() => _get('/api/session');
 
   Future<Map<String, dynamic>> sessionsRaw() => _get('/api/sessions');
