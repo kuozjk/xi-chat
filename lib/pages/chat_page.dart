@@ -617,9 +617,20 @@ class _ChatPageState extends State<ChatPage> {
   Widget _bubble(_Msg m, {String? text, bool showAttachments = true}) {
     final mine = m.role == 'user';
     final shown = text ?? m.text;
-    return Align(
-      alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
+    return Row(
+      mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!mine)
+          Padding(
+            padding: const EdgeInsets.only(right: 6, top: 4),
+            child: CircleAvatar(
+              radius: 14,
+              backgroundColor: context.xi.mine,
+              child: Text('汐', style: TextStyle(fontSize: 11, color: context.xi.onMine)),
+            ),
+          ),
+        Flexible(child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onLongPress: () => _showMsgMenu(m),
         child: Container(
@@ -646,6 +657,8 @@ class _ChatPageState extends State<ChatPage> {
         ),
       ),
       ),
+      ),
+      ],
     );
   }
 

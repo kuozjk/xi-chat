@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'pages/home_page.dart';
+import 'pages/splash_page.dart';
 import 'theme/theme_controller.dart';
 import 'theme/tokens.dart';
 
@@ -22,7 +22,7 @@ class XiApp extends StatelessWidget {
         theme: xiTheme(false),
         darkTheme: xiTheme(true),
         themeMode: ThemeController.I.mode,
-        home: const HomePage(),
+        home: const SplashPage(),
       ),
     );
   }

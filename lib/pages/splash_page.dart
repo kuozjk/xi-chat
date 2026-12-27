@@ -1,0 +1,81 @@
+import 'package:flutter/material.dart';
+import '../theme/tokens.dart';
+import 'home_page.dart';
+
+class SplashPage extends StatefulWidget {
+  const SplashPage({super.key});
+
+  @override
+  State<SplashPage> createState() => _SplashPageState();
+}
+
+class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+  late final Animation<double> _fade;
+  late final Animation<double> _scale;
+
+  @override
+  void initState() {
+    super.initState();
+    _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..forward();
+    _fade = CurvedAnimation(parent: _c, curve: Curves.easeOut);
+    _scale = Tween<double>(begin: 0.85, end: 1).animate(
+        CurvedAnimation(parent: _c, curve: Curves.easeOutBack));
+    Future<void>.delayed(const Duration(milliseconds: 1400), _go);
+  }
+
+  void _go() {
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(PageRouteBuilder(
+      transitionDuration: const Duration(milliseconds: 300),
+      pageBuilder: (_, __, ___) => const HomePage(),
+      transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+    ));
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return GestureDetector(
+      onTap: _go,
+      behavior: HitTestBehavior.opaque,
+      child: Scaffold(
+        backgroundColor: xi.bg,
+        body: Center(
+          child: FadeTransition(
+            opacity: _fade,
+            child: ScaleTransition(
+              scale: _scale,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 96,
+                    height: 96,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: xi.soft,
+                      border: Border.all(color: xi.accent.withValues(alpha: 0.4), width: 2),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text('汐',
+                        style: TextStyle(
+                            fontSize: 46, fontWeight: FontWeight.w700, color: xi.primary)),
+                  ),
+                  const SizedBox(height: 18),
+                  Text('正在赶来…', style: TextStyle(fontSize: 13, color: xi.muted)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
