@@ -202,6 +202,20 @@ class _ChatPageState extends State<ChatPage> {
       return;
     }
     if (_offline) setState(() => _offline = false);
+    if (type == 'error') {
+      final msg = (ev['message'] ?? '').toString().trim();
+      if (msg.isNotEmpty) {
+        setState(() {
+          _msgs.add(_Msg(
+              id: 'sys-${DateTime.now().microsecondsSinceEpoch}',
+              role: 'system',
+              text: '没弄成：$msg',
+              time: DateTime.now().millisecondsSinceEpoch));
+        });
+        _maybeFollow();
+      }
+      return;
+    }
     if (type == 'status') {
       final prev = _status;
       final s = (ev['status'] ?? 'idle').toString();
@@ -470,6 +484,10 @@ class _ChatPageState extends State<ChatPage> {
           lastTime = t;
         }
       }
+      if (m.role == 'system') {
+        rows.add(_Row.system(m.text));
+        continue;
+      }
       final parts = m.role == 'assistant' ? _parts[m.id] : null;
       if (parts != null && parts.length > 1) {
         final n = (_shown[m.id] ?? parts.length).clamp(0, parts.length);
@@ -554,7 +572,11 @@ class _ChatPageState extends State<ChatPage> {
                     itemBuilder: (_, i) {
                       if (i >= rows.length) return _typing();
                       final r = rows[i];
-                      if (r.msg == null) return _timeLabel(r.timeLabel ?? '');
+                      if (r.msg == null) {
+                        return r.system
+                            ? _systemLine(r.timeLabel ?? '')
+                            : _timeLabel(r.timeLabel ?? '');
+                      }
                       return _bubble(r.msg!, text: r.text, showAttachments: r.showAtt);
                     },
                   ),
@@ -665,6 +687,17 @@ class _ChatPageState extends State<ChatPage> {
       return '$hh:$mm';
     }
     return '${d.month}/${d.day} $hh:$mm';
+  }
+
+  Widget _systemLine(String label) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
+        child: Text(label,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: context.xi.danger)),
+      ),
+    );
   }
 
   Widget _timeLabel(String label) {
@@ -1028,8 +1061,20 @@ class _Row {
   final String? text;
   final bool showAtt;
   final String? timeLabel;
-  _Row(this.msg, this.text, this.showAtt) : timeLabel = null;
-  _Row.time(this.timeLabel) : msg = null, text = null, showAtt = false;
+  final bool system;
+  _Row(this.msg, this.text, this.showAtt)
+      : timeLabel = null,
+        system = false;
+  _Row.time(this.timeLabel)
+      : msg = null,
+        text = null,
+        showAtt = false,
+        system = false;
+  _Row.system(this.timeLabel)
+      : msg = null,
+        text = null,
+        showAtt = false,
+        system = true;
 }
 
 class _Msg {

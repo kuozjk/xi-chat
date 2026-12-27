@@ -101,8 +101,14 @@ export function mapEvent(event, options = {}) {
     }
     case 'turn/start':
       return { type: 'status', status: 'thinking' }
-    case 'turn/end':
+    case 'turn/end': {
+      const reason = data?.reason
+      if (reason && reason.kind === 'error') {
+        const message = String(reason?.error?.message || reason?.error?.code || '出错了').slice(0, 300)
+        return { type: 'error', message }
+      }
       return { type: 'status', status: 'idle' }
+    }
     case 'tool/call':
       return { type: 'tool' }
     case 'session/title': {
