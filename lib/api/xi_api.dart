@@ -100,6 +100,10 @@ class XiApi {
     return Map<String, dynamic>.from(j);
   }
 
+  Future<Map<String, dynamic>> tts(String messageId) async {
+    return _post('/api/tts', {'id': messageId});
+  }
+
   Future<Map<String, dynamic>> sessionInfo() => _get('/api/session');
 
   Future<Map<String, dynamic>> sessionsRaw() => _get('/api/sessions');

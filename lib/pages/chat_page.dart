@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../audio/xi_audio.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 
@@ -63,6 +65,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    XiAudio.stop();
     _sub?.cancel();
     _scroll.dispose();
     _controller.dispose();
@@ -324,7 +327,10 @@ class _ChatPageState extends State<ChatPage> {
     final mine = m.role == 'user';
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: () => _showMsgMenu(m),
+        child: Container(
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.72),
@@ -346,7 +352,71 @@ class _ChatPageState extends State<ChatPage> {
           ],
         ),
       ),
+      ),
     );
+  }
+
+  void _showMsgMenu(_Msg m) {
+    final hasText = m.text.trim().isNotEmpty;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: context.xi.surface,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (hasText)
+              ListTile(
+                leading: Icon(Icons.copy_rounded, color: ctx.xi.text),
+                title: const Text('复制'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  Clipboard.setData(ClipboardData(text: m.text));
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(const SnackBar(content: Text('已复制')));
+                },
+              ),
+            if (hasText && m.role != 'user')
+              ListTile(
+                leading: Icon(Icons.volume_up_outlined, color: ctx.xi.text),
+                title: const Text('朗读'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _readAloud(m);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _readAloud(_Msg m) async {
+    if (m.id.startsWith('live:')) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('等汐说完再读')));
+      return;
+    }
+    try {
+      final j = await XiApi.I.tts(m.id);
+      final att = j['attachment'];
+      final attId = att is Map ? (att['id'] ?? '').toString() : '';
+      if (attId.isEmpty) throw Exception('没有返回语音');
+      final ok = await XiAudio.play(
+        'http://127.0.0.1:3082/api/att?id=$attId',
+        cookie: XiApi.I.cookie,
+      );
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('朗读没成')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('朗读没成：$e')));
+      }
+    }
   }
 
   List<Map<String, dynamic>> _atts(dynamic raw) {
