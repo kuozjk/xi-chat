@@ -22,6 +22,7 @@ import java.io.InputStreamReader
 class EngineService : Service() {
     private var engine: Process? = null
     private var stopping = false
+    private var running = false
     private val port = 3083
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -30,7 +31,6 @@ class EngineService : Service() {
         super.onCreate()
         makeChannel()
         startForeground(4242, buildNotification("正在准备运行环境…"))
-        Thread { runEngine() }.start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -40,6 +40,10 @@ class EngineService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
+        }
+        if (!running) {
+            running = true
+            Thread { runEngine() }.start()
         }
         return START_STICKY
     }
@@ -97,13 +101,31 @@ class EngineService : Service() {
             if (!marker.exists()) {
                 setText("正在准备运行环境（第一次会久一点）…")
                 rootfs.mkdirs()
-                val tar = File(
+                val cached = File(filesDir, "rootfs.tar.xz")
+                val uriStr = getSharedPreferences("xi-engine", MODE_PRIVATE)
+                    .getString("rootfs_uri", "") ?: ""
+                if (!cached.exists() && uriStr.isNotEmpty()) {
+                    setText("正在读取所选的环境包…")
+                    try {
+                        contentResolver.openInputStream(android.net.Uri.parse(uriStr))?.use { inp ->
+                            FileOutputStream(cached).use { outp -> inp.copyTo(outp) }
+                        }
+                    } catch (e: Exception) {
+                        log("copy uri failed: " + e.message)
+                    }
+                }
+                val publicTar = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                     "DSH-Go/xiaoxi-rootfs-arm64-v8a.tar.xz"
                 )
-                if (!tar.exists()) {
-                    setText("缺少运行环境包（下载目录 DSH-Go 里）")
-                    log("missing " + tar.absolutePath)
+                val tar = when {
+                    cached.exists() && cached.length() > 0 -> cached
+                    publicTar.exists() -> publicTar
+                    else -> null
+                }
+                if (tar == null) {
+                    setText("还没选运行环境包：设置 → 引擎 → 选择运行环境包")
+                    log("missing rootfs tar")
                     return
                 }
                 val busybox = File(filesDir, "busybox")
@@ -181,6 +203,8 @@ class EngineService : Service() {
         } catch (e: Exception) {
             log(e.stackTraceToString())
             setText("启动失败：" + e.message)
+        } finally {
+            running = false
         }
     }
 }

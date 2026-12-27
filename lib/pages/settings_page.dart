@@ -31,6 +31,22 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _pickRootfs() async {
+    try {
+      final ok = await _ch.invokeMethod<bool>('pickRootfs');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok == true
+              ? '选好了，开始准备自带引擎（第一次解包要几分钟）'
+              : '没选环境包')));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('选取没成：$e')));
+      }
+    }
+  }
+
   Future<void> _pickBase() async {
     final picked = await showDialog<String>(
       context: context,
@@ -126,6 +142,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: const Text('自带引擎（3083）'),
                   subtitle: const Text('首次要解包运行环境，会慢一点'),
                   trailing: TextButton(onPressed: _startOwnEngine, child: const Text('启动')),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('选择运行环境包'),
+                  subtitle: const Text('选 xiaoxi-rootfs-arm64-v8a.tar.xz，选完自动准备'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _pickRootfs,
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(

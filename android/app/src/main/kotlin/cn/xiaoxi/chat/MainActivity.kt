@@ -25,6 +25,26 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7006) {
+            val r = pendingPickResult
+            pendingPickResult = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                r?.success(false)
+                return
+            }
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            getSharedPreferences("xi-engine", MODE_PRIVATE).edit()
+                .putString("rootfs_uri", uri.toString()).apply()
+            val i = android.content.Intent(this, EngineService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+            r?.success(true)
+            return
+        }
         if (requestCode != 7005) return
         val r = pendingPickResult
         pendingPickResult = null
@@ -230,6 +250,25 @@ class MainActivity : FlutterActivity() {
                         val i = android.content.Intent(this, EngineService::class.java)
                         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
                         result.success(true)
+                    }
+                    "pickRootfs" -> {
+                        if (pendingPickResult != null) {
+                            result.error("busy", "正在选", null)
+                            return@setMethodCallHandler
+                        }
+                        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        }
+                        pendingPickResult = result
+                        try {
+                            startActivityForResult(intent, 7006)
+                        } catch (e: Exception) {
+                            pendingPickResult = null
+                            result.error("pick_failed", e.message, null)
+                        }
                     }
                     "stopOwnEngine" -> {
                         stopService(android.content.Intent(this, EngineService::class.java))
