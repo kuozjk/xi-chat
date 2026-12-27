@@ -251,6 +251,21 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "stopRecord" -> result.success(stopRecording())
+                    "setSpeaker" -> {
+                        val on = call.argument<Boolean>("on") ?: false
+                        try {
+                            val am = getSystemService(android.media.AudioManager::class.java)
+                            if (on) {
+                                am.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+                                am.isSpeakerphoneOn = true
+                            } else {
+                                am.isSpeakerphoneOn = false
+                                am.mode = android.media.AudioManager.MODE_NORMAL
+                            }
+                        } catch (_: Exception) {
+                        }
+                        result.success(true)
+                    }
                     "ttsSpeak" -> {
                         val text = call.argument<String>("text") ?: ""
                         if (text.isEmpty()) {

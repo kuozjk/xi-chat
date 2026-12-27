@@ -28,6 +28,12 @@ class XiAudio {
     }
   }
 
+  static Future<void> setSpeaker(bool on) async {
+    try {
+      await _ch.invokeMethod('setSpeaker', {'on': on});
+    } catch (_) {}
+  }
+
   static Future<bool> speakSystem(String text) async {
     try {
       final r = await _ch.invokeMethod<bool>('ttsSpeak', {'text': text});

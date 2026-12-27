@@ -20,6 +20,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   final Set<String> _known = {};
   bool _recording = false;
   bool _thinking = false;
+  bool _speaker = false;
   int _seconds = 0;
   Timer? _timer;
   String _lastText = '';
@@ -38,6 +39,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     _timer?.cancel();
     _sub?.cancel();
     XiAudio.stop();
+    XiAudio.setSpeaker(false);
     super.dispose();
   }
 
@@ -183,11 +185,15 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                 children: [
                   _roundBtn(
                     context,
-                    icon: Icons.call_end_rounded,
-                    color: const Color(0xFFD9534F),
-                    onTap: () => Navigator.of(context).pop(),
+                    icon: Icons.volume_up_rounded,
+                    color: _speaker ? xi.primary : xi.muted,
+                    onTap: () {
+                      final next = !_speaker;
+                      setState(() => _speaker = next);
+                      XiAudio.setSpeaker(next);
+                    },
                   ),
-                  const SizedBox(width: 48),
+                  const SizedBox(width: 28),
                   GestureDetector(
                     onLongPressStart: (_) => _startRec(),
                     onLongPressEnd: (_) => _stopRec(),
@@ -201,6 +207,13 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                       child: Icon(Icons.mic,
                           color: _recording ? xi.onMine : Colors.white, size: 34),
                     ),
+                  ),
+                  const SizedBox(width: 28),
+                  _roundBtn(
+                    context,
+                    icon: Icons.call_end_rounded,
+                    color: const Color(0xFFD9534F),
+                    onTap: () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
