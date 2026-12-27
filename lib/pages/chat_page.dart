@@ -247,6 +247,7 @@ class _ChatPageState extends State<ChatPage> {
       await _reload();
     } catch (e) {
       if (mounted) {
+        if (_controller.text.trim().isEmpty) _controller.text = text;
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('没发出去：$e')));
       }
@@ -418,7 +419,18 @@ class _ChatPageState extends State<ChatPage> {
     final thinking = _status == 'thinking';
     final typing = thinking || _revealActive > 0;
     final rows = <_Row>[];
+    DateTime? lastTime;
     for (final m in _msgs) {
+      if (m.time > 0) {
+        final t = DateTime.fromMillisecondsSinceEpoch(m.time);
+        if (lastTime == null ||
+            t.difference(lastTime).inMinutes >= 5 ||
+            t.day != lastTime.day ||
+            t.month != lastTime.month) {
+          rows.add(_Row.time(_fmtTime(m.time)));
+          lastTime = t;
+        }
+      }
       final parts = m.role == 'assistant' ? _parts[m.id] : null;
       if (parts != null && parts.length > 1) {
         final n = (_shown[m.id] ?? parts.length).clamp(0, parts.length);
@@ -473,7 +485,8 @@ class _ChatPageState extends State<ChatPage> {
                     itemBuilder: (_, i) {
                       if (i >= rows.length) return _typing();
                       final r = rows[i];
-                      return _bubble(r.msg, text: r.text, showAttachments: r.showAtt);
+                      if (r.msg == null) return _timeLabel(r.timeLabel ?? '');
+                      return _bubble(r.msg!, text: r.text, showAttachments: r.showAtt);
                     },
                   ),
           ),
@@ -564,6 +577,26 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  String _fmtTime(int ms) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    final now = DateTime.now();
+    final hh = d.hour.toString().padLeft(2, '0');
+    final mm = d.minute.toString().padLeft(2, '0');
+    if (d.year == now.year && d.month == now.month && d.day == now.day) {
+      return '$hh:$mm';
+    }
+    return '${d.month}/${d.day} $hh:$mm';
+  }
+
+  Widget _timeLabel(String label) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(label, style: TextStyle(fontSize: 11, color: context.xi.muted)),
       ),
     );
   }
@@ -832,10 +865,12 @@ class _ChatPageState extends State<ChatPage> {
 }
 
 class _Row {
-  final _Msg msg;
+  final _Msg? msg;
   final String? text;
   final bool showAtt;
-  _Row(this.msg, this.text, this.showAtt);
+  final String? timeLabel;
+  _Row(this.msg, this.text, this.showAtt) : timeLabel = null;
+  _Row.time(this.timeLabel) : msg = null, text = null, showAtt = false;
 }
 
 class _Msg {
