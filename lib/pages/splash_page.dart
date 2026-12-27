@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../theme/tokens.dart';
 import 'home_page.dart';
+import 'welcome_page.dart';
 
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
@@ -24,11 +26,17 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
     Future<void>.delayed(const Duration(milliseconds: 1400), _go);
   }
 
-  void _go() {
+  Future<void> _go() async {
     if (!mounted) return;
+    bool seen = false;
+    try {
+      seen = await File('${Directory.systemTemp.path}/xi_welcome_seen').exists();
+    } catch (_) {}
+    if (!mounted) return;
+    final next = seen ? const HomePage() : const WelcomePage();
     Navigator.of(context).pushReplacement(PageRouteBuilder(
       transitionDuration: const Duration(milliseconds: 300),
-      pageBuilder: (_, __, ___) => const HomePage(),
+      pageBuilder: (_, __, ___) => next,
       transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
     ));
   }
