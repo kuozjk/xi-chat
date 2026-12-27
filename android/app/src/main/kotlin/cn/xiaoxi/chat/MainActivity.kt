@@ -20,6 +20,9 @@ class MainActivity : FlutterActivity() {
     private var recOut: ByteArrayOutputStream? = null
     private var recRunning = false
     private var pendingPermResult: MethodChannel.Result? = null
+    private var tts: android.speech.tts.TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingTtsText: String? = null
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveContent: String? = null
@@ -248,6 +251,38 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "stopRecord" -> result.success(stopRecording())
+                    "ttsSpeak" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        if (text.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        if (tts == null) {
+                            tts = android.speech.tts.TextToSpeech(this) { status ->
+                                ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS
+                                if (ttsReady) {
+                                    tts?.language = java.util.Locale.SIMPLIFIED_CHINESE
+                                    val t = pendingTtsText
+                                    pendingTtsText = null
+                                    if (t != null) tts?.speak(
+                                        t, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "xi"
+                                    )
+                                }
+                            }
+                        }
+                        if (ttsReady) {
+                            tts?.stop()
+                            tts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "xi")
+                        } else {
+                            pendingTtsText = text
+                        }
+                        result.success(true)
+                    }
+                    "ttsStop" -> {
+                        tts?.stop()
+                        pendingTtsText = null
+                        result.success(true)
+                    }
                     "pickFile" -> {
                         if (pendingPickResult != null) {
                             result.error("busy", "正在选", null)
@@ -331,6 +366,11 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {
         }
         player = null
+        try {
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        tts = null
         super.onDestroy()
     }
 }

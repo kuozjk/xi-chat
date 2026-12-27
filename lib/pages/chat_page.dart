@@ -9,6 +9,7 @@ import '../chat/message_split.dart';
 import '../picker/xi_picker.dart';
 import 'permission_page.dart';
 import 'voice_call_page.dart';
+import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 
 class ChatPage extends StatefulWidget {
@@ -734,6 +735,14 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _readAloud(_Msg m) async {
     if (m.text.trim().isEmpty) return;
+    if (AppPrefs.I.systemTts) {
+      final ok = await XiAudio.speakSystem(m.text);
+      if (!ok && mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('手机朗读没成')));
+      }
+      return;
+    }
     try {
       final j = await XiApi.I.tts(m.id);
       final att = j['attachment'];

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';
+import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 
 /// 简易语音通话：按住说话 → 识别发送 → 汐回复后朗读。
@@ -75,6 +76,10 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   }
 
   Future<void> _speak(String id) async {
+    if (AppPrefs.I.systemTts) {
+      if (_lastText.trim().isNotEmpty) await XiAudio.speakSystem(_lastText);
+      return;
+    }
     try {
       final j = await XiApi.I.tts(id);
       final att = j['attachment'];

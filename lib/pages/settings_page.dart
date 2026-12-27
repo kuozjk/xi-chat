@@ -147,6 +147,25 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          Text('朗读', style: TextStyle(fontSize: 13, color: xi.muted)),
+          const SizedBox(height: 8),
+          AnimatedBuilder(
+            animation: AppPrefs.I,
+            builder: (_, __) => Card(
+              elevation: 0,
+              color: xi.surface,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: xi.line, width: 0.6)),
+              child: SwitchListTile(
+                title: const Text('用手机自带朗读'),
+                subtitle: const Text('省 Breeze 额度；关着就用温柔版A'),
+                value: AppPrefs.I.systemTts,
+                onChanged: (v) => AppPrefs.I.setSystemTts(v),
+              ),
+            ),
+          ),
           const SizedBox(height: 24),
           Text('使用', style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 8),

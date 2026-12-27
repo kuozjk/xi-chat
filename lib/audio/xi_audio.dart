@@ -28,6 +28,21 @@ class XiAudio {
     }
   }
 
+  static Future<bool> speakSystem(String text) async {
+    try {
+      final r = await _ch.invokeMethod<bool>('ttsSpeak', {'text': text});
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> stopSystem() async {
+    try {
+      await _ch.invokeMethod('ttsStop');
+    } catch (_) {}
+  }
+
   static Future<String?> stopRecord() async {
     try {
       return await _ch.invokeMethod<String>('stopRecord');
