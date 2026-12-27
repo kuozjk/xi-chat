@@ -188,7 +188,7 @@ class EngineService : Service() {
             shm.mkdirs()
             val empty = File(rootfs, "var/lib/dsh-app/empty")
             empty.mkdirs()
-            val cmd = "cd /root && exec /usr/local/bin/dsh web " +
+            val cmd = "cd /root && (python3 /root/workspace/breeze-voice/server.py >/sdcard/Download/DSH-Go/xi-breeze.log 2>&1 &) && exec /usr/local/bin/dsh web " +
                 "--patch /etc/dsh-app/dsh-web.patch.yml " +
                 "--patch /opt/dsh-app/speech.patch.yml " +
                 "--patch /opt/dsh-app/auth/auth.patch.yml " +
