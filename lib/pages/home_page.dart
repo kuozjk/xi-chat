@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
@@ -39,33 +40,148 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-class _ChatsTab extends StatelessWidget {
+class _ChatsTab extends StatefulWidget {
   const _ChatsTab();
+
+  @override
+  State<_ChatsTab> createState() => _ChatsTabState();
+}
+
+class _ChatsTabState extends State<_ChatsTab> {
+  List<Map<String, dynamic>> _items = const [];
+  String _bound = '';
+  bool _loading = true;
+  bool _loggedIn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    await XiApi.I.restore();
+    if (!mounted) return;
+    if (!XiApi.I.loggedIn) {
+      setState(() {
+        _loggedIn = false;
+        _loading = false;
+        _items = const [];
+      });
+      return;
+    }
+    try {
+      final j = await XiApi.I.sessionsRaw();
+      if (!mounted) return;
+      final items = (j['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      setState(() {
+        _loggedIn = true;
+        _loading = false;
+        _items = items;
+        _bound = (j['bound'] ?? '').toString();
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _loggedIn = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _open(String? sessionId) async {
+    if (sessionId != null) {
+      try {
+        await XiApi.I.setSession(sessionId);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChatPage()));
+    _load();
+  }
+
+  Future<void> _new() async {
+    if (!XiApi.I.loggedIn) {
+      _open(null);
+      return;
+    }
+    try {
+      final id = await XiApi.I.newSession();
+      if (!mounted) return;
+      await _open(id);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('新建没成')));
+      }
+    }
+  }
+
+  String _time(dynamic v) {
+    if (v == null) return '';
+    if (v is num) {
+      final d = DateTime.fromMillisecondsSinceEpoch(v.toInt());
+      return '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    }
+    final s = v.toString();
+    if (s.length >= 16 && s.contains('T')) return s.substring(11, 16);
+    return '';
+  }
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('汐', style: TextStyle(fontWeight: FontWeight.w700)),
-        actions: [IconButton(onPressed: () {}, icon: const Icon(Icons.search))],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        children: [
-          ListTile(
-            leading: CircleAvatar(
-              backgroundColor: xi.mine,
-              child: Text('汐', style: TextStyle(color: xi.onMine)),
-            ),
-            title: const Text('汐'),
-            subtitle: Text('点开和汐聊天', style: TextStyle(color: xi.muted)),
-            trailing: Text('技术验证版', style: TextStyle(fontSize: 12, color: xi.muted)),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const ChatPage()),
-            ),
-          ),
+        title: const Text('消息', style: TextStyle(fontWeight: FontWeight.w700)),
+        actions: [
+          IconButton(onPressed: _new, icon: const Icon(Icons.add_circle_outline)),
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
         ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          children: [
+            if (!_loggedIn)
+              ListTile(
+                leading: CircleAvatar(backgroundColor: xi.mine, child: Text('汐', style: TextStyle(color: xi.onMine))),
+                title: const Text('汐'),
+                subtitle: Text('点开，输入暗号连接', style: TextStyle(color: xi.muted)),
+                onTap: () => _open(null),
+              )
+            else if (_loading)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_items.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(32),
+                child: Center(child: Text('还没有聊天，点右上角 ＋ 新建', style: TextStyle(color: xi.muted))),
+              )
+            else
+              for (final item in _items)
+                ListTile(
+                  leading: CircleAvatar(backgroundColor: xi.mine, child: Text('汐', style: TextStyle(color: xi.onMine))),
+                  title: Text(
+                    ((item['title'] ?? '').toString().trim().isEmpty) ? '新聊天' : item['title'].toString(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(_time(item['updatedAt']), style: TextStyle(color: xi.muted, fontSize: 12)),
+                  trailing: item['sessionId'] == _bound
+                      ? Text('当前', style: TextStyle(fontSize: 11, color: xi.primary))
+                      : null,
+                  onTap: () => _open(item['sessionId'].toString()),
+                ),
+          ],
+        ),
       ),
     );
   }
@@ -116,8 +232,8 @@ class _MeTabState extends State<_MeTab> {
           ListTile(
             title: const Text('我的汐'),
             subtitle: const Text('人设、记忆、语音'),
-            onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('我的汐：后面做'))),
+            onTap: () => ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('我的汐：后面做'))),
           ),
           ListTile(
             title: const Text('设置'),

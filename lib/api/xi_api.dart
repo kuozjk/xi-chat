@@ -86,6 +86,38 @@ class XiApi {
     await (await req.close()).drain<void>();
   }
 
+  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
+    final req = await _http.postUrl(Uri.parse('$_base$path'));
+    req.headers.contentType = ContentType.json;
+    if (_cookie != null) req.headers.set('cookie', _cookie!);
+    req.write(jsonEncode(body));
+    final res = await req.close();
+    final text = await res.transform(utf8.decoder).join();
+    final j = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+    if (res.statusCode != 200 || j is! Map) {
+      throw HttpException(j is Map ? (j['error'] ?? '请求失败').toString() : '请求失败');
+    }
+    return Map<String, dynamic>.from(j);
+  }
+
+  Future<Map<String, dynamic>> sessionInfo() => _get('/api/session');
+
+  Future<Map<String, dynamic>> sessionsRaw() => _get('/api/sessions');
+
+  Future<void> setSession(String sessionId) async {
+    await _post('/api/session', {'sessionId': sessionId});
+  }
+
+  Future<String?> newSession() async {
+    final j = await _post('/api/session/new', {});
+    final id = (j['sessionId'] ?? '').toString();
+    return id.isEmpty ? null : id;
+  }
+
+  Future<void> renameSession(String sessionId, String title) async {
+    await _post('/api/session/rename', {'sessionId': sessionId, 'title': title});
+  }
+
   /// SSE 事件流，自动重连。
   Stream<Map<String, dynamic>> events() async* {
     while (true) {
