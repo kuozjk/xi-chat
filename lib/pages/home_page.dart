@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import '../theme/tokens.dart';
 import 'chat_page.dart';
 
@@ -85,8 +86,27 @@ class _DiscoverTab extends StatelessWidget {
   }
 }
 
-class _MeTab extends StatelessWidget {
+class _MeTab extends StatefulWidget {
   const _MeTab();
+
+  @override
+  State<_MeTab> createState() => _MeTabState();
+}
+
+class _MeTabState extends State<_MeTab> {
+  String _engine = '还没检查';
+
+  Future<void> _check() async {
+    setState(() => _engine = '正在连引擎…');
+    try {
+      final r = await http
+          .get(Uri.parse('http://127.0.0.1:3082/'))
+          .timeout(const Duration(seconds: 5));
+      setState(() => _engine = '引擎有响应（HTTP ${r.statusCode}）');
+    } catch (_) {
+      setState(() => _engine = '没连上：先打开旧汐 App 让引擎跑着');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -98,10 +118,15 @@ class _MeTab extends StatelessWidget {
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
-        children: const [
-          ListTile(title: Text('我的汐'), subtitle: Text('人设、记忆、语音')),
-          ListTile(title: Text('设置'), subtitle: Text('权限、通知、外观')),
-          ListTile(title: Text('关于')), 
+        children: [
+          ListTile(title: const Text('我的汐'), subtitle: const Text('人设、记忆、语音')),
+          ListTile(title: const Text('设置'), subtitle: const Text('权限、通知、外观')),
+          ListTile(
+            title: const Text('引擎'),
+            subtitle: Text(_engine),
+            trailing: TextButton(onPressed: _check, child: const Text('检查一下')),
+          ),
+          const ListTile(title: Text('关于')),
         ],
       ),
     );
