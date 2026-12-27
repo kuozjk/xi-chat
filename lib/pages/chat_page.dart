@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../audio/xi_audio.dart';
 import '../api/xi_api.dart';
 import '../chat/message_split.dart';
+import '../picker/xi_picker.dart';
 import '../theme/tokens.dart';
 
 class ChatPage extends StatefulWidget {
@@ -30,6 +31,7 @@ class _ChatPageState extends State<ChatPage> {
   StreamSubscription<Map<String, dynamic>>? _sub;
   String _status = 'idle';
   bool _recording = false;
+  _Msg? _quote;
   bool _needPin = false;
   bool _busy = false;
 
@@ -228,7 +230,8 @@ class _ChatPageState extends State<ChatPage> {
     _controller.clear();
     setState(() => _busy = true);
     try {
-      await XiApi.I.send(text);
+      await XiApi.I.send(text, quote: _quoteJson());
+      if (mounted) setState(() => _quote = null);
       setState(() => _status = 'thinking');
       await Future<void>.delayed(const Duration(milliseconds: 300));
       await _reload();
@@ -251,6 +254,92 @@ class _ChatPageState extends State<ChatPage> {
   void _todo(String name) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('$name 后面会做')));
+  }
+
+  Map<String, dynamic>? _quoteJson() {
+    final q = _quote;
+    if (q == null || q.text.trim().isEmpty) return null;
+    return {'id': q.id, 'text': q.text, 'role': q.role};
+  }
+
+  Widget _quoteBar() {
+    final q = _quote!;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+          color: context.xi.soft, borderRadius: BorderRadius.circular(12)),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text('引用：${q.text}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12, color: context.xi.muted)),
+          ),
+          GestureDetector(
+            onTap: () => setState(() => _quote = null),
+            child: Icon(Icons.close, size: 16, color: context.xi.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAttachMenu() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: context.xi.surface,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(Icons.photo_outlined, color: ctx.xi.text),
+              title: const Text('相册'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickAndSend('image');
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.insert_drive_file_outlined, color: ctx.xi.text),
+              title: const Text('文件'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _pickAndSend('file');
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndSend(String kind) async {
+    final f = await XiPicker.pick(kind);
+    if (f == null || !mounted) return;
+    final name = (f['name'] ?? 'file').toString();
+    final mime = (f['mime'] ?? 'application/octet-stream').toString();
+    final b64 = (f['base64'] ?? '').toString();
+    if (b64.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final att = await XiApi.I.upload(name: name, mime: mime, base64Data: b64);
+      await XiApi.I.send('', attachments: [att]);
+      if (!mounted) return;
+      setState(() => _status = 'thinking');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await _reload();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('发送没成：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -319,7 +408,11 @@ class _ChatPageState extends State<ChatPage> {
           ),
           SafeArea(
             top: false,
-            child: Padding(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_quote != null) _quoteBar(),
+                Padding(
               padding: const EdgeInsets.fromLTRB(6, 6, 8, 10),
               child: Row(
                 children: [
@@ -355,7 +448,7 @@ class _ChatPageState extends State<ChatPage> {
                     ),
                   ),
                   IconButton(onPressed: () => _todo('表情'), icon: const Icon(Icons.emoji_emotions_outlined)),
-                  IconButton(onPressed: () => _todo('附件'), icon: const Icon(Icons.add_circle_outline)),
+                  IconButton(onPressed: _showAttachMenu, icon: const Icon(Icons.add_circle_outline)),
                   FilledButton(
                     onPressed: _busy ? null : _send,
                     style: FilledButton.styleFrom(
@@ -367,6 +460,8 @@ class _ChatPageState extends State<ChatPage> {
                   ),
                 ],
               ),
+            ),
+              ],
             ),
           ),
             ],
@@ -456,6 +551,15 @@ class _ChatPageState extends State<ChatPage> {
                   Clipboard.setData(ClipboardData(text: m.text));
                   ScaffoldMessenger.of(context)
                       .showSnackBar(const SnackBar(content: Text('已复制')));
+                },
+              ),
+            if (hasText)
+              ListTile(
+                leading: Icon(Icons.format_quote_rounded, color: ctx.xi.text),
+                title: const Text('引用'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => _quote = m);
                 },
               ),
             if (hasText && m.role != 'user')

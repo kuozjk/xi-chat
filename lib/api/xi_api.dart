@@ -66,16 +66,25 @@ class XiApi {
         .toList();
   }
 
-  Future<void> send(String text) async {
-    final req = await _http.postUrl(Uri.parse('$_base/api/send'));
-    req.headers.contentType = ContentType.json;
-    if (_cookie != null) req.headers.set('cookie', _cookie!);
-    req.write(jsonEncode({'text': text, 'client': 'app', 'async': true}));
-    final res = await req.close();
-    final body = await res.transform(utf8.decoder).join();
-    if (res.statusCode != 200) {
-      throw HttpException(body.isEmpty ? '没发出去' : body);
+  Future<void> send(String text, {List<Map<String, dynamic>>? attachments, Map<String, dynamic>? quote}) async {
+    final body = <String, dynamic>{'text': text, 'client': 'app', 'async': true};
+    if (attachments != null && attachments.isNotEmpty) {
+      body['attachments'] = attachments.map((a) => {'id': a['id']}).toList();
     }
+    if (quote != null && quote['id'] != null && quote['text'] != null) {
+      body['quote'] = {'id': quote['id'], 'text': quote['text'], 'role': quote['role'] ?? 'assistant'};
+    }
+    final j = await _post('/api/send', body);
+    if (j['ok'] == false) throw HttpException((j['error'] ?? '没发出去').toString());
+  }
+
+  Future<Map<String, dynamic>> upload({required String name, required String mime, required String base64Data}) async {
+    final j = await _post('/api/upload', {
+      'name': name,
+      'mime': mime,
+      'data': 'data:$mime;base64,$base64Data',
+    });
+    return Map<String, dynamic>.from(j['attachment'] as Map);
   }
 
   Future<void> cancel() async {

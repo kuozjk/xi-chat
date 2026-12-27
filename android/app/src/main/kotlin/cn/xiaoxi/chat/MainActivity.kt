@@ -19,7 +19,44 @@ class MainActivity : FlutterActivity() {
     private var recOut: ByteArrayOutputStream? = null
     private var recRunning = false
     private var pendingPermResult: MethodChannel.Result? = null
+    private var pendingPickResult: MethodChannel.Result? = null
     private val recLock = Object()
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 7005) return
+        val r = pendingPickResult
+        pendingPickResult = null
+        val uri = data?.data
+        if (resultCode != RESULT_OK || uri == null) {
+            r?.success(null)
+            return
+        }
+        try {
+            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+            var name = "file"
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (i >= 0) c.getString(i)?.let { name = it }
+                }
+            }
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: throw Exception("读不到这个文件")
+            if (bytes.size > 30 * 1024 * 1024) {
+                r?.error("too_large", "文件超过 30MB", null)
+                return
+            }
+            r?.success(mapOf(
+                "name" to name,
+                "mime" to mime,
+                "size" to bytes.size,
+                "base64" to android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            ))
+        } catch (e: Exception) {
+            r?.error("pick_failed", e.message, null)
+        }
+    }
 
     private fun hasMic(): Boolean =
         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -170,6 +207,24 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "stopRecord" -> result.success(stopRecording())
+                    "pickFile" -> {
+                        if (pendingPickResult != null) {
+                            result.error("busy", "正在选", null)
+                            return@setMethodCallHandler
+                        }
+                        val kind = call.argument<String>("kind") ?: "file"
+                        val intent = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                            type = if (kind == "image") "image/*" else "*/*"
+                        }
+                        pendingPickResult = result
+                        try {
+                            startActivityForResult(android.content.Intent.createChooser(intent, "选一个"), 7005)
+                        } catch (e: Exception) {
+                            pendingPickResult = null
+                            result.error("pick_failed", e.message, null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
