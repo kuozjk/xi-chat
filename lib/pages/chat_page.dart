@@ -199,22 +199,22 @@ class _ChatPageState extends State<ChatPage> {
     final thinking = _status == 'thinking';
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: XiColors.bg,
+        backgroundColor: context.xi.bg,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 0,
         title: Row(
           children: [
-            const CircleAvatar(
+            CircleAvatar(
                 radius: 16,
-                backgroundColor: XiColors.primary,
-                child: Text('汐', style: TextStyle(fontSize: 14, color: Colors.white))),
+                backgroundColor: context.xi.mine,
+                child: Text('汐', style: TextStyle(fontSize: 14, color: context.xi.onMine))),
             const SizedBox(width: 8),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('汐', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
                 Text(thinking ? '对方正在输入…' : '在线',
-                    style: const TextStyle(fontSize: 11, color: XiColors.muted)),
+                    style: TextStyle(fontSize: 11, color: context.xi.muted)),
               ],
             ),
           ],
@@ -231,8 +231,8 @@ class _ChatPageState extends State<ChatPage> {
             children: [
           Expanded(
             child: _msgs.isEmpty
-                ? const Center(
-                    child: Text('和汐说句话吧', style: TextStyle(color: XiColors.muted)))
+                ? Center(
+                    child: Text('和汐说句话吧', style: TextStyle(color: context.xi.muted)))
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -260,15 +260,15 @@ class _ChatPageState extends State<ChatPage> {
                       decoration: InputDecoration(
                         hintText: '说点什么…',
                         filled: true,
-                        fillColor: XiColors.surface,
+                        fillColor: context.xi.surface,
                         contentPadding:
                             const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(21),
-                            borderSide: const BorderSide(color: XiColors.line, width: 0.6)),
+                            borderSide: BorderSide(color: context.xi.line, width: 0.6)),
                         enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(21),
-                            borderSide: const BorderSide(color: XiColors.line, width: 0.6)),
+                            borderSide: BorderSide(color: context.xi.line, width: 0.6)),
                       ),
                     ),
                   ),
@@ -277,8 +277,8 @@ class _ChatPageState extends State<ChatPage> {
                   FilledButton(
                     onPressed: _busy ? null : _send,
                     style: FilledButton.styleFrom(
-                        backgroundColor: XiColors.accent,
-                        foregroundColor: XiColors.surface,
+                        backgroundColor: context.xi.accent,
+                        foregroundColor: context.xi.surface,
                         minimumSize: const Size(48, 40),
                         padding: const EdgeInsets.symmetric(horizontal: 12)),
                     child: const Icon(Icons.send_rounded, size: 18),
@@ -294,21 +294,21 @@ class _ChatPageState extends State<ChatPage> {
               right: 12,
               bottom: 92,
               child: Material(
-                color: XiColors.surface,
+                color: context.xi.surface,
                 elevation: 3,
-                shape: const StadiumBorder(
-                    side: BorderSide(color: XiColors.line, width: 0.6)),
+                shape: StadiumBorder(
+                    side: BorderSide(color: context.xi.line, width: 0.6)),
                 child: InkWell(
                   customBorder: const StadiumBorder(),
                   onTap: () => _toBottom(),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.keyboard_arrow_down, size: 18, color: XiColors.primary),
-                        SizedBox(width: 2),
-                        Text('最新', style: TextStyle(fontSize: 12, color: XiColors.primary)),
+                        Icon(Icons.keyboard_arrow_down, size: 18, color: context.xi.primary),
+                        const SizedBox(width: 2),
+                        Text('最新', style: TextStyle(fontSize: 12, color: context.xi.primary)),
                       ],
                     ),
                   ),
@@ -329,9 +329,9 @@ class _ChatPageState extends State<ChatPage> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.72),
         decoration: BoxDecoration(
-          color: mine ? XiColors.primary : XiColors.surface,
+          color: mine ? context.xi.mine : context.xi.surface,
           borderRadius: BorderRadius.circular(XiRadius.bubble),
-          border: mine ? null : Border.all(color: XiColors.line, width: 0.6),
+          border: mine ? null : Border.all(color: context.xi.line, width: 0.6),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -340,7 +340,7 @@ class _ChatPageState extends State<ChatPage> {
             if (m.text.isNotEmpty)
               Text(
                 m.text,
-                style: TextStyle(color: mine ? Colors.white : XiColors.text, fontSize: 16),
+                style: TextStyle(color: mine ? context.xi.onMine : context.xi.text, fontSize: 16),
               ),
             for (final a in m.attachments) _attView(a, mine),
           ],
@@ -387,20 +387,20 @@ class _ChatPageState extends State<ChatPage> {
       margin: const EdgeInsets.only(top: 6),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: mine ? Colors.white.withValues(alpha: 0.15) : XiColors.bg,
+        color: mine ? Colors.white.withValues(alpha: 0.15) : context.xi.bg,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(Icons.insert_drive_file_outlined,
-              size: 16, color: mine ? Colors.white : XiColors.primary),
+              size: 16, color: mine ? context.xi.onMine : context.xi.primary),
           const SizedBox(width: 6),
           Flexible(
             child: Text(name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, color: mine ? Colors.white : XiColors.text)),
+                style: TextStyle(fontSize: 13, color: mine ? context.xi.onMine : context.xi.text)),
           ),
         ],
       ),
@@ -414,14 +414,14 @@ class _ChatPageState extends State<ChatPage> {
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
-          color: XiColors.surface,
+          color: context.xi.surface,
           borderRadius: BorderRadius.circular(XiRadius.bubble),
-          border: Border.all(color: XiColors.line, width: 0.6),
+          border: Border.all(color: context.xi.line, width: 0.6),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final c in [XiColors.muted, const Color(0xFF9AA6B8), const Color(0xFFB7C3D4)])
+            for (final c in [context.xi.muted, const Color(0xFF9AA6B8), const Color(0xFFB7C3D4)])
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2.5),
                 child: Container(
@@ -438,9 +438,9 @@ class _ChatPageState extends State<ChatPage> {
 
   Widget _pinView() {
     return Scaffold(
-      backgroundColor: XiColors.bg,
+      backgroundColor: context.xi.bg,
       appBar: AppBar(
-        backgroundColor: XiColors.bg,
+        backgroundColor: context.xi.bg,
         surfaceTintColor: Colors.transparent,
         title: const Text('汐'),
       ),
@@ -450,10 +450,10 @@ class _ChatPageState extends State<ChatPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('连接汐',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: XiColors.primary)),
+              Text('连接汐',
+                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: context.xi.primary)),
               const SizedBox(height: 8),
-              const Text('输入连接暗号', style: TextStyle(color: XiColors.muted)),
+              Text('输入连接暗号', style: TextStyle(color: context.xi.muted)),
               const SizedBox(height: 16),
               TextField(
                 controller: _pinController,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../theme/tokens.dart';
 import 'chat_page.dart';
+import 'settings_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -24,8 +25,8 @@ class _HomePageState extends State<HomePage> {
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
         height: 64,
-        backgroundColor: XiColors.surface,
-        indicatorColor: XiColors.accent.withValues(alpha: 0.22),
+        backgroundColor: xi.surface,
+        indicatorColor: xi.accent.withValues(alpha: 0.22),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: '消息'),
@@ -45,21 +46,19 @@ class _ChatsTab extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('汐', style: TextStyle(fontWeight: FontWeight.w700)),
-        backgroundColor: XiColors.bg,
-        surfaceTintColor: Colors.transparent,
         actions: [IconButton(onPressed: () {}, icon: const Icon(Icons.search))],
       ),
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
           ListTile(
-            leading: const CircleAvatar(
-              backgroundColor: XiColors.primary,
-              child: Text('汐', style: TextStyle(color: Colors.white)),
+            leading: CircleAvatar(
+              backgroundColor: xi.mine,
+              child: Text('汐', style: TextStyle(color: xi.onMine)),
             ),
             title: const Text('汐'),
-            subtitle: const Text('点开和小汐聊天', style: TextStyle(color: XiColors.muted)),
-            trailing: const Text('技术验证版', style: TextStyle(fontSize: 12, color: XiColors.muted)),
+            subtitle: Text('点开和汐聊天', style: TextStyle(color: xi.muted)),
+            trailing: Text('技术验证版', style: TextStyle(fontSize: 12, color: xi.muted)),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const ChatPage()),
             ),
@@ -76,12 +75,8 @@ class _DiscoverTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('发现'),
-        backgroundColor: XiColors.bg,
-        surfaceTintColor: Colors.transparent,
-      ),
-      body: const Center(child: Text('朋友圈（后面接上）', style: TextStyle(color: XiColors.muted))),
+      appBar: AppBar(title: const Text('发现')),
+      body: Center(child: Text('朋友圈（后面接上）', style: TextStyle(color: xi.muted))),
     );
   }
 }
@@ -111,16 +106,23 @@ class _MeTabState extends State<_MeTab> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('我'),
-        backgroundColor: XiColors.bg,
-        surfaceTintColor: Colors.transparent,
-      ),
+      appBar: AppBar(title: const Text('我')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          ListTile(title: const Text('我的汐'), subtitle: const Text('人设、记忆、语音')),
-          ListTile(title: const Text('设置'), subtitle: const Text('权限、通知、外观')),
+          ListTile(
+            title: const Text('我的汐'),
+            subtitle: const Text('人设、记忆、语音'),
+            onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('我的汐：后面做'))),
+          ),
+          ListTile(
+            title: const Text('设置'),
+            subtitle: const Text('权限、通知、外观'),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SettingsPage()),
+            ),
+          ),
           ListTile(
             title: const Text('引擎'),
             subtitle: Text(_engine),

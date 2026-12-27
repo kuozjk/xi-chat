@@ -1,15 +1,98 @@
 import 'package:flutter/material.dart';
 
-/// 汐蓝设计 token
-class XiColors {
-  static const bg = Color(0xFFF5F7FB);
-  static const surface = Color(0xFFFFFFFF);
-  static const primary = Color(0xFF1F4E79);
-  static const accent = Color(0xFF7FB8E6);
-  static const text = Color(0xFF1A1D24);
-  static const muted = Color(0xFF7A8290);
-  static const line = Color(0xFFE7EAF0);
-  static const danger = Color(0xFFD9534F);
+/// 汐蓝调色板：浅色 / 深色（深海）。
+class XiPalette extends ThemeExtension<XiPalette> {
+  final Color bg;
+  final Color surface;
+  final Color primary;
+  final Color accent;
+  final Color text;
+  final Color muted;
+  final Color line;
+  final Color danger;
+  final Color mine;
+  final Color onMine;
+  final Color soft;
+
+  const XiPalette({
+    required this.bg,
+    required this.surface,
+    required this.primary,
+    required this.accent,
+    required this.text,
+    required this.muted,
+    required this.line,
+    required this.danger,
+    required this.mine,
+    required this.onMine,
+    required this.soft,
+  });
+
+  static const light = XiPalette(
+    bg: Color(0xFFF5F7FB),
+    surface: Colors.white,
+    primary: Color(0xFF1F4E79),
+    accent: Color(0xFF7FB8E6),
+    text: Color(0xFF1A1D24),
+    muted: Color(0xFF7A8290),
+    line: Color(0xFFE7EAF0),
+    danger: Color(0xFFD9534F),
+    mine: Color(0xFF1F4E79),
+    onMine: Colors.white,
+    soft: Color(0xFFEAF3FB),
+  );
+
+  static const dark = XiPalette(
+    bg: Color(0xFF0E1621),
+    surface: Color(0xFF16202C),
+    primary: Color(0xFF7FB8E6),
+    accent: Color(0xFF7FB8E6),
+    text: Color(0xFFE8EEF5),
+    muted: Color(0xFF8A96A6),
+    line: Color(0xFF243141),
+    danger: Color(0xFFE57373),
+    mine: Color(0xFF2E5E8C),
+    onMine: Colors.white,
+    soft: Color(0xFF1C2836),
+  );
+
+  @override
+  XiPalette copyWith({
+    Color? bg,
+    Color? surface,
+    Color? primary,
+    Color? accent,
+    Color? text,
+    Color? muted,
+    Color? line,
+    Color? danger,
+    Color? mine,
+    Color? onMine,
+    Color? soft,
+  }) =>
+      XiPalette(
+        bg: bg ?? this.bg,
+        surface: surface ?? this.surface,
+        primary: primary ?? this.primary,
+        accent: accent ?? this.accent,
+        text: text ?? this.text,
+        muted: muted ?? this.muted,
+        line: line ?? this.line,
+        danger: danger ?? this.danger,
+        mine: mine ?? this.mine,
+        onMine: onMine ?? this.onMine,
+        soft: soft ?? this.soft,
+      );
+
+  @override
+  XiPalette lerp(ThemeExtension<XiPalette>? other, double t) {
+    if (other is! XiPalette) return this;
+    return t < 0.5 ? this : other;
+  }
+}
+
+extension XiPaletteContext on BuildContext {
+  XiPalette get xi => Theme.of(this).extension<XiPalette>() ?? XiPalette.light;
 }
 
 class XiMotion {
@@ -25,20 +108,26 @@ class XiRadius {
   static const card = 16.0;
 }
 
-ThemeData xiTheme() {
+ThemeData xiTheme(bool dark) {
+  final p = dark ? XiPalette.dark : XiPalette.light;
   final scheme = ColorScheme.fromSeed(
-    seedColor: XiColors.primary,
-    brightness: Brightness.light,
+    seedColor: p.primary,
+    brightness: dark ? Brightness.dark : Brightness.light,
   ).copyWith(
-    primary: XiColors.primary,
-    secondary: XiColors.accent,
-    surface: XiColors.surface,
+    primary: p.primary,
+    secondary: p.accent,
+    surface: p.surface,
   );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: XiColors.bg,
+    scaffoldBackgroundColor: p.bg,
+    extensions: [p],
     fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif'],
-    splashFactory: InkSparkle.splashFactory,
+    appBarTheme: AppBarTheme(
+      backgroundColor: p.bg,
+      foregroundColor: p.text,
+      surfaceTintColor: Colors.transparent,
+    ),
   );
 }

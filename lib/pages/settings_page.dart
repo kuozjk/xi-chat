@@ -1,0 +1,47 @@
+import 'package:flutter/material.dart';
+import '../theme/theme_controller.dart';
+import '../theme/tokens.dart';
+
+class SettingsPage extends StatelessWidget {
+  const SettingsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return Scaffold(
+      appBar: AppBar(title: const Text('设置')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text('外观', style: TextStyle(fontSize: 13, color: xi.muted)),
+          const SizedBox(height: 8),
+          AnimatedBuilder(
+            animation: ThemeController.I,
+            builder: (_, __) => Column(
+              children: [
+                _modeTile(context, '跟随系统', ThemeMode.system),
+                _modeTile(context, '浅色', ThemeMode.light),
+                _modeTile(context, '深色', ThemeMode.dark),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text('其他设置后面做', style: TextStyle(fontSize: 12, color: xi.muted)),
+        ],
+      ),
+    );
+  }
+
+  Widget _modeTile(BuildContext context, String label, ThemeMode mode) {
+    final xi = context.xi;
+    final selected = ThemeController.I.mode == mode;
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+      title: Text(label),
+      trailing: selected
+          ? Icon(Icons.check_circle, color: xi.primary)
+          : Icon(Icons.circle_outlined, color: xi.line),
+      onTap: () => ThemeController.I.set(mode),
+    );
+  }
+}
