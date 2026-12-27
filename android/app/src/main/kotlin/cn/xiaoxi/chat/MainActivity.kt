@@ -370,6 +370,18 @@ class MainActivity : FlutterActivity() {
                             result.error("save_failed", e.message, null)
                         }
                     }
+                    "openAppSettings" -> {
+                        try {
+                            val i = android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:$packageName")
+                            )
+                            startActivity(i)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("open_failed", e.message, null)
+                        }
+                    }
                     "saveText" -> {
                         if (pendingSaveResult != null) {
                             result.error("busy", "正在保存", null)

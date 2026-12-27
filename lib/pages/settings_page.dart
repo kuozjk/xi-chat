@@ -67,6 +67,12 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _openAppSettings() async {
+    try {
+      await _ch.invokeMethod('openAppSettings');
+    } catch (_) {}
+  }
+
   Future<void> _pickRootfs() async {
     try {
       final ok = await _ch.invokeMethod<bool>('pickRootfs');
@@ -290,6 +296,22 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: _showEngineLog,
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text('打不断', style: TextStyle(fontSize: 13, color: xi.muted)),
+          const SizedBox(height: 8),
+          Card(
+            elevation: 0,
+            color: xi.surface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: xi.line, width: 0.6)),
+            child: ListTile(
+              title: const Text('后台保活设置'),
+              subtitle: const Text('在系统里把汐设为不省电、允许自启动，锁屏也能收消息'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _openAppSettings,
             ),
           ),
           const SizedBox(height: 24),
