@@ -54,6 +54,8 @@ class _ChatsTabState extends State<_ChatsTab> {
   String _bound = '';
   bool _loading = true;
   bool _loggedIn = false;
+  bool _searching = false;
+  String _query = '';
 
   @override
   void initState() {
@@ -167,8 +169,21 @@ class _ChatsTabState extends State<_ChatsTab> {
     final xi = context.xi;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('消息', style: TextStyle(fontWeight: FontWeight.w700)),
+        title: _searching
+            ? TextField(
+                autofocus: true,
+                decoration: const InputDecoration(hintText: '搜聊天…', border: InputBorder.none),
+                onChanged: (v) => setState(() => _query = v),
+              )
+            : const Text('消息', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: [
+          IconButton(
+            onPressed: () => setState(() {
+              _searching = !_searching;
+              if (!_searching) _query = '';
+            }),
+            icon: Icon(_searching ? Icons.close : Icons.search),
+          ),
           IconButton(onPressed: _new, icon: const Icon(Icons.add_circle_outline)),
           IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
         ],
@@ -196,7 +211,9 @@ class _ChatsTabState extends State<_ChatsTab> {
                 child: Center(child: Text('还没有聊天，点右上角 ＋ 新建', style: TextStyle(color: xi.muted))),
               )
             else
-              for (final item in _items)
+              for (final item in _items.where((it) =>
+                  _query.trim().isEmpty ||
+                  (it['title'] ?? '').toString().toLowerCase().contains(_query.trim().toLowerCase())))
                 ListTile(
                   leading: CircleAvatar(backgroundColor: xi.mine, child: Text('汐', style: TextStyle(color: xi.onMine))),
                   title: Text(
