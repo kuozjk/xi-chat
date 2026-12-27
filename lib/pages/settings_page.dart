@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
@@ -17,6 +18,7 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const _ch = MethodChannel('xi/audio');
+  String _ownStatus = '';
 
   Future<void> _startOwnEngine() async {
     try {
@@ -78,6 +80,42 @@ class _SettingsPageState extends State<SettingsPage> {
             .showSnackBar(SnackBar(content: Text('选取没成：$e')));
       }
     }
+  }
+
+  Future<void> _checkOwn() async {
+    setState(() => _ownStatus = '正在检查…');
+    try {
+      final r = await http
+          .get(Uri.parse('http://127.0.0.1:3083/'))
+          .timeout(const Duration(seconds: 3));
+      if (mounted) setState(() => _ownStatus = '有响应（HTTP ${r.statusCode}）');
+    } catch (_) {
+      if (mounted) setState(() => _ownStatus = '没起来（首次解包可能要几分钟，看通知栏）');
+    }
+  }
+
+  Future<void> _showEngineLog() async {
+    String log = '';
+    try {
+      log = await _ch.invokeMethod<String>('readEngineLog') ?? '';
+    } catch (_) {}
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('引擎日志（最后 60 行）'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(log.isEmpty ? '还没有日志' : log,
+                style: const TextStyle(fontSize: 11, height: 1.4)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关')),
+        ],
+      ),
+    );
   }
 
   Future<void> _pickBase() async {
@@ -229,6 +267,20 @@ class _SettingsPageState extends State<SettingsPage> {
                   subtitle: Text(XiApi.base, style: TextStyle(fontSize: 12, color: xi.muted)),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _pickBase,
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('检查自带引擎'),
+                  subtitle: Text(_ownStatus.isEmpty ? '3083 通不通' : _ownStatus,
+                      style: const TextStyle(fontSize: 12)),
+                  trailing: TextButton(onPressed: _checkOwn, child: const Text('检查')),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('看引擎日志'),
+                  subtitle: const Text('启动失败时可以发给小汐'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _showEngineLog,
                 ),
               ],
             ),

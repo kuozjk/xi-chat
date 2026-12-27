@@ -366,6 +366,15 @@ class MainActivity : FlutterActivity() {
                         stopService(android.content.Intent(this, EngineService::class.java))
                         result.success(true)
                     }
+                    "readEngineLog" -> {
+                        val f = java.io.File(filesDir, "engine.log")
+                        if (!f.exists()) {
+                            result.success("")
+                        } else {
+                            val lines = f.readLines()
+                            result.success(lines.takeLast(60).joinToString("\n"))
+                        }
+                    }
                     "getOwnPin" -> {
                         val f = java.io.File(filesDir, "engine-pin.txt")
                         result.success(if (f.exists()) f.readText().trim() else "")
