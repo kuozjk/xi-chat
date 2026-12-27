@@ -8,6 +8,7 @@ import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
+import 'account_page.dart';
 import 'model_page.dart';
 import 'tasks_page.dart';
 import 'permission_page.dart';
@@ -279,6 +280,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 side: BorderSide(color: xi.line, width: 0.6)),
             child: Column(
               children: [
+                ListTile(
+                  title: const Text('账号'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const AccountPage())),
+                ),
+                Divider(height: 1, color: xi.line),
                 ListTile(
                   title: const Text('模型'),
                   trailing: const Icon(Icons.chevron_right),

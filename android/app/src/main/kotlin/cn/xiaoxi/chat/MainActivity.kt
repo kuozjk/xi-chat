@@ -423,6 +423,21 @@ class MainActivity : FlutterActivity() {
                             result.error("notify_failed", e.message, null)
                         }
                     }
+                    "openUrl" -> {
+                        try {
+                            val u = call.argument<String>("url") ?: ""
+                            if (u.isEmpty()) {
+                                result.success(false)
+                            } else {
+                                startActivity(android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u)
+                                ))
+                                result.success(true)
+                            }
+                        } catch (e: Exception) {
+                            result.error("open_failed", e.message, null)
+                        }
+                    }
                     "openAppSettings" -> {
                         try {
                             val i = android.content.Intent(

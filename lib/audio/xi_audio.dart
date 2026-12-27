@@ -34,6 +34,15 @@ class XiAudio {
     } catch (_) {}
   }
 
+  static Future<bool> openUrl(String url) async {
+    try {
+      final r = await _ch.invokeMethod<bool>('openUrl', {'url': url});
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> saveBytes(String name, String mime, String base64) async {
     try {
       final r = await _ch.invokeMethod<bool>('saveBytes', {'name': name, 'mime': mime, 'base64': base64});
