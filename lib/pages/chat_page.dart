@@ -744,11 +744,7 @@ class _ChatPageState extends State<ChatPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (shown.isNotEmpty)
-              Text(
-                shown,
-                style: TextStyle(color: mine ? context.xi.onMine : context.xi.text, fontSize: 16),
-              ),
+            if (shown.isNotEmpty) _msgText(shown, mine),
             if (showAttachments)
               for (final a in m.attachments) _attView(a, mine),
           ],
@@ -912,6 +908,49 @@ class _ChatPageState extends State<ChatPage> {
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
+  }
+
+  Widget _msgText(String text, bool mine) {
+    final xi = context.xi;
+    final base = TextStyle(color: mine ? xi.onMine : xi.text, fontSize: 16, height: 1.4);
+    if (!text.contains('```')) return Text(text, style: base);
+    final segs = text.split('```');
+    final children = <Widget>[];
+    for (var i = 0; i < segs.length; i++) {
+      if (i.isOdd) {
+        var code = segs[i];
+        final nl = code.indexOf('\n');
+        if (nl >= 0) code = code.substring(nl + 1);
+        code = code.trimRight();
+        if (code.isNotEmpty) {
+          children.add(Container(
+            width: double.infinity,
+            margin: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: mine ? Colors.black26 : xi.soft,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SelectableText(
+                code,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  height: 1.4,
+                  color: mine ? xi.onMine : xi.text,
+                ),
+              ),
+            ),
+          ));
+        }
+      } else {
+        final t = segs[i].trim();
+        if (t.isNotEmpty) children.add(Text(t, style: base));
+      }
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
   }
 
   Widget _attView(Map<String, dynamic> a, bool mine) {
