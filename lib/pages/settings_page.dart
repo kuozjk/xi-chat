@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:convert';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
 import '../theme/app_prefs.dart';
@@ -28,6 +29,37 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('启动没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _backupChat() async {
+    await XiApi.I.restore();
+    if (!XiApi.I.loggedIn) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('先连上引擎（输一次暗号）再备份')));
+      }
+      return;
+    }
+    try {
+      final j = await XiApi.I.exportChat();
+      final now = DateTime.now();
+      final name = 'xi-chat-backup-'
+          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}.json';
+      final ok = await _ch.invokeMethod<bool>('saveText', {
+        'name': name,
+        'content': jsonEncode(j),
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok == true
+              ? '备份好了（${j['count'] ?? 0} 条消息）'
+              : '没保存'));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('备份没成：$e')));
       }
     }
   }
@@ -138,6 +170,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const PermissionPage())),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('备份聊天记录'),
+                  subtitle: const Text('导出成 JSON 文件，存在自己选的位置'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _backupChat,
                 ),
               ],
             ),

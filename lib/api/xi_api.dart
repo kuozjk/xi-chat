@@ -147,6 +147,8 @@ class XiApi {
     await _post('/api/model', body);
   }
 
+  Future<Map<String, dynamic>> exportChat() => _get('/api/export');
+
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
 
   Future<Map<String, dynamic>> setPermission(String preset) =>

@@ -21,10 +21,30 @@ class MainActivity : FlutterActivity() {
     private var recRunning = false
     private var pendingPermResult: MethodChannel.Result? = null
     private var pendingPickResult: MethodChannel.Result? = null
+    private var pendingSaveResult: MethodChannel.Result? = null
+    private var pendingSaveContent: String? = null
     private val recLock = Object()
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7007) {
+            val r = pendingSaveResult
+            pendingSaveResult = null
+            val content = pendingSaveContent ?: ""
+            pendingSaveContent = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                r?.success(false)
+                return
+            }
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                r?.success(true)
+            } catch (e: Exception) {
+                r?.error("save_failed", e.message, null)
+            }
+            return
+        }
         if (requestCode == 7006) {
             val r = pendingPickResult
             pendingPickResult = null
@@ -250,6 +270,28 @@ class MainActivity : FlutterActivity() {
                         val i = android.content.Intent(this, EngineService::class.java)
                         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
                         result.success(true)
+                    }
+                    "saveText" -> {
+                        if (pendingSaveResult != null) {
+                            result.error("busy", "正在保存", null)
+                            return@setMethodCallHandler
+                        }
+                        val name = call.argument<String>("name") ?: "xi-backup.json"
+                        val content = call.argument<String>("content") ?: ""
+                        pendingSaveResult = result
+                        pendingSaveContent = content
+                        val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                            type = "application/json"
+                            putExtra(android.content.Intent.EXTRA_TITLE, name)
+                        }
+                        try {
+                            startActivityForResult(intent, 7007)
+                        } catch (e: Exception) {
+                            pendingSaveResult = null
+                            pendingSaveContent = null
+                            result.error("save_failed", e.message, null)
+                        }
                     }
                     "pickRootfs" -> {
                         if (pendingPickResult != null) {
