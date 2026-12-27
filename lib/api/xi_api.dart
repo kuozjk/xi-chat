@@ -148,6 +148,11 @@ class XiApi {
     await _post('/api/model', body);
   }
 
+  Future<Map<String, dynamic>> proactive() => _get('/api/proactive');
+
+  Future<Map<String, dynamic>> setProactive(bool on) =>
+      _post('/api/proactive', {'on': on});
+
   Future<Map<String, dynamic>> exportChat() => _get('/api/export');
 
   Future<List<int>> attachmentBytes(String id) async {

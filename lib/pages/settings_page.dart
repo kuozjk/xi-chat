@@ -21,6 +21,46 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   static const _ch = MethodChannel('xi/audio');
   String _ownStatus = '';
+  bool? _proactive;
+  bool _proactiveBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProactive();
+  }
+
+  Future<void> _loadProactive() async {
+    try {
+      await XiAutoLogin.ensure();
+      final j = await XiApi.I.proactive();
+      final p = j['proactive'];
+      if (mounted) {
+        setState(() => _proactive = p is Map && p['on'] == true);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setProactive(bool v) async {
+    if (_proactiveBusy) return;
+    setState(() => _proactiveBusy = true);
+    try {
+      final j = await XiApi.I.setProactive(v);
+      final p = j['proactive'];
+      if (mounted) {
+        setState(() => _proactive = p is Map && p['on'] == true);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(v ? '开了，会在早、中、晚主动找你' : '关了，不再主动打扰')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没改成：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _proactiveBusy = false);
+    }
+  }
 
   Future<void> _startOwnEngine() async {
     try {
@@ -305,6 +345,22 @@ class _SettingsPageState extends State<SettingsPage> {
                   onTap: _showEngineLog,
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text('像真人', style: TextStyle(fontSize: 13, color: xi.muted)),
+          const SizedBox(height: 8),
+          Card(
+            elevation: 0,
+            color: xi.surface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: xi.line, width: 0.6)),
+            child: SwitchListTile(
+              title: const Text('主动找你'),
+              subtitle: const Text('早、中、晚各一次；关了就不打扰'),
+              value: _proactive == true,
+              onChanged: _proactiveBusy ? null : (v) => _setProactive(v),
             ),
           ),
           const SizedBox(height: 24),
