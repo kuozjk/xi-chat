@@ -148,6 +148,13 @@ class XiApi {
     await _post('/api/model', body);
   }
 
+  Future<Map<String, dynamic>> plugins() => _get('/api/plugins');
+
+  Future<void> pluginToggle(String name, bool enabled) =>
+      _post('/api/plugins/toggle', {'name': name, 'enabled': enabled});
+
+  Future<Map<String, dynamic>> skills() => _get('/api/skills');
+
   Future<Map<String, dynamic>> tasks() => _get('/api/tasks');
 
   Future<Map<String, dynamic>> taskNew(String title, String prompt, String time) =>

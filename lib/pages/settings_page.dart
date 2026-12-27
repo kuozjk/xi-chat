@@ -11,6 +11,7 @@ import '../theme/tokens.dart';
 import 'model_page.dart';
 import 'tasks_page.dart';
 import 'permission_page.dart';
+import 'plugins_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -290,6 +291,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const PermissionPage())),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('插件与技能'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PluginsPage())),
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(
