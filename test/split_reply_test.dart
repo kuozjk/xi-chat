@@ -11,7 +11,7 @@ void main() {
   });
 
   test('长句会拆成多条，拼回原文不变', () {
-    const t = '今天天气很好，我们出去玩吧！你想去哪里呀？要不去公园。';
+    const t = '今天天气很好，我们出去玩吧！你想去哪里呀？要不去公园吧，我带你去吃好吃的。然后再去河边走走，晚上一起看星星。';
     final r = splitReply(t);
     expect(r.length, greaterThan(1));
     expect(r.join(), t);
