@@ -76,6 +76,7 @@ class _ChatPageState extends State<ChatPage> {
                 role: (m['role'] ?? 'assistant').toString(),
                 text: (m['text'] ?? '').toString(),
                 time: (m['time'] as num?)?.toInt() ?? 0,
+                attachments: _atts(m['attachments']),
               )));
       });
     } catch (_) {}
@@ -102,7 +103,12 @@ class _ChatPageState extends State<ChatPage> {
       setState(() {
         final i = _msgs.indexWhere((x) => x.id == id);
         final time = (m['time'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
-        final msg = _Msg(id: id, role: role, text: text, time: time);
+        final msg = _Msg(
+            id: id,
+            role: role,
+            text: text,
+            time: time,
+            attachments: _atts(m['attachments']));
         if (i >= 0) {
           _msgs[i] = msg;
         } else if (text.isNotEmpty) {
@@ -187,8 +193,11 @@ class _ChatPageState extends State<ChatPage> {
                     child: Text('和汐说句话吧', style: TextStyle(color: XiColors.muted)))
                 : ListView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    itemCount: _msgs.length,
-                    itemBuilder: (_, i) => _bubble(_msgs[i]),
+                    itemCount: _msgs.length + (thinking && (_msgs.isEmpty || _msgs.last.role == 'user') ? 1 : 0),
+                    itemBuilder: (_, i) {
+                      if (i >= _msgs.length) return _typing();
+                      return _bubble(_msgs[i]);
+                    },
                   ),
           ),
           SafeArea(
@@ -253,9 +262,104 @@ class _ChatPageState extends State<ChatPage> {
           borderRadius: BorderRadius.circular(XiRadius.bubble),
           border: mine ? null : Border.all(color: XiColors.line, width: 0.6),
         ),
-        child: Text(
-          m.text,
-          style: TextStyle(color: mine ? Colors.white : XiColors.text, fontSize: 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (m.text.isNotEmpty)
+              Text(
+                m.text,
+                style: TextStyle(color: mine ? Colors.white : XiColors.text, fontSize: 16),
+              ),
+            for (final a in m.attachments) _attView(a, mine),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> _atts(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Widget _attView(Map<String, dynamic> a, bool mine) {
+    final kind = (a['kind'] ?? '').toString();
+    final mime = (a['mime'] ?? '').toString();
+    final name = (a['name'] ?? '文件').toString();
+    final id = (a['id'] ?? '').toString();
+    final isImage = kind == 'image' || mime.startsWith('image/');
+    if (isImage) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image.network(
+            'http://127.0.0.1:3082/api/att?id=$id',
+            headers: {'cookie': XiApi.I.cookie ?? ''},
+            width: 200,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => Container(
+              width: 200,
+              height: 120,
+              color: const Color(0xFFEAF3FB),
+              child: const Center(child: Icon(Icons.broken_image_outlined)),
+            ),
+          ),
+        ),
+      );
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: mine ? Colors.white.withValues(alpha: 0.15) : XiColors.bg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.insert_drive_file_outlined,
+              size: 16, color: mine ? Colors.white : XiColors.primary),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: mine ? Colors.white : XiColors.text)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _typing() {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: XiColors.surface,
+          borderRadius: BorderRadius.circular(XiRadius.bubble),
+          border: Border.all(color: XiColors.line, width: 0.6),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final c in [XiColors.muted, const Color(0xFF9AA6B8), const Color(0xFFB7C3D4)])
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2.5),
+                child: Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -302,5 +406,12 @@ class _Msg {
   final String role;
   final String text;
   final int time;
-  _Msg({required this.id, required this.role, required this.text, required this.time});
+  final List<Map<String, dynamic>> attachments;
+  _Msg({
+    required this.id,
+    required this.role,
+    required this.text,
+    required this.time,
+    this.attachments = const [],
+  });
 }

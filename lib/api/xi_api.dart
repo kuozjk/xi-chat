@@ -15,6 +15,7 @@ class XiApi {
   File get _store => File('${Directory.systemTemp.path}/xi_auth.json');
 
   bool get loggedIn => _cookie != null;
+  String? get cookie => _cookie;
 
   Future<void> _load() async {
     try {
