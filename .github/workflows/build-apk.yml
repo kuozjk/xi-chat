@@ -22,6 +22,8 @@ jobs:
         run: flutter --version
       - name: pub get
         run: flutter pub get
+      - name: test
+        run: flutter test
       - name: build apk
         run: flutter build apk --debug
       - name: upload apk
