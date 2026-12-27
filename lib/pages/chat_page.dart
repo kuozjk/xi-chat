@@ -14,6 +14,10 @@ class _ChatPageState extends State<ChatPage> {
   final _controller = TextEditingController();
   final _pinController = TextEditingController();
   final List<_Msg> _msgs = [];
+  final _scroll = ScrollController();
+  bool _showJump = false;
+  bool _nearBottom = true;
+  bool _everLoaded = false;
   StreamSubscription<Map<String, dynamic>>? _sub;
   String _status = 'idle';
   bool _needPin = false;
@@ -22,12 +26,45 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _boot();
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final d = _scroll.position.maxScrollExtent - _scroll.offset;
+    _nearBottom = d < 80;
+    final show = d > 140;
+    if (show != _showJump && mounted) setState(() => _showJump = show);
+  }
+
+  void _toBottom({bool animate = true}) {
+    if (!_scroll.hasClients) return;
+    final target = _scroll.position.maxScrollExtent;
+    if (animate) {
+      _scroll.animateTo(target,
+          duration: const Duration(milliseconds: 240), curve: Curves.easeOutCubic);
+    } else {
+      _scroll.jumpTo(target);
+    }
+  }
+
+  void _maybeFollow() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      if (!_everLoaded) {
+        _everLoaded = true;
+        _toBottom(animate: false);
+      } else if (_nearBottom) {
+        _toBottom();
+      }
+    });
   }
 
   @override
   void dispose() {
     _sub?.cancel();
+    _scroll.dispose();
     _controller.dispose();
     _pinController.dispose();
     super.dispose();
@@ -79,6 +116,7 @@ class _ChatPageState extends State<ChatPage> {
                 attachments: _atts(m['attachments']),
               )));
       });
+      _maybeFollow();
     } catch (_) {}
   }
 
@@ -89,6 +127,7 @@ class _ChatPageState extends State<ChatPage> {
       final prev = _status;
       final s = (ev['status'] ?? 'idle').toString();
       setState(() => _status = s);
+      _maybeFollow();
       if (prev != 'idle' && s == 'idle') _reload();
       if (prev == 'idle' && s == 'idle') _reload();
       return;
@@ -115,6 +154,7 @@ class _ChatPageState extends State<ChatPage> {
           _msgs.add(msg);
         }
       });
+      _maybeFollow();
       return;
     }
     if (type == 'hello') {
@@ -185,13 +225,16 @@ class _ChatPageState extends State<ChatPage> {
           IconButton(onPressed: _reload, icon: const Icon(Icons.refresh)),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
+          Column(
+            children: [
           Expanded(
             child: _msgs.isEmpty
                 ? const Center(
                     child: Text('和汐说句话吧', style: TextStyle(color: XiColors.muted)))
                 : ListView.builder(
+                    controller: _scroll,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                     itemCount: _msgs.length + (thinking && (_msgs.isEmpty || _msgs.last.role == 'user') ? 1 : 0),
                     itemBuilder: (_, i) {
@@ -244,6 +287,34 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
           ),
+            ],
+          ),
+          if (_showJump)
+            Positioned(
+              right: 12,
+              bottom: 92,
+              child: Material(
+                color: XiColors.surface,
+                elevation: 3,
+                shape: const StadiumBorder(
+                    side: BorderSide(color: XiColors.line, width: 0.6)),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: () => _toBottom(),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.keyboard_arrow_down, size: 18, color: XiColors.primary),
+                        SizedBox(width: 2),
+                        Text('最新', style: TextStyle(fontSize: 12, color: XiColors.primary)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
