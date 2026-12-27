@@ -35,6 +35,7 @@ class _ChatPageState extends State<ChatPage> {
   bool _recording = false;
   _Msg? _quote;
   String? _perm;
+  bool _offline = false;
   bool _needPin = false;
   bool _busy = false;
 
@@ -191,6 +192,11 @@ class _ChatPageState extends State<ChatPage> {
   void _onEvent(Map<String, dynamic> ev) {
     if (!mounted) return;
     final type = ev['type'];
+    if (type == 'offline') {
+      if (!_offline) setState(() => _offline = true);
+      return;
+    }
+    if (_offline) setState(() => _offline = false);
     if (type == 'status') {
       final prev = _status;
       final s = (ev['status'] ?? 'idle').toString();
@@ -266,6 +272,24 @@ class _ChatPageState extends State<ChatPage> {
   void _todo(String name) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('$name 后面会做')));
+  }
+
+  Widget _offlineBar() {
+    return Container(
+      width: double.infinity,
+      color: context.xi.soft,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(
+        children: [
+          Icon(Icons.wifi_off_outlined, size: 15, color: context.xi.muted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('连不上汐了，正在重连…',
+                style: TextStyle(fontSize: 12, color: context.xi.muted)),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _permBar() {
@@ -481,6 +505,7 @@ class _ChatPageState extends State<ChatPage> {
           Column(
             children: [
           if (_perm == 'danger-full-access') _permBar(),
+          if (_offline) _offlineBar(),
           Expanded(
             child: rows.isEmpty
                 ? Center(

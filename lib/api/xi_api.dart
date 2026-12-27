@@ -197,7 +197,10 @@ class XiApi {
             if (j is Map) yield Map<String, dynamic>.from(j);
           } catch (_) {}
         }
-      } catch (_) {}
+        yield {'type': 'offline'};
+      } catch (_) {
+        yield {'type': 'offline'};
+      }
       await Future<void>.delayed(const Duration(seconds: 2));
     }
   }
