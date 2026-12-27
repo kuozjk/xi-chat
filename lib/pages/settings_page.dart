@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
+import '../audio/xi_notify.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
@@ -64,6 +65,14 @@ class _SettingsPageState extends State<SettingsPage> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('备份没成：$e')));
       }
+    }
+  }
+
+  Future<void> _askNotify() async {
+    final ok = await XiNotify.request();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ok ? '通知权限开好了' : '没给通知权限')));
     }
   }
 
@@ -307,11 +316,22 @@ class _SettingsPageState extends State<SettingsPage> {
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
                 side: BorderSide(color: xi.line, width: 0.6)),
-            child: ListTile(
-              title: const Text('后台保活设置'),
-              subtitle: const Text('在系统里把汐设为不省电、允许自启动，锁屏也能收消息'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _openAppSettings,
+            child: Column(
+              children: [
+                ListTile(
+                  title: const Text('后台保活设置'),
+                  subtitle: const Text('在系统里把汐设为不省电、允许自启动，锁屏也能收消息'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _openAppSettings,
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('通知权限'),
+                  subtitle: const Text('新回复到的时候在通知栏提醒'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _askNotify,
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 24),

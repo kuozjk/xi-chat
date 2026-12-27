@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
     private var recOut: ByteArrayOutputStream? = null
     private var recRunning = false
     private var pendingPermResult: MethodChannel.Result? = null
+    private var pendingNotifyPermResult: MethodChannel.Result? = null
     private var tts: android.speech.tts.TextToSpeech? = null
     private var ttsReady = false
     private var pendingTtsText: String? = null
@@ -131,6 +132,13 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7009) {
+            val ok = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val pending = pendingNotifyPermResult
+            pendingNotifyPermResult = null
+            pending?.success(ok)
+        }
         if (requestCode == 7004) {
             val ok = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
@@ -368,6 +376,51 @@ class MainActivity : FlutterActivity() {
                             pendingBytesResult = null
                             pendingBytesData = null
                             result.error("save_failed", e.message, null)
+                        }
+                    }
+                    "requestNotifyPermission" -> {
+                        if (Build.VERSION.SDK_INT < 33 ||
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            result.success(true)
+                        } else {
+                            pendingNotifyPermResult = result
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7009)
+                        }
+                    }
+                    "notify" -> {
+                        val title = call.argument<String>("title") ?: "汐"
+                        val text = call.argument<String>("text") ?: ""
+                        if (text.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val nm = getSystemService(android.app.NotificationManager::class.java)
+                            if (Build.VERSION.SDK_INT >= 26) {
+                                nm.createNotificationChannel(android.app.NotificationChannel(
+                                    "xi-msg", "汐的消息", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+                            }
+                            val pi = android.app.PendingIntent.getActivity(
+                                this, 1, android.content.Intent(this, MainActivity::class.java),
+                                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                            )
+                            val b = if (Build.VERSION.SDK_INT >= 26)
+                                android.app.Notification.Builder(this, "xi-msg")
+                            else android.app.Notification.Builder(this)
+                            val n = b.setContentTitle(title).setContentText(text)
+                                .setSmallIcon(R.drawable.ic_launcher).setContentIntent(pi)
+                                .setAutoCancel(true).build()
+                            nm.notify(5001, n)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("notify_failed", e.message, null)
                         }
                     }
                     "openAppSettings" -> {

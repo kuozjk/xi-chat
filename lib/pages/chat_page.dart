@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../audio/xi_audio.dart';
+import '../audio/xi_notify.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../chat/message_split.dart';
@@ -20,7 +21,7 @@ class ChatPage extends StatefulWidget {
   State<ChatPage> createState() => _ChatPageState();
 }
 
-class _ChatPageState extends State<ChatPage> {
+class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final _controller = TextEditingController();
   final _pinController = TextEditingController();
   final List<_Msg> _msgs = [];
@@ -35,6 +36,7 @@ class _ChatPageState extends State<ChatPage> {
   StreamSubscription<Map<String, dynamic>>? _sub;
   String _status = 'idle';
   bool _recording = false;
+  bool _resumed = true;
   _Msg? _quote;
   String? _perm;
   bool _offline = false;
@@ -46,8 +48,14 @@ class _ChatPageState extends State<ChatPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     _boot();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
   }
 
   void _onScroll() {
@@ -83,6 +91,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
     XiAudio.stop();
     _sub?.cancel();
@@ -252,6 +261,11 @@ class _ChatPageState extends State<ChatPage> {
         }
       });
       if (role == 'assistant') _maybeStartReveal(id);
+      if (role == 'assistant' && text.trim().isNotEmpty && !_resumed) {
+        final t = text.trim();
+        final preview = t.length > 80 ? t.substring(0, 80) + '…' : t;
+        XiNotify.show('汐', preview);
+      }
       _maybeFollow();
       return;
     }
