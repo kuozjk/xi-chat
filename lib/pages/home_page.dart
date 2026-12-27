@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
+import 'about_page.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
 
@@ -247,7 +248,12 @@ class _MeTabState extends State<_MeTab> {
             subtitle: Text(_engine),
             trailing: TextButton(onPressed: _check, child: const Text('检查一下')),
           ),
-          const ListTile(title: Text('关于')),
+          ListTile(
+            title: const Text('关于'),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AboutPage()),
+            ),
+          ),
         ],
       ),
     );

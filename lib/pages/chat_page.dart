@@ -7,6 +7,7 @@ import '../audio/xi_audio.dart';
 import '../api/xi_api.dart';
 import '../chat/message_split.dart';
 import '../picker/xi_picker.dart';
+import 'permission_page.dart';
 import '../theme/tokens.dart';
 
 class ChatPage extends StatefulWidget {
@@ -32,6 +33,7 @@ class _ChatPageState extends State<ChatPage> {
   String _status = 'idle';
   bool _recording = false;
   _Msg? _quote;
+  String? _perm;
   bool _needPin = false;
   bool _busy = false;
 
@@ -97,6 +99,14 @@ class _ChatPageState extends State<ChatPage> {
     await _reload();
     await _sub?.cancel();
     _sub = XiApi.I.events().listen(_onEvent);
+    _loadPerm();
+  }
+
+  Future<void> _loadPerm() async {
+    try {
+      final j = await XiApi.I.permission();
+      if (mounted) setState(() => _perm = (j['current'] ?? '').toString());
+    } catch (_) {}
   }
 
   Future<void> _login() async {
@@ -256,6 +266,66 @@ class _ChatPageState extends State<ChatPage> {
         .showSnackBar(SnackBar(content: Text('$name 后面会做')));
   }
 
+  Widget _permBar() {
+    return GestureDetector(
+      onTap: () async {
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const PermissionPage()),
+        );
+        _loadPerm();
+      },
+      child: Container(
+        width: double.infinity,
+        color: context.xi.soft,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(
+          children: [
+            Icon(Icons.shield_outlined, size: 15, color: context.xi.primary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('放手干：这个聊天不用逐条确认，点这里收回',
+                  style: TextStyle(fontSize: 12, color: context.xi.primary)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showEmojiPanel() {
+    const emojis = ['😀', '😂', '🥺', '😳', '😏', '😤', '🙄', '😴', '🤔', '😭', '❤️', '🐋', '🦐', '🌊', '✨', '👀', '👍', '🎉', '🙏', '😘'];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: context.xi.surface,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+          child: Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final e in emojis)
+                InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () {
+                    _controller.text = _controller.text + e;
+                    _controller.selection =
+                        TextSelection.collapsed(offset: _controller.text.length);
+                    Navigator.pop(ctx);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(e, style: const TextStyle(fontSize: 26)),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Map<String, dynamic>? _quoteJson() {
     final q = _quote;
     if (q == null || q.text.trim().isEmpty) return null;
@@ -391,6 +461,7 @@ class _ChatPageState extends State<ChatPage> {
         children: [
           Column(
             children: [
+          if (_perm == 'danger-full-access') _permBar(),
           Expanded(
             child: rows.isEmpty
                 ? Center(
@@ -447,7 +518,7 @@ class _ChatPageState extends State<ChatPage> {
                       ),
                     ),
                   ),
-                  IconButton(onPressed: () => _todo('表情'), icon: const Icon(Icons.emoji_emotions_outlined)),
+                  IconButton(onPressed: _showEmojiPanel, icon: const Icon(Icons.emoji_emotions_outlined)),
                   IconButton(onPressed: _showAttachMenu, icon: const Icon(Icons.add_circle_outline)),
                   FilledButton(
                     onPressed: _busy ? null : _send,
