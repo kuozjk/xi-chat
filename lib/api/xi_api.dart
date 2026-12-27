@@ -148,6 +148,13 @@ class XiApi {
     await _post('/api/model', body);
   }
 
+  Future<Map<String, dynamic>> tasks() => _get('/api/tasks');
+
+  Future<Map<String, dynamic>> taskNew(String title, String prompt, String time) =>
+      _post('/api/task/new', {'title': title, 'prompt': prompt, 'time': time});
+
+  Future<Map<String, dynamic>> taskRun(String id) => _post('/api/task/run', {'id': id});
+
   Future<Map<String, dynamic>> proactive() => _get('/api/proactive');
 
   Future<Map<String, dynamic>> setProactive(bool on) =>
