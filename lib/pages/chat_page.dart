@@ -37,6 +37,8 @@ class _ChatPageState extends State<ChatPage> {
   _Msg? _quote;
   String? _perm;
   bool _offline = false;
+  String? _patNotice;
+  Timer? _patTimer;
   bool _needPin = false;
   bool _busy = false;
 
@@ -80,6 +82,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    _patTimer?.cancel();
     XiAudio.stop();
     _sub?.cancel();
     _scroll.dispose();
@@ -240,6 +243,15 @@ class _ChatPageState extends State<ChatPage> {
     if (type == 'hello') {
       _reload();
     }
+  }
+
+  void _patPat() {
+    HapticFeedback.lightImpact();
+    _patTimer?.cancel();
+    setState(() => _patNotice = '你 拍了拍 汐');
+    _patTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _patNotice = null);
+    });
   }
 
   Future<void> _send() async {
@@ -472,7 +484,9 @@ class _ChatPageState extends State<ChatPage> {
         backgroundColor: context.xi.bg,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 0,
-        title: Row(
+        title: GestureDetector(
+          onDoubleTap: _patPat,
+          child: Row(
           children: [
             CircleAvatar(
                 radius: 16,
@@ -488,6 +502,7 @@ class _ChatPageState extends State<ChatPage> {
               ],
             ),
           ],
+          ),
         ),
         actions: [
           if (thinking)
@@ -503,6 +518,26 @@ class _ChatPageState extends State<ChatPage> {
       ),
       body: Stack(
         children: [
+          if (_patNotice != null)
+            Positioned(
+              top: 10,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: context.xi.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: context.xi.line, width: 0.6),
+                    ),
+                    child: Text(_patNotice!,
+                        style: TextStyle(fontSize: 12, color: context.xi.muted)),
+                  ),
+                ),
+              ),
+            ),
           Column(
             children: [
           if (_perm == 'danger-full-access') _permBar(),
@@ -650,10 +685,13 @@ class _ChatPageState extends State<ChatPage> {
         if (!mine)
           Padding(
             padding: const EdgeInsets.only(right: 6, top: 4),
-            child: CircleAvatar(
-              radius: 14,
-              backgroundColor: context.xi.mine,
-              child: Text('汐', style: TextStyle(fontSize: 11, color: context.xi.onMine)),
+            child: GestureDetector(
+              onDoubleTap: _patPat,
+              child: CircleAvatar(
+                radius: 14,
+                backgroundColor: context.xi.mine,
+                child: Text('汐', style: TextStyle(fontSize: 11, color: context.xi.onMine)),
+              ),
             ),
           ),
         Flexible(child: GestureDetector(
