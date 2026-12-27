@@ -14,6 +14,7 @@ class _PermissionPageState extends State<PermissionPage> {
   bool _loading = true;
   String _error = '';
   String _current = '';
+  String _defaultPreset = '';
   bool _busy = false;
 
   static const _presets = [
@@ -40,6 +41,7 @@ class _PermissionPageState extends State<PermissionPage> {
       if (!mounted) return;
       setState(() {
         _current = (j['current'] ?? '').toString();
+        _defaultPreset = (j['defaultPreset'] ?? '').toString();
         _loading = false;
       });
     } catch (e) {
@@ -70,6 +72,13 @@ class _PermissionPageState extends State<PermissionPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  String _label(String key) {
+    for (final p in _presets) {
+      if (p.$1 == key) return p.$2;
+    }
+    return key;
   }
 
   @override
@@ -110,7 +119,10 @@ class _PermissionPageState extends State<PermissionPage> {
                     ),
                   ),
                 const SizedBox(height: 8),
-                Text('新聊天默认权限、手机操控确认方式，后面接上',
+                if (_defaultPreset.isNotEmpty)
+                  Text('新聊天默认：${_label(_defaultPreset)}',
+                      style: TextStyle(fontSize: 12, color: xi.muted)),
+                Text('手机操控确认方式、审批卡，后面接上',
                     style: TextStyle(fontSize: 12, color: xi.muted)),
               ],
             ),
