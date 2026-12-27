@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 import 'about_page.dart';
 import 'chat_page.dart';
@@ -61,7 +62,7 @@ class _ChatsTabState extends State<_ChatsTab> {
   }
 
   Future<void> _load() async {
-    await XiApi.I.restore();
+    await XiAutoLogin.ensure();
     if (!mounted) return;
     if (!XiApi.I.loggedIn) {
       setState(() {

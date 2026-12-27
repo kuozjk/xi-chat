@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 
 class PermissionPage extends StatefulWidget {
@@ -28,7 +29,7 @@ class _PermissionPageState extends State<PermissionPage> {
   }
 
   Future<void> _load() async {
-    await XiApi.I.restore();
+    await XiAutoLogin.ensure();
     if (!mounted) return;
     setState(() {
       _loading = true;

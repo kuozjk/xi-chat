@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 
 class ModelPage extends StatefulWidget {
@@ -22,7 +23,7 @@ class _ModelPageState extends State<ModelPage> {
   }
 
   Future<void> _load() async {
-    await XiApi.I.restore();
+    await XiAutoLogin.ensure();
     if (!mounted) return;
     if (!XiApi.I.loggedIn) {
       setState(() {

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../audio/xi_audio.dart';
 import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
 import '../chat/message_split.dart';
 import '../picker/xi_picker.dart';
 import 'permission_page.dart';
@@ -92,7 +93,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _boot() async {
-    await XiApi.I.restore();
+    await XiAutoLogin.ensure();
     if (!mounted) return;
     if (!XiApi.I.loggedIn) {
       setState(() => _needPin = true);

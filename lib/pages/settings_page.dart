@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
@@ -36,7 +37,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _backupChat() async {
-    await XiApi.I.restore();
+    await XiAutoLogin.ensure();
     if (!XiApi.I.loggedIn) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -137,17 +138,23 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (picked == null) return;
     await XiApi.setBase(picked);
-    String pinHint = '';
+    String msg = '切好了，回消息页重进汐（可能要重新输暗号）。';
     if (picked.endsWith('3083')) {
       try {
         final pin = await _ch.invokeMethod<String>('getOwnPin');
-        if (pin != null && pin.isNotEmpty) pinHint = ' 新暗号：$pin';
+        if (pin != null && pin.isNotEmpty) {
+          final ok = await XiApi.I.login(pin);
+          msg = ok
+              ? '切到自带引擎了，暗号也自动登上了。'
+              : '切到自带引擎了，暗号 $pin 没登上，回聊天重输一下。';
+        } else {
+          msg = '切到自带引擎了，但引擎还没准备好暗号——等它起来（看通知栏）再切一次。';
+        }
       } catch (_) {}
     }
     setState(() {});
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('切好了，回消息页重进汐（可能要重新输暗号）。$pinHint')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
