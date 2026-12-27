@@ -16,6 +16,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    final xi = context.xi;
     return Scaffold(
       body: IndexedStack(
         index: _index,
@@ -43,6 +44,7 @@ class _ChatsTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final xi = context.xi;
     return Scaffold(
       appBar: AppBar(
         title: const Text('汐', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -74,6 +76,7 @@ class _DiscoverTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final xi = context.xi;
     return Scaffold(
       appBar: AppBar(title: const Text('发现')),
       body: Center(child: Text('朋友圈（后面接上）', style: TextStyle(color: xi.muted))),
