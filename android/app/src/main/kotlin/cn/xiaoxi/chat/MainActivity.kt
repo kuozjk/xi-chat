@@ -25,7 +25,11 @@ class MainActivity : FlutterActivity() {
                             player = null
                             val mp = MediaPlayer()
                             if (!cookie.isNullOrEmpty()) {
-                                mp.setDataSource(url, mapOf("Cookie" to cookie))
+                                mp.setDataSource(
+                                    applicationContext,
+                                    android.net.Uri.parse(url),
+                                    mapOf("Cookie" to cookie)
+                                )
                             } else {
                                 mp.setDataSource(url)
                             }
