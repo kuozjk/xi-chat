@@ -1,12 +1,114 @@
 package cn.xiaoxi.chat
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaPlayer
+import android.media.MediaRecorder
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private var player: MediaPlayer? = null
+    private var recorder: AudioRecord? = null
+    private var recThread: Thread? = null
+    private var recOut: ByteArrayOutputStream? = null
+    private var recRunning = false
+    private var pendingPermResult: MethodChannel.Result? = null
+    private val recLock = Object()
+
+    private fun hasMic(): Boolean =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 7004) {
+            val ok = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val pending = pendingPermResult
+            pendingPermResult = null
+            pending?.success(if (ok) startRecording() else false)
+        }
+    }
+
+    private fun wavHeader(dataLen: Int): ByteArray {
+        val h = ByteArray(44)
+        fun str(off: Int, s: String) { for (i in s.indices) h[off + i] = s[i].code.toByte() }
+        fun i32(off: Int, v: Int) {
+            h[off] = v.toByte(); h[off + 1] = (v shr 8).toByte()
+            h[off + 2] = (v shr 16).toByte(); h[off + 3] = (v shr 24).toByte()
+        }
+        fun i16(off: Int, v: Int) { h[off] = v.toByte(); h[off + 1] = (v shr 8).toByte() }
+        str(0, "RIFF"); i32(4, 36 + dataLen); str(8, "WAVE"); str(12, "fmt ")
+        i32(16, 16); i16(20, 1); i16(22, 1); i32(24, 16000); i32(28, 32000)
+        i16(32, 2); i16(34, 16); str(36, "data"); i32(40, dataLen)
+        return h
+    }
+
+    private fun startRecording(): Boolean {
+        stopRecording()
+        val minBuf = AudioRecord.getMinBufferSize(
+            16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        val bufSize = maxOf(minBuf * 2, 8192)
+        val rec = AudioRecord(
+            MediaRecorder.AudioSource.MIC, 16000,
+            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize
+        )
+        if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            rec.release()
+            return false
+        }
+        val out = ByteArrayOutputStream()
+        rec.startRecording()
+        recorder = rec
+        recOut = out
+        recRunning = true
+        recThread = Thread {
+            val buf = ShortArray(bufSize / 2)
+            while (recRunning) {
+                val n = rec.read(buf, 0, buf.size)
+                if (n > 0) {
+                    val b = java.nio.ByteBuffer.allocate(n * 2)
+                        .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until n) b.putShort(buf[i])
+                    synchronized(recLock) { out.write(b.array()) }
+                }
+            }
+        }.also { it.start() }
+        return true
+    }
+
+    private fun stopRecording(): String? {
+        val out: ByteArrayOutputStream
+        synchronized(recLock) {
+            recRunning = false
+            val rec = recorder ?: return null
+            recorder = null
+            try { rec.stop() } catch (_: Exception) {}
+            rec.release()
+            out = recOut ?: return null
+            recOut = null
+        }
+        try { recThread?.join(500) } catch (_: Exception) {}
+        recThread = null
+        val pcm = out.toByteArray()
+        if (pcm.isEmpty()) return null
+        val file = File(cacheDir, "xi_rec.wav")
+        file.outputStream().use { fos ->
+            fos.write(wavHeader(pcm.size))
+            fos.write(pcm)
+        }
+        return file.absolutePath
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -59,6 +161,15 @@ class MainActivity : FlutterActivity() {
                         player = null
                         result.success(true)
                     }
+                    "startRecord" -> {
+                        if (hasMic()) {
+                            result.success(startRecording())
+                        } else {
+                            pendingPermResult = result
+                            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7004)
+                        }
+                    }
+                    "stopRecord" -> result.success(stopRecording())
                     else -> result.notImplemented()
                 }
             }

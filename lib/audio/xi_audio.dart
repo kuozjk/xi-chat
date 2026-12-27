@@ -19,3 +19,20 @@ class XiAudio {
     } catch (_) {}
   }
 }
+
+  static Future<bool> startRecord() async {
+    try {
+      final r = await _ch.invokeMethod<bool>('startRecord');
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> stopRecord() async {
+    try {
+      return await _ch.invokeMethod<String>('stopRecord');
+    } catch (_) {
+      return null;
+    }
+  }

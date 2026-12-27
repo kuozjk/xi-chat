@@ -100,6 +100,11 @@ class XiApi {
     return Map<String, dynamic>.from(j);
   }
 
+  Future<String> asr(String dataUrl) async {
+    final j = await _post('/api/asr', {'data': dataUrl});
+    return (j['text'] ?? '').toString();
+  }
+
   Future<Map<String, dynamic>> tts(String messageId) async {
     return _post('/api/tts', {'id': messageId});
   }

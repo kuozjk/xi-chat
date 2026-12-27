@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../audio/xi_audio.dart';
@@ -22,6 +24,7 @@ class _ChatPageState extends State<ChatPage> {
   bool _everLoaded = false;
   StreamSubscription<Map<String, dynamic>>? _sub;
   String _status = 'idle';
+  bool _recording = false;
   bool _needPin = false;
   bool _busy = false;
 
@@ -216,7 +219,7 @@ class _ChatPageState extends State<ChatPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('汐', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
-                Text(thinking ? '对方正在输入…' : '在线',
+                Text(_recording ? '正在听…' : (thinking ? '对方正在输入…' : '在线'),
                     style: TextStyle(fontSize: 11, color: context.xi.muted)),
               ],
             ),
@@ -252,7 +255,15 @@ class _ChatPageState extends State<ChatPage> {
               padding: const EdgeInsets.fromLTRB(6, 6, 8, 10),
               child: Row(
                 children: [
-                  IconButton(onPressed: () => _todo('语音输入'), icon: const Icon(Icons.mic_none)),
+                  GestureDetector(
+                    onLongPressStart: (_) => _startRecord(),
+                    onLongPressEnd: (_) => _stopRecordSend(),
+                    child: IconButton(
+                      onPressed: () => _todo('按住说话，松开发送'),
+                      icon: Icon(_recording ? Icons.mic : Icons.mic_none,
+                          color: _recording ? context.xi.danger : null),
+                    ),
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _controller,
@@ -415,6 +426,43 @@ class _ChatPageState extends State<ChatPage> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('朗读没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _startRecord() async {
+    if (!mounted || _recording) return;
+    setState(() => _recording = true);
+    final ok = await XiAudio.startRecord();
+    if (!ok && mounted) {
+      setState(() => _recording = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('需要麦克风权限')));
+    }
+  }
+
+  Future<void> _stopRecordSend() async {
+    if (!_recording) return;
+    setState(() => _recording = false);
+    try {
+      final path = await XiAudio.stopRecord();
+      if (path == null) return;
+      final bytes = await File(path).readAsBytes();
+      if (bytes.length < 2000) return;
+      final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
+      final text = await XiApi.I.asr(dataUrl);
+      if (!mounted) return;
+      if (text.trim().isEmpty) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('没听清，再说一次')));
+        return;
+      }
+      _controller.text = text.trim();
+      await _send();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没听清：$e')));
       }
     }
   }
