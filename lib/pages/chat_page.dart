@@ -8,6 +8,7 @@ import '../api/xi_api.dart';
 import '../chat/message_split.dart';
 import '../picker/xi_picker.dart';
 import 'permission_page.dart';
+import 'voice_call_page.dart';
 import '../theme/tokens.dart';
 
 class ChatPage extends StatefulWidget {
@@ -466,6 +467,12 @@ class _ChatPageState extends State<ChatPage> {
         actions: [
           if (thinking)
             TextButton(onPressed: _stop, child: const Text('停下')),
+          IconButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const VoiceCallPage()),
+            ),
+            icon: const Icon(Icons.call_outlined),
+          ),
           IconButton(onPressed: _reload, icon: const Icon(Icons.refresh)),
         ],
       ),

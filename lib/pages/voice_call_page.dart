@@ -1,0 +1,220 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import '../api/xi_api.dart';
+import '../audio/xi_audio.dart';
+import '../theme/tokens.dart';
+
+/// 简易语音通话：按住说话 → 识别发送 → 汐回复后朗读。
+class VoiceCallPage extends StatefulWidget {
+  const VoiceCallPage({super.key});
+
+  @override
+  State<VoiceCallPage> createState() => _VoiceCallPageState();
+}
+
+class _VoiceCallPageState extends State<VoiceCallPage> {
+  StreamSubscription<Map<String, dynamic>>? _sub;
+  final Set<String> _known = {};
+  bool _recording = false;
+  bool _thinking = false;
+  int _seconds = 0;
+  Timer? _timer;
+  String _lastText = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _seconds++);
+    });
+    _boot();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _sub?.cancel();
+    XiAudio.stop();
+    super.dispose();
+  }
+
+  Future<void> _boot() async {
+    await XiApi.I.restore();
+    try {
+      final hist = await XiApi.I.history(limit: 30);
+      for (final m in hist) {
+        final id = (m['id'] ?? '').toString();
+        if (id.isNotEmpty) _known.add(id);
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    _sub = XiApi.I.events().listen(_onEvent);
+  }
+
+  void _onEvent(Map<String, dynamic> ev) {
+    if (!mounted) return;
+    final type = ev['type'];
+    if (type == 'status') {
+      final s = (ev['status'] ?? 'idle').toString();
+      setState(() => _thinking = s == 'thinking');
+      return;
+    }
+    if (type != 'update' && type != 'message') return;
+    final m = ev['message'];
+    if (m is! Map || m['live'] == true) return;
+    final id = (m['id'] ?? '').toString();
+    final role = (m['role'] ?? '').toString();
+    final text = (m['text'] ?? '').toString();
+    if (id.isEmpty || _known.contains(id)) return;
+    _known.add(id);
+    if (role != 'assistant' || text.trim().isEmpty) return;
+    setState(() => _lastText = text);
+    _speak(id);
+  }
+
+  Future<void> _speak(String id) async {
+    try {
+      final j = await XiApi.I.tts(id);
+      final att = j['attachment'];
+      final attId = att is Map ? (att['id'] ?? '').toString() : '';
+      if (attId.isEmpty) return;
+      await XiAudio.play(
+        'http://127.0.0.1:3082/api/att?id=$attId',
+        cookie: XiApi.I.cookie,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _startRec() async {
+    if (_recording) return;
+    XiAudio.stop();
+    setState(() => _recording = true);
+    final ok = await XiAudio.startRecord();
+    if (!ok && mounted) {
+      setState(() => _recording = false);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('需要麦克风权限')));
+    }
+  }
+
+  Future<void> _stopRec() async {
+    if (!_recording) return;
+    setState(() => _recording = false);
+    try {
+      final path = await XiAudio.stopRecord();
+      if (path == null) return;
+      final bytes = await File(path).readAsBytes();
+      if (bytes.length < 2000) return;
+      final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
+      final text = (await XiApi.I.asr(dataUrl)).trim();
+      if (!mounted) return;
+      if (text.isEmpty) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('没听清，再说一次')));
+        return;
+      }
+      await XiApi.I.send(text);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没听清：$e')));
+      }
+    }
+  }
+
+  String _mmss(int s) => '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return Scaffold(
+      backgroundColor: xi.bg,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 24, 20, 28),
+          child: Column(
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: Icon(Icons.keyboard_arrow_down, color: xi.muted, size: 30),
+                ),
+              ),
+              const Spacer(),
+              CircleAvatar(
+                radius: 58,
+                backgroundColor: xi.mine,
+                child: Text('汐', style: TextStyle(fontSize: 48, color: xi.onMine)),
+              ),
+              const SizedBox(height: 18),
+              const Text('汐', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              Text(
+                _recording ? '正在听…' : (_thinking ? '对方正在回你…' : '通话中 ${_mmss(_seconds)}'),
+                style: TextStyle(fontSize: 14, color: xi.muted),
+              ),
+              const SizedBox(height: 20),
+              if (_lastText.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(
+                      color: xi.surface,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: xi.line, width: 0.6)),
+                  child: Text(_lastText,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: xi.text)),
+                ),
+              const Spacer(),
+              Text('按住说话，松开发送', style: TextStyle(fontSize: 12, color: xi.muted)),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  _roundBtn(
+                    context,
+                    icon: Icons.call_end_rounded,
+                    color: const Color(0xFFD9534F),
+                    onTap: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: 48),
+                  GestureDetector(
+                    onLongPressStart: (_) => _startRec(),
+                    onLongPressEnd: (_) => _stopRec(),
+                    child: Container(
+                      width: 76,
+                      height: 76,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _recording ? xi.accent : xi.primary,
+                      ),
+                      child: Icon(Icons.mic,
+                          color: _recording ? xi.onMine : Colors.white, size: 34),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _roundBtn(BuildContext context, {required IconData icon, required Color color, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 56,
+        height: 56,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+        child: Icon(icon, color: Colors.white, size: 26),
+      ),
+    );
+  }
+}
