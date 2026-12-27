@@ -4,6 +4,7 @@ import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 import 'about_page.dart';
+import 'my_xi_page.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
 
@@ -280,8 +281,9 @@ class _MeTabState extends State<_MeTab> {
           ListTile(
             title: const Text('我的汐'),
             subtitle: const Text('人设、记忆、语音'),
-            onTap: () => ScaffoldMessenger.of(context)
-                .showSnackBar(const SnackBar(content: Text('我的汐：后面做'))),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const MyXiPage()),
+            ),
           ),
           ListTile(
             title: const Text('设置'),
