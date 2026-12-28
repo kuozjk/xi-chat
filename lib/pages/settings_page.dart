@@ -410,13 +410,13 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 ListTile(
                   title: const Text('自带引擎（3083）'),
-                  subtitle: const Text('首次要解包运行环境，会慢一点'),
+                  subtitle: const Text('自带运行环境，点启动就行（首次要解包会久一点）'),
                   trailing: TextButton(onPressed: _startOwnEngine, child: const Text('启动')),
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(
-                  title: const Text('选择运行环境包'),
-                  subtitle: const Text('选 xiaoxi-rootfs-arm64-v8a.tar.xz，选完自动准备'),
+                  title: const Text('选择运行环境包（一般不用）'),
+                  subtitle: const Text('包里已经带了基础环境；要换别的包时再选'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _pickRootfs,
                 ),

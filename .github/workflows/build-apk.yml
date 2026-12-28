@@ -25,6 +25,15 @@ jobs:
           cache: true
       - name: flutter version
         run: flutter --version
+      - name: fetch bundled runtime base
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p android/app/src/main/assets/runtime
+          curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+            "https://api.github.com/repos/kuozjk/xi-chat/releases/assets/956212968" \
+            -o android/app/src/main/assets/runtime/xiaoxi-rootfs-arm64-v8a.tar.xz
+          ls -la android/app/src/main/assets/runtime/
       - name: prepare signing
         if: env.KEYSTORE_B64 != ''
         run: |

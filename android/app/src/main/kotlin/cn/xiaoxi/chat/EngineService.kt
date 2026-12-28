@@ -124,10 +124,21 @@ class EngineService : Service() {
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                     "DSH-Go/xiaoxi-rootfs-arm64-v8a.tar.xz"
                 )
-                val tar = when {
+                var tar: File? = when {
                     cached.exists() && cached.length() > 0 -> cached
                     publicTar.exists() -> publicTar
                     else -> null
+                }
+                if (tar == null) {
+                    try {
+                        setText("正在取包里带的运行环境…")
+                        assets.open("runtime/xiaoxi-rootfs-arm64-v8a.tar.xz").use { inp ->
+                            FileOutputStream(cached).use { outp -> inp.copyTo(outp) }
+                        }
+                        if (cached.length() > 0) tar = cached
+                    } catch (e: Exception) {
+                        log("bundled runtime missing: " + e.message)
+                    }
                 }
                 if (tar == null) {
                     setText("还没选运行环境包：设置 → 引擎 → 选择运行环境包")
