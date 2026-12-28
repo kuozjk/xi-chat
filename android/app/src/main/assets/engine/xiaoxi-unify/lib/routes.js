@@ -1517,6 +1517,32 @@ async function handleApprovalAnswer(plugin, req, res) {
   sendJson(res, 200, { ok: true, id, decision })
 }
 
+/* ------------------------------------------------------------------ plan */
+
+async function handlePlan(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const sessionId = await boundSessionId(plugin)
+  const svc = plugin.ctx.get?.('planMode')
+  if (!svc || typeof svc.get !== 'function' || typeof svc.set !== 'function') {
+    throw new HttpError(503, '这个引擎没有计划模式')
+  }
+  const agent = plugin.ctx.get?.('agents')?.get?.(sessionId) || plugin.ctx.agents?.get?.(sessionId)
+  if (!agent) throw new HttpError(503, '汐这会儿不在线')
+  if (req.method === 'POST') {
+    const body = await readJson(req, 8 * 1024)
+    const active = body.active === true
+    const result = svc.set(agent, active)
+    const s = svc.get(agent)
+    sendJson(res, 200, {
+      ok: true, result,
+      active: s?.active === true, pending: s?.pending === true,
+    })
+    return
+  }
+  const s = svc.get(agent)
+  sendJson(res, 200, { ok: true, active: s?.active === true, pending: s?.pending === true })
+}
+
 /* ------------------------------------------------------------------- pat */
 
 async function handlePat(plugin, req, res, url) {
@@ -1725,6 +1751,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
     route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url) })),
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
+    route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),
     route('exact', '/api/approvals', byMethod({ GET: (req, res, url) => handleApprovals(plugin, req, res, url) })),
     route('exact', '/api/approval', byMethod({ POST: (req, res) => handleApprovalAnswer(plugin, req, res) })),
     route('exact', '/api/models', byMethod({ GET: (req, res) => handleModels(plugin, req, res) })),

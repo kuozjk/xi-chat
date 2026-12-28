@@ -40,6 +40,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _resumed = true;
   bool _approvalOpen = false;
   bool _autoAllow = false;
+  bool _planActive = false;
   final Set<String> _approvalSeen = {};
   _Msg? _quote;
   String? _perm;
@@ -121,6 +122,37 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _sub = XiApi.I.events().listen(_onEvent);
     _loadPerm();
     _loadApprovals();
+    _loadPlan();
+  }
+
+  Future<void> _loadPlan() async {
+    try {
+      final j = await XiApi.I.plan();
+      if (!mounted) return;
+      setState(() {
+        _planActive = j['active'] == true;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _togglePlan() async {
+    try {
+      final j = await XiApi.I.setPlan(!_planActive);
+      if (!mounted) return;
+      final queued = j['result'] == 'queued';
+      setState(() {
+        _planActive = j['active'] == true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(queued
+              ? '先出方案：下一轮生效'
+              : (j['active'] == true ? '先出方案：开了，批了才动手' : '先出方案：关了'))));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没切成：$e')));
+      }
+    }
   }
 
   Future<void> _loadApprovals() async {
@@ -472,6 +504,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  Widget _planBar() {
+    return GestureDetector(
+      onTap: _togglePlan,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        color: context.xi.soft,
+        child: Row(
+          children: [
+            Icon(Icons.lightbulb_outline, size: 14, color: context.xi.primary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('先出方案：先给方案，你批了才动手 · 点这里关',
+                  style: TextStyle(fontSize: 12, color: context.xi.primary)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _autoAllowBar() {
     return Container(
       width: double.infinity,
@@ -731,6 +784,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
             icon: const Icon(Icons.call_outlined),
           ),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'plan') _togglePlan();
+              if (v == 'perm') {
+                Navigator.of(context)
+                    .push(MaterialPageRoute(builder: (_) => const PermissionPage()))
+                    .then((_) => _loadPerm());
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'plan',
+                child: Text(_planActive ? '先出方案：开（点掉落）' : '先出方案：关（点开）'),
+              ),
+              const PopupMenuItem(value: 'perm', child: Text('权限')),
+            ],
+          ),
           IconButton(onPressed: _reload, icon: const Icon(Icons.refresh)),
         ],
       ),
@@ -761,6 +831,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_perm != null && _perm!.isNotEmpty) _permBar(),
           if (_offline) _offlineBar(),
           if (_autoAllow) _autoAllowBar(),
+          if (_planActive) _planBar(),
           Expanded(
             child: rows.isEmpty
                 ? Center(

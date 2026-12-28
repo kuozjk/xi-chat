@@ -208,6 +208,11 @@ class XiApi {
 
   Future<Map<String, dynamic>> pat() => _post('/api/pat', {});
 
+  Future<Map<String, dynamic>> plan() => _get('/api/plan');
+
+  Future<Map<String, dynamic>> setPlan(bool active) =>
+      _post('/api/plan', {'active': active});
+
   Future<Map<String, dynamic>> memory() => _get('/api/memory');
 
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
