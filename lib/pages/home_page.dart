@@ -5,6 +5,7 @@ import '../api/xi_api.dart';
 import '../audio/xi_notify.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 import 'about_page.dart';
 import 'my_xi_page.dart';
 import 'chat_page.dart';
@@ -29,25 +30,143 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final xi = context.xi;
     return Scaffold(
       body: IndexedStack(
         index: _index,
         children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        height: 64,
-        backgroundColor: xi.surface,
-        indicatorColor: xi.accent.withValues(alpha: 0.22),
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), selectedIcon: Icon(Icons.chat_bubble), label: '消息'),
-          NavigationDestination(icon: Icon(Icons.explore_outlined), selectedIcon: Icon(Icons.explore), label: '发现'),
-          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: '我'),
-        ],
+      bottomNavigationBar: _TideNavBar(
+        index: _index,
+        onChanged: (i) => setState(() => _index = i),
       ),
+    );
+  }
+}
+
+class _TideNavBar extends StatelessWidget {
+  final int index;
+  final ValueChanged<int> onChanged;
+  const _TideNavBar({required this.index, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    const items = [
+      (Icons.chat_bubble_outline, Icons.chat_bubble, '消息'),
+      (Icons.explore_outlined, Icons.explore, '发现'),
+      (Icons.person_outline, Icons.person, '我'),
+    ];
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+        child: Container(
+          height: 58,
+          decoration: BoxDecoration(
+            color: xi.surface,
+            borderRadius: BorderRadius.circular(29),
+            border: Border.all(color: xi.line, width: 0.7),
+            boxShadow: [
+              BoxShadow(
+                color: (dark ? Colors.black : const Color(0xFF0F3C48))
+                    .withValues(alpha: dark ? 0.35 : 0.08),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              for (var i = 0; i < items.length; i++)
+                Expanded(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(29),
+                    onTap: () => onChanged(i),
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: index == i ? xi.soft : Colors.transparent,
+                          borderRadius: BorderRadius.circular(21),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(index == i ? items[i].$2 : items[i].$1,
+                                size: 21, color: index == i ? xi.primary : xi.muted),
+                            const SizedBox(height: 1),
+                            Text(items[i].$3,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: index == i ? xi.primary : xi.muted,
+                                  fontWeight: index == i ? FontWeight.w600 : FontWeight.w400,
+                                )),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RoundIconButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback? onTap;
+  const _RoundIconButton({required this.icon, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return Material(
+      color: Colors.transparent,
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Container(
+          width: 36,
+          height: 36,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: xi.surface,
+            border: Border.all(color: xi.line, width: 0.7),
+          ),
+          child: Icon(icon, size: 19, color: xi.text),
+        ),
+      ),
+    );
+  }
+}
+
+class _TideAvatar extends StatelessWidget {
+  final double size;
+  final String text;
+  const _TideAvatar({this.size = 40, this.text = '汐'});
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+      ),
+      child: Text(text,
+          style: TextStyle(
+              color: Colors.white,
+              fontSize: size * 0.42,
+              fontWeight: FontWeight.w600)),
     );
   }
 }
@@ -193,68 +312,197 @@ class _ChatsTabState extends State<_ChatsTab> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final q = _query.trim().toLowerCase();
+    final visible = _items
+        .where((it) => q.isEmpty || (it['title'] ?? '').toString().toLowerCase().contains(q))
+        .toList();
     return Scaffold(
-      appBar: AppBar(
-        title: _searching
-            ? TextField(
-                autofocus: true,
-                decoration: const InputDecoration(hintText: '搜聊天…', border: InputBorder.none),
-                onChanged: (v) => setState(() => _query = v),
-              )
-            : const Text('消息', style: TextStyle(fontWeight: FontWeight.w700)),
-        actions: [
-          IconButton(
-            onPressed: () => setState(() {
-              _searching = !_searching;
-              if (!_searching) _query = '';
-            }),
-            icon: Icon(_searching ? Icons.close : Icons.search),
-          ),
-          IconButton(onPressed: _new, icon: const Icon(Icons.add_circle_outline)),
-          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          children: [
-            if (!_loggedIn)
-              ListTile(
-                leading: CircleAvatar(backgroundColor: xi.mine, child: Text('汐', style: TextStyle(color: xi.onMine))),
-                title: const Text('汐'),
-                subtitle: Text('点开，输入暗号连接', style: TextStyle(color: xi.muted)),
-                onTap: () => _open(null),
-              )
-            else if (_loading)
-              const Padding(
-                padding: EdgeInsets.all(32),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_items.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(32),
-                child: Center(child: Text('还没有聊天，点右上角 ＋ 新建', style: TextStyle(color: xi.muted))),
-              )
-            else
-              for (final item in _items.where((it) =>
-                  _query.trim().isEmpty ||
-                  (it['title'] ?? '').toString().toLowerCase().contains(_query.trim().toLowerCase())))
-                ListTile(
-                  leading: CircleAvatar(backgroundColor: xi.mine, child: Text('汐', style: TextStyle(color: xi.onMine))),
-                  title: Text(
-                    ((item['title'] ?? '').toString().trim().isEmpty) ? '新聊天' : item['title'].toString(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+      backgroundColor: xi.bg,
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+            children: [
+              Row(
+                children: [
+                  Text('DSH Chat',
+                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
+                  const Spacer(),
+                  _RoundIconButton(
+                    icon: _searching ? Icons.close : Icons.search,
+                    onTap: () => setState(() {
+                      _searching = !_searching;
+                      if (!_searching) _query = '';
+                    }),
                   ),
-                  subtitle: Text(_time(item['updatedAt']), style: TextStyle(color: xi.muted, fontSize: 12)),
-                  trailing: item['sessionId'] == _bound
-                      ? Text('当前', style: TextStyle(fontSize: 11, color: xi.primary))
-                      : null,
-                  onTap: () => _open(item['sessionId'].toString()),
-                  onLongPress: () => _rename(item['sessionId'].toString(), (item['title'] ?? '').toString()),
+                  const SizedBox(width: 8),
+                  _RoundIconButton(icon: Icons.add, onTap: _new),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: 64,
+                height: 3,
+                margin: const EdgeInsets.only(left: 2),
+                decoration: BoxDecoration(
+                  color: xi.accent.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(2),
                 ),
-          ],
+              ),
+              const SizedBox(height: 14),
+              if (_searching)
+                TextField(
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: '搜聊天…',
+                    prefixIcon: Icon(Icons.search, size: 20),
+                  ),
+                  onChanged: (v) => setState(() => _query = v),
+                )
+              else
+                GestureDetector(
+                  onTap: () => setState(() => _searching = true),
+                  child: Container(
+                    height: 46,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    decoration: BoxDecoration(
+                      color: xi.surface,
+                      borderRadius: BorderRadius.circular(23),
+                      border: Border.all(color: xi.line, width: 0.7),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.search, size: 19, color: xi.muted),
+                        const SizedBox(width: 8),
+                        Text('搜聊天…', style: TextStyle(fontSize: 14, color: xi.muted)),
+                      ],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 14),
+              TideCard(
+                color: xi.soft,
+                outline: false,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const MyXiPage()),
+                ),
+                child: Row(
+                  children: [
+                    const _TideAvatar(size: 40),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('当前角色 · 汐',
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: xi.text)),
+                          const SizedBox(height: 2),
+                          Text('在线 · 妹妹', style: TextStyle(fontSize: 11, color: xi.muted)),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: xi.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: xi.line, width: 0.7),
+                      ),
+                      child: Text('切换',
+                          style: TextStyle(fontSize: 11, color: xi.primary, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              Padding(
+                padding: const EdgeInsets.only(left: 8, bottom: 6),
+                child: Text('消息', style: TextStyle(fontSize: 12, color: xi.muted)),
+              ),
+              if (!_loggedIn)
+                TideCard(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  onTap: () => _open(null),
+                  child: Row(
+                    children: [
+                      const _TideAvatar(size: 40),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('汐',
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: xi.text)),
+                            const SizedBox(height: 2),
+                            Text('点开，输入暗号连接',
+                                style: TextStyle(fontSize: 11, color: xi.muted)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (_loading)
+                const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (visible.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Center(
+                    child: Text('还没有聊天，点右上角 ＋ 新建',
+                        style: TextStyle(color: xi.muted)),
+                  ),
+                )
+              else
+                for (final item in visible)
+                  TideCard(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    onTap: () => _open(item['sessionId'].toString()),
+                    child: Row(
+                      children: [
+                        const _TideAvatar(size: 40),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                ((item['title'] ?? '').toString().trim().isEmpty)
+                                    ? '新聊天'
+                                    : item['title'].toString(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 15, fontWeight: FontWeight.w600, color: xi.text),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                item['sessionId'] == _bound
+                                    ? '当前 · ${_time(item['updatedAt'])}'
+                                    : _time(item['updatedAt']),
+                                style: TextStyle(fontSize: 11, color: xi.muted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          tooltip: '改名字',
+                          onPressed: () => _rename(
+                              item['sessionId'].toString(), (item['title'] ?? '').toString()),
+                          icon: Icon(Icons.more_horiz, size: 20, color: xi.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+            ],
+          ),
         ),
       ),
     );
