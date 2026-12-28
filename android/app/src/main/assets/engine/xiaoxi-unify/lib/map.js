@@ -110,8 +110,27 @@ export function mapEvent(event, options = {}) {
       }
       return { type: 'status', status: 'idle' }
     }
-    case 'tool/call':
-      return { type: 'tool', name: String(data?.name || 'tool'), callId: String(data?.callId || '') }
+    case 'tool/call': {
+      const name = String(data?.name || 'tool')
+      let arg = ''
+      try {
+        const raw = typeof data?.arguments === 'string' ? data.arguments : ''
+        if (raw) {
+          const obj = JSON.parse(raw)
+          const parts = []
+          if (obj && typeof obj === 'object') {
+            for (const [k, v] of Object.entries(obj)) {
+              if (/token|password|secret|api[_-]?key/i.test(k)) continue
+              const sv = typeof v === 'string' ? v : JSON.stringify(v)
+              parts.push(`${k}=${String(sv).replace(/\s+/g, ' ').slice(0, 40)}`)
+              if (parts.join(' ').length > 80) break
+            }
+          }
+          arg = parts.join(' ').slice(0, 100)
+        }
+      } catch { arg = '' }
+      return { type: 'tool', name, callId: String(data?.callId || ''), arg }
+    }
     case 'session/title': {
       const title = data?.title
       return typeof title === 'string' && title ? { type: 'title', title } : null

@@ -383,7 +383,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (_offline) setState(() => _offline = false);
     if (type == 'tool') {
       final name = (ev['name'] ?? '').toString().trim();
-      if (name.isNotEmpty) setState(() => _tools.add(name));
+      final arg = (ev['arg'] ?? '').toString().trim();
+      if (name.isNotEmpty) {
+        setState(() => _tools.add(arg.isEmpty ? name : '$name · $arg'));
+      }
       return;
     }
     if (type == 'approval') {
@@ -1116,6 +1119,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() => _quote = m);
+                },
+              ),
+            if (hasText && m.role == 'user')
+              ListTile(
+                leading: Icon(Icons.edit_note_rounded, color: ctx.xi.text),
+                title: const Text('填回输入框（改一改再发）'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() {
+                    _controller.text = m.text;
+                    _controller.selection =
+                        TextSelection.collapsed(offset: m.text.length);
+                  });
                 },
               ),
             if (imgs.isNotEmpty)
