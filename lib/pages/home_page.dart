@@ -12,6 +12,8 @@ import 'about_page.dart';
 import 'my_xi_page.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
+import 'appearance_page.dart';
+import 'voice_page.dart';
 import 'model_page.dart';
 import 'persona_page.dart';
 import 'memory_page.dart';
@@ -937,7 +939,7 @@ class _MeTabState extends State<_MeTab> {
                     title: '外观',
                     subtitle: '主题 · 字号 · 动效',
                     trailingText: _themeLabel(),
-                    onTap: () => _open(const SettingsPage()),
+                    onTap: () => _open(const AppearancePage()),
                   ),
                   _divider(context),
                   TideListTile(
@@ -945,7 +947,7 @@ class _MeTabState extends State<_MeTab> {
                         child: Icon(Icons.graphic_eq_rounded, size: 16)),
                     title: '语音',
                     subtitle: '朗读与音色',
-                    onTap: () => _open(const SettingsPage()),
+                    onTap: () => _open(const VoicePage()),
                   ),
                   _divider(context),
                   TideListTile(
