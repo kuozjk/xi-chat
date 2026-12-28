@@ -89,7 +89,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
       final attId = att is Map ? (att['id'] ?? '').toString() : '';
       if (attId.isEmpty) return;
       await XiAudio.play(
-        'http://127.0.0.1:3082/api/att?id=$attId',
+        '${XiApi.base}/api/att?id=$attId',
         cookie: XiApi.I.cookie,
       );
     } catch (_) {}

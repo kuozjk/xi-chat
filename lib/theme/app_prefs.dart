@@ -17,6 +17,8 @@ class AppPrefs extends ChangeNotifier {
   bool get patEnabled => _patEnabled;
   bool _reduceMotion = false;
   bool get reduceMotion => _reduceMotion;
+  bool _voiceAsMessage = false;
+  bool get voiceAsMessage => _voiceAsMessage;
 
   File get _file => File('${Directory.systemTemp.path}/xi_prefs.json');
 
@@ -29,6 +31,7 @@ class AppPrefs extends ChangeNotifier {
       _splitReplies = j['splitReplies'] != false;
       _patEnabled = j['patEnabled'] != false;
       _reduceMotion = j['reduceMotion'] == true;
+      _voiceAsMessage = j['voiceAsMessage'] == true;
       notifyListeners();
     } catch (_) {}
   }
@@ -47,6 +50,7 @@ class AppPrefs extends ChangeNotifier {
         'splitReplies': _splitReplies,
         'patEnabled': _patEnabled,
         'reduceMotion': _reduceMotion,
+        'voiceAsMessage': _voiceAsMessage,
       }));
     } catch (_) {}
   }
@@ -71,6 +75,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setReduceMotion(bool v) async {
     _reduceMotion = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setVoiceAsMessage(bool v) async {
+    _voiceAsMessage = v;
     notifyListeners();
     await _save();
   }

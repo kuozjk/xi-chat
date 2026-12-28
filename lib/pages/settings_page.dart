@@ -477,6 +477,13 @@ class _SettingsPageState extends State<SettingsPage> {
                     value: AppPrefs.I.splitReplies,
                     onChanged: (v) => AppPrefs.I.setSplitReplies(v),
                   ),
+                  Divider(height: 1, color: xi.line),
+                  SwitchListTile(
+                    title: const Text('发语音条'),
+                    subtitle: const Text('说话时直接发录音，不转成文字'),
+                    value: AppPrefs.I.voiceAsMessage,
+                    onChanged: (v) => AppPrefs.I.setVoiceAsMessage(v),
+                  ),
                 ],
               ),
             ),

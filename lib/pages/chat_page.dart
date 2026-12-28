@@ -1177,7 +1177,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final attId = att is Map ? (att['id'] ?? '').toString() : '';
       if (attId.isEmpty) throw Exception('没有返回语音');
       final ok = await XiAudio.play(
-        'http://127.0.0.1:3082/api/att?id=$attId',
+        '${XiApi.base}/api/att?id=$attId',
         cookie: XiApi.I.cookie,
       );
       if (!ok && mounted) {
@@ -1211,6 +1211,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (path == null) return;
       final bytes = await File(path).readAsBytes();
       if (bytes.length < 2000) return;
+      if (AppPrefs.I.voiceAsMessage) {
+        final name = 'voice-${DateTime.now().millisecondsSinceEpoch}.wav';
+        final att = await XiApi.I.upload(
+          name: name,
+          mime: 'audio/wav',
+          base64Data: base64Encode(bytes),
+        );
+        if (!mounted) return;
+        await XiApi.I.send('', attachments: [att]);
+        if (!mounted) return;
+        setState(() => _status = 'thinking');
+        return;
+      }
       final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
       final text = await XiApi.I.asr(dataUrl);
       if (!mounted) return;
@@ -1286,6 +1299,35 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final name = (a['name'] ?? '文件').toString();
     final id = (a['id'] ?? '').toString();
     final isImage = kind == 'image' || mime.startsWith('image/');
+    if (kind == 'voice' || mime.startsWith('audio/')) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: GestureDetector(
+          onTap: () => XiAudio.play(
+            '${XiApi.base}/api/att?id=$id',
+            cookie: XiApi.I.cookie,
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: mine ? Colors.white.withValues(alpha: 0.15) : context.xi.bg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.graphic_eq,
+                    size: 16, color: mine ? context.xi.onMine : context.xi.primary),
+                const SizedBox(width: 6),
+                Text('语音 · 点一下听',
+                    style: TextStyle(
+                        fontSize: 13, color: mine ? context.xi.onMine : context.xi.text)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     if (isImage) {
       return Padding(
         padding: const EdgeInsets.only(top: 6),
@@ -1294,7 +1336,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(12),
             child: Image.network(
-              'http://127.0.0.1:3082/api/att?id=$id',
+              '${XiApi.base}/api/att?id=$id',
               headers: {'cookie': XiApi.I.cookie ?? ''},
               width: 200,
               fit: BoxFit.cover,
@@ -1334,7 +1376,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _openImage(String id) {
-    final url = 'http://127.0.0.1:3082/api/att?id=$id';
+    final url = '${XiApi.base}/api/att?id=$id';
     final headers = {'cookie': XiApi.I.cookie ?? ''};
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => Scaffold(

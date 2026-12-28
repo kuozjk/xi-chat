@@ -263,7 +263,7 @@ class _MeTabState extends State<_MeTab> {
     setState(() => _engine = '正在连引擎…');
     try {
       final r = await http
-          .get(Uri.parse('http://127.0.0.1:3082/'))
+          .get(Uri.parse('${XiApi.base}/'))
           .timeout(const Duration(seconds: 5));
       setState(() => _engine = '引擎有响应（HTTP ${r.statusCode}）');
     } catch (_) {
