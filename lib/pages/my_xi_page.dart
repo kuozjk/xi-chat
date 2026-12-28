@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 import 'memory_page.dart';
 import 'persona_page.dart';
 import 'settings_page.dart';
@@ -13,93 +14,114 @@ class MyXiPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
-      appBar: AppBar(title: const Text('我的汐')),
+      appBar: AppBar(title: const Text('我的角色')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: xi.surface,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: xi.line, width: 0.6),
+              borderRadius: BorderRadius.circular(22),
+              gradient: const LinearGradient(
+                  colors: [Color(0xFF1B7D8F), Color(0xFF2E9FB5)]),
             ),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 32,
-                  backgroundColor: xi.mine,
-                  child: Text('汐', style: TextStyle(fontSize: 28, color: xi.onMine)),
+                Container(
+                  width: 64,
+                  height: 64,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Color(0xFFE4F7FA),
+                  ),
+                  child: const Text('汐',
+                      style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF165868))),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('汐', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 4),
+                    children: const [
+                      Text('汐',
+                          style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white)),
+                      SizedBox(height: 4),
                       Text('傲娇嘴硬心软，会记着你的事',
-                          style: TextStyle(fontSize: 13, color: xi.muted)),
+                          style: TextStyle(fontSize: 13, color: Color(0xFFD3F0F5))),
                     ],
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 10),
           AnimatedBuilder(
             animation: Listenable.merge([AppPrefs.I, ThemeController.I]),
-            builder: (_, __) => Card(
-              elevation: 0,
-              color: xi.surface,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(color: xi.line, width: 0.6)),
-              child: Column(
+            builder: (_, __) {
+              final themeText = switch (ThemeController.I.mode) {
+                ThemeMode.light => '浅色',
+                ThemeMode.dark => '深色',
+                _ => '跟随系统',
+              };
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ListTile(
-                    title: const Text('朗读'),
-                    subtitle: Text(AppPrefs.I.systemTts ? '手机自带声音' : '温柔版A',
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const SettingsPage())),
+                  TideSectionTitle('这个样子', padding: const EdgeInsets.fromLTRB(8, 8, 8, 6)),
+                  TideCard(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.face_outlined, size: 16)),
+                          title: '人设',
+                          subtitle: '汐现在是什么样的人',
+                          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => const PersonaPage())),
+                        ),
+                        Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
+                        TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.graphic_eq_rounded, size: 16)),
+                          title: '朗读',
+                          subtitle: AppPrefs.I.systemTts ? '手机自带声音' : '温柔版A',
+                          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => const SettingsPage())),
+                        ),
+                        Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
+                        TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.palette_outlined, size: 16)),
+                          title: '外观',
+                          subtitle: '主题 · 字号 · 动效',
+                          trailingText: themeText,
+                          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => const SettingsPage())),
+                        ),
+                      ],
+                    ),
                   ),
-                  Divider(height: 1, color: xi.line),
-                  ListTile(
-                    title: const Text('外观'),
-                    subtitle: Text(
-                        switch (ThemeController.I.mode) {
-                          ThemeMode.light => '浅色',
-                          ThemeMode.dark => '深色',
-                          _ => '跟随系统',
-                        },
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const SettingsPage())),
-                  ),
-                  Divider(height: 1, color: xi.line),
-                  ListTile(
-                    title: const Text('人设'),
-                    subtitle: Text('汐现在是什么样的人',
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const PersonaPage())),
-                  ),
-                  Divider(height: 1, color: xi.line),
-                  ListTile(
-                    title: const Text('记忆'),
-                    subtitle: Text('汐记着的事',
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const MemoryPage())),
+                  TideSectionTitle('她记着的事', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                  TideCard(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.psychology_outlined, size: 16)),
+                      title: '记忆',
+                      subtitle: '汐记着的事',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const MemoryPage())),
+                    ),
                   ),
                 ],
-              ),
-            ),
+              );
+            },
           ),
         ],
       ),

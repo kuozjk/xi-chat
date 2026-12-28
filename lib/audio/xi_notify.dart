@@ -4,6 +4,9 @@ import 'package:flutter/services.dart';
 class XiNotify {
   static const _ch = MethodChannel('xi/audio');
 
+  /// 聊天页是否在前台（在聊天页里不重复弹通知）。
+  static bool chatOpen = false;
+
   static Future<bool> request() async {
     try {
       final r = await _ch.invokeMethod<bool>('requestNotifyPermission');

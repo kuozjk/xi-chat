@@ -62,6 +62,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
+    XiNotify.chatOpen = true;
     _boot();
   }
 
@@ -103,6 +104,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    XiNotify.chatOpen = false;
     WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
     XiAudio.stop();

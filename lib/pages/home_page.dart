@@ -6,10 +6,17 @@ import '../audio/xi_notify.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../theme/theme_controller.dart';
 import 'about_page.dart';
 import 'my_xi_page.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
+import 'model_page.dart';
+import 'persona_page.dart';
+import 'memory_page.dart';
+import 'tasks_page.dart';
+import 'plugins_page.dart';
+import 'files_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -18,14 +25,70 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _index = 0;
+  StreamSubscription<Map<String, dynamic>>? _evSub;
+  Timer? _evRetry;
+  bool _resumed = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // 第一次进来就把通知权限要了（引擎进度/后台回复提醒都要用）
     XiNotify.request();
+    _listenEvents();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _evSub?.cancel();
+    _evRetry?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _resumed = state == AppLifecycleState.resumed;
+    if (_resumed) {
+      _listenEvents();
+    }
+  }
+
+  Future<void> _listenEvents() async {
+    try {
+      await XiAutoLogin.ensure();
+      if (!mounted) return;
+      if (!XiApi.I.loggedIn) {
+        _scheduleEvRetry();
+        return;
+      }
+      await _evSub?.cancel();
+      _evSub = XiApi.I.events().listen(_onGlobalEvent);
+    } catch (_) {
+      _scheduleEvRetry();
+    }
+  }
+
+  void _scheduleEvRetry() {
+    _evRetry?.cancel();
+    _evRetry = Timer(const Duration(seconds: 5), () {
+      if (mounted) _listenEvents();
+    });
+  }
+
+  void _onGlobalEvent(Map<String, dynamic> ev) {
+    if (ev['type'] != 'message') return;
+    final m = ev['message'];
+    if (m is! Map) return;
+    if ((m['role'] ?? '') != 'assistant') return;
+    if (m['live'] == true) return;
+    final text = (m['text'] ?? '').toString().trim();
+    if (text.isEmpty) return;
+    if (XiNotify.chatOpen) return;
+    final preview = text.length > 80 ? '${text.substring(0, 80)}…' : text;
+    XiNotify.show('汐', preview);
   }
 
   @override
@@ -760,53 +823,207 @@ class _MeTab extends StatefulWidget {
 }
 
 class _MeTabState extends State<_MeTab> {
-  String _engine = '还没检查';
-
-  Future<void> _check() async {
-    setState(() => _engine = '正在连引擎…');
-    try {
-      final r = await http
-          .get(Uri.parse('${XiApi.base}/'))
-          .timeout(const Duration(seconds: 5));
-      setState(() => _engine = '引擎有响应（HTTP ${r.statusCode}）');
-    } catch (_) {
-      setState(() => _engine = '没连上：先打开旧汐 App 让引擎跑着');
+  String _themeLabel() {
+    switch (ThemeController.I.mode) {
+      case ThemeMode.light:
+        return '浅色';
+      case ThemeMode.dark:
+        return '深色';
+      case ThemeMode.system:
+        return '跟随系统';
     }
   }
 
+  void _open(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  }
+
+  Widget _divider(BuildContext context) => Divider(
+      height: 1,
+      color: context.xi.line,
+      indent: 58,
+      endIndent: 14);
+
   @override
   Widget build(BuildContext context) {
+    final xi = context.xi;
     return Scaffold(
-      appBar: AppBar(title: const Text('我')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          ListTile(
-            title: const Text('我的汐'),
-            subtitle: const Text('人设、记忆、语音'),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const MyXiPage()),
+      backgroundColor: xi.bg,
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          children: [
+            Text('我',
+                style: TextStyle(
+                    fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+            const SizedBox(height: 12),
+            GestureDetector(
+              onTap: () => _open(const MyXiPage()),
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  gradient: const LinearGradient(
+                      colors: [Color(0xFF1B7D8F), Color(0xFF2E9FB5)]),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 60,
+                      height: 60,
+                      alignment: Alignment.center,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xFFE4F7FA),
+                      ),
+                      child: const Text('汐',
+                          style: TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF165868))),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          Text('汐',
+                              style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white)),
+                          SizedBox(height: 4),
+                          Text('点这里看人设、记忆和语音',
+                              style: TextStyle(
+                                  fontSize: 12, color: Color(0xFFD3F0F5))),
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right, color: Color(0xFFD3F0F5)),
+                  ],
+                ),
+              ),
             ),
-          ),
-          ListTile(
-            title: const Text('设置'),
-            subtitle: const Text('权限、通知、外观'),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const SettingsPage()),
+            TideSectionTitle('常用'),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.palette_outlined, size: 16)),
+                    title: '外观',
+                    subtitle: '主题 · 字号 · 动效',
+                    trailingText: _themeLabel(),
+                    onTap: () => _open(const SettingsPage()),
+                  ),
+                  _divider(context),
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.graphic_eq_rounded, size: 16)),
+                    title: '语音',
+                    subtitle: '朗读与音色',
+                    onTap: () => _open(const SettingsPage()),
+                  ),
+                  _divider(context),
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.tune_rounded, size: 16)),
+                    title: '模型',
+                    subtitle: '新对话默认 · 思考深度',
+                    onTap: () => _open(const ModelPage()),
+                  ),
+                  _divider(context),
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.notifications_none_rounded, size: 16)),
+                    title: '通知',
+                    subtitle: '新消息与提醒',
+                    onTap: () => _open(const SettingsPage()),
+                  ),
+                ],
+              ),
             ),
-          ),
-          ListTile(
-            title: const Text('引擎'),
-            subtitle: Text(_engine),
-            trailing: TextButton(onPressed: _check, child: const Text('检查一下')),
-          ),
-          ListTile(
-            title: const Text('关于'),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const AboutPage()),
+            TideSectionTitle('她的事'),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.face_outlined, size: 16)),
+                    title: '人设',
+                    subtitle: '汐现在是什么样的人',
+                    onTap: () => _open(const PersonaPage()),
+                  ),
+                  _divider(context),
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.psychology_outlined, size: 16)),
+                    title: '记忆',
+                    subtitle: '汐记着的事',
+                    onTap: () => _open(const MemoryPage()),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+            TideSectionTitle('干活'),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.folder_outlined, size: 16)),
+                    title: '文件',
+                    subtitle: '看文件、传文件',
+                    onTap: () => _open(const FilesPage()),
+                  ),
+                  _divider(context),
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.checklist_rounded, size: 16)),
+                    title: '任务',
+                    subtitle: '定时与待办',
+                    onTap: () => _open(const TasksPage()),
+                  ),
+                  _divider(context),
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.extension_outlined, size: 16)),
+                    title: '插件',
+                    subtitle: '扩展能力',
+                    onTap: () => _open(const PluginsPage()),
+                  ),
+                ],
+              ),
+            ),
+            TideSectionTitle('系统'),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.settings_outlined, size: 16)),
+                    title: '设置',
+                    subtitle: '权限、通知、引擎',
+                    onTap: () => _open(const SettingsPage()),
+                  ),
+                  _divider(context),
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.info_outline_rounded, size: 16)),
+                    title: '关于 DSH Chat',
+                    subtitle: '版本与许可',
+                    onTap: () => _open(const AboutPage()),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
