@@ -24,6 +24,8 @@ jobs:
         run: flutter pub get
       - name: test
         run: flutter test
+      - name: gateway tests
+        run: node --test engine/xiaoxi-unify/test/approvals.test.mjs
       - name: build apk
         run: flutter build apk --debug
       - name: upload apk
