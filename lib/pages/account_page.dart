@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
@@ -14,7 +15,15 @@ class AccountPage extends StatefulWidget {
 class _AccountPageState extends State<AccountPage> {
   bool _loading = true;
   String _err = '';
+  bool _waiting = false;
+  Timer? _poll;
   Map<String, dynamic>? _data;
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -71,6 +80,53 @@ class _AccountPageState extends State<AccountPage> {
           .join(' / ');
     }
     return '';
+  }
+
+  Future<void> _startLogin() async {
+    if (_waiting) return;
+    try {
+      final j = await XiApi.I.accountLogin();
+      final st = j['state'];
+      final attempt = st is Map ? st['attempt'] : null;
+      final url = attempt is Map
+          ? (attempt['authorizeUrl'] ?? attempt['url'] ?? '').toString()
+          : '';
+      if (url.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('没拿到登录地址，稍后再试')));
+        }
+        return;
+      }
+      await XiAudio.openUrl(url);
+      if (!mounted) return;
+      setState(() => _waiting = true);
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('已在浏览器打开登录页，登录完这里会自动更新')));
+      _poll?.cancel();
+      _poll = Timer.periodic(const Duration(seconds: 3), (t) async {
+        try {
+          final a = await XiApi.I.account();
+          final s = a['state'];
+          final status = s is Map ? (s['status'] ?? '').toString() : '';
+          if (status == 'credential-stored') {
+            t.cancel();
+            _poll = null;
+            if (mounted) {
+              setState(() {
+                _waiting = false;
+                _data = a;
+              });
+            }
+          }
+        } catch (_) {}
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('登录没成：$e')));
+      }
+    }
   }
 
   Future<void> _logout() async {
@@ -177,7 +233,17 @@ class _AccountPageState extends State<AccountPage> {
                         child: const Text('退出登录'),
                       )
                     else
-                      const Text('还没登录的话，先到旧汐 App 或网页版里登录 DeepSeek 账号，回来点刷新。'),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text('还没登录？点下面这个按钮，会在浏览器里打开 DeepSeek 登录页。'),
+                          const SizedBox(height: 10),
+                          FilledButton(
+                            onPressed: _waiting ? null : _startLogin,
+                            child: Text(_waiting ? '等你在浏览器里登录…' : '登录 DeepSeek 账号'),
+                          ),
+                        ],
+                      ),
                     const SizedBox(height: 10),
                     TextButton(onPressed: _load, child: const Text('刷新')),
                   ],
