@@ -32,7 +32,7 @@ class AboutPage extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('当前：0.2.0'),
+              Text('当前：0.3.0'),
               const SizedBox(height: 4),
               Text('最新发布：${tag.isEmpty ? '（没有）' : tag}'),
               if (url.isNotEmpty) ...[
@@ -79,7 +79,7 @@ class AboutPage extends StatelessWidget {
                 const SizedBox(height: 10),
                 const Text('汐', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                Text('版本 0.2.0（验证版）', style: TextStyle(fontSize: 12, color: xi.muted)),
+                Text('版本 0.3.0（验证版）', style: TextStyle(fontSize: 12, color: xi.muted)),
               ],
             ),
           ),
