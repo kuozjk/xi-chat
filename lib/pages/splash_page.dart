@@ -6,6 +6,7 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import 'home_page.dart';
 import 'welcome_page.dart';
+import '../xi_paths.dart';
 
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
@@ -43,7 +44,7 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
     if (!mounted) return;
     bool seen = false;
     try {
-      seen = await File('${Directory.systemTemp.path}/xi_welcome_seen').exists();
+      seen = await XiPaths.file('xi_welcome_seen').exists();
     } catch (_) {}
     if (!mounted) return;
     final next = seen ? const HomePage() : const WelcomePage();

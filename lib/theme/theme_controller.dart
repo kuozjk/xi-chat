@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../xi_paths.dart';
 
 /// 主题模式：跟随系统 / 浅色 / 深色，保存在本机缓存里。
 class ThemeController extends ChangeNotifier {
@@ -10,7 +11,7 @@ class ThemeController extends ChangeNotifier {
   ThemeMode _mode = ThemeMode.system;
   ThemeMode get mode => _mode;
 
-  File get _file => File('${Directory.systemTemp.path}/xi_theme.json');
+  File get _file => XiPaths.file('xi_theme.json');
 
   Future<void> load() async {
     try {

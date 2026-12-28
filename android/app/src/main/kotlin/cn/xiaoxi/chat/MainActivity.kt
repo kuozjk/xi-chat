@@ -438,6 +438,7 @@ class MainActivity : FlutterActivity() {
                             result.error("open_failed", e.message, null)
                         }
                     }
+                    "getDataDir" -> result.success(filesDir.absolutePath)
                     "openAccessibilitySettings" -> {
                         try {
                             startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))

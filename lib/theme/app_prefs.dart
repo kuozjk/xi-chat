@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../xi_paths.dart';
 
 /// 本地偏好：对话字号缩放。
 class AppPrefs extends ChangeNotifier {
@@ -22,7 +23,7 @@ class AppPrefs extends ChangeNotifier {
   double _replyPace = 1.0;
   double get replyPace => _replyPace;
 
-  File get _file => File('${Directory.systemTemp.path}/xi_prefs.json');
+  File get _file => XiPaths.file('xi_prefs.json');
 
   Future<void> load() async {
     try {

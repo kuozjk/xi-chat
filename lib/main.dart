@@ -3,11 +3,14 @@ import 'pages/splash_page.dart';
 import 'theme/app_prefs.dart';
 import 'theme/theme_controller.dart';
 import 'theme/tokens.dart';
+import 'xi_paths.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  ThemeController.I.load();
-  AppPrefs.I.load();
+  await XiPaths.init();
+  await XiPaths.migrate();
+  await ThemeController.I.load();
+  await AppPrefs.I.load();
   runApp(const XiApp());
 }
 

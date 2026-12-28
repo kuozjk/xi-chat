@@ -2,13 +2,14 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../theme/tokens.dart';
 import 'home_page.dart';
+import '../xi_paths.dart';
 
 class WelcomePage extends StatelessWidget {
   const WelcomePage({super.key});
 
   Future<void> _start(BuildContext context) async {
     try {
-      await File('${Directory.systemTemp.path}/xi_welcome_seen').writeAsString('1');
+      await XiPaths.file('xi_welcome_seen').writeAsString('1');
     } catch (_) {}
     if (!context.mounted) return;
     Navigator.of(context)

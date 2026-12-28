@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import '../xi_paths.dart';
 import 'dart:typed_data';
 
 /// 汐网关（xiaoxi-unify）的 /api 客户端：登录、历史、发送、事件流。
@@ -16,8 +17,8 @@ class XiApi {
   HttpClient? _sse;
   String? _cookie;
 
-  File get _store => File('${Directory.systemTemp.path}/xi_auth_${Uri.parse(_base).port}.json');
-  File get _baseFile => File('${Directory.systemTemp.path}/xi_base.txt');
+  File get _store => XiPaths.file('xi_auth_${Uri.parse(_base).port}.json');
+  File get _baseFile => XiPaths.file('xi_base.txt');
 
   bool get loggedIn => _cookie != null;
   String? get cookie => _cookie;
@@ -62,7 +63,7 @@ class XiApi {
     }
     _base = b;
     try {
-      await File('${Directory.systemTemp.path}/xi_base.txt').writeAsString(b);
+      await XiPaths.file('xi_base.txt').writeAsString(b);
     } catch (_) {}
   }
 

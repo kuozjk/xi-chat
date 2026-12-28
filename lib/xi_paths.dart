@@ -1,0 +1,43 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+/// 本机持久目录（应用私有 data 目录，不会被“清除缓存”清掉）。
+/// 取不到时退回临时目录。
+class XiPaths {
+  static const _ch = MethodChannel('xi/audio');
+  static String? _dir;
+
+  static Future<void> init() async {
+    try {
+      final d = await _ch.invokeMethod<String>('getDataDir');
+      if (d != null && d.isNotEmpty) _dir = d;
+    } catch (_) {}
+  }
+
+  static String get dir => _dir ?? Directory.systemTemp.path;
+
+  static File file(String name) => File('$dir/$name');
+
+  static const _names = [
+    'xi_welcome_seen',
+    'xi_theme.json',
+    'xi_prefs.json',
+    'xi_auth_3082.json',
+    'xi_auth_3083.json',
+    'xi_base.txt',
+  ];
+
+  /// 把以前存在缓存目录里的旧文件搬（复制）到数据目录。
+  static Future<void> migrate() async {
+    for (final name in _names) {
+      try {
+        final old = File('${Directory.systemTemp.path}/$name');
+        if (await old.exists()) {
+          final nw = file(name);
+          if (!await nw.exists()) await old.copy(nw.path);
+        }
+      } catch (_) {}
+    }
+  }
+}
