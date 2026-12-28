@@ -35,6 +35,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _everLoaded = false;
   StreamSubscription<Map<String, dynamic>>? _sub;
   String _status = 'idle';
+  final List<String> _tools = [];
   bool _recording = false;
   bool _resumed = true;
   bool _approvalOpen = false;
@@ -294,6 +295,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return;
     }
     if (_offline) setState(() => _offline = false);
+    if (type == 'tool') {
+      final name = (ev['name'] ?? '').toString().trim();
+      if (name.isNotEmpty) setState(() => _tools.add(name));
+      return;
+    }
     if (type == 'approval') {
       final a = ev['approval'];
       if (a is Map) _onApproval(Map<String, dynamic>.from(a));
@@ -316,7 +322,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (type == 'status') {
       final prev = _status;
       final s = (ev['status'] ?? 'idle').toString();
-      setState(() => _status = s);
+      setState(() {
+        _status = s;
+        if (s == 'thinking' && prev != 'thinking') _tools.clear();
+      });
       _maybeFollow();
       if (prev != 'idle' && s == 'idle') _reload();
       if (prev == 'idle' && s == 'idle') _reload();
@@ -402,6 +411,46 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void _todo(String name) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('$name 后面会做')));
+  }
+
+  Widget _toolsBar() {
+    return GestureDetector(
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: context.xi.surface,
+        showDragHandle: true,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text('这一步干了些什么'),
+              ),
+              for (var i = 0; i < _tools.length; i++)
+                ListTile(
+                  dense: true,
+                  leading: Text('${i + 1}'),
+                  title: Text(_tools[i]),
+                ),
+            ],
+          ),
+        ),
+      ),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        color: context.xi.soft,
+        child: Row(
+          children: [
+            Icon(Icons.build_outlined, size: 14, color: context.xi.muted),
+            const SizedBox(width: 6),
+            Text('看过程 · 动了 ${_tools.length} 下（点开）',
+                style: TextStyle(fontSize: 12, color: context.xi.muted)),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _autoAllowBar() {
@@ -718,6 +767,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_tools.isNotEmpty) _toolsBar(),
                 if (_quote != null) _quoteBar(),
                 Padding(
               padding: const EdgeInsets.fromLTRB(6, 6, 8, 10),

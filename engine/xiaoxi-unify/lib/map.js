@@ -110,7 +110,7 @@ export function mapEvent(event, options = {}) {
       return { type: 'status', status: 'idle' }
     }
     case 'tool/call':
-      return { type: 'tool' }
+      return { type: 'tool', name: String(data?.name || 'tool'), callId: String(data?.callId || '') }
     case 'session/title': {
       const title = data?.title
       return typeof title === 'string' && title ? { type: 'title', title } : null
