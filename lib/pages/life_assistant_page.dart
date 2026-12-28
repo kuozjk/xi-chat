@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_prefs.dart';
@@ -18,6 +19,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
   bool _loading = true;
   bool _usageGranted = true;
   List<Map<String, dynamic>> _usage = [];
+  bool _notifGranted = false;
+  List<Map<String, dynamic>> _notifItems = [];
 
   @override
   void initState() {
@@ -40,6 +43,33 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
       if (mounted) setState(() => _loading = false);
     }
     await _loadUsage();
+    await _loadNotif();
+  }
+
+  Future<void> _loadNotif() async {
+    if (!AppPrefs.I.notifyDigest) return;
+    try {
+      final ok = await _ch.invokeMethod<bool>('notifAccessGranted');
+      if (!mounted) return;
+      setState(() => _notifGranted = ok == true);
+      if (ok == true) {
+        final raw = await _ch.invokeMethod<String>('notifRecent');
+        final list = raw == null ? const [] : jsonDecode(raw) as List;
+        if (!mounted) return;
+        setState(() {
+          _notifItems = list
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openNotifSettings() async {
+    try {
+      await _ch.invokeMethod('openNotifAccess');
+    } catch (_) {}
   }
 
   Future<void> _loadUsage() async {
@@ -230,6 +260,79 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                           ],
                         ),
                       ),
+                ],
+              ],
+              const SizedBox(height: 8),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  title: const Text('通知摘要', style: TextStyle(fontSize: 15)),
+                  subtitle: Text('看看最近的通知（验证码/银行/支付会跳过，默认关）',
+                      style: TextStyle(fontSize: 11, color: xi.muted)),
+                  value: AppPrefs.I.notifyDigest,
+                  onChanged: (v) {
+                    AppPrefs.I.setNotifyDigest(v);
+                    if (v) _loadNotif();
+                  },
+                ),
+              ),
+              if (AppPrefs.I.notifyDigest) ...[
+                const SizedBox(height: 8),
+                if (!_notifGranted)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('需要系统「通知使用权」才能读通知摘要：在系统设置里找到 DSH Chat 并打开。',
+                            style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            TidePillButton(label: '去开启', small: true, onTap: _openNotifSettings),
+                            const SizedBox(width: 8),
+                            TextButton(onPressed: _loadNotif, child: const Text('已开启，刷新')),
+                          ],
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  TideSectionTitle('最近的通知', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+                  if (_notifItems.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text('最近没有记录到通知', style: TextStyle(fontSize: 12, color: xi.muted)),
+                    )
+                  else
+                    for (final n in _notifItems.take(10))
+                      TideCard(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${n['app'] ?? ''} · ${n['title'] ?? ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: xi.text)),
+                            if ((n['text'] ?? '').toString().isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text((n['text'] ?? '').toString(),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 12, color: xi.muted)),
+                              ),
+                          ],
+                        ),
+                      ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(onPressed: _loadNotif, child: const Text('刷新')),
+                  ),
                 ],
               ],
               if (on) ...[

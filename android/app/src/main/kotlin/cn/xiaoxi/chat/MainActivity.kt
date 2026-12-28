@@ -494,6 +494,32 @@ class MainActivity : FlutterActivity() {
                             result.error("install_failed", e.message, null)
                         }
                     }
+                    "notifAccessGranted" -> {
+                        try {
+                            val enabled = android.provider.Settings.Secure.getString(contentResolver, "enabled_notification_listeners") ?: ""
+                            val granted = enabled.split(":").any { it.startsWith("$packageName/") }
+                            result.success(granted)
+                        } catch (_: Exception) { result.success(false) }
+                    }
+                    "openNotifAccess" -> {
+                        try {
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("notif_failed", e.message, null)
+                        }
+                    }
+                    "notifRecent" -> {
+                        try {
+                            result.success(XiaoxiNotificationListener.recent())
+                        } catch (_: Exception) { result.success("[]") }
+                    }
+                    "notifClear" -> {
+                        try {
+                            XiaoxiNotificationListener.clear()
+                            result.success(true)
+                        } catch (_: Exception) { result.success(false) }
+                    }
                     "usageGranted" -> {
                         result.success(xiUsageGranted(this))
                     }
