@@ -37,6 +37,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String _status = 'idle';
   bool _recording = false;
   bool _resumed = true;
+  bool _approvalOpen = false;
+  final Set<String> _approvalSeen = {};
   _Msg? _quote;
   String? _perm;
   bool _offline = false;
@@ -116,6 +118,72 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     await _sub?.cancel();
     _sub = XiApi.I.events().listen(_onEvent);
     _loadPerm();
+    _loadApprovals();
+  }
+
+  Future<void> _loadApprovals() async {
+    try {
+      final j = await XiApi.I.approvals();
+      final items = j['items'];
+      if (items is List) {
+        for (final a in items.whereType<Map>()) {
+          _onApproval(Map<String, dynamic>.from(a));
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _onApproval(Map<String, dynamic> a) {
+    final id = (a['id'] ?? '').toString();
+    if (id.isEmpty || _approvalSeen.contains(id)) return;
+    _approvalSeen.add(id);
+    _showApproval(a);
+  }
+
+  Future<void> _showApproval(Map<String, dynamic> a) async {
+    if (_approvalOpen || !mounted) return;
+    _approvalOpen = true;
+    final id = (a['id'] ?? '').toString();
+    final tool = (a['toolName'] ?? '').toString();
+    final reason = (a['displayReason'] ?? '').toString().isNotEmpty
+        ? (a['displayReason']).toString()
+        : (a['reason'] ?? '').toString();
+    final picked = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('要你点头'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(tool.isEmpty ? '汐想动一下，得你许可' : '汐想动：$tool'),
+            if (reason.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(reason, style: TextStyle(fontSize: 13, color: ctx.xi.muted)),
+              ),
+            const SizedBox(height: 10),
+            Text('不点的话，汐会一直停在这儿等你。',
+                style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'reject'), child: const Text('不许')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'session'), child: const Text('这个聊天里都行')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'once'), child: const Text('允许这一次')),
+        ],
+      ),
+    );
+    try {
+      await XiApi.I.answerApproval(id, picked ?? 'reject');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('确认没送到：$e')));
+      }
+    }
+    _approvalOpen = false;
   }
 
   Future<void> _loadPerm() async {
@@ -211,6 +279,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return;
     }
     if (_offline) setState(() => _offline = false);
+    if (type == 'approval') {
+      final a = ev['approval'];
+      if (a is Map) _onApproval(Map<String, dynamic>.from(a));
+      return;
+    }
     if (type == 'error') {
       final msg = (ev['message'] ?? '').toString().trim();
       if (msg.isNotEmpty) {

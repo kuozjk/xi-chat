@@ -190,6 +190,11 @@ class XiApi {
     return builder.takeBytes();
   }
 
+  Future<Map<String, dynamic>> approvals() => _get('/api/approvals');
+
+  Future<Map<String, dynamic>> answerApproval(String id, String decision) =>
+      _post('/api/approval', {'id': id, 'decision': decision});
+
   Future<Map<String, dynamic>> memory() => _get('/api/memory');
 
   Future<Map<String, dynamic>> permission() => _get('/api/permission');

@@ -17,6 +17,7 @@ import { resolveConfig } from './lib/config.js'
 import { JsonStore } from './lib/store.js'
 import { createAuth } from './lib/auth.js'
 import { createRoutes } from './lib/routes.js'
+import { createApprovals, handleApprovalRequest } from './lib/approvals.js'
 
 /** Cordis plugin name. */
 export const name = 'xiaoxi-unify'
@@ -38,6 +39,7 @@ export function apply(ctx, rawConfig = {}) {
       store: new JsonStore(config.stateFile, { sessionId: '', proactive: false, uploads: {} }),
       auth: createAuth(config),
       attachmentIndex: new Map(),
+      approvals: createApprovals(),
     }
 
     webCtx.effect(() => {
@@ -58,5 +60,14 @@ export function apply(ctx, rawConfig = {}) {
         }
       }
     }, 'xiaoxi-unify: routes')
+
+    webCtx.effect(() => {
+      const off = webCtx.on('approval/request', (req, next) => handleApprovalRequest(plugin, req, next))
+      return () => {
+        try { if (typeof off === 'function') off() } catch { /* ignore */ }
+        for (const entry of plugin.approvals.pending.values()) entry.settle('cancelled')
+        plugin.approvals.listeners.clear()
+      }
+    }, 'xiaoxi-unify: approvals')
   })
 }

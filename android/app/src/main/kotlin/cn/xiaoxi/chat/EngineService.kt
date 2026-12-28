@@ -161,15 +161,18 @@ class EngineService : Service() {
             val patch = File(rootfs, "root/.xiaoxi-custom.patch.yml")
             if (!patch.exists()) patch.writeText("[]\n")
             // 自带运行环境里的网关插件可能是旧版：用 APK 里带的新版覆盖（带权限接口等）。
-            val syncMarker = File(filesDir, "plugin-sync-v4")
+            val syncMarker = File(filesDir, "plugin-sync-v5")
             if (!syncMarker.exists()) {
                 try {
-                    for (name in listOf("routes.js", "map.js")) {
+                    for (name in listOf("routes.js", "map.js", "approvals.js")) {
                         val dest = File(rootfs, "root/workspace/xiaoxi-unify/lib/$name")
                         dest.parentFile?.mkdirs()
                         assets.open("engine/xiaoxi-unify/lib/$name").use { inp ->
                             FileOutputStream(dest).use { outp -> inp.copyTo(outp) }
                         }
+                    }
+                    assets.open("engine/xiaoxi-unify/index.js").use { inp ->
+                        FileOutputStream(File(rootfs, "root/workspace/xiaoxi-unify/index.js")).use { outp -> inp.copyTo(outp) }
                     }
                     // 清掉旧的绑定，让网关自动绑到最近活跃的会话
                     try {

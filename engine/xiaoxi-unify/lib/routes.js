@@ -1375,8 +1375,18 @@ async function handleEvents(plugin, req, res, url) {
     try { res.write(`data: ${JSON.stringify(payload)}\n\n`) } catch { /* ignore */ }
   }
 
+  const onApproval = (payload) => {
+    const a = payload?.approval
+    if (!a || a.sessionId !== sessionId) return
+    write(payload)
+  }
+  plugin.approvals?.listeners?.add(onApproval)
+
   write({ type: 'hello', sessionId })
   write({ type: 'status', status: state?.running ? 'thinking' : 'idle' })
+  for (const entry of plugin.approvals?.pending?.values() || []) {
+    if (entry.info.sessionId === sessionId) write({ type: 'approval', approval: entry.info })
+  }
 
   const finishIds = new Map()
   const attempts = new Map()
@@ -1467,10 +1477,36 @@ async function handleEvents(plugin, req, res, url) {
     }
   } finally {
     clearInterval(ping)
+    plugin.approvals?.listeners?.delete(onApproval)
     req.off('close', onClose)
     res.off('close', onClose)
     if (!res.writableEnded) res.end()
   }
+}
+
+/* ------------------------------------------------------------- approvals */
+
+async function handleApprovals(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const items = []
+  for (const entry of plugin.approvals?.pending?.values() || []) items.push(entry.info)
+  sendJson(res, 200, { ok: true, items })
+}
+
+async function handleApprovalAnswer(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 32 * 1024)
+  const id = String(body.id || '').trim()
+  const decision = String(body.decision || '').trim()
+  const entry = id ? plugin.approvals?.pending?.get(id) : undefined
+  if (!entry) throw new HttpError(404, '这个确认已经过期了')
+  if (decision === 'once') entry.settle('allowed-once')
+  else if (decision === 'session') {
+    plugin.approvals.autoAllow.add(entry.info.sessionId)
+    entry.settle('allowed-once')
+  } else if (decision === 'reject') entry.settle('rejected')
+  else throw new HttpError(400, '不认识的选项')
+  sendJson(res, 200, { ok: true, id, decision })
 }
 
 /* --------------------------------------------------------------- memory */
@@ -1627,6 +1663,8 @@ export function createRoutes(plugin) {
     route('exact', '/api/model', byMethod({ GET: (req, res, url) => handleModel(plugin, req, res, url), POST: (req, res, url) => handleModel(plugin, req, res, url) })),
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
+    route('exact', '/api/approvals', byMethod({ GET: (req, res, url) => handleApprovals(plugin, req, res, url) })),
+    route('exact', '/api/approval', byMethod({ POST: (req, res) => handleApprovalAnswer(plugin, req, res) })),
     route('exact', '/api/models', byMethod({ GET: (req, res) => handleModels(plugin, req, res) })),
     route('exact', '/api/skills', byMethod({ GET: (req, res) => handleSkills(plugin, req, res) })),
     route('exact', '/api/skills/toggle', byMethod({ POST: (req, res) => handleSkillToggle(plugin, req, res) })),

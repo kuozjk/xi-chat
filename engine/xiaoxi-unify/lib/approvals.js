@@ -1,0 +1,63 @@
+/**
+ * App 侧确认桥：把引擎 approval/request 转发给手机 App（SSE），
+ * 等用户在 App 里点「允许这一次 / 这个聊天里都行 / 拒绝」。
+ * 没有 App 连着时返回 next()，交给网页端等其它应答者。
+ */
+export function createApprovals() {
+  return {
+    pending: new Map(), // id -> { info, settle }
+    autoAllow: new Set(), // 本聊天里都行：sessionId
+    listeners: new Set(), // (payload) => void
+    seq: 0,
+    broadcast(payload) {
+      for (const fn of this.listeners) {
+        try { fn(payload) } catch { /* ignore */ }
+      }
+    },
+  }
+}
+
+function approvalInfo(req, id, sessionId) {
+  return {
+    id,
+    sessionId,
+    toolName: String(req?.toolName || ''),
+    callId: req?.callId !== undefined ? String(req.callId) : null,
+    reason: String(req?.reason || ''),
+    displayReason: String(req?.displayReason || ''),
+    createdAt: Date.now(),
+  }
+}
+
+export async function handleApprovalRequest(plugin, req, next) {
+  try {
+    const sessionId = String(req?.agent?.session?.id || '')
+    if (!sessionId) return next()
+    const bound = plugin.config.sessionId || plugin.store?.state?.sessionId || ''
+    if (!bound || sessionId !== String(bound)) return next()
+    if (plugin.approvals.autoAllow.has(sessionId)) return 'allowed-once'
+    if (plugin.approvals.listeners.size === 0) return next()
+    const id = 'ap-' + (++plugin.approvals.seq) + '-' + Date.now()
+    const info = approvalInfo(req, id, sessionId)
+    const outcome = await new Promise((resolve) => {
+      const onAbort = () => entry.settle('cancelled')
+      const entry = {
+        info,
+        settled: false,
+        settle(out) {
+          if (entry.settled) return
+          entry.settled = true
+          plugin.approvals.pending.delete(id)
+          try { req?.signal?.removeEventListener?.('abort', onAbort) } catch { /* ignore */ }
+          resolve(out)
+        },
+      }
+      plugin.approvals.pending.set(id, entry)
+      try { req?.signal?.addEventListener?.('abort', onAbort, { once: true }) } catch { /* ignore */ }
+      plugin.approvals.broadcast({ type: 'approval', approval: info })
+    })
+    return outcome
+  } catch {
+    return next()
+  }
+}
