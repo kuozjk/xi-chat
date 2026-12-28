@@ -371,13 +371,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  void _patPat() {
+  Future<void> _patPat() async {
     HapticFeedback.lightImpact();
     _patTimer?.cancel();
     setState(() => _patNotice = '你 拍了拍 汐');
     _patTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _patNotice = null);
     });
+    try {
+      await XiApi.I.pat();
+    } catch (e) {
+      if (!mounted) return;
+      final m = e.toString();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(m.contains('忙') ? '汐正忙着呢，等会儿再拍' : (m.contains('急') ? '拍太急啦' : '汐没理你：$m'))));
+    }
   }
 
   Future<void> _send() async {

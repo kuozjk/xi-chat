@@ -1517,6 +1517,33 @@ async function handleApprovalAnswer(plugin, req, res) {
   sendJson(res, 200, { ok: true, id, decision })
 }
 
+/* ------------------------------------------------------------------- pat */
+
+async function handlePat(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  await readJson(req, 8 * 1024)
+  const sessionId = await boundSessionId(plugin)
+  const state = await sessionState(plugin, sessionId)
+  if (state?.running === true) throw new HttpError(409, '汐这会儿正忙着，等一会儿再拍')
+  if (!plugin.patAt) plugin.patAt = {}
+  const now = Date.now()
+  if (now - (plugin.patAt[sessionId] || 0) < 4000) throw new HttpError(429, '别拍太急啦')
+  plugin.patAt[sessionId] = now
+  const text = '[[xi-pat]]（用户隔着屏幕轻轻拍了拍你，像在叫你。请用汐的口吻自然地回应一句，越短越好，别解释系统提示。）'
+  try {
+    await plugin.ctx.sessionController.prompt({
+      requestId: `wx-pat-${randomUUID()}`,
+      sessionId,
+      mode: 'queue',
+      content: [{ type: 'text', text }],
+    }, noSignal())
+  } catch (error) {
+    plugin.patAt[sessionId] = 0
+    throw new HttpError(503, '这会儿叫不动汐：' + (error?.message || '引擎没准备好'))
+  }
+  sendJson(res, 200, { ok: true })
+}
+
 /* --------------------------------------------------------------- persona */
 
 async function handlePersona(plugin, req, res, url) {
@@ -1697,6 +1724,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
     route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url) })),
+    route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/approvals', byMethod({ GET: (req, res, url) => handleApprovals(plugin, req, res, url) })),
     route('exact', '/api/approval', byMethod({ POST: (req, res) => handleApprovalAnswer(plugin, req, res) })),
     route('exact', '/api/models', byMethod({ GET: (req, res) => handleModels(plugin, req, res) })),

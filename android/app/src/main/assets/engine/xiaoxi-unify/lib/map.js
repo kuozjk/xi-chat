@@ -77,6 +77,7 @@ export function mapEvent(event, options = {}) {
       const source = data?.source
       if (source && source.kind !== 'user' && source.kind !== 'retry') return null
       const text = extractText(data?.content)
+      if (text.startsWith('[[xi-pat]]')) return null
       const atts = extractAttachments(data?.content, hooks.onRef)
       if (!text && atts.length === 0) return null
       const rpcId = source && typeof source.rpcId === 'string' && source.rpcId ? source.rpcId : undefined

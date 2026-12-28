@@ -206,6 +206,8 @@ class XiApi {
 
   Future<Map<String, dynamic>> persona() => _get('/api/persona');
 
+  Future<Map<String, dynamic>> pat() => _post('/api/pat', {});
+
   Future<Map<String, dynamic>> memory() => _get('/api/memory');
 
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
