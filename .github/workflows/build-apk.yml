@@ -76,9 +76,11 @@ jobs:
         with:
           name: xi-chat-debug-apk
           path: /tmp/out/app-debug.apk
+          retention-days: 1
       - name: upload release apk
         if: github.event_name == 'workflow_dispatch' && inputs.release == true
         uses: actions/upload-artifact@v4
         with:
           name: xi-chat-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 1
