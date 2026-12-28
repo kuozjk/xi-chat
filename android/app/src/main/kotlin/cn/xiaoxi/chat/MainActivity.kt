@@ -687,7 +687,7 @@ class MainActivity : FlutterActivity() {
 
 /* ---------------- 密码本（Keystore AES-GCM 加密，独立于聊天/记忆/模型） ---------------- */
 private fun xiVaultKey(): javax.crypto.SecretKey {
-    val ks = android.security.keystore.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     val alias = "xi_vault_key"
     (ks.getKey(alias, null) as? javax.crypto.SecretKey)?.let { return it }
     val gen = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore")
