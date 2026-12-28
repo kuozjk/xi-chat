@@ -24,7 +24,12 @@ class EngineService : Service() {
     private var stopping = false
     private var running = false
     private var engineRestarts = 0
+    private var safeMode = false
     private val port = 3083
+
+    private fun failsFile() = File(filesDir, "engine-fails.txt")
+    private fun readFails(): Int = try { failsFile().readText().trim().toInt() } catch (_: Exception) { 0 }
+    private fun writeFails(n: Int) { try { failsFile().writeText(n.toString()) } catch (_: Exception) {} }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -51,7 +56,9 @@ class EngineService : Service() {
         }
         if (!running) {
             running = true
-            writeStatus("正在准备运行环境（第一次会久一点）…")
+            safeMode = readFails() >= 3
+            if (safeMode) writeStatus("安全模式启动（连续失败后，不加载自定义补丁）…")
+            else writeStatus("正在准备运行环境（第一次会久一点）…")
             Thread {
                 try {
                     runEngine()
@@ -273,7 +280,7 @@ class EngineService : Service() {
                 "--patch /opt/dsh-app/auth/auth.patch.yml " +
                 "--patch /opt/dsh-app/search.patch.yml " +
                 "--patch /opt/dsh-app/phone/phone.patch.yml " +
-                "--patch /root/.xiaoxi-custom.patch.yml " +
+                (if (safeMode) "" else "--patch /root/.xiaoxi-custom.patch.yml ") +
                 "--host 127.0.0.1 --port $port --no-open"
             val pb = ProcessBuilder(
                 proot.absolutePath, "-s", "-r", rootfs.absolutePath,
@@ -295,9 +302,28 @@ class EngineService : Service() {
             pb.environment()["PROOT_NO_SECCOMP"] = "1"
             val p = pb.start()
             engine = p
-            setText("汐已启动（端口 $port）")
+            Thread {
+                var healthy = false
+                val deadline = System.currentTimeMillis() + 120000
+                while (System.currentTimeMillis() < deadline) {
+                    if (p.isAlive) {
+                        try {
+                            java.net.Socket("127.0.0.1", port).use { healthy = true }
+                        } catch (_: Exception) {}
+                    }
+                    if (healthy) break
+                    try { Thread.sleep(2000) } catch (_: InterruptedException) { break }
+                }
+                if (healthy) writeFails(0)
+            }.start()
+            setText(if (safeMode) "汐已启动（安全模式，端口 $port）" else "汐已启动（端口 $port）")
             BufferedReader(InputStreamReader(p.inputStream)).useLines { it.forEach { l -> log(l) } }
             val code = p.waitFor()
+            if (!stopping) {
+                val f = readFails() + 1
+                writeFails(f)
+                if (f >= 3) safeMode = true
+            }
             if (!stopping && engineRestarts < 5) {
                 engineRestarts++
                 setText("汐退出了（$code），马上重来（第 $engineRestarts 次）…")
@@ -305,7 +331,7 @@ class EngineService : Service() {
                 runEngine()
                 return
             }
-            if (!stopping) setText("汐退出了（$code）")
+            if (!stopping) setText(if (readFails() >= 3) "汐退出了（$code），连续失败，下次会用安全模式启动" else "汐退出了（$code）")
         } catch (e: Exception) {
             log(e.stackTraceToString())
             setText("启动失败：" + e.message)
