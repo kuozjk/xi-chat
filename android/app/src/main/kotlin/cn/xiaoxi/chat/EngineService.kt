@@ -23,6 +23,7 @@ class EngineService : Service() {
     private var engine: Process? = null
     private var stopping = false
     private var running = false
+    private var engineRestarts = 0
     private val port = 3083
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -227,6 +228,13 @@ class EngineService : Service() {
             setText("汐已启动（端口 $port）")
             BufferedReader(InputStreamReader(p.inputStream)).useLines { it.forEach { l -> log(l) } }
             val code = p.waitFor()
+            if (!stopping && engineRestarts < 5) {
+                engineRestarts++
+                setText("汐退出了（$code），马上重来（第 $engineRestarts 次）…")
+                try { Thread.sleep(3000) } catch (_: InterruptedException) {}
+                runEngine()
+                return
+            }
             if (!stopping) setText("汐退出了（$code）")
         } catch (e: Exception) {
             log(e.stackTraceToString())
