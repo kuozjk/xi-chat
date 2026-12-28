@@ -3,6 +3,7 @@ import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../picker/xi_picker.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key});
@@ -165,11 +166,15 @@ class _FilesPageState extends State<FilesPage> {
                     : _items.isEmpty
                         ? Center(child: Text('这个文件夹空的', style: TextStyle(color: xi.muted)))
                         : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                             itemCount: _items.length,
                             itemBuilder: (_, i) {
                               final it = _items[i];
                               final isDir = (it['type'] ?? '') == 'dir';
-                              return ListTile(
+                              return TideCard(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
+                                child: ListTile(
                                 dense: true,
                                 leading: Icon(isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
                                     color: isDir ? xi.accent : xi.muted),
@@ -178,6 +183,7 @@ class _FilesPageState extends State<FilesPage> {
                                 subtitle: isDir ? null : Text(_size(it['size']),
                                     style: TextStyle(fontSize: 11, color: xi.muted)),
                                 onTap: () => _enter(it),
+                                ),
                               );
                             },
                           ),

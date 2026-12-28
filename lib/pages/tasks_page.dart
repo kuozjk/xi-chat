@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 
 class TasksPage extends StatefulWidget {
   const TasksPage({super.key});
@@ -124,9 +125,13 @@ class _TasksPageState extends State<TasksPage> {
                       child: Text('还没有定时任务，点右上角 ＋ 新建',
                           style: TextStyle(color: xi.muted)))
                   : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                       children: [
                         for (final t in _items)
-                          ListTile(
+                          TideCard(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          child: ListTile(
                             title: Text((t['title'] ?? '').toString()),
                             subtitle: Text(
                               [
@@ -141,6 +146,7 @@ class _TasksPageState extends State<TasksPage> {
                               onPressed: () => _run((t['id'] ?? '').toString()),
                               child: const Text('跑一次'),
                             ),
+                          ),
                           ),
                       ],
                     ),
