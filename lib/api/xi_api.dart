@@ -76,8 +76,13 @@ class XiApi {
     return j;
   }
 
+  Future<Map<String, dynamic>> historyPage({int limit = 200, int? before}) {
+    final q = before != null ? 'limit=$limit&before=$before' : 'limit=$limit';
+    return _get('/api/history?$q');
+  }
+
   Future<List<Map<String, dynamic>>> history({int limit = 200}) async {
-    final j = await _get('/api/history?limit=$limit');
+    final j = await historyPage(limit: limit);
     return (j['messages'] as List? ?? const [])
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))

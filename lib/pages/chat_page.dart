@@ -41,6 +41,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _approvalOpen = false;
   bool _autoAllow = false;
   bool _planActive = false;
+  bool _hasMore = false;
+  bool _loadingOlder = false;
+  int? _olderBefore;
   final Set<String> _approvalSeen = {};
   _Msg? _quote;
   String? _perm;
@@ -258,20 +261,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _reload() async {
     try {
-      final list = await XiApi.I.history();
+      final page = await XiApi.I.historyPage(limit: 100);
       if (!mounted) return;
+      final list = (page['messages'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
       final oldShown = Map<String, int>.from(_shown);
       final oldLen = <String, int>{for (final e in _parts.entries) e.key: e.value.length};
-      final msgs = list
-          .map((m) => _Msg(
-                id: (m['id'] ?? '').toString(),
-                role: (m['role'] ?? 'assistant').toString(),
-                text: (m['text'] ?? '').toString(),
-                time: (m['time'] as num?)?.toInt() ?? 0,
-                attachments: _atts(m['attachments']),
-              ))
-          .toList();
+      final msgs = list.map(_toMsg).toList();
       setState(() {
+        _hasMore = page['hasMore'] == true;
+        _olderBefore = (page['nextBefore'] as num?)?.toInt();
         _msgs
           ..clear()
           ..addAll(msgs);
@@ -289,6 +290,54 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       });
       _maybeFollow();
     } catch (_) {}
+  }
+
+  _Msg _toMsg(Map<String, dynamic> m) => _Msg(
+        id: (m['id'] ?? '').toString(),
+        role: (m['role'] ?? 'assistant').toString(),
+        text: (m['text'] ?? '').toString(),
+        time: (m['time'] as num?)?.toInt() ?? 0,
+        attachments: _atts(m['attachments']),
+      );
+
+  Future<void> _loadOlder() async {
+    if (!_hasMore || _loadingOlder || _olderBefore == null) return;
+    setState(() => _loadingOlder = true);
+    try {
+      final page = await XiApi.I.historyPage(limit: 100, before: _olderBefore);
+      if (!mounted) return;
+      final older = (page['messages'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .map(_toMsg)
+          .where((m) => !_msgs.any((x) => x.id == m.id))
+          .toList();
+      final keepExtent = _scroll.hasClients ? _scroll.position.maxScrollExtent : null;
+      setState(() {
+        for (final m in older) {
+          _parts[m.id] = m.role == 'assistant' ? _split(m.text) : <String>[m.text];
+          _shown[m.id] = _parts[m.id]!.length;
+        }
+        _msgs.insertAll(0, older);
+        _hasMore = page['hasMore'] == true;
+        _olderBefore = (page['nextBefore'] as num?)?.toInt();
+      });
+      if (keepExtent != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scroll.hasClients) {
+            final delta = _scroll.position.maxScrollExtent - keepExtent;
+            if (delta > 0) _scroll.jumpTo(_scroll.position.pixels + delta);
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('拉不动更早的消息：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
   }
 
   Future<void> _maybeStartReveal(String id) async {
@@ -832,6 +881,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_offline) _offlineBar(),
           if (_autoAllow) _autoAllowBar(),
           if (_planActive) _planBar(),
+          if (_hasMore)
+            TextButton(
+              onPressed: _loadingOlder ? null : _loadOlder,
+              child: Text(_loadingOlder ? '正在拉…' : '加载更早的消息',
+                  style: const TextStyle(fontSize: 12)),
+            ),
           Expanded(
             child: rows.isEmpty
                 ? Center(

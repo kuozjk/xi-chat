@@ -329,6 +329,7 @@ async function handleHistory(plugin, req, res, url) {
     messages,
     tools,
     hasMore: page?.hasMore === true,
+    nextBefore: page?.hasMore === true ? (page?.records?.[0]?.event?.seq ?? null) : null,
     total: messages.length,
     title,
     status: state?.running ? 'thinking' : 'idle',
