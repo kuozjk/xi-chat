@@ -438,6 +438,25 @@ class MainActivity : FlutterActivity() {
                             result.error("open_failed", e.message, null)
                         }
                     }
+                    "openAccessibilitySettings" -> {
+                        try {
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("open_failed", e.message, null)
+                        }
+                    }
+                    "isAccessibilityEnabled" -> {
+                        val ok = try {
+                            val s = android.provider.Settings.Secure.getString(
+                                contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                            ) ?: ""
+                            s.split(':').any { it.startsWith("$packageName/") && it.contains("XiaoxiAccessibilityService") }
+                        } catch (_: Exception) {
+                            false
+                        }
+                        result.success(ok)
+                    }
                     "openAppSettings" -> {
                         try {
                             val i = android.content.Intent(

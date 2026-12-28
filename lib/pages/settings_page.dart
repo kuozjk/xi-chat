@@ -25,6 +25,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   static const _ch = MethodChannel('xi/audio');
   String _ownStatus = '';
+  bool? _accessibilityOn;
   bool? _proactive;
   bool _proactiveBusy = false;
 
@@ -32,6 +33,20 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _loadProactive();
+    _checkAccessibility();
+  }
+
+  Future<void> _checkAccessibility() async {
+    try {
+      final on = await _ch.invokeMethod<bool>('isAccessibilityEnabled');
+      if (mounted) setState(() => _accessibilityOn = on == true);
+    } catch (_) {}
+  }
+
+  Future<void> _openAccessibility() async {
+    try {
+      await _ch.invokeMethod('openAccessibilitySettings');
+    } catch (_) {}
   }
 
   Future<void> _loadProactive() async {
@@ -489,6 +504,17 @@ class _SettingsPageState extends State<SettingsPage> {
                   subtitle: const Text('新回复到的时候在通知栏提醒'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _askNotify,
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('手机操控（读屏权限）'),
+                  subtitle: Text(
+                      _accessibilityOn == true
+                          ? '已开：汐能看屏幕、点东西'
+                          : '还没开：去系统里给汐开无障碍服务',
+                      style: TextStyle(fontSize: 12, color: xi.muted)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _openAccessibility,
                 ),
               ],
             ),

@@ -31,6 +31,11 @@ class EngineService : Service() {
         super.onCreate()
         makeChannel()
         startForeground(4242, buildNotification("正在准备运行环境…"))
+        try {
+            PhoneBridge.start(applicationContext)
+        } catch (e: Exception) {
+            log("phone bridge failed: " + e.message)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

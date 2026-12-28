@@ -1,0 +1,384 @@
+package cn.xiaoxi.chat;
+
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+/**
+ * Minimal MCP phone bridge hosted by the app. The engine's relay connects to
+ * this localhost socket and forwards MCP JSON-RPC; tools act through the
+ * enabled XiaoxiAccessibilityService. The random token is written only into
+ * the app's private engine rootfs.
+ */
+public final class PhoneBridge {
+    private static final String TAG = "XiaoxiPhoneBridge";
+    private static volatile boolean started = false;
+    private static volatile ServerSocket server;
+    private static volatile String token = "";
+    private static Context appContext;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final String NOTIFY_CHANNEL = "xiaoxi-phone-control";
+    private static volatile int indicatorGen = 0;
+    private static volatile boolean phoneActive = false;
+
+    private PhoneBridge() {}
+
+    public static synchronized void start(Context context) {
+        if (started) return;
+        started = true;
+        appContext = context.getApplicationContext();
+        token = UUID.randomUUID().toString().replace("-", "");
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    ServerSocket ss = new ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"));
+                    server = ss;
+                    writeBridgeConfig(ss.getLocalPort());
+                    Log.i(TAG, "phone bridge listening " + ss.getLocalPort());
+                    while (true) {
+                        final Socket socket = ss.accept();
+                        Thread c = new Thread(new Runnable() {
+                            @Override public void run() { handleConnection(socket); }
+                        }, "xiaoxi-phone-conn");
+                        c.setDaemon(true);
+                        c.start();
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "phone bridge stopped: " + e);
+                    started = false;
+                }
+            }
+        }, "xiaoxi-phone-bridge");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private static void writeBridgeConfig(int port) throws Exception {
+        File file = new File(appContext.getFilesDir(), "rootfs/var/lib/dsh-app/phone/bridge.json");
+        File dir = file.getParentFile();
+        if (dir != null && !dir.exists()) dir.mkdirs();
+        JSONObject cfg = new JSONObject();
+        cfg.put("tcpPort", port);
+        cfg.put("token", token);
+        FileOutputStream out = new FileOutputStream(file);
+        out.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
+        out.close();
+    }
+
+    private static void handleConnection(Socket socket) {
+        try {
+            socket.setTcpNoDelay(true);
+            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            BufferedWriter out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+            String hello = in.readLine();
+            if (hello == null) return;
+            try {
+                JSONObject h = new JSONObject(hello);
+                if (h.optInt("dshPhone", 0) != 1 || !token.equals(h.optString("token", ""))) {
+                    return;
+                }
+            } catch (Exception e) {
+                return;
+            }
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.trim().length() == 0) continue;
+                String response = handleMessage(line);
+                if (response != null) {
+                    out.write(response);
+                    out.write('\n');
+                    out.flush();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "phone connection ended: " + e);
+        } finally {
+            try { socket.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static int indicatorStart(String tool) {
+        final int gen = ++indicatorGen;
+        phoneActive = true;
+        final String label = toolLabel(tool);
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                if (PhoneOverlay.canShow(appContext)) {
+                    PhoneOverlay.show(appContext, "汐正在操作手机…  " + label, false, 0);
+                } else {
+                    showIndicator("汐正在操作手机…", "正在：" + label, true, 0);
+                    try { Toast.makeText(appContext, "汐正在操作手机（想一直看到悬浮提示，请在设置里开悬浮窗权限）", Toast.LENGTH_LONG).show(); } catch (Exception ignored) {}
+                }
+            }
+        });
+        MAIN.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (gen == indicatorGen) finishPhoneRun();
+            }
+        }, 90000);
+        return gen;
+    }
+
+    private static void indicatorDone(final boolean error, final int gen) {
+        if (gen != indicatorGen || !error) return;
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                if (gen != indicatorGen) return;
+                if (PhoneOverlay.canShow(appContext)) {
+                    PhoneOverlay.show(appContext, "汐正在操作手机…（有一步没成功）", false, 0);
+                } else {
+                    showIndicator("汐正在操作手机…", "有一步没成功，正在继续", true, 0);
+                }
+            }
+        });
+    }
+
+    private static void finishPhoneRun() {
+        if (!phoneActive) return;
+        phoneActive = false;
+        indicatorGen++;
+        MAIN.post(new Runnable() {
+            @Override public void run() {
+                if (PhoneOverlay.canShow(appContext)) {
+                    PhoneOverlay.show(appContext, "汐操作完了 ✓", true, 2000);
+                } else {
+                    showIndicator("汐操作完了", "手机操控已结束", false, 2500);
+                }
+            }
+        });
+    }
+
+    private static String toolLabel(String tool) {
+        if ("screen".equals(tool)) return "看屏幕";
+        if ("tap".equals(tool)) return "点一下";
+        if ("type".equals(tool)) return "输入文字";
+        if ("back".equals(tool)) return "返回";
+        if ("home".equals(tool)) return "回桌面";
+        if ("open".equals(tool)) return "打开应用";
+        return "操作";
+    }
+
+    private static void showIndicator(String title, String text, final boolean ongoing, long cancelAfterMs) {
+        try {
+            NotificationManager nm = (NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            Intent open = new Intent(appContext, MainActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int flags = Build.VERSION.SDK_INT >= 23
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pending = PendingIntent.getActivity(appContext, 4301, open, flags);
+            Notification.Builder b = new Notification.Builder(appContext);
+            b.setSmallIcon(R.drawable.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setOngoing(ongoing)
+                .setAutoCancel(!ongoing)
+                .setContentIntent(pending);
+            if (Build.VERSION.SDK_INT >= 26) {
+                try {
+                    Class<?> channelClass = Class.forName("android.app.NotificationChannel");
+                    Object channel = channelClass.getConstructor(String.class, CharSequence.class, int.class)
+                        .newInstance(NOTIFY_CHANNEL, "汐的手机操控", 4);
+                    nm.getClass().getMethod("createNotificationChannel", channelClass).invoke(nm, channel);
+                    Notification.Builder.class.getMethod("setChannelId", String.class).invoke(b, NOTIFY_CHANNEL);
+                } catch (Exception ignored) {}
+            }
+            nm.notify(4301, b.build());
+            if (!ongoing && cancelAfterMs > 0) {
+                final int gen = indicatorGen;
+                MAIN.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (gen == indicatorGen) {
+                            try {
+                                NotificationManager n = (NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+                                if (n != null) n.cancel(4301);
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                }, cancelAfterMs);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String handleMessage(String line) {
+        try {
+            JSONObject req = new JSONObject(line);
+            Object rawId = req.opt("id");
+            String method = req.optString("method", "");
+            if (rawId == null) return null; // notification
+            JSONObject result = new JSONObject();
+            if ("initialize".equals(method)) {
+                result.put("protocolVersion", "2024-11-05");
+                JSONObject caps = new JSONObject();
+                caps.put("tools", new JSONObject());
+                JSONObject experimental = new JSONObject();
+                JSONObject callerCaps = new JSONObject();
+                callerCaps.put("runLifecycle", 1);
+                experimental.put("dsh-go/phone-caller", callerCaps);
+                caps.put("experimental", experimental);
+                result.put("capabilities", caps);
+                JSONObject info = new JSONObject();
+                info.put("name", "phone");
+                info.put("version", "1.0.0");
+                result.put("serverInfo", info);
+            } else if ("ping".equals(method)) {
+                // empty result
+            } else if ("dsh-go/phone-run-end".equals(method)) {
+                result.put("ok", true);
+                finishPhoneRun();
+            } else if ("tools/list".equals(method)) {
+                result.put("tools", tools());
+            } else if ("tools/call".equals(method)) {
+                JSONObject params = req.optJSONObject("params");
+                if (params == null) params = new JSONObject();
+                result = callTool(params.optString("name", ""), params.optJSONObject("arguments"));
+            } else {
+                JSONObject err = new JSONObject();
+                err.put("code", -32601);
+                err.put("message", "Method not found: " + method);
+                JSONObject resp = new JSONObject();
+                resp.put("jsonrpc", "2.0");
+                resp.put("id", rawId);
+                resp.put("error", err);
+                return resp.toString();
+            }
+            JSONObject resp = new JSONObject();
+            resp.put("jsonrpc", "2.0");
+            resp.put("id", rawId);
+            resp.put("result", result);
+            return resp.toString();
+        } catch (Exception e) {
+            try {
+                JSONObject resp = new JSONObject();
+                resp.put("jsonrpc", "2.0");
+                resp.put("id", JSONObject.NULL);
+                JSONObject err = new JSONObject();
+                err.put("code", -32603);
+                err.put("message", String.valueOf(e.getMessage()));
+                resp.put("error", err);
+                return resp.toString();
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+    }
+
+    private static JSONArray tools() throws Exception {
+        JSONArray arr = new JSONArray();
+        arr.put(tool("screen", "读取当前手机屏幕的可操作节点，返回 #编号、文字和是否可点击/可输入。编号只在本屏有效。", new JSONObject()));
+        arr.put(tool("tap", "按 screen 返回的编号点击节点。", schema("id", "integer")));
+        arr.put(tool("type", "把文字填到当前焦点输入框，或指定 screen 编号的输入框。", schema2("text", "string", "id", "integer")));
+        arr.put(tool("back", "按系统返回键。", new JSONObject()));
+        arr.put(tool("home", "回到手机桌面。", new JSONObject()));
+        arr.put(tool("open", "按包名打开一个应用。", schema("package", "string")));
+        return arr;
+    }
+
+    private static JSONObject tool(String name, String desc, JSONObject props) throws Exception {
+        JSONObject t = new JSONObject();
+        t.put("name", name);
+        t.put("description", desc);
+        JSONObject schema = new JSONObject();
+        schema.put("type", "object");
+        schema.put("properties", props);
+        t.put("inputSchema", schema);
+        return t;
+    }
+
+    private static JSONObject schema(String a, String type) throws Exception {
+        JSONObject s = new JSONObject();
+        JSONObject p = new JSONObject();
+        p.put("type", type);
+        s.put(a, p);
+        return s;
+    }
+
+    private static JSONObject schema2(String a, String at, String b, String bt) throws Exception {
+        JSONObject s = new JSONObject();
+        JSONObject pa = new JSONObject();
+        pa.put("type", at);
+        s.put(a, pa);
+        JSONObject pb = new JSONObject();
+        pb.put("type", bt);
+        s.put(b, pb);
+        return s;
+    }
+
+    private static JSONObject callTool(String name, JSONObject args) throws Exception {
+        if (args == null) args = new JSONObject();
+        int gen = indicatorStart(name);
+        String text = "";
+        boolean error = false;
+        try {
+        if ("screen".equals(name)) {
+            String snap = XiaoxiAccessibilityService.snapshot();
+            if (snap == null) {
+                text = "无障碍服务没开，或当前拿不到屏幕。请在系统设置里打开汐的无障碍服务。";
+                error = true;
+            } else {
+                text = snap;
+            }
+        } else if ("tap".equals(name)) {
+            int id = args.optInt("id", 0);
+            boolean ok = id > 0 && XiaoxiAccessibilityService.clickNode(id);
+            text = ok ? "已点击" : "点击失败：编号无效或无障碍服务没开";
+            error = !ok;
+        } else if ("type".equals(name)) {
+            boolean ok = XiaoxiAccessibilityService.inputText(args.optString("text", ""), args.optInt("id", 0));
+            text = ok ? "已输入" : "输入失败：先点输入框，或无障碍服务没开";
+            error = !ok;
+        } else if ("back".equals(name)) {
+            boolean ok = XiaoxiAccessibilityService.globalBack();
+            text = ok ? "已返回" : "返回失败：无障碍服务没开";
+            error = !ok;
+        } else if ("home".equals(name)) {
+            boolean ok = XiaoxiAccessibilityService.globalHome();
+            text = ok ? "已回桌面" : "回桌面失败：无障碍服务没开";
+            error = !ok;
+        } else if ("open".equals(name)) {
+            String r = XiaoxiAccessibilityService.openApp(appContext, args.optString("package", ""));
+            text = r;
+            error = !r.startsWith("已打开");
+        } else {
+            text = "未知手机工具：" + name;
+            error = true;
+        }
+        } catch (Exception e) {
+            text = "手机工具出错：" + e.getClass().getSimpleName();
+            error = true;
+        }
+        JSONObject result = new JSONObject();
+        JSONArray content = new JSONArray();
+        JSONObject item = new JSONObject();
+        item.put("type", "text");
+        item.put("text", text);
+        content.put(item);
+        result.put("content", content);
+        result.put("isError", error);
+        indicatorDone(error, gen);
+        return result;
+    }
+}
