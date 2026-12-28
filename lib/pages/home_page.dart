@@ -313,6 +313,46 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     }
   }
 
+  Future<void> _like(Map<String, dynamic> m) async {
+    try {
+      await XiApi.I.momentLike((m['id'] ?? '').toString());
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没点上：$e')));
+      }
+    }
+  }
+
+  Future<void> _comment(Map<String, dynamic> m) async {
+    final ctl = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('说点什么'),
+        content: TextField(controller: ctl, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
+            child: const Text('评论'),
+          ),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty) return;
+    try {
+      await XiApi.I.momentComment((m['id'] ?? '').toString(), text);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没评论上：$e')));
+      }
+    }
+  }
+
   String _ago(dynamic v) {
     final ms = (v as num?)?.toInt() ?? 0;
     if (ms <= 0) return '';
@@ -402,6 +442,32 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                               Text((m['text'] ?? '').toString(),
                                   style: const TextStyle(
                                       fontSize: 15, height: 1.5)),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  TextButton.icon(
+                                    onPressed: () => _like(m),
+                                    icon: Icon(
+                                        m['liked'] == true
+                                            ? Icons.favorite
+                                            : Icons.favorite_border,
+                                        size: 16),
+                                    label: Text(m['liked'] == true ? '已赞' : '赞'),
+                                  ),
+                                  TextButton.icon(
+                                    onPressed: () => _comment(m),
+                                    icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                                    label: const Text('评论'),
+                                  ),
+                                ],
+                              ),
+                              if (m['comments'] is List)
+                                for (final c in (m['comments'] as List).whereType<Map>())
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Text('· ${(c['text'] ?? '').toString()}',
+                                        style: const TextStyle(fontSize: 13, height: 1.5)),
+                                  ),
                             ],
                           ),
                         ),

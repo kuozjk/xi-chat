@@ -1660,6 +1660,34 @@ async function handleMomentNew(plugin, req, res) {
   sendJson(res, 200, { ok: true, started: true })
 }
 
+async function handleMomentLike(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 4 * 1024)
+  const id = String(body.id || '').trim()
+  const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
+  const m = arr.find((x) => String(x?.id || '') === id)
+  if (!m) throw new HttpError(404, '这条动态不见了')
+  m.liked = !(m.liked === true)
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, id, liked: m.liked === true })
+}
+
+async function handleMomentComment(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 8 * 1024)
+  const id = String(body.id || '').trim()
+  const text = String(body.text || '').trim().slice(0, 200)
+  if (!text) throw new HttpError(400, '评论是空的')
+  const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
+  const m = arr.find((x) => String(x?.id || '') === id)
+  if (!m) throw new HttpError(404, '这条动态不见了')
+  if (!Array.isArray(m.comments)) m.comments = []
+  m.comments.push({ text, time: Date.now() })
+  if (m.comments.length > 50) m.comments = m.comments.slice(-50)
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, id })
+}
+
 /* --------------------------------------------------------------- memory del */
 
 async function handleMemoryDelete(plugin, req, res) {
@@ -1870,6 +1898,8 @@ export function createRoutes(plugin) {
     route('exact', '/api/memory/delete', byMethod({ POST: (req, res) => handleMemoryDelete(plugin, req, res) })),
     route('exact', '/api/moments', byMethod({ GET: (req, res, url) => handleMoments(plugin, req, res, url) })),
     route('exact', '/api/moment/new', byMethod({ POST: (req, res) => handleMomentNew(plugin, req, res) })),
+    route('exact', '/api/moment/like', byMethod({ POST: (req, res) => handleMomentLike(plugin, req, res) })),
+    route('exact', '/api/moment/comment', byMethod({ POST: (req, res) => handleMomentComment(plugin, req, res) })),
     route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url) })),
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),

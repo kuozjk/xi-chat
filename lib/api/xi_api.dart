@@ -240,6 +240,12 @@ class XiApi {
 
   Future<Map<String, dynamic>> momentNew() => _post('/api/moment/new', {});
 
+  Future<Map<String, dynamic>> momentLike(String id) =>
+      _post('/api/moment/like', {'id': id});
+
+  Future<Map<String, dynamic>> momentComment(String id, String text) =>
+      _post('/api/moment/comment', {'id': id, 'text': text});
+
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
 
   Future<Map<String, dynamic>> setPermission(String preset) =>
