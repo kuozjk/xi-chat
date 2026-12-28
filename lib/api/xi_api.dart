@@ -230,6 +230,8 @@ class XiApi {
 
   Future<Map<String, dynamic>> mood() => _get('/api/mood');
 
+  Future<Map<String, dynamic>> clearMemory() => _post('/api/memory/clear', {});
+
   Future<Map<String, dynamic>> savePersona(String name, String text) =>
       _post('/api/persona', {'name': name, 'text': text});
 

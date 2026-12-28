@@ -1765,6 +1765,31 @@ async function handleMemoryDelete(plugin, req, res) {
   sendJson(res, 200, { ok: true, id })
 }
 
+async function handleMemoryClear(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const file = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
+  let j
+  try {
+    j = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw new HttpError(500, '记忆文件读不出来')
+  }
+  const list = Array.isArray(j.memories) ? j.memories : []
+  const now = new Date().toISOString()
+  if (!Array.isArray(j.deleted)) j.deleted = []
+  for (const m of list) {
+    if (m && typeof m === 'object') {
+      m.deletedAt = now
+      j.deleted.push(m)
+    }
+  }
+  j.memories = []
+  const tmp = file + '.tmp-' + Date.now()
+  writeFileSync(tmp, JSON.stringify(j), 'utf8')
+  renameSync(tmp, file)
+  sendJson(res, 200, { ok: true, cleared: list.length })
+}
+
 /* --------------------------------------------------------------- persona */
 
 async function handlePersona(plugin, req, res, url) {
@@ -1960,6 +1985,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
     route('exact', '/api/memory/delete', byMethod({ POST: (req, res) => handleMemoryDelete(plugin, req, res) })),
+    route('exact', '/api/memory/clear', byMethod({ POST: (req, res) => handleMemoryClear(plugin, req, res) })),
     route('exact', '/api/moments', byMethod({ GET: (req, res, url) => handleMoments(plugin, req, res, url) })),
     route('exact', '/api/moment/new', byMethod({ POST: (req, res) => handleMomentNew(plugin, req, res) })),
     route('exact', '/api/moment/like', byMethod({ POST: (req, res) => handleMomentLike(plugin, req, res) })),
