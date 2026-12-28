@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release:
+        description: '同时编正式版（平时不用勾）'
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -62,6 +67,7 @@ jobs:
           rm -rf build .dart_tool
           df -h /
       - name: build apk (release)
+        if: github.event_name == 'workflow_dispatch' && inputs.release == true
         run: |
           flutter pub get
           flutter build apk --release
@@ -71,6 +77,7 @@ jobs:
           name: xi-chat-debug-apk
           path: /tmp/out/app-debug.apk
       - name: upload release apk
+        if: github.event_name == 'workflow_dispatch' && inputs.release == true
         uses: actions/upload-artifact@v4
         with:
           name: xi-chat-release-apk
