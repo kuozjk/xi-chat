@@ -11,6 +11,7 @@ import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import 'account_page.dart';
+import 'accessibility_page.dart';
 import 'model_page.dart';
 import 'tasks_page.dart';
 import 'permission_page.dart';
@@ -405,6 +406,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const PermissionPage())),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('无障碍'),
+                  subtitle: const Text('盲人模式、简单模式'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const AccessibilityPage())),
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(

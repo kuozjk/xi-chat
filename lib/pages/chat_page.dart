@@ -236,6 +236,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _approvalSeen.add(id);
     if (!mounted) return;
     setState(() => _approvals.add(a));
+    if (AppPrefs.I.blindMode) {
+      final tool = _toolLabel((a['toolName'] ?? '').toString());
+      final reason = (a['displayReason'] ?? '').toString().isNotEmpty
+          ? (a['displayReason']).toString()
+          : (a['reason'] ?? '').toString();
+      XiAudio.speakSystem(
+          '需要你点头：$tool。${reason.isEmpty ? '' : '$reason。'}可以选择允许这一次、这个聊天里都行，或者不许。');
+    }
     _maybeFollow();
   }
 
@@ -553,6 +561,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
       });
       if (role == 'assistant') _maybeStartReveal(id);
+      if (role == 'assistant' && text.trim().isNotEmpty && AppPrefs.I.blindMode) {
+        _readAloud(_Msg(
+            id: id,
+            role: role,
+            text: text,
+            time: DateTime.now().millisecondsSinceEpoch));
+      }
       if (role == 'assistant' && text.trim().isNotEmpty && !_resumed) {
         final t = text.trim();
         final preview = t.length > 80 ? t.substring(0, 80) + '…' : t;

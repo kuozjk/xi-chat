@@ -22,6 +22,10 @@ class AppPrefs extends ChangeNotifier {
   bool get voiceAsMessage => _voiceAsMessage;
   double _replyPace = 1.0;
   double get replyPace => _replyPace;
+  bool _simpleMode = false;
+  bool get simpleMode => _simpleMode;
+  bool _blindMode = false;
+  bool get blindMode => _blindMode;
 
   File get _file => XiPaths.file('xi_prefs.json');
 
@@ -37,6 +41,8 @@ class AppPrefs extends ChangeNotifier {
       _voiceAsMessage = j['voiceAsMessage'] == true;
       final rp = (j['replyPace'] as num?)?.toDouble() ?? 1.0;
       _replyPace = rp.clamp(0.5, 1.6);
+      _simpleMode = j['simpleMode'] == true;
+      _blindMode = j['blindMode'] == true;
       notifyListeners();
     } catch (_) {}
   }
@@ -57,6 +63,8 @@ class AppPrefs extends ChangeNotifier {
         'reduceMotion': _reduceMotion,
         'voiceAsMessage': _voiceAsMessage,
         'replyPace': _replyPace,
+        'simpleMode': _simpleMode,
+        'blindMode': _blindMode,
       }));
     } catch (_) {}
   }
@@ -93,6 +101,18 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setReplyPace(double v) async {
     _replyPace = v.clamp(0.5, 1.6);
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setSimpleMode(bool v) async {
+    _simpleMode = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setBlindMode(bool v) async {
+    _blindMode = v;
     notifyListeners();
     await _save();
   }
