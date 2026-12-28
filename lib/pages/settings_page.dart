@@ -484,6 +484,27 @@ class _SettingsPageState extends State<SettingsPage> {
                     value: AppPrefs.I.voiceAsMessage,
                     onChanged: (v) => AppPrefs.I.setVoiceAsMessage(v),
                   ),
+                  Divider(height: 1, color: xi.line),
+                  ListTile(
+                    title: const Text('回复节奏'),
+                    subtitle: Text(
+                        (AppPrefs.I.replyPace - 0.6).abs() < 0.01
+                            ? '快'
+                            : (AppPrefs.I.replyPace - 1.4).abs() < 0.01
+                                ? '慢'
+                                : '标准',
+                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                    trailing: SegmentedButton<double>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: 0.6, label: Text('快')),
+                        ButtonSegment(value: 1.0, label: Text('标准')),
+                        ButtonSegment(value: 1.4, label: Text('慢')),
+                      ],
+                      selected: {AppPrefs.I.replyPace},
+                      onSelectionChanged: (v) => AppPrefs.I.setReplyPace(v.first),
+                    ),
+                  ),
                 ],
               ),
             ),

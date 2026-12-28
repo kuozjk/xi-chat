@@ -360,7 +360,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         final cur = _shown[id] ?? 0;
         if (cur >= parts.length) break;
         final len = parts[cur].length;
-        final ms = AppPrefs.I.reduceMotion ? 0 : (len * 140).clamp(500, 4200).toInt();
+        final pace = AppPrefs.I.replyPace;
+        final ms = AppPrefs.I.reduceMotion
+            ? 0
+            : (len * 140 * pace).clamp(500 * pace, 4200 * pace).toInt();
         await Future<void>.delayed(Duration(milliseconds: ms));
         if (!mounted || !_parts.containsKey(id)) break;
         setState(() => _shown[id] = ((_shown[id] ?? 0) + 1).clamp(0, parts.length));

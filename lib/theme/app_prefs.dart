@@ -19,6 +19,8 @@ class AppPrefs extends ChangeNotifier {
   bool get reduceMotion => _reduceMotion;
   bool _voiceAsMessage = false;
   bool get voiceAsMessage => _voiceAsMessage;
+  double _replyPace = 1.0;
+  double get replyPace => _replyPace;
 
   File get _file => File('${Directory.systemTemp.path}/xi_prefs.json');
 
@@ -32,6 +34,8 @@ class AppPrefs extends ChangeNotifier {
       _patEnabled = j['patEnabled'] != false;
       _reduceMotion = j['reduceMotion'] == true;
       _voiceAsMessage = j['voiceAsMessage'] == true;
+      final rp = (j['replyPace'] as num?)?.toDouble() ?? 1.0;
+      _replyPace = rp.clamp(0.5, 1.6);
       notifyListeners();
     } catch (_) {}
   }
@@ -51,6 +55,7 @@ class AppPrefs extends ChangeNotifier {
         'patEnabled': _patEnabled,
         'reduceMotion': _reduceMotion,
         'voiceAsMessage': _voiceAsMessage,
+        'replyPace': _replyPace,
       }));
     } catch (_) {}
   }
@@ -81,6 +86,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setVoiceAsMessage(bool v) async {
     _voiceAsMessage = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setReplyPace(double v) async {
+    _replyPace = v.clamp(0.5, 1.6);
     notifyListeners();
     await _save();
   }
