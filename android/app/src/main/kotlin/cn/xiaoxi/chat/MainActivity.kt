@@ -494,6 +494,51 @@ class MainActivity : FlutterActivity() {
                             result.error("install_failed", e.message, null)
                         }
                     }
+                    "usageGranted" -> {
+                        result.success(xiUsageGranted(this))
+                    }
+                    "openUsageSettings" -> {
+                        try {
+                            startActivity(android.content.Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("usage_failed", e.message, null)
+                        }
+                    }
+                    "usageToday" -> {
+                        try {
+                            val usm = getSystemService(android.app.usage.UsageStatsManager::class.java)
+                            val cal = java.util.Calendar.getInstance()
+                            cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                            cal.set(java.util.Calendar.MINUTE, 0)
+                            cal.set(java.util.Calendar.SECOND, 0)
+                            cal.set(java.util.Calendar.MILLISECOND, 0)
+                            val start = cal.timeInMillis
+                            val end = System.currentTimeMillis()
+                            val stats = usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_DAILY, start, end) ?: emptyList()
+                            val map = HashMap<String, Long>()
+                            for (st in stats) {
+                                if (st.totalTimeInForeground > 0) {
+                                    val prev = map[st.packageName] ?: 0L
+                                    if (st.totalTimeInForeground > prev) map[st.packageName] = st.totalTimeInForeground
+                                }
+                            }
+                            val pm = packageManager
+                            val rows = map.entries
+                                .filter { it.key != packageName && pm.getLaunchIntentForPackage(it.key) != null }
+                                .sortedByDescending { it.value }
+                                .take(8)
+                                .map { e ->
+                                    val label = try {
+                                        pm.getApplicationLabel(pm.getApplicationInfo(e.key, 0)).toString()
+                                    } catch (_: Exception) { e.key }
+                                    mapOf("app" to label, "minutes" to (e.value / 60000).toInt())
+                                }
+                            result.success(rows)
+                        } catch (e: Exception) {
+                            result.error("usage_failed", e.message, null)
+                        }
+                    }
                     "reminderList" -> {
                         val arr = xiRemRead(this)
                         val out = ArrayList<Map<String, Any>>()
@@ -800,4 +845,18 @@ private fun xiVaultWrite(ctx: android.content.Context, arr: org.json.JSONArray) 
     val ct = c.doFinal(arr.toString().toByteArray(Charsets.UTF_8))
     val out = c.iv + ct
     xiVaultFile(ctx).writeText(android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP))
+}
+
+private fun xiUsageGranted(ctx: android.content.Context): Boolean {
+    return try {
+        val appOps = ctx.getSystemService(android.content.Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+        val mode = appOps.checkOpNoThrow(
+            android.app.AppOpsManager.OPSTR_GET_USAGE_STATS,
+            android.os.Process.myUid(),
+            ctx.packageName
+        )
+        mode == android.app.AppOpsManager.MODE_ALLOWED
+    } catch (_: Exception) {
+        false
+    }
 }

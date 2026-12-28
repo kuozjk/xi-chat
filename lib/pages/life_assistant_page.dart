@@ -16,6 +16,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
   static const _ch = MethodChannel('xi/audio');
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
+  bool _usageGranted = true;
+  List<Map<String, dynamic>> _usage = [];
 
   @override
   void initState() {
@@ -37,6 +39,32 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
     } catch (_) {
       if (mounted) setState(() => _loading = false);
     }
+    await _loadUsage();
+  }
+
+  Future<void> _loadUsage() async {
+    if (!AppPrefs.I.usageStats) return;
+    try {
+      final ok = await _ch.invokeMethod<bool>('usageGranted');
+      if (!mounted) return;
+      setState(() => _usageGranted = ok == true);
+      if (ok == true) {
+        final r = await _ch.invokeMethod<List>('usageToday');
+        if (!mounted) return;
+        setState(() {
+          _usage = (r ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openUsageSettings() async {
+    try {
+      await _ch.invokeMethod('openUsageSettings');
+    } catch (_) {}
   }
 
   Future<void> _add() async {
@@ -145,6 +173,65 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                 child: Text('提醒用系统通知 + 自己的潮汐铃；到点会响，手机关机或重启不影响（开机后会重新排好）。只在这台手机上，不联网、不上传。',
                     style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
               ),
+              const SizedBox(height: 8),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: SwitchListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                  title: const Text('应用使用时长', style: TextStyle(fontSize: 15)),
+                  subtitle: Text('只看哪个 App 用了多久（默认关）', style: TextStyle(fontSize: 11, color: xi.muted)),
+                  value: AppPrefs.I.usageStats,
+                  onChanged: (v) {
+                    AppPrefs.I.setUsageStats(v);
+                    if (v) _loadUsage();
+                  },
+                ),
+              ),
+              if (AppPrefs.I.usageStats) ...[
+                const SizedBox(height: 8),
+                if (!_usageGranted)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('需要系统「使用情况访问权限」才能看时长：在系统设置里找到 DSH Chat 并允许就行。',
+                            style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            TidePillButton(label: '去开启', small: true, onTap: _openUsageSettings),
+                            const SizedBox(width: 8),
+                            TextButton(onPressed: _loadUsage, child: const Text('已开启，刷新')),
+                          ],
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  TideSectionTitle('今天的屏幕时间', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+                  if (_usage.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Text('今天还没记到时长', style: TextStyle(fontSize: 12, color: xi.muted)),
+                    )
+                  else
+                    for (final u in _usage)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text((u['app'] ?? '').toString(),
+                                  style: TextStyle(fontSize: 13, color: xi.text)),
+                            ),
+                            Text('${u['minutes'] ?? 0} 分钟',
+                                style: TextStyle(fontSize: 12, color: xi.muted)),
+                          ],
+                        ),
+                      ),
+                ],
+              ],
               if (on) ...[
                 TideSectionTitle('提醒清单', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                 if (_loading)

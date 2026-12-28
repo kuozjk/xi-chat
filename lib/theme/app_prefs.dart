@@ -36,6 +36,8 @@ class AppPrefs extends ChangeNotifier {
   bool get notifyRemind => _notifyRemind;
   bool _lifeReminders = false;
   bool get lifeReminders => _lifeReminders;
+  bool _usageStats = false;
+  bool get usageStats => _usageStats;
 
   File get _file => XiPaths.file('xi_prefs.json');
 
@@ -58,6 +60,7 @@ class AppPrefs extends ChangeNotifier {
       _notifyAlert = j['notifyAlert'] != false;
       _notifyRemind = j['notifyRemind'] != false;
       _lifeReminders = j['lifeReminders'] == true;
+      _usageStats = j['usageStats'] == true;
       notifyListeners();
     } catch (_) {}
   }
@@ -85,6 +88,7 @@ class AppPrefs extends ChangeNotifier {
         'notifyAlert': _notifyAlert,
         'notifyRemind': _notifyRemind,
         'lifeReminders': _lifeReminders,
+        'usageStats': _usageStats,
       }));
     } catch (_) {}
   }
@@ -163,6 +167,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setLifeReminders(bool v) async {
     _lifeReminders = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setUsageStats(bool v) async {
+    _usageStats = v;
     notifyListeners();
     await _save();
   }
