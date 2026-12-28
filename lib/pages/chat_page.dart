@@ -881,7 +881,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_offline) _offlineBar(),
           if (_autoAllow) _autoAllowBar(),
           if (_planActive) _planBar(),
-          if (_hasMore)
+          if (_hasMore && _olderBefore != null)
             TextButton(
               onPressed: _loadingOlder ? null : _loadOlder,
               child: Text(_loadingOlder ? '正在拉…' : '加载更早的消息',
