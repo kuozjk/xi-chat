@@ -439,6 +439,36 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "getDataDir" -> result.success(filesDir.absolutePath)
+                    "installApk" -> {
+                        val path = call.argument<String>("path") ?: ""
+                        if (path.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val f = java.io.File(path)
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                this, "$packageName.fileprovider", f
+                            )
+                            if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                                startActivity(android.content.Intent(
+                                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    android.net.Uri.parse("package:$packageName")
+                                ))
+                                result.error("need_permission", "先在系统里允许汐“安装未知应用”，再回来点检查更新", null)
+                                return@setMethodCallHandler
+                            }
+                            val i = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(i)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("install_failed", e.message, null)
+                        }
+                    }
                     "getOwnToken" -> {
                         val f = java.io.File(filesDir, "web_token.txt")
                         result.success(if (f.exists()) f.readText().trim() else "")

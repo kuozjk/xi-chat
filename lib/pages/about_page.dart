@@ -1,22 +1,37 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
+import '../xi_paths.dart';
 
-class AboutPage extends StatelessWidget {
+class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
 
-  Future<void> _checkUpdate(BuildContext context) async {
+  @override
+  State<AboutPage> createState() => _AboutPageState();
+}
+
+class _AboutPageState extends State<AboutPage> {
+  static const _ch = MethodChannel('xi/audio');
+  bool _downloading = false;
+  double? _progress;
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _checkUpdate() async {
     try {
       final r = await http.get(
         Uri.parse('https://api.github.com/repos/kuozjk/xi-chat/releases/latest'),
         headers: {'Accept': 'application/vnd.github+json'},
       ).timeout(const Duration(seconds: 10));
-      if (!context.mounted) return;
+      if (!mounted) return;
       if (r.statusCode != 200) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('还没发布版本，或者网不通')));
+        _snack('还没发布版本，或者网不通');
         return;
       }
       final j = jsonDecode(r.body) as Map<String, dynamic>;
@@ -24,7 +39,8 @@ class AboutPage extends StatelessWidget {
       final assets = (j['assets'] as List? ?? const []).whereType<Map>().toList();
       final apk = assets.where((a) => (a['name'] ?? '').toString().endsWith('.apk')).toList();
       final url = apk.isEmpty ? '' : (apk.first['browser_download_url'] ?? '').toString();
-      await showDialog<void>(
+      if (!mounted) return;
+      final go = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('检查更新'),
@@ -32,30 +48,79 @@ class AboutPage extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('当前：0.3.0'),
+              const Text('当前：0.3.0'),
               const SizedBox(height: 4),
               Text('最新发布：${tag.isEmpty ? '（没有）' : tag}'),
-              if (url.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                TextButton(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    XiAudio.openUrl(url);
-                  },
-                  child: const Text('去下载新版本'),
-                ),
+              if (url.isEmpty) ...[
+                const SizedBox(height: 8),
+                const Text('这个发布没有带 APK', style: TextStyle(fontSize: 12)),
+              ] else ...[
+                const SizedBox(height: 8),
+                const Text('可以直接在 App 里下载安装（第一次要允许“安装未知应用”）。',
+                    style: TextStyle(fontSize: 12)),
               ],
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('好')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
+            if (url.isNotEmpty)
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('下载并安装')),
           ],
         ),
       );
+      if (go == true) await _downloadAndInstall(url);
     } catch (_) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('连不上更新服务')));
+      _snack('连不上更新服务');
+    }
+  }
+
+  Future<void> _downloadAndInstall(String url) async {
+    if (_downloading) return;
+    setState(() {
+      _downloading = true;
+      _progress = 0;
+    });
+    try {
+      final tmp = XiPaths.file('xi-update.apk.part');
+      final out = XiPaths.file('xi-update.apk');
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(Uri.parse(url));
+        final res = await req.close();
+        if (res.statusCode != 200) throw HttpException('下载失败（${res.statusCode}）');
+        final total = res.contentLength;
+        final sink = tmp.openWrite();
+        var got = 0;
+        await for (final chunk in res) {
+          sink.add(chunk);
+          got += chunk.length;
+          if (total > 0 && mounted) {
+            setState(() => _progress = (got / total).clamp(0, 1));
+          }
+        }
+        await sink.close();
+        if (await out.exists()) await out.delete();
+        await tmp.rename(out.path);
+      } finally {
+        client.close();
+      }
+      if (!mounted) return;
+      setState(() => _progress = 1);
+      try {
+        await _ch.invokeMethod('installApk', {'path': out.path});
+      } on PlatformException catch (e) {
+        _snack(e.message ?? '要先允许“安装未知应用”');
+      } catch (e) {
+        _snack('打不开安装器：$e');
+      }
+    } catch (e) {
+      _snack('下载没成：$e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloading = false;
+          _progress = null;
+        });
       }
     }
   }
@@ -63,6 +128,7 @@ class AboutPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final pct = _progress == null ? '' : ' ${(_progress! * 100).round()}%';
     return Scaffold(
       appBar: AppBar(title: const Text('关于')),
       body: ListView(
@@ -93,7 +159,22 @@ class AboutPage extends StatelessWidget {
             child: ListTile(
               leading: Icon(Icons.system_update_alt, color: xi.primary),
               title: const Text('检查更新'),
-              onTap: () => _checkUpdate(context),
+              subtitle: _downloading
+                  ? Text('正在下载新版本$pct…',
+                      style: TextStyle(fontSize: 12, color: xi.muted))
+                  : null,
+              enabled: !_downloading,
+              trailing: _downloading
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                          value: _progress == null || _progress == 0
+                              ? null
+                              : _progress,
+                          strokeWidth: 2.5))
+                  : null,
+              onTap: _downloading ? null : _checkUpdate,
             ),
           ),
           const SizedBox(height: 20),
