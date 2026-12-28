@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
+import '../character/character.dart';
 import '../widgets/tide.dart';
 import 'memory_page.dart';
 import 'persona_page.dart';
@@ -13,6 +14,7 @@ class MyXiPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final ch = CharacterStore.I.profile;
     return Scaffold(
       appBar: AppBar(title: const Text('我的角色')),
       body: ListView(
@@ -35,8 +37,8 @@ class MyXiPage extends StatelessWidget {
                     shape: BoxShape.circle,
                     color: Color(0xFFE4F7FA),
                   ),
-                  child: const Text('汐',
-                      style: TextStyle(
+                  child: Text(ch.initial,
+                      style: const TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.w700,
                           color: Color(0xFF165868))),
@@ -45,15 +47,15 @@ class MyXiPage extends StatelessWidget {
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text('汐',
-                          style: TextStyle(
+                    children: [
+                      Text(ch.name,
+                          style: const TextStyle(
                               fontSize: 20,
                               fontWeight: FontWeight.w700,
                               color: Colors.white)),
-                      SizedBox(height: 4),
-                      Text('傲娇嘴硬心软，会记着你的事',
-                          style: TextStyle(fontSize: 13, color: Color(0xFFD3F0F5))),
+                      const SizedBox(height: 4),
+                      Text(ch.relation == '妹妹' ? '傲娇嘴硬心软，会记着你的事' : '${ch.relation} · ${ch.template.desc}',
+                          style: const TextStyle(fontSize: 13, color: Color(0xFFD3F0F5))),
                     ],
                   ),
                 ),

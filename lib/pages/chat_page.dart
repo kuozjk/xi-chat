@@ -8,6 +8,7 @@ import '../audio/xi_notify.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../chat/message_split.dart';
+import '../character/character.dart';
 import '../picker/xi_picker.dart';
 import 'permission_page.dart';
 import 'voice_call_page.dart';
@@ -459,7 +460,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final a = ev['approval'];
       if (a is Map) {
         _onApproval(Map<String, dynamic>.from(a));
-        if (!_resumed) XiNotify.show('汐', '有点事想请你点头', channel: 'alert');
+        if (!_resumed) XiNotify.show(CharacterStore.I.profile.name, '有点事想请你点头', channel: 'alert');
       }
       return;
     }
@@ -537,7 +538,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (role == 'assistant' && text.trim().isNotEmpty && !_resumed) {
         final t = text.trim();
         final preview = t.length > 80 ? t.substring(0, 80) + '…' : t;
-        XiNotify.show('汐', preview);
+        XiNotify.show(CharacterStore.I.profile.name, preview);
       }
       _maybeFollow();
       return;
@@ -1105,12 +1106,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             CircleAvatar(
                 radius: 16,
                 backgroundColor: context.xi.mine,
-                child: Text('汐', style: TextStyle(fontSize: 14, color: context.xi.onMine))),
+                child: Text(CharacterStore.I.profile.initial,
+                    style: TextStyle(fontSize: 14, color: context.xi.onMine))),
             const SizedBox(width: 8),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('汐', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
+                Text(CharacterStore.I.profile.name,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
                 Text(_recording ? '正在听…' : (typing ? '对方正在输入…' : '在线'),
                     style: TextStyle(fontSize: 11, color: context.xi.muted)),
               ],
@@ -1361,8 +1364,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   shape: BoxShape.circle,
                   gradient: LinearGradient(colors: [xi.primary, xi.accent]),
                 ),
-                child: const Text('汐',
-                    style: TextStyle(
+                child: Text(CharacterStore.I.profile.initial,
+                    style: const TextStyle(
                         fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
               ),
             ),
@@ -1735,7 +1738,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       appBar: AppBar(
         backgroundColor: context.xi.bg,
         surfaceTintColor: Colors.transparent,
-        title: const Text('汐'),
+        title: Text(CharacterStore.I.profile.name),
       ),
       body: Center(
         child: Padding(

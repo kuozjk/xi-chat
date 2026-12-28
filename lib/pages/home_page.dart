@@ -7,6 +7,7 @@ import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../theme/theme_controller.dart';
+import '../character/character.dart';
 import 'about_page.dart';
 import 'my_xi_page.dart';
 import 'chat_page.dart';
@@ -88,7 +89,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (text.isEmpty) return;
     if (XiNotify.chatOpen) return;
     final preview = text.length > 80 ? '${text.substring(0, 80)}…' : text;
-    XiNotify.show('汐', preview);
+    XiNotify.show(CharacterStore.I.profile.name, preview);
   }
 
   @override
@@ -375,6 +376,7 @@ class _ChatsTabState extends State<_ChatsTab> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final ch = CharacterStore.I.profile;
     final q = _query.trim().toLowerCase();
     final visible = _items
         .where((it) => q.isEmpty || (it['title'] ?? '').toString().toLowerCase().contains(q))
@@ -454,16 +456,16 @@ class _ChatsTabState extends State<_ChatsTab> {
                 ),
                 child: Row(
                   children: [
-                    const _TideAvatar(size: 40),
+                    _TideAvatar(size: 40, text: ch.initial),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('当前角色 · 汐',
+                          Text('当前角色 · ${ch.name}',
                               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: xi.text)),
                           const SizedBox(height: 2),
-                          Text('在线 · 妹妹', style: TextStyle(fontSize: 11, color: xi.muted)),
+                          Text('在线 · ${ch.relation}', style: TextStyle(fontSize: 11, color: xi.muted)),
                         ],
                       ),
                     ),
@@ -491,13 +493,13 @@ class _ChatsTabState extends State<_ChatsTab> {
                   onTap: () => _open(null),
                   child: Row(
                     children: [
-                      const _TideAvatar(size: 40),
+                      _TideAvatar(size: 40, text: ch.initial),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('汐',
+                            Text(ch.name,
                                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: xi.text)),
                             const SizedBox(height: 2),
                             Text('点开，输入暗号连接',
@@ -529,7 +531,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                     onTap: () => _open(item['sessionId'].toString()),
                     child: Row(
                       children: [
-                        const _TideAvatar(size: 40),
+                        _TideAvatar(size: 40, text: ch.initial),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(
@@ -702,6 +704,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final ch = CharacterStore.I.profile;
     return Scaffold(
       backgroundColor: xi.bg,
       body: SafeArea(
@@ -741,14 +744,14 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                             if (_busy)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 8, left: 4),
-                                child: Text('汐正在写一条新动态…',
+                                child: Text('${ch.name}正在写一条新动态…',
                                     style: TextStyle(fontSize: 12, color: xi.muted)),
                               ),
                             if (_items.isEmpty && !_busy)
                               Padding(
                                 padding: const EdgeInsets.only(top: 60),
                                 child: Center(
-                                    child: Text('汐还没有发过动态',
+                                    child: Text('${ch.name}还没有发过动态',
                                         style: TextStyle(color: xi.muted))),
                               ),
                             for (final m in _items)
@@ -771,12 +774,11 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                               Color(0xFF2E9FB5)
                                             ]),
                                           ),
-                                          child: const Text('汐',
-                                              style: TextStyle(
-                                                  fontSize: 11, color: Colors.white)),
+                                          child: Text(ch.initial,
+                              style: const TextStyle(fontSize: 11, color: Colors.white)),
                                         ),
                                         const SizedBox(width: 8),
-                                        Text('汐',
+                                        Text(ch.name,
                                             style: TextStyle(
                                                 fontWeight: FontWeight.w600,
                                                 fontSize: 14,
@@ -816,7 +818,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                       Padding(
                                         padding: const EdgeInsets.only(top: 2),
                                         child: Text(
-                                            '${c['by'] == 'xi' ? '汐' : '你'}：${(c['text'] ?? '').toString()}',
+                                            '${c['by'] == 'xi' ? ch.name : '你'}：${(c['text'] ?? '').toString()}',
                                             style: TextStyle(
                                                 fontSize: 13, height: 1.5, color: xi.text)),
                                       ),
@@ -865,6 +867,7 @@ class _MeTabState extends State<_MeTab> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final ch = CharacterStore.I.profile;
     return Scaffold(
       backgroundColor: xi.bg,
       body: SafeArea(
@@ -895,8 +898,8 @@ class _MeTabState extends State<_MeTab> {
                         shape: BoxShape.circle,
                         color: Color(0xFFE4F7FA),
                       ),
-                      child: const Text('汐',
-                          style: TextStyle(
+                      child: Text(ch.initial,
+                          style: const TextStyle(
                               fontSize: 26,
                               fontWeight: FontWeight.w700,
                               color: Color(0xFF165868))),
@@ -905,15 +908,15 @@ class _MeTabState extends State<_MeTab> {
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: const [
-                          Text('汐',
-                              style: TextStyle(
+                        children: [
+                          Text(ch.name,
+                              style: const TextStyle(
                                   fontSize: 20,
                                   fontWeight: FontWeight.w700,
                                   color: Colors.white)),
-                          SizedBox(height: 4),
-                          Text('点这里看人设、记忆和语音',
-                              style: TextStyle(
+                          const SizedBox(height: 4),
+                          Text('点这里看人设、记忆和语音 · ${ch.relation}',
+                              style: const TextStyle(
                                   fontSize: 12, color: Color(0xFFD3F0F5))),
                         ],
                       ),

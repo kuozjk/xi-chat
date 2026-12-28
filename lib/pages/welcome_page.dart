@@ -1,19 +1,355 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
+import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
+import '../audio/xi_notify.dart';
+import '../character/character.dart';
 import '../theme/tokens.dart';
-import 'home_page.dart';
+import '../widgets/tide.dart';
 import '../xi_paths.dart';
+import 'account_page.dart';
+import 'home_page.dart';
+import 'model_page.dart';
 
-class WelcomePage extends StatelessWidget {
+/// 首次进入：3 屏引导（关系/称呼 → 模型 → 偏好），每屏可跳过用默认。
+class WelcomePage extends StatefulWidget {
   const WelcomePage({super.key});
 
-  Future<void> _start(BuildContext context) async {
+  @override
+  State<WelcomePage> createState() => _WelcomePageState();
+}
+
+class _WelcomePageState extends State<WelcomePage> {
+  int _step = 0;
+  int _tpl = 0;
+  final _nameCtl = TextEditingController(text: kCharacterTemplates.first.name);
+  final _callCtl = TextEditingController(text: '你');
+  bool _nameEdited = false;
+  int _perm = 1;
+  bool _notifyOn = true;
+  bool _busy = false;
+
+  static const _perms = [
+    ('read-only', '只看看', '只能看、查、说'),
+    ('workspace-write', '先问我再动', '要改东西先问你'),
+    ('danger-full-access', '放手干', '不用老问，自己兜着'),
+  ];
+
+  @override
+  void dispose() {
+    _nameCtl.dispose();
+    _callCtl.dispose();
+    super.dispose();
+  }
+
+  void _pickTemplate(int i) async {
+    final t = kCharacterTemplates[i];
+    if (t.adultOnly) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('确认一下'),
+          content: const Text('这个模板是伴侶向的内容，只适合成年人。确认你已经成年并愿意继续吗？'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('我已成年，继续')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _tpl = i;
+      if (!_nameEdited) _nameCtl.text = t.name;
+    });
+  }
+
+  void _next() {
+    if (_step < 2) {
+      setState(() => _step++);
+    } else {
+      _finish();
+    }
+  }
+
+  Future<void> _skip() async {
+    if (_step == 0) {
+      setState(() {
+        _tpl = 0;
+        _nameCtl.text = kCharacterTemplates.first.name;
+        _callCtl.text = '你';
+        _step = 1;
+      });
+    } else if (_step == 1) {
+      setState(() => _step = 2);
+    } else {
+      setState(() {
+        _perm = 1;
+        _notifyOn = false;
+      });
+      await _finish();
+    }
+  }
+
+  Future<void> _finish() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final t = kCharacterTemplates[_tpl];
+    final name = _nameCtl.text.trim().isEmpty ? t.name : _nameCtl.text.trim();
+    final call = _callCtl.text.trim().isEmpty ? '你' : _callCtl.text.trim();
+    CharacterStore.I.profile = CharacterProfile(
+      templateId: t.id,
+      name: name,
+      callUser: call,
+      selfCall: t.selfCall,
+      personaText: t.body,
+    );
+    await CharacterStore.I.save();
+    if (_notifyOn) await XiNotify.request();
+    try {
+      await XiAutoLogin.ensure();
+      if (XiApi.I.loggedIn) {
+        await XiApi.I.setPermission(_perms[_perm].$1);
+        await CharacterStore.I.applyToEngine(force: true);
+      }
+    } catch (_) {}
     try {
       await XiPaths.file('xi_welcome_seen').writeAsString('1');
     } catch (_) {}
-    if (!context.mounted) return;
+    if (!mounted) return;
     Navigator.of(context)
         .pushReplacement(MaterialPageRoute(builder: (_) => const HomePage()));
+  }
+
+  Widget _dots() {
+    final xi = context.xi;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (var i = 0; i < 3; i++)
+          Container(
+            width: i == _step ? 22 : 8,
+            height: 8,
+            margin: const EdgeInsets.symmetric(horizontal: 3),
+            decoration: BoxDecoration(
+              color: i == _step ? xi.primary : xi.line,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _chips<T>(List<(T, String)> options, T selected, ValueChanged<T> onTap) {
+    final xi = context.xi;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final o in options)
+          GestureDetector(
+            onTap: () => onTap(o.$1),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              decoration: BoxDecoration(
+                gradient: o.$1 == selected
+                    ? LinearGradient(colors: [xi.primary, xi.accent])
+                    : null,
+                color: o.$1 == selected ? null : xi.surface,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: o.$1 == selected ? xi.primary : xi.line, width: 0.8),
+              ),
+              child: Text(o.$2,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: o.$1 == selected ? FontWeight.w600 : FontWeight.w400,
+                      color: o.$1 == selected ? Colors.white : xi.text)),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _stepBody() {
+    final xi = context.xi;
+    if (_step == 0) {
+      final t = kCharacterTemplates[_tpl];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('先认识一下吧',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text('TA 对你来说是谁？之后随时能改', style: TextStyle(fontSize: 12, color: xi.muted)),
+          const SizedBox(height: 18),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < kCharacterTemplates.length; i++)
+                GestureDetector(
+                  onTap: () => _pickTemplate(i),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      gradient: i == _tpl
+                          ? LinearGradient(colors: [xi.primary, xi.accent])
+                          : null,
+                      color: i == _tpl ? null : xi.surface,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                          color: i == _tpl ? xi.primary : xi.line, width: 0.8),
+                    ),
+                    child: Text(templateOf(kCharacterTemplates[i].id).relation == t.relation && i == _tpl
+                        ? kCharacterTemplates[i].relation
+                        : kCharacterTemplates[i].relation,
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: i == _tpl ? FontWeight.w600 : FontWeight.w400,
+                            color: i == _tpl ? Colors.white : xi.text)),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(t.desc, style: TextStyle(fontSize: 12, color: xi.muted)),
+          const SizedBox(height: 18),
+          Text('TA 叫什么名字', style: TextStyle(fontSize: 12, color: xi.muted)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _nameCtl,
+            onChanged: (_) => _nameEdited = true,
+            decoration: const InputDecoration(hintText: '名字（可改）'),
+          ),
+          const SizedBox(height: 14),
+          Text('怎么称呼你', style: TextStyle(fontSize: 12, color: xi.muted)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _callCtl,
+            decoration: const InputDecoration(hintText: '比如 哥哥、你、名字…'),
+          ),
+        ],
+      );
+    }
+    if (_step == 1) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('接上模型',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text('选一个方式接上，之后也能在「我 → 模型」里改',
+              style: TextStyle(fontSize: 12, color: xi.muted)),
+          const SizedBox(height: 18),
+          TideCard(
+            onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AccountPage())),
+            child: Row(
+              children: [
+                TideIconCircle(child: Icon(Icons.key_rounded, size: 16)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('用 DeepSeek 账号登录',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text('在浏览器里登录，密码不经过 App',
+                          style: TextStyle(fontSize: 11, color: xi.muted)),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: xi.muted, size: 18),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          TideCard(
+            onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ModelPage())),
+            child: Row(
+              children: [
+                TideIconCircle(child: Icon(Icons.tune_rounded, size: 16)),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('填 API Key / 自定义渠道',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text('官方、订阅、自定义、本地都能接',
+                          style: TextStyle(fontSize: 11, color: xi.muted)),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: xi.muted, size: 18),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text('跳过也没关系，之后在 设置 → 账号 / 模型 里配。',
+              style: TextStyle(fontSize: 12, color: xi.muted)),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('偏好一次选完',
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Text('之后都能在「我」和「设置」里改', style: TextStyle(fontSize: 12, color: xi.muted)),
+        const SizedBox(height: 18),
+        Text('朗读', style: TextStyle(fontSize: 12, color: xi.muted)),
+        const SizedBox(height: 8),
+        _chips<String>([('system', '手机自带声音')], 'system', (_) {}),
+        const SizedBox(height: 18),
+        Text('默认权限', style: TextStyle(fontSize: 12, color: xi.muted)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (var i = 0; i < _perms.length; i++)
+              GestureDetector(
+                onTap: () => setState(() => _perm = i),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    gradient: i == _perm
+                        ? LinearGradient(colors: [xi.primary, xi.accent])
+                        : null,
+                    color: i == _perm ? null : xi.surface,
+                    borderRadius: BorderRadius.circular(18),
+                    border:
+                        Border.all(color: i == _perm ? xi.primary : xi.line, width: 0.8),
+                  ),
+                  child: Text(_perms[i].$2,
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: i == _perm ? FontWeight.w600 : FontWeight.w400,
+                          color: i == _perm ? Colors.white : xi.text)),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(_perms[_perm].$3, style: TextStyle(fontSize: 12, color: xi.muted)),
+        const SizedBox(height: 16),
+        TideCard(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            title: const Text('新消息提醒', style: TextStyle(fontSize: 15)),
+            subtitle: Text('通知栏提醒，可以之后再改', style: TextStyle(fontSize: 11, color: xi.muted)),
+            value: _notifyOn,
+            onChanged: (v) => setState(() => _notifyOn = v),
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -22,66 +358,42 @@ class WelcomePage extends StatelessWidget {
     return Scaffold(
       backgroundColor: xi.bg,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 48, 24, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('欢迎来到汐',
-                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 10),
-              Text('这是体验版，先看看怎么开始：',
-                  style: TextStyle(fontSize: 14, color: xi.muted)),
-              const SizedBox(height: 22),
-              _step(xi, '1', '等汐准备好',
-                  '正在自动准备运行环境，第一次可能慢一点；也可以去 设置 → 引擎 看进度。'),
-              _step(xi, '2', '登录账号',
-                  '设置 → 账号 里登录 DeepSeek 账号。'),
-              _step(xi, '3', '开始聊', '消息页点汐就能聊；文字、语音、发图片文件都能用。'),
-              const Spacer(),
-              SizedBox(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
+              child: Row(
+                children: [
+                  TideIconCircle(
+                      size: 36,
+                      child: Text(initialOf(_nameCtl.text.trim().isEmpty ? '汐' : _nameCtl.text.trim()),
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
+                  const SizedBox(width: 10),
+                  const Text('DSH Chat', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                  const Spacer(),
+                  TextButton(onPressed: _skip, child: const Text('跳过')),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+                child: _stepBody(),
+              ),
+            ),
+            _dots(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+              child: SizedBox(
                 width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => _start(context),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 6),
-                    child: Text('好，开始吧'),
-                  ),
+                child: TidePillButton(
+                  label: _step == 2 ? '开始用 DSH Chat' : '下一步',
+                  onTap: _busy ? null : _next,
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _step(XiPalette xi, String n, String title, String desc) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 26,
-            height: 26,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: xi.soft),
-            child: Text(n,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: xi.primary)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(desc, style: TextStyle(fontSize: 13, height: 1.5, color: xi.muted)),
-              ],
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

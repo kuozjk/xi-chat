@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'character/character.dart';
 import 'pages/splash_page.dart';
 import 'theme/app_prefs.dart';
 import 'theme/theme_controller.dart';
@@ -11,6 +12,7 @@ Future<void> main() async {
   await XiPaths.migrate();
   await ThemeController.I.load();
   await AppPrefs.I.load();
+  await CharacterStore.I.load();
   runApp(const XiApp());
 }
 
