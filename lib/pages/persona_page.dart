@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key});
@@ -130,27 +131,21 @@ class _PersonaPageState extends State<PersonaPage> {
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   children: [
+                    Text('人设',
+                        style: TextStyle(
+                            fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
+                    const SizedBox(height: 6),
                     Text('现在用的是：${_name.isEmpty ? '（没设置）' : _name}',
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
-                    Text(
-                        _mode == 'global' ? '全局生效' : (_mode.isEmpty ? '' : '生效方式：$_mode'),
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                        style: TextStyle(fontSize: 14, color: xi.muted)),
                     const SizedBox(height: 12),
-                    if (_list.length > 1)
-                      Wrap(
-                        spacing: 8,
-                        children: [
-                          for (final p in _list)
-                            Chip(label: Text((p['name'] ?? p['id'] ?? '').toString())),
-                        ],
-                      ),
+                    TideCard(
+                      padding: const EdgeInsets.all(16),
+                      child: SelectableText(_text,
+                          style: TextStyle(fontSize: 14, height: 1.6, color: xi.text)),
+                    ),
                     const SizedBox(height: 12),
-                    SelectableText(_text,
-                        style: const TextStyle(fontSize: 14, height: 1.6)),
-                    const SizedBox(height: 16),
                     Text('改完存成一条覆盖设定，下一条回复起生效。',
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ],

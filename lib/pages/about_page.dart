@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 import '../xi_paths.dart';
 
 class AboutPage extends StatefulWidget {
@@ -148,19 +149,15 @@ class _AboutPageState extends State<AboutPage> {
                   child: Text('汐', style: TextStyle(fontSize: 30, color: xi.onMine)),
                 ),
                 const SizedBox(height: 10),
-                const Text('汐', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                const Text('DSH Chat', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 Text('版本 0.3.0（验证版）', style: TextStyle(fontSize: 12, color: xi.muted)),
               ],
             ),
           ),
           const SizedBox(height: 16),
-          Card(
-            elevation: 0,
-            color: xi.surface,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: xi.line, width: 0.6)),
+          TideCard(
+            padding: EdgeInsets.zero,
             child: ListTile(
               leading: Icon(Icons.system_update_alt, color: xi.primary),
               title: const Text('检查更新'),
@@ -193,7 +190,7 @@ class _AboutPageState extends State<AboutPage> {
           Text('关于本应用', style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 6),
           const Text(
-            '这是自用的聊天客户端，不是微信官方应用。汐的回复由 AI 生成，不代表真实人物。',
+            'DSH Chat 是一款本地聊天客户端，不是微信官方应用。聊天对象的回复由你配置的模型生成，不代表真实人物。',
             style: TextStyle(fontSize: 14, height: 1.6),
           ),
           const SizedBox(height: 18),
