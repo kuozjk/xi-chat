@@ -653,6 +653,38 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     }
   }
 
+  Future<void> _myMoment() async {
+    final ctl = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('发一条朋友圈'),
+        content: TextField(
+          controller: ctl,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(hintText: '说点什么…'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
+              child: const Text('发')),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty) return;
+    try {
+      await XiApi.I.momentPost(text);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没发成：$e')));
+      }
+    }
+  }
+
   Future<void> _like(Map<String, dynamic> m) async {
     try {
       await XiApi.I.momentLike((m['id'] ?? '').toString());
@@ -721,6 +753,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                       style: TextStyle(
                           fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
                   const Spacer(),
+                  _RoundIconButton(icon: Icons.add, onTap: _myMoment),
+                  const SizedBox(width: 8),
                   _RoundIconButton(
                       icon: Icons.edit_outlined, onTap: _busy ? null : _newMoment),
                   const SizedBox(width: 8),
@@ -769,18 +803,21 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                           width: 26,
                                           height: 26,
                                           alignment: Alignment.center,
-                                          decoration: const BoxDecoration(
+                                          decoration: BoxDecoration(
                                             shape: BoxShape.circle,
-                                            gradient: LinearGradient(colors: [
-                                              Color(0xFF1B7D8F),
-                                              Color(0xFF2E9FB5)
-                                            ]),
+                                            color: (m['by'] ?? '') == 'me' ? xi.accent : null,
+                                            gradient: (m['by'] ?? '') == 'me'
+                                                ? null
+                                                : const LinearGradient(colors: [
+                                                    Color(0xFF1B7D8F),
+                                                    Color(0xFF2E9FB5)
+                                                  ]),
                                           ),
-                                          child: Text(ch.initial,
-                              style: const TextStyle(fontSize: 11, color: Colors.white)),
+                                          child: Text((m['by'] ?? '') == 'me' ? '我' : ch.initial,
+                                              style: const TextStyle(fontSize: 11, color: Colors.white)),
                                         ),
                                         const SizedBox(width: 8),
-                                        Text(ch.name,
+                                        Text((m['by'] ?? '') == 'me' ? '我' : ch.name,
                                             style: TextStyle(
                                                 fontWeight: FontWeight.w600,
                                                 fontSize: 14,
@@ -820,7 +857,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                       Padding(
                                         padding: const EdgeInsets.only(top: 2),
                                         child: Text(
-                                            '${c['by'] == 'xi' ? ch.name : '你'}：${(c['text'] ?? '').toString()}',
+                                            '${c['by'] == 'xi' ? ch.name : (c['by'] == 'me' ? '我' : '你')}：${(c['text'] ?? '').toString()}',
                                             style: TextStyle(
                                                 fontSize: 13, height: 1.5, color: xi.text)),
                                       ),
