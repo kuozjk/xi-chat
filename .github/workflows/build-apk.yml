@@ -52,13 +52,21 @@ jobs:
         run: node --test engine/xiaoxi-unify/test/approvals.test.mjs
       - name: build apk (debug, dev id)
         run: flutter build apk --debug
+      - name: stash debug apk and free disk
+        run: |
+          mkdir -p /tmp/out
+          cp build/app/outputs/flutter-apk/app-debug.apk /tmp/out/app-debug.apk
+          rm -rf build .dart_tool
+          df -h /
       - name: build apk (release)
-        run: flutter build apk --release
+        run: |
+          flutter pub get
+          flutter build apk --release
       - name: upload debug apk
         uses: actions/upload-artifact@v4
         with:
           name: xi-chat-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          path: /tmp/out/app-debug.apk
       - name: upload release apk
         uses: actions/upload-artifact@v4
         with:
