@@ -50,11 +50,68 @@ class _PersonaPageState extends State<PersonaPage> {
     }
   }
 
+  Future<void> _edit() async {
+    final nameCtl = TextEditingController(text: _name);
+    final textCtl = TextEditingController(text: _text);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('改汐的人设'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 380,
+          child: Column(
+            children: [
+              TextField(
+                  controller: nameCtl, decoration: const InputDecoration(labelText: '名字')),
+              const SizedBox(height: 8),
+              Expanded(
+                child: TextField(
+                  controller: textCtl,
+                  maxLines: null,
+                  expands: true,
+                  textAlignVertical: TextAlignVertical.top,
+                  decoration: const InputDecoration(
+                    hintText: '性格、说话方式、称呼……',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('保存')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await XiApi.I.savePersona(nameCtl.text, textCtl.text);
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('改好了，下一条回复就按新的来')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没改成：$e')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
-      appBar: AppBar(title: const Text('人设')),
+      appBar: AppBar(
+        title: const Text('人设'),
+        actions: [
+          IconButton(
+              onPressed: _edit, icon: const Icon(Icons.edit_outlined), tooltip: '改人设'),
+        ],
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _err.isNotEmpty
@@ -94,7 +151,7 @@ class _PersonaPageState extends State<PersonaPage> {
                     SelectableText(_text,
                         style: const TextStyle(fontSize: 14, height: 1.6)),
                     const SizedBox(height: 16),
-                    Text('改人设先到旧汐 App / 网页版里改，这里后面接上编辑。',
+                    Text('改完存成一条覆盖设定，下一条回复起生效。',
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ],
                 ),

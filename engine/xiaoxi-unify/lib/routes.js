@@ -1763,17 +1763,32 @@ async function handlePersona(plugin, req, res, url) {
       .filter((p) => p.id)
     const currentId = String(j.current || '')
     const cur = (Array.isArray(j.personas) ? j.personas : []).find((p) => String(p.id) === currentId)
+    const o = plugin.store.state.personaOverride
+    const ov = o && typeof o === 'object' ? o : null
     sendJson(res, 200, {
       ok: true,
       mode: String(j.mode || ''),
       current: currentId,
-      name: cur ? String(cur.name || '') : '',
-      text: cur ? String(cur.text || '') : '',
+      name: ov && ov.name ? String(ov.name) : (cur ? String(cur.name || '') : ''),
+      text: ov && ov.text ? String(ov.text) : (cur ? String(cur.text || '') : ''),
+      override: ov,
       list,
     })
   } catch {
     throw new HttpError(500, '人设文件读不出来')
   }
+}
+
+async function handlePersonaSave(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 64 * 1024)
+  const name = String(body.name || '').trim().slice(0, 30)
+  const text = String(body.text || '').trim()
+  if (!text) throw new HttpError(400, '人设内容不能是空的')
+  if (text.length > 20000) throw new HttpError(413, '人设太长了（最多 2 万字）')
+  plugin.store.state.personaOverride = { name: name || '汐', text, updatedAt: Date.now() }
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, name: name || '汐' })
 }
 
 /* --------------------------------------------------------------- memory */
@@ -1935,7 +1950,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/moment/new', byMethod({ POST: (req, res) => handleMomentNew(plugin, req, res) })),
     route('exact', '/api/moment/like', byMethod({ POST: (req, res) => handleMomentLike(plugin, req, res) })),
     route('exact', '/api/moment/comment', byMethod({ POST: (req, res) => handleMomentComment(plugin, req, res) })),
-    route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url) })),
+    route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url), POST: (req, res) => handlePersonaSave(plugin, req, res) })),
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),
     route('exact', '/api/approvals', byMethod({ GET: (req, res, url) => handleApprovals(plugin, req, res, url) })),

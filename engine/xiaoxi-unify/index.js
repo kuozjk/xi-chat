@@ -85,6 +85,26 @@ export function apply(ctx, rawConfig = {}) {
       let off = null
       try {
         off = sp.section({
+          name: 'xiaoxi-unify:persona-override',
+          order: 10250,
+          text: () => {
+            const o = plugin.store.state.personaOverride
+            if (!o || typeof o !== 'object' || !o.text) return ''
+            return `\n\n[用户最新修改的汐人设·优先覆盖之前的人设设定]\n名字：${o.name || '汐'}\n${String(o.text)}\n`
+          },
+          interpolate: false,
+        })
+      } catch { off = null }
+      return () => { try { if (typeof off === 'function') off() } catch { /* ignore */ } }
+    }, 'xiaoxi-unify: persona override section')
+
+    webCtx.effect(() => {
+      let sp = null
+      try { sp = webCtx.get?.('systemPrompt') || webCtx.systemPrompt || null } catch { sp = null }
+      if (!sp || typeof sp.section !== 'function') return () => {}
+      let off = null
+      try {
+        off = sp.section({
           name: 'xiaoxi-unify:plan',
           order: 10310,
           text: () => plugin.store.state.planMode === true

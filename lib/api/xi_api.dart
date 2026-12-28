@@ -224,6 +224,9 @@ class XiApi {
 
   Future<Map<String, dynamic>> persona() => _get('/api/persona');
 
+  Future<Map<String, dynamic>> savePersona(String name, String text) =>
+      _post('/api/persona', {'name': name, 'text': text});
+
   Future<Map<String, dynamic>> pat() => _post('/api/pat', {});
 
   Future<Map<String, dynamic>> plan() => _get('/api/plan');
