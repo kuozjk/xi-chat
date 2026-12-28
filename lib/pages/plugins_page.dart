@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 
 class PluginsPage extends StatefulWidget {
   const PluginsPage({super.key});
@@ -86,33 +87,30 @@ class _PluginsPageState extends State<PluginsPage> {
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
-                      child: Text('插件', style: TextStyle(fontSize: 13, color: xi.muted)),
-                    ),
+                    TideSectionTitle('插件', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
                     for (final p in _items)
-                      SwitchListTile(
-                        title: Text((p['name'] ?? '').toString()),
-                        subtitle: Text(
-                          [
-                            (p['version'] ?? '').toString(),
-                            if (p['official'] == true) '官方',
-                          ].where((s) => s.isNotEmpty).join(' · '),
-                          style: TextStyle(fontSize: 12, color: xi.muted),
+                      TideCard(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: EdgeInsets.zero,
+                        child: SwitchListTile(
+                          title: Text((p['name'] ?? '').toString()),
+                          subtitle: Text(
+                            [
+                              (p['version'] ?? '').toString(),
+                              if (p['official'] == true) '官方',
+                            ].where((s) => s.isNotEmpty).join(' · '),
+                            style: TextStyle(fontSize: 12, color: xi.muted),
+                          ),
+                          value: p['enabled'] == true,
+                          onChanged: p['protectedCore'] == true || _busy
+                              ? null
+                              : (v) => _toggle((p['name'] ?? '').toString(), v),
                         ),
-                        value: p['enabled'] == true,
-                        onChanged: p['protectedCore'] == true || _busy
-                            ? null
-                            : (v) => _toggle((p['name'] ?? '').toString(), v),
                       ),
                     if (_skills.isNotEmpty) ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(6, 18, 6, 6),
-                        child: Text('技能（${_skills.length}）',
-                            style: TextStyle(fontSize: 13, color: xi.muted)),
-                      ),
+                      TideSectionTitle('技能（${_skills.length}）', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                       for (final sk in _skills)
                         ListTile(
                           title: Text((sk['name'] ?? '').toString()),
