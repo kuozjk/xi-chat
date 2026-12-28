@@ -198,6 +198,9 @@ class XiApi {
   Future<Map<String, dynamic>> files([String? path]) => _get(
       '/api/files${path == null || path.isEmpty ? '' : '?path=${Uri.encodeQueryComponent(path)}'}');
 
+  Future<Map<String, dynamic>> filesUpload(String path, String name, String base64) =>
+      _post('/api/files/upload', {'path': path, 'name': name, 'data': base64});
+
   Future<Map<String, dynamic>> file(String path) =>
       _get('/api/file?path=${Uri.encodeQueryComponent(path)}');
 

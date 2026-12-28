@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../picker/xi_picker.dart';
 import '../theme/tokens.dart';
 
 class FilesPage extends StatefulWidget {
@@ -97,6 +98,30 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
+  Future<void> _upload() async {
+    if (_current.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('先点进一个文件夹再传')));
+      return;
+    }
+    final f = await XiPicker.pick('file');
+    if (f == null || !mounted) return;
+    final name = (f['name'] ?? 'file').toString();
+    final b64 = (f['base64'] ?? '').toString();
+    try {
+      await XiApi.I.filesUpload(_current, name, b64);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('传上去了：$name')));
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没传上：$e')));
+      }
+    }
+  }
+
   String _size(dynamic v) {
     final n = (v as num?)?.toDouble() ?? 0;
     if (n < 1024) return '${n.toInt()} B';
@@ -113,6 +138,7 @@ class _FilesPageState extends State<FilesPage> {
         actions: [
           if (_stack.length > 1)
             IconButton(onPressed: _up, icon: const Icon(Icons.arrow_upward_rounded), tooltip: '上一级'),
+          IconButton(onPressed: _upload, icon: const Icon(Icons.upload_file_outlined), tooltip: '传文件到这个文件夹'),
           IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
         ],
       ),
