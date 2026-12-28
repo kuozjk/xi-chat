@@ -78,6 +78,7 @@ android {
                     "**/libproot.so",
                     "**/libproot-loader.so",
                     "**/libbusybox.so",
+                    "**/libxi_busybox.so",
                     "**/libtalloc.so",
                     "**/libandroid-shmem.so",
                     "**/libandroid-selinux.so",

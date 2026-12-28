@@ -439,6 +439,13 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "getDataDir" -> result.success(filesDir.absolutePath)
+                    "getEngineStatus" -> {
+                        val f = java.io.File(filesDir, "engine-status.txt")
+                        val txt = try {
+                            if (f.exists()) f.readText().trim() else ""
+                        } catch (_: Exception) { "" }
+                        result.success(txt)
+                    }
                     "openAccessibilitySettings" -> {
                         try {
                             startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))

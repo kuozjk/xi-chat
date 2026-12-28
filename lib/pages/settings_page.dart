@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -25,6 +26,8 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   static const _ch = MethodChannel('xi/audio');
   String _ownStatus = '';
+  String _engineState = '';
+  Timer? _enginePoll;
   bool? _accessibilityOn;
   bool? _proactive;
   bool _proactiveBusy = false;
@@ -34,6 +37,35 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     _loadProactive();
     _checkAccessibility();
+    _refreshEngineStatus();
+    _enginePoll = Timer.periodic(const Duration(seconds: 2), (_) {
+      final s = _engineState;
+      if (s.isEmpty || s.contains('启动') || s.contains('准备') || s.contains('解包') || s.contains('铺设')) {
+        _refreshEngineStatus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _enginePoll?.cancel();
+    super.dispose();
+  }
+
+  bool get _engineBusy {
+    final s = _engineState;
+    if (s.isEmpty) return false;
+    if (s.contains('已启动')) return false;
+    return s.contains('开始') || s.contains('服务') || s.contains('启动') || s.contains('准备') || s.contains('解包') || s.contains('铺设') || s.contains('读取');
+  }
+
+  Future<void> _refreshEngineStatus() async {
+    try {
+      final st = await _ch.invokeMethod<String>('getEngineStatus');
+      if (!mounted) return;
+      final s = (st ?? '').split('\n').first.trim();
+      if (s.isNotEmpty) setState(() => _engineState = s);
+    } catch (_) {}
   }
 
   Future<void> _checkAccessibility() async {
@@ -83,7 +115,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _startOwnEngine() async {
     try {
+      try { await _ch.invokeMethod('requestNotifyPermission'); } catch (_) {}
       await _ch.invokeMethod('startOwnEngine');
+      if (mounted) setState(() => _engineState = '正在启动…');
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      await _refreshEngineStatus();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
             content: Text('正在准备自带引擎（第一次解包要几分钟）。好了之后把引擎地址切到 3083 试试')));
@@ -410,8 +446,15 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 ListTile(
                   title: const Text('自带引擎（3083）'),
-                  subtitle: const Text('自带运行环境，点启动就行（首次要解包会久一点）'),
-                  trailing: TextButton(onPressed: _startOwnEngine, child: const Text('启动')),
+                  subtitle: Text(
+                      _engineState.isEmpty
+                          ? '自带运行环境，点启动就行（首次要解包会久一点）'
+                          : '状态：$_engineState',
+                      style: const TextStyle(fontSize: 13)),
+                  trailing: TextButton(
+                    onPressed: _engineBusy ? null : _startOwnEngine,
+                    child: Text(_engineBusy ? '正在启动…' : '启动'),
+                  ),
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(

@@ -32,6 +32,7 @@ class EngineService : Service() {
         super.onCreate()
         makeChannel()
         startForeground(4242, buildNotification("正在准备运行环境…"))
+        writeStatus("服务已启动，准备运行环境…")
         try {
             PhoneBridge.start(applicationContext)
         } catch (e: Exception) {
@@ -43,13 +44,24 @@ class EngineService : Service() {
         if (intent?.action == "stop") {
             stopping = true
             try { engine?.destroy() } catch (_: Exception) {}
+            writeStatus("已停止")
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
         if (!running) {
             running = true
-            Thread { runEngine() }.start()
+            writeStatus("正在准备运行环境（第一次会久一点）…")
+            Thread {
+                try {
+                    runEngine()
+                } catch (e: Throwable) {
+                    log(e.stackTraceToString())
+                    setText("启动失败：" + (e.message ?: e.javaClass.simpleName))
+                } finally {
+                    running = false
+                }
+            }.start()
         }
         return START_STICKY
     }
@@ -82,7 +94,14 @@ class EngineService : Service() {
             .build()
     }
 
+    private fun writeStatus(text: String) {
+        try {
+            File(filesDir, "engine-status.txt").writeText(text + "\n" + System.currentTimeMillis())
+        } catch (_: Exception) {}
+    }
+
     private fun setText(text: String) {
+        writeStatus(text)
         try {
             getSystemService(NotificationManager::class.java).notify(4242, buildNotification(text))
         } catch (_: Exception) {}
@@ -148,13 +167,7 @@ class EngineService : Service() {
                     log("missing rootfs tar")
                     return
                 }
-                val busybox = File(filesDir, "busybox")
-                if (!busybox.exists()) {
-                    assets.open("busybox").use { inp ->
-                        FileOutputStream(busybox).use { inp.copyTo(it) }
-                    }
-                    busybox.setExecutable(true)
-                }
+                val busybox = File(applicationInfo.nativeLibraryDir, "libxi_busybox.so")
                 val extract = ProcessBuilder(
                     busybox.absolutePath, "tar", "-xJf", tar.absolutePath, "-C", rootfs.absolutePath
                 ).redirectErrorStream(true)
@@ -173,13 +186,7 @@ class EngineService : Service() {
             val seedMarker = File(rootfs, ".xi-seed-ok")
             if (!seedMarker.exists() && !oldData) {
                 setText("正在铺设运行环境（第一次会久一点）…")
-                val busybox = File(filesDir, "busybox")
-                if (!busybox.exists()) {
-                    assets.open("busybox").use { inp ->
-                        FileOutputStream(busybox).use { inp.copyTo(it) }
-                    }
-                    busybox.setExecutable(true)
-                }
+                val busybox = File(applicationInfo.nativeLibraryDir, "libxi_busybox.so")
                 val seedFile = File(filesDir, "xi-seed.tar.xz")
                 if (!seedFile.exists()) {
                     val seedAsset = if (BuildConfig.DEBUG) "seed/xi-seed.tar.xz" else "seed/xi-seed-clean.tar.xz"
