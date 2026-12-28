@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key});
@@ -97,21 +98,41 @@ class _MemoryPageState extends State<MemoryPage> {
                 )
               : _items.isEmpty
                   ? Center(child: Text('还没有记住的事', style: TextStyle(color: xi.muted)))
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(12),
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                       itemCount: _items.length,
-                      separatorBuilder: (_, __) => Divider(height: 1, color: xi.line),
                       itemBuilder: (_, i) {
                         final m = _items[i];
                         final date = _date(m['at']);
-                        return ListTile(
-                          title: Text((m['text'] ?? '').toString()),
-                          subtitle: date.isEmpty
-                              ? null
-                              : Text(date, style: TextStyle(fontSize: 11, color: xi.muted)),
-                          trailing: IconButton(
-                            icon: Icon(Icons.delete_outline, size: 20, color: xi.muted),
-                            onPressed: () => _delete(m),
+                        return TideCard(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text((m['text'] ?? '').toString(),
+                                        style: TextStyle(
+                                            fontSize: 14, height: 1.45, color: xi.text)),
+                                    if (date.isNotEmpty)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4),
+                                        child: Text(date,
+                                            style:
+                                                TextStyle(fontSize: 11, color: xi.muted)),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: '忘了这条',
+                                onPressed: () => _delete(m),
+                                icon: Icon(Icons.delete_outline, size: 20, color: xi.muted),
+                              ),
+                            ],
                           ),
                         );
                       },

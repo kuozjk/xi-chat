@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 
 class PermissionPage extends StatefulWidget {
   const PermissionPage({super.key});
@@ -108,8 +109,7 @@ class _PermissionPageState extends State<PermissionPage> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text('这个聊天的权限', style: TextStyle(fontSize: 13, color: xi.muted)),
-                const SizedBox(height: 8),
+                TideSectionTitle('这个聊天的权限', padding: const EdgeInsets.fromLTRB(8, 4, 8, 8)),
                 if (_error.isNotEmpty) ...[
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -120,12 +120,9 @@ class _PermissionPageState extends State<PermissionPage> {
                   const SizedBox(height: 8),
                 ],
                 for (final p in _presets)
-                  Card(
-                    elevation: 0,
-                    color: xi.surface,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        side: BorderSide(color: xi.line, width: 0.6)),
+                  TideCard(
+                    padding: EdgeInsets.zero,
+                    outline: true,
                     child: ListTile(
                       title: Text(p.$2),
                       subtitle: Text(p.$3, style: TextStyle(fontSize: 12, color: xi.muted)),
@@ -142,8 +139,7 @@ class _PermissionPageState extends State<PermissionPage> {
                 Text('手机操控也走上面这套确认',
                     style: TextStyle(fontSize: 12, color: xi.muted)),
                 const SizedBox(height: 16),
-                Text('最近审批', style: TextStyle(fontSize: 13, color: xi.muted)),
-                const SizedBox(height: 4),
+                TideSectionTitle('最近审批', padding: const EdgeInsets.fromLTRB(8, 12, 8, 6)),
                 if (_log.isEmpty)
                   Text('还没有记录', style: TextStyle(fontSize: 12, color: xi.muted))
                 else
