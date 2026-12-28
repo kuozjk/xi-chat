@@ -22,6 +22,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   bool _recording = false;
   bool _thinking = false;
   bool _speaker = false;
+  bool _muted = false;
   int _seconds = 0;
   Timer? _timer;
   String _lastText = '';
@@ -79,6 +80,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   }
 
   Future<void> _speak(String id) async {
+    if (_muted) return;
     if (AppPrefs.I.systemTts) {
       if (_lastText.trim().isNotEmpty) await XiAudio.speakSystem(_lastText);
       return;
@@ -144,12 +146,25 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 28),
           child: Column(
             children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: Icon(Icons.keyboard_arrow_down, color: xi.muted, size: 30),
-                ),
+              Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(Icons.keyboard_arrow_down, color: xi.muted, size: 30),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: _muted ? '取消静音' : '静音（不朗读回复）',
+                    onPressed: () {
+                      final next = !_muted;
+                      setState(() => _muted = next);
+                      if (next) XiAudio.stop();
+                    },
+                    icon: Icon(
+                        _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                        color: _muted ? xi.primary : xi.muted),
+                  ),
+                ],
               ),
               const Spacer(),
               CircleAvatar(
