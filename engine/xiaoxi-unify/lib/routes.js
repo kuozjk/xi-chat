@@ -17,6 +17,7 @@ import {
 import {
   mapEvent, mapHistoryRecords, mapToolRecords, textFromStreamRecords, streamDeltaText, streamMessageId,
 } from './map.js'
+import { updateMood } from './mood.js'
 
 const execFileAsync = promisify(execFile)
 const noSignal = () => new AbortController().signal
@@ -410,6 +411,7 @@ async function handleSend(plugin, req, res) {
   if (textOut.trim()) content.unshift({ type: 'text', text: textOut })
   if (content.length === 0) throw new HttpError(400, '消息内容为空')
 
+  try { updateMood(plugin, text) } catch { /* mood is best-effort */ }
   const state = await sessionState(plugin, sessionId)
   const running = state?.running === true
   const mode = body.steer === true || running ? 'steer' : 'queue'

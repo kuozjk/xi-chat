@@ -18,6 +18,7 @@ import { JsonStore } from './lib/store.js'
 import { createAuth } from './lib/auth.js'
 import { createRoutes } from './lib/routes.js'
 import { createApprovals, handleApprovalRequest } from './lib/approvals.js'
+import { moodPromptText } from './lib/mood.js'
 
 /** Cordis plugin name. */
 export const name = 'xiaoxi-unify'
@@ -60,6 +61,22 @@ export function apply(ctx, rawConfig = {}) {
         }
       }
     }, 'xiaoxi-unify: routes')
+
+    webCtx.effect(() => {
+      let sp = null
+      try { sp = webCtx.get?.('systemPrompt') || webCtx.systemPrompt || null } catch { sp = null }
+      if (!sp || typeof sp.section !== 'function') return () => {}
+      let off = null
+      try {
+        off = sp.section({
+          name: 'xiaoxi-unify:mood',
+          order: 10300,
+          text: () => moodPromptText(plugin),
+          interpolate: false,
+        })
+      } catch { off = null }
+      return () => { try { if (typeof off === 'function') off() } catch { /* ignore */ } }
+    }, 'xiaoxi-unify: mood section')
 
     webCtx.effect(() => {
       const off = webCtx.on('approval/request', (req, next) => handleApprovalRequest(plugin, req, next))
