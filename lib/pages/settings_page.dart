@@ -9,6 +9,7 @@ import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 import 'account_page.dart';
 import 'model_page.dart';
 import 'tasks_page.dart';
@@ -325,10 +326,9 @@ class _SettingsPageState extends State<SettingsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Text('外观', style: TextStyle(fontSize: 13, color: xi.muted)),
-          const SizedBox(height: 8),
+          TideSectionTitle('外观', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
           AnimatedBuilder(
             animation: ThemeController.I,
             builder: (_, __) => Column(
@@ -340,8 +340,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 16),
-          Text('对话字号', style: TextStyle(fontSize: 13, color: xi.muted)),
-          const SizedBox(height: 8),
+          TideSectionTitle('对话字号', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
           AnimatedBuilder(
             animation: AppPrefs.I,
             builder: (_, __) => Column(
@@ -366,16 +365,12 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 16),
-          Text('朗读', style: TextStyle(fontSize: 13, color: xi.muted)),
-          const SizedBox(height: 8),
+          TideSectionTitle('朗读', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
           AnimatedBuilder(
             animation: AppPrefs.I,
-            builder: (_, __) => Card(
-              elevation: 0,
-              color: xi.surface,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  side: BorderSide(color: xi.line, width: 0.6)),
+            builder: (_, __) => TideCard(
+              padding: EdgeInsets.zero,
+              outline: true,
               child: SwitchListTile(
                 title: const Text('用手机自带朗读'),
                 subtitle: const Text('省 Breeze 额度；关着就用温柔版A'),
@@ -385,14 +380,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 24),
-          Text('使用', style: TextStyle(fontSize: 13, color: xi.muted)),
-          const SizedBox(height: 8),
-          Card(
-            elevation: 0,
-            color: xi.surface,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: xi.line, width: 0.6)),
+          TideSectionTitle('使用', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
+          TideCard(
+            padding: EdgeInsets.zero,
+            outline: true,
             child: Column(
               children: [
                 ListTile(
@@ -455,14 +446,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 24),
-          Text('引擎（测试）', style: TextStyle(fontSize: 13, color: xi.muted)),
-          const SizedBox(height: 8),
-          Card(
-            elevation: 0,
-            color: xi.surface,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: xi.line, width: 0.6)),
+          TideSectionTitle('引擎（测试）', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
+          TideCard(
+            padding: EdgeInsets.zero,
+            outline: true,
             child: Column(
               children: [
                 ListTile(
@@ -523,14 +510,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 24),
-          Text('像真人', style: TextStyle(fontSize: 13, color: xi.muted)),
-          const SizedBox(height: 8),
-          Card(
-            elevation: 0,
-            color: xi.surface,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: xi.line, width: 0.6)),
+          TideSectionTitle('像真人', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
+          TideCard(
+            padding: EdgeInsets.zero,
+            outline: true,
             child: AnimatedBuilder(
               animation: AppPrefs.I,
               builder: (_, __) => Column(
@@ -588,14 +571,10 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 24),
-          Text('打不断', style: TextStyle(fontSize: 13, color: xi.muted)),
-          const SizedBox(height: 8),
-          Card(
-            elevation: 0,
-            color: xi.surface,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-                side: BorderSide(color: xi.line, width: 0.6)),
+          TideSectionTitle('打不断', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
+          TideCard(
+            padding: EdgeInsets.zero,
+            outline: true,
             child: Column(
               children: [
                 ListTile(

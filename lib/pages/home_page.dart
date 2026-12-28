@@ -703,114 +703,132 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('朋友圈'),
-        actions: [
-          IconButton(
-            tooltip: '让汐发一条',
-            onPressed: _busy ? null : _newMoment,
-            icon: const Icon(Icons.edit_outlined),
-          ),
-          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _err.isNotEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text('这会儿读不到朋友圈：$_err',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: xi.muted)),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.all(12),
-                  children: [
-                    if (_busy)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text('汐正在写一条新动态…',
-                            style: TextStyle(fontSize: 12, color: xi.muted)),
-                      ),
-                    if (_items.isEmpty && !_busy)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 60),
-                        child: Center(
-                            child: Text('汐还没有发过动态',
-                                style: TextStyle(color: xi.muted))),
-                      ),
-                    for (final m in _items)
-                      Card(
-                        elevation: 0,
-                        color: xi.surface,
-                        margin: const EdgeInsets.only(bottom: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: xi.line, width: 0.6),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  CircleAvatar(
-                                    radius: 13,
-                                    backgroundColor: xi.mine,
-                                    child: Text('汐',
-                                        style: TextStyle(
-                                            fontSize: 10, color: xi.onMine)),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  const Text('汐',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.w600)),
-                                  const Spacer(),
-                                  Text(_ago(m['time']),
-                                      style: TextStyle(
-                                          fontSize: 11, color: xi.muted)),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              Text((m['text'] ?? '').toString(),
-                                  style: const TextStyle(
-                                      fontSize: 15, height: 1.5)),
-                              const SizedBox(height: 6),
-                              Row(
-                                children: [
-                                  TextButton.icon(
-                                    onPressed: () => _like(m),
-                                    icon: Icon(
-                                        m['liked'] == true
-                                            ? Icons.favorite
-                                            : Icons.favorite_border,
-                                        size: 16),
-                                    label: Text(m['liked'] == true ? '已赞' : '赞'),
-                                  ),
-                                  TextButton.icon(
-                                    onPressed: () => _comment(m),
-                                    icon: const Icon(Icons.chat_bubble_outline, size: 16),
-                                    label: const Text('评论'),
-                                  ),
-                                ],
-                              ),
-                              if (m['comments'] is List)
-                                for (final c in (m['comments'] as List).whereType<Map>())
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 2),
-                                    child: Text(
-                                        '${c['by'] == 'xi' ? '汐' : '你'}：${(c['text'] ?? '').toString()}',
-                                        style: const TextStyle(fontSize: 13, height: 1.5)),
-                                  ),
-                            ],
+      backgroundColor: xi.bg,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 16, 8),
+              child: Row(
+                children: [
+                  Text('发现',
+                      style: TextStyle(
+                          fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+                  const Spacer(),
+                  _RoundIconButton(
+                      icon: Icons.edit_outlined, onTap: _busy ? null : _newMoment),
+                  const SizedBox(width: 8),
+                  _RoundIconButton(icon: Icons.refresh_rounded, onTap: _load),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _err.isNotEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text('这会儿读不到朋友圈：$_err',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: xi.muted)),
                           ),
+                        )
+                      : ListView(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                          children: [
+                            if (_busy)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8, left: 4),
+                                child: Text('汐正在写一条新动态…',
+                                    style: TextStyle(fontSize: 12, color: xi.muted)),
+                              ),
+                            if (_items.isEmpty && !_busy)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 60),
+                                child: Center(
+                                    child: Text('汐还没有发过动态',
+                                        style: TextStyle(color: xi.muted))),
+                              ),
+                            for (final m in _items)
+                              TideCard(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Container(
+                                          width: 26,
+                                          height: 26,
+                                          alignment: Alignment.center,
+                                          decoration: const BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            gradient: LinearGradient(colors: [
+                                              Color(0xFF1B7D8F),
+                                              Color(0xFF2E9FB5)
+                                            ]),
+                                          ),
+                                          child: const Text('汐',
+                                              style: TextStyle(
+                                                  fontSize: 11, color: Colors.white)),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text('汐',
+                                            style: TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 14,
+                                                color: xi.text)),
+                                        const Spacer(),
+                                        Text(_ago(m['time']),
+                                            style: TextStyle(
+                                                fontSize: 11, color: xi.muted)),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text((m['text'] ?? '').toString(),
+                                        style: TextStyle(
+                                            fontSize: 15, height: 1.5, color: xi.text)),
+                                    const SizedBox(height: 6),
+                                    Row(
+                                      children: [
+                                        TextButton.icon(
+                                          onPressed: () => _like(m),
+                                          icon: Icon(
+                                              m['liked'] == true
+                                                  ? Icons.favorite
+                                                  : Icons.favorite_border,
+                                              size: 16),
+                                          label: Text(m['liked'] == true ? '已赞' : '赞'),
+                                        ),
+                                        TextButton.icon(
+                                          onPressed: () => _comment(m),
+                                          icon: const Icon(Icons.chat_bubble_outline,
+                                              size: 16),
+                                          label: const Text('评论'),
+                                        ),
+                                      ],
+                                    ),
+                                    for (final c in ((m['comments'] as List?) ?? const [])
+                                        .whereType<Map>())
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Text(
+                                            '${c['by'] == 'xi' ? '汐' : '你'}：${(c['text'] ?? '').toString()}',
+                                            style: TextStyle(
+                                                fontSize: 13, height: 1.5, color: xi.text)),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                          ],
                         ),
-                      ),
-                  ],
-                ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
