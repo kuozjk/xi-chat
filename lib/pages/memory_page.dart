@@ -69,6 +69,38 @@ class _MemoryPageState extends State<MemoryPage> {
     }
   }
 
+  Future<void> _add() async {
+    final ctl = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('让她记住一件事'),
+        content: TextField(
+          controller: ctl,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(hintText: '比如：我喜欢喝热美式，不吃香菜'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
+              child: const Text('记住')),
+        ],
+      ),
+    );
+    if (text == null || text.isEmpty) return;
+    try {
+      await XiApi.I.memoryAdd(text);
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没记住：$e')));
+      }
+    }
+  }
+
   String _date(dynamic v) {
     if (v is String && v.length >= 10) return v.substring(0, 10);
     return '';
@@ -78,7 +110,15 @@ class _MemoryPageState extends State<MemoryPage> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
-      appBar: AppBar(title: const Text('记忆')),
+      appBar: AppBar(
+        title: const Text('记忆'),
+        actions: [
+          IconButton(
+              tooltip: '让她记住一件事',
+              onPressed: _add,
+              icon: const Icon(Icons.add)),
+        ],
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _err.isNotEmpty

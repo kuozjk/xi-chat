@@ -1765,6 +1765,33 @@ async function handleMemoryDelete(plugin, req, res) {
   sendJson(res, 200, { ok: true, id })
 }
 
+async function handleMemoryAdd(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const body = await readJson(req, 8 * 1024)
+  const text = String(body.text || '').trim()
+  if (!text) throw new HttpError(400, '记忆内容不能是空的')
+  if (text.length > 500) throw new HttpError(413, '一条最多 500 字')
+  const file = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
+  let j
+  try {
+    j = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    j = {}
+  }
+  if (!Array.isArray(j.memories)) j.memories = []
+  const item = {
+    id: 'manual-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+    text,
+    at: new Date().toISOString(),
+    tags: ['手动'],
+  }
+  j.memories.push(item)
+  const tmp = file + '.tmp-' + Date.now()
+  writeFileSync(tmp, JSON.stringify(j), 'utf8')
+  renameSync(tmp, file)
+  sendJson(res, 200, { ok: true, id: item.id })
+}
+
 async function handleMemoryClear(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const file = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
@@ -1985,6 +2012,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
     route('exact', '/api/memory/delete', byMethod({ POST: (req, res) => handleMemoryDelete(plugin, req, res) })),
+    route('exact', '/api/memory/add', byMethod({ POST: (req, res) => handleMemoryAdd(plugin, req, res) })),
     route('exact', '/api/memory/clear', byMethod({ POST: (req, res) => handleMemoryClear(plugin, req, res) })),
     route('exact', '/api/moments', byMethod({ GET: (req, res, url) => handleMoments(plugin, req, res, url) })),
     route('exact', '/api/moment/new', byMethod({ POST: (req, res) => handleMomentNew(plugin, req, res) })),
