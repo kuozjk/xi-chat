@@ -246,7 +246,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _parts.clear();
         _shown.clear();
         for (final m in _msgs) {
-          final parts = m.role == 'assistant' ? splitReply(m.text) : <String>[m.text];
+          final parts = m.role == 'assistant' ? _split(m.text) : <String>[m.text];
           _parts[m.id] = parts;
           if (oldShown.containsKey(m.id) && oldLen[m.id] == parts.length) {
             _shown[m.id] = oldShown[m.id]!.clamp(0, parts.length);
@@ -348,7 +348,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         } else if (text.isNotEmpty) {
           _msgs.add(msg);
         }
-        final parts = role == 'assistant' ? splitReply(text) : <String>[text];
+        final parts = role == 'assistant' ? _split(text) : <String>[text];
         final known = _parts.containsKey(id);
         _parts[id] = parts;
         if (!known) {
@@ -371,7 +371,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  List<String> _split(String text) {
+    if (!AppPrefs.I.splitReplies) return <String>[text];
+    return splitReply(text);
+  }
+
   Future<void> _patPat() async {
+    if (!AppPrefs.I.patEnabled) return;
     HapticFeedback.lightImpact();
     _patTimer?.cancel();
     setState(() => _patNotice = '你 拍了拍 汐');

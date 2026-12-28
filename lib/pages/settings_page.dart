@@ -389,11 +389,32 @@ class _SettingsPageState extends State<SettingsPage> {
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
                 side: BorderSide(color: xi.line, width: 0.6)),
-            child: SwitchListTile(
-              title: const Text('主动找你'),
-              subtitle: const Text('早、中、晚各一次；关了就不打扰'),
-              value: _proactive == true,
-              onChanged: _proactiveBusy ? null : (v) => _setProactive(v),
+            child: AnimatedBuilder(
+              animation: AppPrefs.I,
+              builder: (_, __) => Column(
+                children: [
+                  SwitchListTile(
+                    title: const Text('主动找你'),
+                    subtitle: const Text('早、中、晚各一次；关了就不打扰'),
+                    value: _proactive == true,
+                    onChanged: _proactiveBusy ? null : (v) => _setProactive(v),
+                  ),
+                  Divider(height: 1, color: xi.line),
+                  SwitchListTile(
+                    title: const Text('拍一拍'),
+                    subtitle: const Text('双击汐的头像拍她一下'),
+                    value: AppPrefs.I.patEnabled,
+                    onChanged: (v) => AppPrefs.I.setPatEnabled(v),
+                  ),
+                  Divider(height: 1, color: xi.line),
+                  SwitchListTile(
+                    title: const Text('分条显示'),
+                    subtitle: const Text('长回复拆成几条慢慢发；关掉就整段显示'),
+                    value: AppPrefs.I.splitReplies,
+                    onChanged: (v) => AppPrefs.I.setSplitReplies(v),
+                  ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 24),

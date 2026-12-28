@@ -11,6 +11,10 @@ class AppPrefs extends ChangeNotifier {
   double get textScale => _textScale;
   bool _systemTts = false;
   bool get systemTts => _systemTts;
+  bool _splitReplies = true;
+  bool get splitReplies => _splitReplies;
+  bool _patEnabled = true;
+  bool get patEnabled => _patEnabled;
 
   File get _file => File('${Directory.systemTemp.path}/xi_prefs.json');
 
@@ -20,6 +24,8 @@ class AppPrefs extends ChangeNotifier {
       final s = (j['textScale'] as num?)?.toDouble() ?? 1.0;
       _textScale = s.clamp(0.9, 1.4);
       _systemTts = j['systemTts'] == true;
+      _splitReplies = j['splitReplies'] != false;
+      _patEnabled = j['patEnabled'] != false;
       notifyListeners();
     } catch (_) {}
   }
@@ -27,16 +33,35 @@ class AppPrefs extends ChangeNotifier {
   Future<void> setTextScale(double v) async {
     _textScale = v.clamp(0.9, 1.4);
     notifyListeners();
+    await _save();
+  }
+
+  Future<void> _save() async {
     try {
-      await _file.writeAsString(jsonEncode({'textScale': _textScale, 'systemTts': _systemTts}));
+      await _file.writeAsString(jsonEncode({
+        'textScale': _textScale,
+        'systemTts': _systemTts,
+        'splitReplies': _splitReplies,
+        'patEnabled': _patEnabled,
+      }));
     } catch (_) {}
   }
 
   Future<void> setSystemTts(bool v) async {
     _systemTts = v;
     notifyListeners();
-    try {
-      await _file.writeAsString(jsonEncode({'textScale': _textScale, 'systemTts': _systemTts}));
-    } catch (_) {}
+    await _save();
+  }
+
+  Future<void> setSplitReplies(bool v) async {
+    _splitReplies = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setPatEnabled(bool v) async {
+    _patEnabled = v;
+    notifyListeners();
+    await _save();
   }
 }
