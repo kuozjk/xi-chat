@@ -445,6 +445,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _permBar() {
+    final p = _perm ?? '';
+    final text = switch (p) {
+      'read-only' => '只看看：只看不改',
+      'workspace-write' => '先问我再动：改东西之前会问你',
+      'danger-full-access' => '放手干：这个聊天不用逐条确认，点这里收回',
+      _ => p,
+    };
     return GestureDetector(
       onTap: () async {
         await Navigator.of(context).push(
@@ -461,7 +468,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             Icon(Icons.shield_outlined, size: 15, color: context.xi.primary),
             const SizedBox(width: 6),
             Expanded(
-              child: Text('放手干：这个聊天不用逐条确认，点这里收回',
+              child: Text(text,
                   style: TextStyle(fontSize: 12, color: context.xi.primary)),
             ),
           ],
@@ -683,7 +690,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
           Column(
             children: [
-          if (_perm == 'danger-full-access') _permBar(),
+          if (_perm != null && _perm!.isNotEmpty) _permBar(),
           if (_offline) _offlineBar(),
           if (_autoAllow) _autoAllowBar(),
           Expanded(
