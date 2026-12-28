@@ -13,6 +13,15 @@ class XiAudio {
     }
   }
 
+  static Future<bool> playEffect(String name) async {
+    try {
+      final r = await _ch.invokeMethod<bool>('playEffect', {'name': name});
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> stop() async {
     try {
       await _ch.invokeMethod('stop');

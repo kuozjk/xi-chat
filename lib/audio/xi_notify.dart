@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import '../theme/app_prefs.dart';
 
 /// 本地通知（系统通知栏），走 xi/audio 通道。
 class XiNotify {
@@ -18,6 +19,10 @@ class XiNotify {
 
   /// channel: msg（默认）/ alert（需要你点头）/ remind（生活提醒）
   static Future<bool> show(String title, String text, {String channel = 'msg'}) async {
+    final p = AppPrefs.I;
+    if (channel == 'alert' && !p.notifyAlert) return false;
+    if (channel == 'remind' && !p.notifyRemind) return false;
+    if (channel == 'msg' && !p.notifyNew) return false;
     try {
       final r = await _ch.invokeMethod<bool>(
           'notify', {'title': title, 'text': text, 'channel': channel});

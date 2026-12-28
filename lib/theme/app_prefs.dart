@@ -28,6 +28,12 @@ class AppPrefs extends ChangeNotifier {
   bool get blindMode => _blindMode;
   bool _allowPasswords = false;
   bool get allowPasswords => _allowPasswords;
+  bool _notifyNew = true;
+  bool get notifyNew => _notifyNew;
+  bool _notifyAlert = true;
+  bool get notifyAlert => _notifyAlert;
+  bool _notifyRemind = true;
+  bool get notifyRemind => _notifyRemind;
 
   File get _file => XiPaths.file('xi_prefs.json');
 
@@ -46,6 +52,9 @@ class AppPrefs extends ChangeNotifier {
       _simpleMode = j['simpleMode'] == true;
       _blindMode = j['blindMode'] == true;
       _allowPasswords = j['allowPasswords'] == true;
+      _notifyNew = j['notifyNew'] != false;
+      _notifyAlert = j['notifyAlert'] != false;
+      _notifyRemind = j['notifyRemind'] != false;
       notifyListeners();
     } catch (_) {}
   }
@@ -69,6 +78,9 @@ class AppPrefs extends ChangeNotifier {
         'simpleMode': _simpleMode,
         'blindMode': _blindMode,
         'allowPasswords': _allowPasswords,
+        'notifyNew': _notifyNew,
+        'notifyAlert': _notifyAlert,
+        'notifyRemind': _notifyRemind,
       }));
     } catch (_) {}
   }
@@ -123,6 +135,24 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setAllowPasswords(bool v) async {
     _allowPasswords = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setNotifyNew(bool v) async {
+    _notifyNew = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setNotifyAlert(bool v) async {
+    _notifyAlert = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setNotifyRemind(bool v) async {
+    _notifyRemind = v;
     notifyListeners();
     await _save();
   }

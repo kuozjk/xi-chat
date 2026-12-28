@@ -494,6 +494,30 @@ class MainActivity : FlutterActivity() {
                             result.error("install_failed", e.message, null)
                         }
                     }
+                    "playEffect" -> {
+                        try {
+                            val name = call.argument<String>("name") ?: ""
+                            val resName = when (name) {
+                                "msg", "sent", "pat", "approval", "remind", "error", "call", "start" -> "xi_$name"
+                                else -> ""
+                            }
+                            if (resName.isEmpty()) {
+                                result.success(false)
+                            } else {
+                                val id = resources.getIdentifier(resName, "raw", packageName)
+                                if (id == 0) {
+                                    result.success(false)
+                                } else {
+                                    val mp = android.media.MediaPlayer.create(this, id)
+                                    mp.setOnCompletionListener { it.release() }
+                                    mp.start()
+                                    result.success(true)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            result.error("play_failed", e.message, null)
+                        }
+                    }
                     "vaultList" -> {
                         val arr = xiVaultRead(this)
                         val out = ArrayList<Map<String, Any>>()

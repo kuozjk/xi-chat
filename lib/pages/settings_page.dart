@@ -12,6 +12,7 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import 'account_page.dart';
 import 'accessibility_page.dart';
+import 'notification_page.dart';
 import 'password_vault_page.dart';
 import 'model_page.dart';
 import 'tasks_page.dart';
@@ -423,6 +424,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const PasswordVaultPage())),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('通知'),
+                  subtitle: const Text('分类开关、权限、试听音效'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const NotificationPage())),
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(
