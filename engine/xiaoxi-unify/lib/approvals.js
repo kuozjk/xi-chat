@@ -9,6 +9,7 @@ export function createApprovals() {
     autoAllow: new Set(), // 本聊天里都行：sessionId
     listeners: new Set(), // (payload) => void
     seq: 0,
+    log: [], // 最近审批记录（内存，最多 100 条）
     broadcast(payload) {
       for (const fn of this.listeners) {
         try { fn(payload) } catch { /* ignore */ }
@@ -35,7 +36,12 @@ export async function handleApprovalRequest(plugin, req, next) {
     if (!sessionId) return next()
     const bound = plugin.config.sessionId || plugin.store?.state?.sessionId || ''
     if (!bound || sessionId !== String(bound)) return next()
-    if (plugin.approvals.autoAllow.has(sessionId)) return 'allowed-once'
+    if (plugin.approvals.autoAllow.has(sessionId)) {
+      const toolName = String(req?.toolName || '')
+      plugin.approvals.log.push({ id: null, sessionId, toolName, decision: 'allowed-once', at: Date.now(), auto: true })
+      if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
+      return 'allowed-once'
+    }
     if (plugin.approvals.listeners.size === 0) return next()
     const id = 'ap-' + (++plugin.approvals.seq) + '-' + Date.now()
     const info = approvalInfo(req, id, sessionId)
@@ -48,6 +54,8 @@ export async function handleApprovalRequest(plugin, req, next) {
           if (entry.settled) return
           entry.settled = true
           plugin.approvals.pending.delete(id)
+          plugin.approvals.log.push({ id, sessionId: info.sessionId, toolName: info.toolName, decision: out, at: Date.now(), auto: false })
+          if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
           try { req?.signal?.removeEventListener?.('abort', onAbort) } catch { /* ignore */ }
           resolve(out)
         },

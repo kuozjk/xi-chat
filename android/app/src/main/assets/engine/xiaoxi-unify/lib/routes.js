@@ -1493,7 +1493,7 @@ async function handleApprovals(plugin, req, res, url) {
   for (const entry of plugin.approvals?.pending?.values() || []) items.push(entry.info)
   const bound = await boundSessionId(plugin)
   const autoAllow = !!(bound && plugin.approvals?.autoAllow?.has(bound))
-  sendJson(res, 200, { ok: true, items, autoAllow })
+  sendJson(res, 200, { ok: true, items, autoAllow, log: (plugin.approvals?.log || []).slice(-30).reverse() })
 }
 
 async function handleApprovalAnswer(plugin, req, res) {

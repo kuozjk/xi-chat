@@ -15,6 +15,7 @@ class _PermissionPageState extends State<PermissionPage> {
   String _error = '';
   String _current = '';
   String _defaultPreset = '';
+  List<Map<String, dynamic>> _log = const [];
   bool _busy = false;
 
   static const _presets = [
@@ -38,10 +39,19 @@ class _PermissionPageState extends State<PermissionPage> {
     });
     try {
       final j = await XiApi.I.permission();
+      List<Map<String, dynamic>> log = const [];
+      try {
+        final aj = await XiApi.I.approvals();
+        log = (aj['log'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _current = (j['current'] ?? '').toString();
         _defaultPreset = (j['defaultPreset'] ?? '').toString();
+        _log = log;
         _loading = false;
       });
     } catch (e) {
@@ -73,6 +83,13 @@ class _PermissionPageState extends State<PermissionPage> {
       if (mounted) setState(() => _busy = false);
     }
   }
+
+  String _decision(dynamic d) => switch (d.toString()) {
+        'allowed-once' => '允许了',
+        'rejected' => '拒绝了',
+        'cancelled' => '收回了',
+        _ => d.toString(),
+      };
 
   String _label(String key) {
     for (final p in _presets) {
@@ -122,8 +139,24 @@ class _PermissionPageState extends State<PermissionPage> {
                 if (_defaultPreset.isNotEmpty)
                   Text('新聊天默认：${_label(_defaultPreset)}',
                       style: TextStyle(fontSize: 12, color: xi.muted)),
-                Text('手机操控确认方式、审批卡，后面接上',
+                Text('手机操控的确认方式，后面接上',
                     style: TextStyle(fontSize: 12, color: xi.muted)),
+                const SizedBox(height: 16),
+                Text('最近审批', style: TextStyle(fontSize: 13, color: xi.muted)),
+                const SizedBox(height: 4),
+                if (_log.isEmpty)
+                  Text('还没有记录', style: TextStyle(fontSize: 12, color: xi.muted))
+                else
+                  for (final it in _log)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text((it['toolName'] ?? '工具').toString()),
+                      subtitle: Text(
+                          _decision(it['decision']) +
+                              (it['auto'] == true ? '（本聊天放行）' : ''),
+                          style: TextStyle(fontSize: 12, color: xi.muted)),
+                    ),
               ],
             ),
     );
