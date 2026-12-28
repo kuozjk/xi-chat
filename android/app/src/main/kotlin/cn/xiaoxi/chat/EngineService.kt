@@ -165,15 +165,9 @@ class EngineService : Service() {
                         log("copy uri failed: " + e.message)
                     }
                 }
-                val publicTar = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "DSH-Go/xiaoxi-rootfs-arm64-v8a.tar.xz"
-                )
-                var tar: File? = when {
-                    cached.exists() && cached.length() > 0 -> cached
-                    publicTar.exists() -> publicTar
-                    else -> null
-                }
+                // 不用 /sdcard 路径：Android 11+ 的存储沙箱下就算文件存在也读不了（Permission denied）。
+                // 优先用 SAF 选过并复制到私有目录的包，没有再取 APK 内嵌的基础包。
+                var tar: File? = if (cached.exists() && cached.length() > 0) cached else null
                 if (tar == null) {
                     try {
                         setText("正在取包里带的运行环境…")
