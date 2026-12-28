@@ -41,6 +41,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _approvalOpen = false;
   bool _autoAllow = false;
   bool _planActive = false;
+  String? _failedUserText;
   bool _hasMore = false;
   bool _loadingOlder = false;
   int? _olderBefore;
@@ -136,6 +137,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _planActive = j['active'] == true;
       });
     } catch (_) {}
+  }
+
+  Future<void> _retryLast() async {
+    final t = _failedUserText;
+    if (t == null || t.trim().isEmpty) return;
+    try {
+      await XiApi.I.send(t.trim());
+      _failedUserText = null;
+      if (mounted) setState(() => _status = 'thinking');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('还是没发出去：$e')));
+      }
+    }
   }
 
   Future<void> _togglePlan() async {
@@ -400,7 +416,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (type == 'error') {
       final msg = (ev['message'] ?? '').toString().trim();
       if (msg.isNotEmpty) {
+        String? lastUser;
+        for (final m in _msgs.reversed) {
+          if (m.role == 'user' && m.text.trim().isNotEmpty) {
+            lastUser = m.text.trim();
+            break;
+          }
+        }
         setState(() {
+          _failedUserText = lastUser;
           _msgs.add(_Msg(
               id: 'sys-${DateTime.now().microsecondsSinceEpoch}',
               role: 'system',
@@ -408,6 +432,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               time: DateTime.now().millisecondsSinceEpoch));
         });
         _maybeFollow();
+        if (lastUser != null && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: const Text('这一步没成，要不要再试一次？'),
+            action: SnackBarAction(label: '重试', onPressed: _retryLast),
+          ));
+        }
       }
       return;
     }
