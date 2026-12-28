@@ -3,6 +3,7 @@ import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import 'memory_page.dart';
+import 'persona_page.dart';
 import 'settings_page.dart';
 
 class MyXiPage extends StatelessWidget {
@@ -77,6 +78,15 @@ class MyXiPage extends StatelessWidget {
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const SettingsPage())),
+                  ),
+                  Divider(height: 1, color: xi.line),
+                  ListTile(
+                    title: const Text('人设'),
+                    subtitle: Text('汐现在是什么样的人',
+                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const PersonaPage())),
                   ),
                   Divider(height: 1, color: xi.line),
                   ListTile(

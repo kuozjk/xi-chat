@@ -1517,6 +1517,31 @@ async function handleApprovalAnswer(plugin, req, res) {
   sendJson(res, 200, { ok: true, id, decision })
 }
 
+/* --------------------------------------------------------------- persona */
+
+async function handlePersona(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  try {
+    const raw = readFileSync('/root/.dsh/storages/dsh-persona-dafeiyu/personas.json', 'utf8')
+    const j = JSON.parse(raw)
+    const list = (Array.isArray(j.personas) ? j.personas : [])
+      .map((p) => ({ id: String(p.id || ''), name: String(p.name || '') }))
+      .filter((p) => p.id)
+    const currentId = String(j.current || '')
+    const cur = (Array.isArray(j.personas) ? j.personas : []).find((p) => String(p.id) === currentId)
+    sendJson(res, 200, {
+      ok: true,
+      mode: String(j.mode || ''),
+      current: currentId,
+      name: cur ? String(cur.name || '') : '',
+      text: cur ? String(cur.text || '') : '',
+      list,
+    })
+  } catch {
+    throw new HttpError(500, '人设文件读不出来')
+  }
+}
+
 /* --------------------------------------------------------------- memory */
 
 async function handleMemory(plugin, req, res, url) {
@@ -1671,6 +1696,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/model', byMethod({ GET: (req, res, url) => handleModel(plugin, req, res, url), POST: (req, res, url) => handleModel(plugin, req, res, url) })),
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
+    route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url) })),
     route('exact', '/api/approvals', byMethod({ GET: (req, res, url) => handleApprovals(plugin, req, res, url) })),
     route('exact', '/api/approval', byMethod({ POST: (req, res) => handleApprovalAnswer(plugin, req, res) })),
     route('exact', '/api/models', byMethod({ GET: (req, res) => handleModels(plugin, req, res) })),
