@@ -54,7 +54,7 @@ class _AboutPageState extends State<AboutPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('当前：0.3.0'),
+              const Text('当前：0.4.0'),
               const SizedBox(height: 4),
               Text('最新发布：${tag.isEmpty ? '（没有）' : tag}'),
               if (url.isEmpty) ...[
@@ -151,7 +151,7 @@ class _AboutPageState extends State<AboutPage> {
                 const SizedBox(height: 10),
                 const Text('DSH Chat', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                Text('版本 0.3.0（验证版）', style: TextStyle(fontSize: 12, color: xi.muted)),
+                Text('版本 0.4.0', style: TextStyle(fontSize: 12, color: xi.muted)),
               ],
             ),
           ),
@@ -197,6 +197,20 @@ class _AboutPageState extends State<AboutPage> {
           Text('开源协议', style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 6),
           const Text('代码计划以 MIT 协议开源（完成后公开）。', style: TextStyle(fontSize: 14, height: 1.6)),
+          const SizedBox(height: 10),
+          TideCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              title: const Text('开源许可'),
+              subtitle: const Text('用到的开源组件及许可'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => showLicensePage(
+                context: context,
+                applicationName: 'DSH Chat',
+                applicationVersion: '0.4.0',
+              ),
+            ),
+          ),
         ],
       ),
     );
