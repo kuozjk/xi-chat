@@ -267,7 +267,7 @@ class EngineService : Service() {
             shm.mkdirs()
             val empty = File(rootfs, "var/lib/dsh-app/empty")
             empty.mkdirs()
-            val cmd = "cd /root && /bin/mkdir -p /run/sshd /var/empty /tmp && (/usr/bin/env LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/usr/lib:/lib /usr/sbin/sshd -D -p 2222 -E /tmp/xi-sshd.log >/tmp/xi-sshd.out 2>&1 &) && (python3 /root/workspace/breeze-voice/server.py >/sdcard/Download/DSH-Go/xi-breeze.log 2>&1 &) && exec /usr/local/bin/dsh web " +
+            val cmd = "cd /root && /bin/mkdir -p /run/sshd /var/empty /tmp && ([ -f /root/workspace/apk-share/serve.py ] && python3 /root/workspace/apk-share/serve.py >>/tmp/apk-share.log 2>&1 &) ; (/usr/bin/env LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/usr/lib:/lib /usr/sbin/sshd -D -p 2222 -E /tmp/xi-sshd.log >/tmp/xi-sshd.out 2>&1 &) && (python3 /root/workspace/breeze-voice/server.py >/sdcard/Download/DSH-Go/xi-breeze.log 2>&1 &) && exec /usr/local/bin/dsh web " +
                 "--patch /etc/dsh-app/dsh-web.patch.yml " +
                 "--patch /opt/dsh-app/speech.patch.yml " +
                 "--patch /opt/dsh-app/auth/auth.patch.yml " +
