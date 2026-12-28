@@ -17,7 +17,7 @@ import {
 import {
   mapEvent, mapHistoryRecords, mapToolRecords, textFromStreamRecords, streamDeltaText, streamMessageId,
 } from './map.js'
-import { updateMood } from './mood.js'
+import { updateMood, ensureMood } from './mood.js'
 
 const execFileAsync = promisify(execFile)
 const noSignal = () => new AbortController().signal
@@ -1494,6 +1494,19 @@ async function handleEvents(plugin, req, res, url) {
   }
 }
 
+/* ------------------------------------------------------------------ mood */
+
+async function handleMood(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const m = ensureMood(plugin)
+  sendJson(res, 200, {
+    ok: true,
+    mood: String(m.mood || ''),
+    energy: String(m.energy || ''),
+    bond: String(m.bond || ''),
+  })
+}
+
 /* ------------------------------------------------------------- approvals */
 
 async function handleApprovals(plugin, req, res, url) {
@@ -1954,6 +1967,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url), POST: (req, res) => handlePersonaSave(plugin, req, res) })),
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),
+    route('exact', '/api/mood', byMethod({ GET: (req, res, url) => handleMood(plugin, req, res, url) })),
     route('exact', '/api/approvals', byMethod({ GET: (req, res, url) => handleApprovals(plugin, req, res, url) })),
     route('exact', '/api/approval', byMethod({ POST: (req, res) => handleApprovalAnswer(plugin, req, res) })),
     route('exact', '/api/models', byMethod({ GET: (req, res) => handleModels(plugin, req, res) })),

@@ -57,6 +57,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Timer? _patTimer;
   bool _needPin = false;
   bool _busy = false;
+  Map<String, String>? _mood;
 
   @override
   void initState() {
@@ -133,6 +134,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _loadPerm();
     _loadApprovals();
     _loadPlan();
+    _loadMood();
+  }
+
+  Future<void> _loadMood() async {
+    try {
+      final j = await XiApi.I.mood();
+      if (!mounted) return;
+      setState(() {
+        _mood = {
+          'mood': (j['mood'] ?? '').toString(),
+          'energy': (j['energy'] ?? '').toString(),
+        };
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadPlan() async {
@@ -500,7 +515,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         if (s == 'thinking' && prev != 'thinking') _steps.clear();
       });
       _maybeFollow();
-      if (prev != 'idle' && s == 'idle') _reload();
+      if (prev != 'idle' && s == 'idle') {
+        _reload();
+        _loadMood();
+      }
       if (prev == 'idle' && s == 'idle') _reload();
       return;
     }
@@ -797,6 +815,30 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _moodPill() {
+    final xi = context.xi;
+    final m = _mood;
+    if (m == null) return const SizedBox.shrink();
+    final parts = [m['mood'] ?? '', m['energy'] ?? ''].where((e) => e.isNotEmpty).toList();
+    if (parts.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: xi.soft,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text('此刻 · ${parts.join(' · ')}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: xi.primary)),
         ),
       ),
     );
@@ -1175,6 +1217,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           Column(
             children: [
           if (_perm != null && _perm!.isNotEmpty) _permBar(),
+          if (_mood != null) _moodPill(),
           if (_offline) _offlineBar(),
           if (_autoAllow) _autoAllowBar(),
           if (_planActive) _planBar(),
