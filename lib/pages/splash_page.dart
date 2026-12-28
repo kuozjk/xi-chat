@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../api/xi_api.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import 'home_page.dart';
@@ -20,6 +22,12 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
+    if (XiApi.isRelease) {
+      // 发布版（自带引擎）：一打开就把自带引擎拉起来
+      try {
+        const MethodChannel('xi/audio').invokeMethod('startOwnEngine');
+      } catch (_) {}
+    }
     _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..forward();
     _fade = CurvedAnimation(parent: _c, curve: Curves.easeOut);
     _scale = Tween<double>(begin: 0.85, end: 1).animate(

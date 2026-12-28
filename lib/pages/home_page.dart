@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
@@ -57,11 +58,26 @@ class _ChatsTabState extends State<_ChatsTab> {
   bool _loggedIn = false;
   bool _searching = false;
   String _query = '';
+  Timer? _retry;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  void _scheduleRetry() {
+    if (!XiApi.base.contains('3083')) return;
+    _retry?.cancel();
+    _retry = Timer(const Duration(seconds: 4), () {
+      if (mounted && !_loggedIn) _load();
+    });
   }
 
   Future<void> _load() async {
@@ -73,6 +89,7 @@ class _ChatsTabState extends State<_ChatsTab> {
         _loading = false;
         _items = const [];
       });
+      _scheduleRetry();
       return;
     }
     try {

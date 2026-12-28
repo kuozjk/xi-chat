@@ -8,7 +8,9 @@ class XiApi {
   static final XiApi I = XiApi._();
   XiApi._();
 
-  static String _base = 'http://127.0.0.1:3082';
+  /// release 包默认连自带引擎（3083）；debug 开发包默认连旧引擎（3082）。
+  static const bool isRelease = bool.fromEnvironment('dart.vm.product');
+  static String _base = isRelease ? 'http://127.0.0.1:3083' : 'http://127.0.0.1:3082';
   static String get base => _base;
   final HttpClient _http = HttpClient();
   HttpClient? _sse;
