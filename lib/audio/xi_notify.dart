@@ -16,9 +16,11 @@ class XiNotify {
     }
   }
 
-  static Future<bool> show(String title, String text) async {
+  /// channel: msg（默认）/ alert（需要你点头）/ remind（生活提醒）
+  static Future<bool> show(String title, String text, {String channel = 'msg'}) async {
     try {
-      final r = await _ch.invokeMethod<bool>('notify', {'title': title, 'text': text});
+      final r = await _ch.invokeMethod<bool>(
+          'notify', {'title': title, 'text': text, 'channel': channel});
       return r == true;
     } catch (_) {
       return false;

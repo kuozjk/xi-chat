@@ -457,7 +457,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     if (type == 'approval') {
       final a = ev['approval'];
-      if (a is Map) _onApproval(Map<String, dynamic>.from(a));
+      if (a is Map) {
+        _onApproval(Map<String, dynamic>.from(a));
+        if (!_resumed) XiNotify.show('汐', '有点事想请你点头', channel: 'alert');
+      }
       return;
     }
     if (type == 'error') {

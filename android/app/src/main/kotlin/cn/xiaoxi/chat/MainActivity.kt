@@ -403,16 +403,41 @@ class MainActivity : FlutterActivity() {
                         }
                         try {
                             val nm = getSystemService(android.app.NotificationManager::class.java)
+                            val kind = call.argument<String>("channel") ?: "msg"
+                            val isAlert = kind == "alert" || kind == "remind"
+                            val chanId = when (kind) {
+                                "alert" -> "xi-alert-v2"
+                                "remind" -> "xi-remind-v2"
+                                else -> "xi-msg-v2"
+                            }
+                            val chanName = when (kind) {
+                                "alert" -> "需要你点头"
+                                "remind" -> "生活提醒"
+                                else -> "新消息"
+                            }
+                            val soundRes = when (kind) {
+                                "alert" -> "xi_approval"
+                                "remind" -> "xi_remind"
+                                else -> "xi_msg"
+                            }
                             if (Build.VERSION.SDK_INT >= 26) {
-                                nm.createNotificationChannel(android.app.NotificationChannel(
-                                    "xi-msg", "汐的消息", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+                                val ch = android.app.NotificationChannel(
+                                    chanId, chanName, android.app.NotificationManager.IMPORTANCE_HIGH)
+                                val soundUri = android.net.Uri.parse("android.resource://$packageName/raw/$soundRes")
+                                val attrs = android.media.AudioAttributes.Builder()
+                                    .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                                ch.setSound(soundUri, attrs)
+                                ch.enableVibration(true)
+                                nm.createNotificationChannel(ch)
                             }
                             val pi = android.app.PendingIntent.getActivity(
                                 this, 1, android.content.Intent(this, MainActivity::class.java),
                                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                             )
                             val b = if (Build.VERSION.SDK_INT >= 26)
-                                android.app.Notification.Builder(this, "xi-msg")
+                                android.app.Notification.Builder(this, chanId)
                             else android.app.Notification.Builder(this)
                             val n = b.setContentTitle(title).setContentText(text)
                                 .setSmallIcon(R.drawable.ic_launcher).setContentIntent(pi)
