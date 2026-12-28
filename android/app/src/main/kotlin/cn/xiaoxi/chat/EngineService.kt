@@ -137,10 +137,10 @@ class EngineService : Service() {
     private fun webToken(): String {
         val f = File(filesDir, "web_token.txt")
         return try {
-            // 和旧引擎（3082）同一个远程登录令牌：DSH Go 换主机时只需把端口改成 3083
-            if (!f.exists()) f.writeText("tLzyI8Jv_PPm0MO3is5qAcmGar3gPkJ8fPp9RXgFtK4")
+            // 新装随机生成令牌（本机私有）；老数据里已有的令牌文件保持不变
+            if (!f.exists()) f.writeText(java.util.UUID.randomUUID().toString().replace("-", ""))
             f.readText().trim()
-        } catch (_: Exception) { "tLzyI8Jv_PPm0MO3is5qAcmGar3gPkJ8fPp9RXgFtK4" }
+        } catch (_: Exception) { "" }
     }
 
     private fun runEngine() {
