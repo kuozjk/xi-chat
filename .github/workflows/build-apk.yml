@@ -34,7 +34,7 @@ jobs:
             "https://api.github.com/repos/kuozjk/xi-chat/releases/assets/956212968" \
             -o android/app/src/main/assets/runtime/xiaoxi-rootfs-arm64-v8a.tar.xz
           curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-            "https://api.github.com/repos/kuozjk/xi-chat/releases/assets/956794483" \
+            "https://api.github.com/repos/kuozjk/xi-chat/releases/assets/957344316" \
             -o android/app/src/main/assets/seed/xi-seed.tar.xz
           ls -la android/app/src/main/assets/runtime/ android/app/src/main/assets/seed/
       - name: prepare signing
