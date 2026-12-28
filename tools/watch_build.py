@@ -51,7 +51,9 @@ if j.get("conclusion") != "success":
             print(l[:400])
     sys.exit(2)
 arts = requests.get(f"{base}/actions/runs/{run}/artifacts", headers=H, timeout=20).json()
-for a in sorted(arts.get("artifacts", []), key=lambda x: 0 if "release" not in x.get("name", "") else 1):
+_arts = arts.get("artifacts", [])
+_dbg = [a for a in _arts if "debug" in a.get("name", "")]
+for a in (_dbg or _arts):
     r = requests.get(a["archive_download_url"], headers=H, timeout=120)
     z = zipfile.ZipFile(io.BytesIO(r.content))
     for n in z.namelist():
