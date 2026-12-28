@@ -12,3 +12,6 @@ android/app/release
 android/key.properties
 android/xiaoxi.keystore
 android/*.keystore
+
+# dev seed 不随仓库分发：CI 构建时从 release 资产下载
+android/app/src/main/assets/seed/xi-seed.tar.xz
