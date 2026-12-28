@@ -38,6 +38,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _recording = false;
   bool _resumed = true;
   bool _approvalOpen = false;
+  bool _autoAllow = false;
   final Set<String> _approvalSeen = {};
   _Msg? _quote;
   String? _perm;
@@ -124,6 +125,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Future<void> _loadApprovals() async {
     try {
       final j = await XiApi.I.approvals();
+      if (mounted) setState(() => _autoAllow = j['autoAllow'] == true);
       final items = j['items'];
       if (items is List) {
         for (final a in items.whereType<Map>()) {
@@ -131,6 +133,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
       }
     } catch (_) {}
+  }
+
+  Future<void> _revokeAutoAllow() async {
+    try {
+      await XiApi.I.answerApproval('', 'revoke_session');
+      if (mounted) setState(() => _autoAllow = false);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没收回：$e')));
+      }
+    }
   }
 
   void _onApproval(Map<String, dynamic> a) {
@@ -175,6 +189,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         ],
       ),
     );
+    if (picked == 'session' && mounted) setState(() => _autoAllow = true);
     try {
       await XiApi.I.answerApproval(id, picked ?? 'reject');
     } catch (e) {
@@ -387,6 +402,28 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void _todo(String name) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text('$name 后面会做')));
+  }
+
+  Widget _autoAllowBar() {
+    return Container(
+      width: double.infinity,
+      color: context.xi.soft,
+      padding: const EdgeInsets.only(left: 14, right: 6),
+      child: Row(
+        children: [
+          Icon(Icons.lock_open_outlined, size: 15, color: context.xi.muted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('这个聊天里已放行，后面不用再点头',
+                style: TextStyle(fontSize: 12, color: context.xi.muted)),
+          ),
+          TextButton(
+            onPressed: _revokeAutoAllow,
+            child: const Text('收回', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _offlineBar() {
@@ -648,6 +685,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             children: [
           if (_perm == 'danger-full-access') _permBar(),
           if (_offline) _offlineBar(),
+          if (_autoAllow) _autoAllowBar(),
           Expanded(
             child: rows.isEmpty
                 ? Center(

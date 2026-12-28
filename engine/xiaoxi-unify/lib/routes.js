@@ -1490,7 +1490,9 @@ async function handleApprovals(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const items = []
   for (const entry of plugin.approvals?.pending?.values() || []) items.push(entry.info)
-  sendJson(res, 200, { ok: true, items })
+  const bound = await boundSessionId(plugin)
+  const autoAllow = !!(bound && plugin.approvals?.autoAllow?.has(bound))
+  sendJson(res, 200, { ok: true, items, autoAllow })
 }
 
 async function handleApprovalAnswer(plugin, req, res) {
@@ -1498,6 +1500,12 @@ async function handleApprovalAnswer(plugin, req, res) {
   const body = await readJson(req, 32 * 1024)
   const id = String(body.id || '').trim()
   const decision = String(body.decision || '').trim()
+  if (decision === 'revoke_session') {
+    const bound = await boundSessionId(plugin)
+    if (bound) plugin.approvals?.autoAllow?.delete(bound)
+    sendJson(res, 200, { ok: true, revoke: true })
+    return
+  }
   const entry = id ? plugin.approvals?.pending?.get(id) : undefined
   if (!entry) throw new HttpError(404, '这个确认已经过期了')
   if (decision === 'once') entry.settle('allowed-once')
