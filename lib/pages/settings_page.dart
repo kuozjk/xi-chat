@@ -12,6 +12,7 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import 'account_page.dart';
 import 'accessibility_page.dart';
+import 'password_vault_page.dart';
 import 'model_page.dart';
 import 'tasks_page.dart';
 import 'permission_page.dart';
@@ -414,6 +415,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const AccessibilityPage())),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('密码本'),
+                  subtitle: const Text('默认关；打开后可帮你记网站密码'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PasswordVaultPage())),
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(

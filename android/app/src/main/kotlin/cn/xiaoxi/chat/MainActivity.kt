@@ -494,6 +494,76 @@ class MainActivity : FlutterActivity() {
                             result.error("install_failed", e.message, null)
                         }
                     }
+                    "vaultList" -> {
+                        val arr = xiVaultRead(this)
+                        val out = ArrayList<Map<String, Any>>()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            out.add(mapOf(
+                                "id" to o.optString("id"),
+                                "site" to o.optString("site"),
+                                "username" to o.optString("username"),
+                                "note" to o.optString("note")
+                            ))
+                        }
+                        result.success(out)
+                    }
+                    "vaultAdd" -> {
+                        try {
+                            val arr = xiVaultRead(this)
+                            val o = org.json.JSONObject()
+                            o.put("id", java.util.UUID.randomUUID().toString())
+                            o.put("site", call.argument<String>("site") ?: "")
+                            o.put("username", call.argument<String>("username") ?: "")
+                            o.put("password", call.argument<String>("password") ?: "")
+                            o.put("note", call.argument<String>("note") ?: "")
+                            arr.put(o)
+                            xiVaultWrite(this, arr)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("vault_failed", e.message, null)
+                        }
+                    }
+                    "vaultCopy" -> {
+                        try {
+                            val id = call.argument<String>("id") ?: ""
+                            val arr = xiVaultRead(this)
+                            var ok = false
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                if (o.optString("id") == id) {
+                                    val cm = getSystemService(android.content.ClipboardManager::class.java)
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("password", o.optString("password")))
+                                    ok = true
+                                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                        try {
+                                            val cur = cm.primaryClip?.getItemAt(0)?.text?.toString()
+                                            if (cur == o.optString("password")) cm.clearPrimaryClip()
+                                        } catch (_: Exception) {}
+                                    }, 30000)
+                                    break
+                                }
+                            }
+                            result.success(ok)
+                        } catch (e: Exception) {
+                            result.error("vault_failed", e.message, null)
+                        }
+                    }
+                    "vaultDelete" -> {
+                        try {
+                            val id = call.argument<String>("id") ?: ""
+                            val arr = xiVaultRead(this)
+                            val out = org.json.JSONArray()
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                if (o.optString("id") != id) out.put(o)
+                            }
+                            xiVaultWrite(this, out)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("vault_failed", e.message, null)
+                        }
+                    }
                     "getOwnToken" -> {
                         val f = java.io.File(filesDir, "web_token.txt")
                         result.success(if (f.exists()) f.readText().trim() else "")
@@ -613,4 +683,44 @@ class MainActivity : FlutterActivity() {
         tts = null
         super.onDestroy()
     }
+}
+
+/* ---------------- 密码本（Keystore AES-GCM 加密，独立于聊天/记忆/模型） ---------------- */
+private fun xiVaultKey(): javax.crypto.SecretKey {
+    val ks = android.security.keystore.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    val alias = "xi_vault_key"
+    (ks.getKey(alias, null) as? javax.crypto.SecretKey)?.let { return it }
+    val gen = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore")
+    gen.init(android.security.keystore.KeyGenParameterSpec.Builder(
+        alias,
+        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+    ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+        .build())
+    return gen.generateKey()
+}
+
+private fun xiVaultFile(ctx: android.content.Context) = java.io.File(ctx.filesDir, "vault.dat")
+
+private fun xiVaultRead(ctx: android.content.Context): org.json.JSONArray {
+    val f = xiVaultFile(ctx)
+    if (!f.exists()) return org.json.JSONArray()
+    return try {
+        val raw = android.util.Base64.decode(f.readText(), android.util.Base64.DEFAULT)
+        val iv = raw.copyOfRange(0, 12)
+        val data = raw.copyOfRange(12, raw.size)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, xiVaultKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
+        org.json.JSONArray(String(c.doFinal(data), Charsets.UTF_8))
+    } catch (_: Exception) {
+        org.json.JSONArray()
+    }
+}
+
+private fun xiVaultWrite(ctx: android.content.Context, arr: org.json.JSONArray) {
+    val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+    c.init(javax.crypto.Cipher.ENCRYPT_MODE, xiVaultKey())
+    val ct = c.doFinal(arr.toString().toByteArray(Charsets.UTF_8))
+    val out = c.iv + ct
+    xiVaultFile(ctx).writeText(android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP))
 }

@@ -26,6 +26,8 @@ class AppPrefs extends ChangeNotifier {
   bool get simpleMode => _simpleMode;
   bool _blindMode = false;
   bool get blindMode => _blindMode;
+  bool _allowPasswords = false;
+  bool get allowPasswords => _allowPasswords;
 
   File get _file => XiPaths.file('xi_prefs.json');
 
@@ -43,6 +45,7 @@ class AppPrefs extends ChangeNotifier {
       _replyPace = rp.clamp(0.5, 1.6);
       _simpleMode = j['simpleMode'] == true;
       _blindMode = j['blindMode'] == true;
+      _allowPasswords = j['allowPasswords'] == true;
       notifyListeners();
     } catch (_) {}
   }
@@ -65,6 +68,7 @@ class AppPrefs extends ChangeNotifier {
         'replyPace': _replyPace,
         'simpleMode': _simpleMode,
         'blindMode': _blindMode,
+        'allowPasswords': _allowPasswords,
       }));
     } catch (_) {}
   }
@@ -113,6 +117,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setBlindMode(bool v) async {
     _blindMode = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setAllowPasswords(bool v) async {
+    _allowPasswords = v;
     notifyListeners();
     await _save();
   }
