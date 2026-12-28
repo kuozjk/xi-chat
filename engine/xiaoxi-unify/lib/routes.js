@@ -1416,6 +1416,7 @@ async function handleEvents(plugin, req, res, url) {
     else if (mapped.type === 'status') write({ type: 'status', status: mapped.status })
     else if (mapped.type === 'error') write({ type: 'error', message: mapped.message })
     else if (mapped.type === 'tool') write({ type: 'tool', name: mapped.name, callId: mapped.callId, arg: mapped.arg || '' })
+    else if (mapped.type === 'toolResult') write({ type: 'tool/result', callId: mapped.callId, ok: mapped.ok, error: mapped.error, summary: mapped.summary || '' })
     else if (mapped.type === 'title') write({ type: 'title', title: mapped.title })
   }
 

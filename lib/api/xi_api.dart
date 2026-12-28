@@ -92,7 +92,7 @@ class XiApi {
         .toList();
   }
 
-  Future<void> send(String text, {List<Map<String, dynamic>>? attachments, Map<String, dynamic>? quote}) async {
+  Future<Map<String, dynamic>> send(String text, {List<Map<String, dynamic>>? attachments, Map<String, dynamic>? quote}) async {
     final body = <String, dynamic>{'text': text, 'client': 'app', 'async': true};
     if (attachments != null && attachments.isNotEmpty) {
       body['attachments'] = attachments.map((a) => {'id': a['id']}).toList();
@@ -102,6 +102,7 @@ class XiApi {
     }
     final j = await _post('/api/send', body);
     if (j['ok'] == false) throw HttpException((j['error'] ?? '没发出去').toString());
+    return j;
   }
 
   Future<Map<String, dynamic>> upload({required String name, required String mime, required String base64Data}) async {

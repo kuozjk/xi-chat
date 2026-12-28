@@ -57,7 +57,7 @@ jobs:
       - name: test
         run: flutter test
       - name: gateway tests
-        run: node --test engine/xiaoxi-unify/test/approvals.test.mjs
+        run: node --test engine/xiaoxi-unify/test/approvals.test.mjs engine/xiaoxi-unify/test/map.test.mjs
       - name: build apk (debug, dev id)
         run: flutter build apk --debug
       - name: stash debug apk and free disk

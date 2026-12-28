@@ -131,6 +131,14 @@ export function mapEvent(event, options = {}) {
       } catch { arg = '' }
       return { type: 'tool', name, callId: String(data?.callId || ''), arg }
     }
+    case 'tool/result': {
+      const msg = data?.message || {}
+      const callId = String(msg.toolCallId || msg.callId || data?.callId || '')
+      if (!callId) return null
+      const text = extractText(msg.content)
+      const error = Boolean(data?.error || msg?.isError || msg?.error)
+      return { type: 'toolResult', callId, ok: !error, error, summary: text.slice(0, 500) }
+    }
     case 'session/title': {
       const title = data?.title
       return typeof title === 'string' && title ? { type: 'title', title } : null

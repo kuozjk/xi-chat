@@ -13,6 +13,8 @@ import 'permission_page.dart';
 import 'voice_call_page.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
+import '../widgets/tide_markdown.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage({super.key});
@@ -35,7 +37,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _everLoaded = false;
   StreamSubscription<Map<String, dynamic>>? _sub;
   String _status = 'idle';
-  final List<String> _tools = [];
+  final List<Map<String, dynamic>> _steps = [];
+  final List<Map<String, dynamic>> _approvals = [];
   bool _recording = false;
   bool _resumed = true;
   bool _approvalOpen = false;
@@ -179,10 +182,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final j = await XiApi.I.approvals();
       if (mounted) setState(() => _autoAllow = j['autoAllow'] == true);
       final items = j['items'];
-      if (items is List) {
-        for (final a in items.whereType<Map>()) {
-          _onApproval(Map<String, dynamic>.from(a));
+      if (items is List && mounted) {
+        final fresh = items
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        for (final a in fresh) {
+          final id = (a['id'] ?? '').toString();
+          if (id.isNotEmpty) _approvalSeen.add(id);
         }
+        setState(() {
+          _approvals
+            ..clear()
+            ..addAll(fresh);
+        });
       }
     } catch (_) {}
   }
@@ -203,7 +216,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final id = (a['id'] ?? '').toString();
     if (id.isEmpty || _approvalSeen.contains(id)) return;
     _approvalSeen.add(id);
-    _showApproval(a);
+    if (!mounted) return;
+    setState(() => _approvals.add(a));
+    _maybeFollow();
   }
 
   Future<void> _showApproval(Map<String, dynamic> a) async {
@@ -286,12 +301,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final oldShown = Map<String, int>.from(_shown);
       final oldLen = <String, int>{for (final e in _parts.entries) e.key: e.value.length};
       final msgs = list.map(_toMsg).toList();
+      final pending = _msgs.where((m) => m.pending).toList();
+      final merged = <_Msg>[...msgs];
+      for (final p in pending) {
+        final covered = msgs.any((m) =>
+            m.role == p.role && m.text == p.text && (m.time - p.time).abs() < 120000);
+        if (!covered && _status != 'idle') merged.add(p);
+      }
       setState(() {
         _hasMore = page['hasMore'] == true;
         _olderBefore = (page['nextBefore'] as num?)?.toInt();
         _msgs
           ..clear()
-          ..addAll(msgs);
+          ..addAll(merged);
         _parts.clear();
         _shown.clear();
         for (final m in _msgs) {
@@ -403,9 +425,32 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (type == 'tool') {
       final name = (ev['name'] ?? '').toString().trim();
       final arg = (ev['arg'] ?? '').toString().trim();
+      final callId = (ev['callId'] ?? '').toString();
       if (name.isNotEmpty) {
-        setState(() => _tools.add(arg.isEmpty ? name : '$name · $arg'));
+        setState(() => _steps.add({
+              'name': name,
+              'arg': arg,
+              'callId': callId,
+              'done': false,
+              'ok': true,
+              'summary': '',
+            }));
       }
+      return;
+    }
+    if (type == 'tool/result') {
+      final callId = (ev['callId'] ?? '').toString();
+      final ok = ev['ok'] != false;
+      final summary = (ev['summary'] ?? '').toString();
+      setState(() {
+        for (final s in _steps) {
+          if (callId.isNotEmpty && s['callId'] == callId) {
+            s['done'] = true;
+            s['ok'] = ok;
+            s['summary'] = summary;
+          }
+        }
+      });
       return;
     }
     if (type == 'approval') {
@@ -446,7 +491,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final s = (ev['status'] ?? 'idle').toString();
       setState(() {
         _status = s;
-        if (s == 'thinking' && prev != 'thinking') _tools.clear();
+        if (s == 'thinking' && prev != 'thinking') _steps.clear();
       });
       _maybeFollow();
       if (prev != 'idle' && s == 'idle') _reload();
@@ -469,6 +514,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _msgs[i] = msg;
         } else if (text.isNotEmpty) {
           _msgs.add(msg);
+        }
+        if (role == 'user') {
+          _msgs.removeWhere((x) =>
+              x.pending && x.id != id && x.text == text && (x.time - time).abs() < 120000);
         }
         final parts = role == 'assistant' ? _split(text) : <String>[text];
         final known = _parts.containsKey(id);
@@ -519,16 +568,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Future<void> _send() async {
     final text = _controller.text.trim();
     if (text.isEmpty || _busy) return;
+    final quote = _quoteJson();
     _controller.clear();
-    setState(() => _busy = true);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final localId = 'local-$now';
+    setState(() {
+      _busy = true;
+      _quote = null;
+      _msgs.add(_Msg(
+          id: localId,
+          role: 'user',
+          text: text,
+          time: now,
+          pending: true));
+      _parts[localId] = <String>[text];
+      _shown[localId] = 1;
+      _status = 'thinking';
+    });
+    _maybeFollow();
     try {
-      await XiApi.I.send(text, quote: _quoteJson());
-      if (mounted) setState(() => _quote = null);
-      setState(() => _status = 'thinking');
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      await _reload();
+      await XiApi.I.send(text, quote: quote);
     } catch (e) {
       if (mounted) {
+        setState(() {
+          _msgs.removeWhere((m) => m.id == localId);
+          _parts.remove(localId);
+          _shown.remove(localId);
+        });
         if (_controller.text.trim().isEmpty) _controller.text = text;
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('没发出去：$e')));
@@ -544,40 +610,226 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Widget _toolsBar() {
-    return GestureDetector(
-      onTap: () => showModalBottomSheet<void>(
-        context: context,
-        backgroundColor: context.xi.surface,
-        showDragHandle: true,
-        builder: (ctx) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Text('这一步干了些什么'),
-              ),
-              for (var i = 0; i < _tools.length; i++)
-                ListTile(
-                  dense: true,
-                  leading: Text('${i + 1}'),
-                  title: Text(_tools[i]),
+  Future<void> _answerApproval(String id, String decision) async {
+    try {
+      await XiApi.I.answerApproval(id, decision);
+      if (!mounted) return;
+      setState(() {
+        _approvals.removeWhere((a) => (a['id'] ?? '').toString() == id);
+        if (decision == 'session') _autoAllow = true;
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没传过去：$e')));
+        _loadApprovals();
+      }
+    }
+  }
+
+  String _toolLabel(String name) {
+    final n = name.toLowerCase();
+    if (n.contains('bash') || n.contains('shell') || n.contains('exec')) return '想帮你跑个命令';
+    if (n.contains('write') || n.contains('edit') || n.contains('patch')) return '想帮你改个文件';
+    if (n.contains('read')) return '想看看文件';
+    if (n.contains('search') || n.contains('grep') || n.contains('glob')) return '想帮你找点东西';
+    if (n.contains('fetch') || n.contains('web') || n.contains('browse')) return '想上网查点东西';
+    if (n.contains('phone')) return '想动一下你的手机';
+    return '想帮你做点事';
+  }
+
+  Widget _approvalCard(Map<String, dynamic> a) {
+    final xi = context.xi;
+    final id = (a['id'] ?? '').toString();
+    final tool = (a['toolName'] ?? '').toString();
+    final reason = (a['displayReason'] ?? '').toString().isNotEmpty
+        ? (a['displayReason']).toString()
+        : (a['reason'] ?? '').toString();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: TideCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: xi.soft,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.front_hand_outlined, size: 16, color: xi.primary),
                 ),
-            ],
-          ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_toolLabel(tool),
+                          style: TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w600, color: xi.text)),
+                      if (reason.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(reason,
+                              style: TextStyle(fontSize: 11.5, color: xi.muted)),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: xi.soft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text('等你点头…', style: TextStyle(fontSize: 11, color: xi.primary)),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TidePillButton(
+                    label: '允许这一次',
+                    small: true,
+                    onTap: id.isEmpty ? null : () => _answerApproval(id, 'once'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TidePillButton(
+                    label: '这个聊天里都行',
+                    small: true,
+                    primary: false,
+                    onTap: id.isEmpty ? null : () => _answerApproval(id, 'session'),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                TextButton(
+                  onPressed: id.isEmpty ? null : () => _answerApproval(id, 'reject'),
+                  child: Text('不许', style: TextStyle(fontSize: 12, color: xi.danger)),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        color: context.xi.soft,
-        child: Row(
+    );
+  }
+
+  Widget _stepsCard() {
+    final xi = context.xi;
+    final done = _steps.where((s) => s['done'] == true).length;
+    final total = _steps.length;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: TideCard(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.build_outlined, size: 14, color: context.xi.muted),
-            const SizedBox(width: 6),
-            Text('看过程 · 动了 ${_tools.length} 下（点开）',
-                style: TextStyle(fontSize: 12, color: context.xi.muted)),
+            Row(
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: xi.primary),
+                ),
+                const SizedBox(width: 8),
+                Text('正在帮你处理…',
+                    style: TextStyle(
+                        fontSize: 14, fontWeight: FontWeight.w600, color: xi.text)),
+                const Spacer(),
+                Text('$done/$total', style: TextStyle(fontSize: 11, color: xi.muted)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            for (final s in _steps.skip(_steps.length > 4 ? _steps.length - 4 : 0))
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  children: [
+                    Icon(
+                      s['done'] == true
+                          ? (s['ok'] == false
+                              ? Icons.cancel_outlined
+                              : Icons.check_circle_outline)
+                          : Icons.radio_button_unchecked,
+                      size: 14,
+                      color: s['done'] == true
+                          ? (s['ok'] == false ? xi.danger : xi.primary)
+                          : xi.muted,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        ((s['arg'] ?? '').toString().trim().isEmpty)
+                            ? (s['name'] ?? '').toString()
+                            : '${s['name']} · ${s['arg']}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: xi.muted),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: GestureDetector(
+                onTap: _showSteps,
+                child: Text('看过程 ›',
+                    style: TextStyle(fontSize: 11, color: xi.primary)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showSteps() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: context.xi.surface,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Text('这一步干了些什么'),
+            ),
+            for (final s in _steps)
+              ListTile(
+                dense: true,
+                leading: Icon(
+                  s['done'] == true
+                      ? (s['ok'] == false ? Icons.cancel_outlined : Icons.check_circle_outline)
+                      : Icons.radio_button_unchecked,
+                  size: 18,
+                  color: s['done'] == true
+                      ? (s['ok'] == false ? context.xi.danger : context.xi.primary)
+                      : context.xi.muted,
+                ),
+                title: Text((s['name'] ?? '').toString()),
+                subtitle: Text(
+                  [
+                    if ((s['arg'] ?? '').toString().trim().isNotEmpty) (s['arg']).toString(),
+                    if ((s['summary'] ?? '').toString().trim().isNotEmpty)
+                      (s['summary']).toString(),
+                  ].join('\n'),
+                ),
+              ),
           ],
         ),
       ),
@@ -830,6 +1082,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         rows.add(_Row(m, null, true));
       }
     }
+    final extras = <Widget>[
+      for (final a in _approvals) _approvalCard(a),
+      if (_steps.isNotEmpty) _stepsCard(),
+      if (thinking && (_msgs.isEmpty || _msgs.last.role == 'user') && _revealActive == 0)
+        _typing(),
+    ];
     return Scaffold(
       appBar: AppBar(
         backgroundColor: context.xi.bg,
@@ -925,9 +1183,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    itemCount: rows.length + (thinking && (_msgs.isEmpty || _msgs.last.role == 'user') && _revealActive == 0 ? 1 : 0),
+                    itemCount: rows.length + extras.length,
                     itemBuilder: (_, i) {
-                      if (i >= rows.length) return _typing();
+                      if (i >= rows.length) return extras[i - rows.length];
                       final r = rows[i];
                       if (r.msg == null) {
                         return r.system
@@ -943,7 +1201,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_tools.isNotEmpty) _toolsBar(),
                 if (_quote != null) _quoteBar(),
                 Padding(
               padding: const EdgeInsets.fromLTRB(6, 6, 8, 10),
@@ -1068,48 +1325,80 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _bubble(_Msg m, {String? text, bool showAttachments = true}) {
+    final xi = context.xi;
     final mine = m.role == 'user';
     final shown = text ?? m.text;
+    final radius = mine
+        ? const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomLeft: Radius.circular(18),
+            bottomRight: Radius.circular(6))
+        : const BorderRadius.only(
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomRight: Radius.circular(18),
+            bottomLeft: Radius.circular(6));
     return Row(
       mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!mine)
           Padding(
-            padding: const EdgeInsets.only(right: 6, top: 4),
+            padding: const EdgeInsets.only(right: 8, top: 6),
             child: GestureDetector(
               onDoubleTap: _patPat,
-              child: CircleAvatar(
-                radius: 14,
-                backgroundColor: context.xi.mine,
-                child: Text('汐', style: TextStyle(fontSize: 11, color: context.xi.onMine)),
+              child: Container(
+                width: 28,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+                ),
+                child: const Text('汐',
+                    style: TextStyle(
+                        fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
               ),
             ),
           ),
-        Flexible(child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onLongPress: () => _showMsgMenu(m),
-        child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.72),
-        decoration: BoxDecoration(
-          color: mine ? context.xi.mine : context.xi.surface,
-          borderRadius: BorderRadius.circular(XiRadius.bubble),
-          border: mine ? null : Border.all(color: context.xi.line, width: 0.6),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onLongPress: () => _showMsgMenu(m),
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.74),
+                  decoration: BoxDecoration(
+                    color: mine ? null : xi.surface,
+                    gradient: mine ? LinearGradient(colors: [xi.mine, xi.accent]) : null,
+                    borderRadius: radius,
+                    border: mine ? null : Border.all(color: xi.line, width: 0.7),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (shown.isNotEmpty) _msgText(shown, mine),
+                      if (showAttachments)
+                        for (final a in m.attachments) _attView(a, mine),
+                    ],
+                  ),
+                ),
+              ),
+              if (mine && m.pending)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4, bottom: 2),
+                  child: Text('已插话 · 排队中…',
+                      style: TextStyle(fontSize: 10, color: xi.muted)),
+                ),
+            ],
+          ),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (shown.isNotEmpty) _msgText(shown, mine),
-            if (showAttachments)
-              for (final a in m.attachments) _attView(a, mine),
-          ],
-        ),
-      ),
-      ),
-      ),
       ],
     );
   }
@@ -1296,45 +1585,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Widget _msgText(String text, bool mine) {
     final xi = context.xi;
-    final base = TextStyle(color: mine ? xi.onMine : xi.text, fontSize: 16, height: 1.4);
-    if (!text.contains('```')) return Text(text, style: base);
-    final segs = text.split('```');
-    final children = <Widget>[];
-    for (var i = 0; i < segs.length; i++) {
-      if (i.isOdd) {
-        var code = segs[i];
-        final nl = code.indexOf('\n');
-        if (nl >= 0) code = code.substring(nl + 1);
-        code = code.trimRight();
-        if (code.isNotEmpty) {
-          children.add(Container(
-            width: double.infinity,
-            margin: const EdgeInsets.symmetric(vertical: 4),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: mine ? Colors.black26 : xi.soft,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SelectableText(
-                code,
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 13,
-                  height: 1.4,
-                  color: mine ? xi.onMine : xi.text,
-                ),
-              ),
-            ),
-          ));
-        }
-      } else {
-        final t = segs[i].trim();
-        if (t.isNotEmpty) children.add(Text(t, style: base));
-      }
-    }
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: children);
+    return TideMarkdown(text,
+        mine: mine, color: mine ? xi.onMine : xi.text, fontSize: 15.5);
   }
 
   Widget _attView(Map<String, dynamic> a, bool mine) {
@@ -1535,11 +1787,13 @@ class _Msg {
   final String text;
   final int time;
   final List<Map<String, dynamic>> attachments;
+  final bool pending;
   _Msg({
     required this.id,
     required this.role,
     required this.text,
     required this.time,
     this.attachments = const [],
+    this.pending = false,
   });
 }
