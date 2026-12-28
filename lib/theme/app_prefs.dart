@@ -38,6 +38,8 @@ class AppPrefs extends ChangeNotifier {
   bool get lifeReminders => _lifeReminders;
   bool _usageStats = false;
   bool get usageStats => _usageStats;
+  String _tokenMode = 'balance';
+  String get tokenMode => _tokenMode;
 
   File get _file => XiPaths.file('xi_prefs.json');
 
@@ -61,6 +63,8 @@ class AppPrefs extends ChangeNotifier {
       _notifyRemind = j['notifyRemind'] != false;
       _lifeReminders = j['lifeReminders'] == true;
       _usageStats = j['usageStats'] == true;
+      final tm = (j['tokenMode'] ?? 'balance').toString();
+      _tokenMode = ['save', 'balance', 'quality'].contains(tm) ? tm : 'balance';
       notifyListeners();
     } catch (_) {}
   }
@@ -89,6 +93,7 @@ class AppPrefs extends ChangeNotifier {
         'notifyRemind': _notifyRemind,
         'lifeReminders': _lifeReminders,
         'usageStats': _usageStats,
+        'tokenMode': _tokenMode,
       }));
     } catch (_) {}
   }
@@ -173,6 +178,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setUsageStats(bool v) async {
     _usageStats = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setTokenMode(String v) async {
+    _tokenMode = ['save', 'balance', 'quality'].contains(v) ? v : 'balance';
     notifyListeners();
     await _save();
   }

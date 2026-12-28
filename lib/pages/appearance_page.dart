@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
@@ -98,6 +100,47 @@ class AppearancePage extends StatelessWidget {
                         onChanged: (v) => prefs.setReduceMotion(v),
                       ),
                     ),
+                  ],
+                ),
+              ),
+              TideSectionTitle('省 token', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              TideCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final m in [
+                          ('save', '省流'),
+                          ('balance', '平衡'),
+                          ('quality', '质量'),
+                        ])
+                          _chip(context, m.$2, prefs.tokenMode == m.$1, () async {
+                            await prefs.setTokenMode(m.$1);
+                            try {
+                              await XiAutoLogin.ensure();
+                              final cur = await XiApi.I.currentModel();
+                              final sel = cur['selected'];
+                              if (sel is Map) {
+                                final provider = (sel['provider'] ?? '').toString();
+                                final model = (sel['model'] ?? '').toString();
+                                if (provider.isNotEmpty && model.isNotEmpty) {
+                                  final effort = m.$1 == 'save'
+                                      ? 'low'
+                                      : (m.$1 == 'quality' ? 'high' : null);
+                                  await XiApi.I.setModel(provider, model,
+                                      reasoningEffort: effort);
+                                }
+                              }
+                            } catch (_) {}
+                          }),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text('省流：当前聊天思考档位调低；平衡：用你现在的设置；质量：思考档位调高。',
+                        style: TextStyle(fontSize: 11, color: xi.muted)),
                   ],
                 ),
               ),
