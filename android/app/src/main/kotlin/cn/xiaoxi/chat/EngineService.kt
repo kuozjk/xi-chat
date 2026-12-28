@@ -155,6 +155,36 @@ class EngineService : Service() {
                 marker.createNewFile()
             }
             if (stopping) return
+            // 基础环境包里没有 .dsh/workspace：第一次再铺一层小的种子环境（配置/插件/人设等）。
+            val seedMarker = File(rootfs, ".xi-seed-ok")
+            if (!seedMarker.exists()) {
+                setText("正在铺设运行环境（第一次会久一点）…")
+                val busybox = File(filesDir, "busybox")
+                if (!busybox.exists()) {
+                    assets.open("busybox").use { inp ->
+                        FileOutputStream(busybox).use { inp.copyTo(it) }
+                    }
+                    busybox.setExecutable(true)
+                }
+                val seedFile = File(filesDir, "xi-seed.tar.xz")
+                if (!seedFile.exists()) {
+                    assets.open("seed/xi-seed.tar.xz").use { inp ->
+                        FileOutputStream(seedFile).use { inp.copyTo(it) }
+                    }
+                }
+                val sp = ProcessBuilder(
+                    busybox.absolutePath, "tar", "-xJf", seedFile.absolutePath, "-C", rootfs.absolutePath
+                ).redirectErrorStream(true)
+                sp.environment()["LD_LIBRARY_PATH"] = applicationInfo.nativeLibraryDir
+                val sep = sp.start()
+                BufferedReader(InputStreamReader(sep.inputStream)).useLines { it.forEach { l -> log(l) } }
+                val scode = sep.waitFor()
+                if (scode != 0) {
+                    setText("环境铺设失败（$scode）")
+                    return
+                }
+                seedMarker.createNewFile()
+            }
             val pinDir = File(rootfs, "root/workspace/xiaoxi-gateway/data")
             val pinFile = File(pinDir, "pin.txt")
             if (!pinFile.exists()) {
