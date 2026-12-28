@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
+import '../audio/xi_notify.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 import 'about_page.dart';
@@ -18,6 +19,13 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    // 第一次进来就把通知权限要了（引擎进度/后台回复提醒都要用）
+    XiNotify.request();
+  }
 
   @override
   Widget build(BuildContext context) {
