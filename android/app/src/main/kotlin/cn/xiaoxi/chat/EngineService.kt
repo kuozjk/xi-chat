@@ -103,8 +103,11 @@ class EngineService : Service() {
     private fun runEngine() {
         try {
             val rootfs = File(filesDir, "rootfs")
+            // 覆盖安装旧汐 App 时，filesDir 里已是旧引擎的 rootfs（有完整数据）：
+            // 不再解包基础包/铺种子，直接复用，保住会话、记忆、人设和密钥。
+            val oldData = File(rootfs, "root/.dsh/profiles/web").exists()
             val marker = File(rootfs, ".xi-rootfs-ok")
-            if (!marker.exists()) {
+            if (!marker.exists() && !oldData) {
                 setText("正在准备运行环境（第一次会久一点）…")
                 rootfs.mkdirs()
                 val cached = File(filesDir, "rootfs.tar.xz")
@@ -168,7 +171,7 @@ class EngineService : Service() {
             if (stopping) return
             // 基础环境包里没有 .dsh/workspace：第一次再铺一层小的种子环境（配置/插件/人设等）。
             val seedMarker = File(rootfs, ".xi-seed-ok")
-            if (!seedMarker.exists()) {
+            if (!seedMarker.exists() && !oldData) {
                 setText("正在铺设运行环境（第一次会久一点）…")
                 val busybox = File(filesDir, "busybox")
                 if (!busybox.exists()) {
