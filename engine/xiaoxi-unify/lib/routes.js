@@ -1573,6 +1573,34 @@ async function handlePat(plugin, req, res, url) {
   sendJson(res, 200, { ok: true })
 }
 
+/* --------------------------------------------------------------- memory del */
+
+async function handleMemoryDelete(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 8 * 1024)
+  const id = String(body.id || '').trim()
+  if (!id) throw new HttpError(400, '缺少记忆 id')
+  const file = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
+  let j
+  try {
+    j = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    throw new HttpError(500, '记忆文件读不出来')
+  }
+  const list = Array.isArray(j.memories) ? j.memories : []
+  const idx = list.findIndex((m) => String(m?.id || '') === id)
+  if (idx < 0) throw new HttpError(404, '没这条记忆')
+  const [m] = list.splice(idx, 1)
+  m.deletedAt = new Date().toISOString()
+  j.memories = list
+  if (!Array.isArray(j.deleted)) j.deleted = []
+  j.deleted.push(m)
+  const tmp = file + '.tmp-' + Date.now()
+  writeFileSync(tmp, JSON.stringify(j), 'utf8')
+  renameSync(tmp, file)
+  sendJson(res, 200, { ok: true, id })
+}
+
 /* --------------------------------------------------------------- persona */
 
 async function handlePersona(plugin, req, res, url) {
@@ -1752,6 +1780,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/model', byMethod({ GET: (req, res, url) => handleModel(plugin, req, res, url), POST: (req, res, url) => handleModel(plugin, req, res, url) })),
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
+    route('exact', '/api/memory/delete', byMethod({ POST: (req, res) => handleMemoryDelete(plugin, req, res) })),
     route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url) })),
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),

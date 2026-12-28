@@ -44,6 +44,30 @@ class _MemoryPageState extends State<MemoryPage> {
     }
   }
 
+  Future<void> _delete(Map<String, dynamic> m) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('忘了这条？'),
+        content: Text((m['text'] ?? '').toString()),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删掉')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await XiApi.I.memoryDelete((m['id'] ?? '').toString());
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没删成：$e')));
+      }
+    }
+  }
+
   String _date(dynamic v) {
     if (v is String && v.length >= 10) return v.substring(0, 10);
     return '';
@@ -85,6 +109,10 @@ class _MemoryPageState extends State<MemoryPage> {
                           subtitle: date.isEmpty
                               ? null
                               : Text(date, style: TextStyle(fontSize: 11, color: xi.muted)),
+                          trailing: IconButton(
+                            icon: Icon(Icons.delete_outline, size: 20, color: xi.muted),
+                            onPressed: () => _delete(m),
+                          ),
                         );
                       },
                     ),
