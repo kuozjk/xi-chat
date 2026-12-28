@@ -13,6 +13,7 @@ import '../widgets/tide.dart';
 import 'account_page.dart';
 import 'accessibility_page.dart';
 import 'notification_page.dart';
+import 'life_assistant_page.dart';
 import 'password_vault_page.dart';
 import 'model_page.dart';
 import 'tasks_page.dart';
@@ -432,6 +433,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const NotificationPage())),
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('关心我的日常'),
+                  subtitle: const Text('生活提醒（默认关）'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const LifeAssistantPage())),
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(

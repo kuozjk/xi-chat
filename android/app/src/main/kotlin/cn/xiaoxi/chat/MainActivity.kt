@@ -494,6 +494,59 @@ class MainActivity : FlutterActivity() {
                             result.error("install_failed", e.message, null)
                         }
                     }
+                    "reminderList" -> {
+                        val arr = xiRemRead(this)
+                        val out = ArrayList<Map<String, Any>>()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            out.add(mapOf(
+                                "id" to o.optString("id"),
+                                "title" to o.optString("title"),
+                                "hour" to o.optInt("hour", 8),
+                                "minute" to o.optInt("minute", 0),
+                                "repeat" to o.optBoolean("repeat", true)
+                            ))
+                        }
+                        result.success(out)
+                    }
+                    "reminderAdd" -> {
+                        try {
+                            val id = java.util.UUID.randomUUID().toString()
+                            val title = (call.argument<String>("title") ?: "提醒").trim().ifEmpty { "提醒" }
+                            val hour = call.argument<Int>("hour") ?: 8
+                            val minute = call.argument<Int>("minute") ?: 0
+                            val repeat = call.argument<Boolean>("repeat") ?: true
+                            val arr = xiRemRead(this)
+                            val o = org.json.JSONObject()
+                            o.put("id", id)
+                            o.put("title", title.take(60))
+                            o.put("hour", hour)
+                            o.put("minute", minute)
+                            o.put("repeat", repeat)
+                            arr.put(o)
+                            xiRemWrite(this, arr)
+                            xiRemSchedule(this, id, title.take(60), hour, minute, repeat)
+                            result.success(id)
+                        } catch (e: Exception) {
+                            result.error("reminder_failed", e.message, null)
+                        }
+                    }
+                    "reminderDelete" -> {
+                        try {
+                            val id = call.argument<String>("id") ?: ""
+                            val arr = xiRemRead(this)
+                            val out = org.json.JSONArray()
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                if (o.optString("id") != id) out.put(o)
+                            }
+                            xiRemWrite(this, out)
+                            xiRemCancel(this, id)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("reminder_failed", e.message, null)
+                        }
+                    }
                     "playEffect" -> {
                         try {
                             val name = call.argument<String>("name") ?: ""
