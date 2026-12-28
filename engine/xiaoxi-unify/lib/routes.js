@@ -1682,10 +1682,45 @@ async function handleMomentComment(plugin, req, res) {
   const m = arr.find((x) => String(x?.id || '') === id)
   if (!m) throw new HttpError(404, '这条动态不见了')
   if (!Array.isArray(m.comments)) m.comments = []
-  m.comments.push({ text, time: Date.now() })
+  m.comments.push({ text, time: Date.now(), by: 'user' })
   if (m.comments.length > 50) m.comments = m.comments.slice(-50)
   plugin.store.save()
+  const busy = plugin.store.state.momentBusy === true
   sendJson(res, 200, { ok: true, id })
+  if (!busy) {
+    ;(async () => {
+      try {
+        const sid = await ensureMomentSession(plugin)
+        if (!sid) return
+        plugin.store.state.momentBusy = true
+        plugin.store.save()
+        const started = Date.now()
+        const text2 = `[[xi-moment-comment]] 这是你之前发的动态：「${String(m.text || '').slice(0, 300)}」。有人评论：「${text}」。请以汐的口吻回一句评论，简短自然；不要提“朋友圈/评论/系统提示”。`
+        await plugin.ctx.sessionController.prompt({
+          requestId: `wx-mcomment-${randomUUID()}`,
+          sessionId: sid,
+          mode: 'queue',
+          content: [{ type: 'text', text: text2 }],
+        }, noSignal())
+        let sawRun = false
+        while (Date.now() - started < 90000) {
+          await new Promise((r) => setTimeout(r, 1500))
+          const st = await sessionState(plugin, sid)
+          if (st?.running === true) sawRun = true
+          else if (sawRun || Date.now() - started > 6000) break
+        }
+        const msgs = await loadAllMessages(plugin, sid)
+        const reply = [...msgs].reverse().find((x) => x.role === 'assistant' && Number(x.time || 0) >= started - 3000 && String(x.text || '').trim())
+        if (reply) {
+          if (!Array.isArray(m.comments)) m.comments = []
+          m.comments.push({ text: String(reply.text).trim().slice(0, 300), time: Date.now(), by: 'xi' })
+          if (m.comments.length > 50) m.comments = m.comments.slice(-50)
+        }
+      } catch { /* ignore */ }
+      plugin.store.state.momentBusy = false
+      try { plugin.store.save() } catch { /* ignore */ }
+    })()
+  }
 }
 
 /* --------------------------------------------------------------- memory del */

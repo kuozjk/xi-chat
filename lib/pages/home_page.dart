@@ -465,7 +465,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                 for (final c in (m['comments'] as List).whereType<Map>())
                                   Padding(
                                     padding: const EdgeInsets.only(top: 2),
-                                    child: Text('· ${(c['text'] ?? '').toString()}',
+                                    child: Text(
+                                        '${c['by'] == 'xi' ? '汐' : '你'}：${(c['text'] ?? '').toString()}',
                                         style: const TextStyle(fontSize: 13, height: 1.5)),
                                   ),
                             ],
