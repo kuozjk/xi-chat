@@ -37,7 +37,12 @@ class _AboutPageState extends State<AboutPage> {
       final j = jsonDecode(r.body) as Map<String, dynamic>;
       final tag = (j['tag_name'] ?? '').toString();
       final assets = (j['assets'] as List? ?? const []).whereType<Map>().toList();
-      final apk = assets.where((a) => (a['name'] ?? '').toString().endsWith('.apk')).toList();
+      final apk = assets
+          .where((a) {
+            final n = (a['name'] ?? '').toString().toLowerCase();
+            return n.endsWith('.apk') && !n.contains('debug');
+          })
+          .toList();
       final url = apk.isEmpty ? '' : (apk.first['browser_download_url'] ?? '').toString();
       if (!mounted) return;
       final go = await showDialog<bool>(
