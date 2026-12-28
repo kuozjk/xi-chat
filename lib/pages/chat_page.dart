@@ -649,6 +649,29 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  Future<void> _exportChat() async {
+    try {
+      await XiAutoLogin.ensure();
+      final html = await XiApi.I.exportHtml();
+      final stamp = DateTime.now()
+          .toIso8601String()
+          .replaceAll(RegExp(r'[:T]'), '-')
+          .substring(0, 16);
+      final name = 'DSH-Chat-$stamp.html';
+      final ok = await XiAudio.saveBytes(
+          name, 'text/html', base64Encode(utf8.encode(html)));
+      if (mounted && !ok) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('没存下来')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导出没成：$e')));
+      }
+    }
+  }
+
   Future<void> _answerApproval(String id, String decision) async {
     try {
       await XiApi.I.answerApproval(id, decision);
@@ -1195,6 +1218,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     .push(MaterialPageRoute(builder: (_) => const PermissionPage()))
                     .then((_) => _loadPerm());
               }
+              if (v == 'export') _exportChat();
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -1202,6 +1226,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 child: Text(_planActive ? '先出方案：开（点掉落）' : '先出方案：关（点开）'),
               ),
               const PopupMenuItem(value: 'perm', child: Text('权限')),
+              const PopupMenuItem(value: 'export', child: Text('导出聊天记录')),
             ],
           ),
           IconButton(onPressed: _reload, icon: const Icon(Icons.refresh)),
