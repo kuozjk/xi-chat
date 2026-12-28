@@ -195,6 +195,12 @@ class XiApi {
   Future<Map<String, dynamic>> answerApproval(String id, String decision) =>
       _post('/api/approval', {'id': id, 'decision': decision});
 
+  Future<Map<String, dynamic>> files([String? path]) => _get(
+      '/api/files${path == null || path.isEmpty ? '' : '?path=${Uri.encodeQueryComponent(path)}'}');
+
+  Future<Map<String, dynamic>> file(String path) =>
+      _get('/api/file?path=${Uri.encodeQueryComponent(path)}');
+
   Future<Map<String, dynamic>> memory() => _get('/api/memory');
 
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
