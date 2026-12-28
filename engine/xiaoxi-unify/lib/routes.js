@@ -1631,7 +1631,17 @@ async function handleMoments(plugin, req, res, url) {
 
 async function handleMomentNew(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
-  await readJson(req, 4 * 1024)
+  const body = await readJson(req, 4 * 1024)
+  const userText = String(body?.text || '').trim().slice(0, 500)
+  if (userText) {
+    const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
+    const item = { id: 'mo-' + Date.now(), text: userText, time: Date.now(), by: 'me' }
+    arr.push(item)
+    plugin.store.state.moments = arr.slice(-100)
+    try { plugin.store.save() } catch { /* ignore */ }
+    sendJson(res, 200, { ok: true, id: item.id, mine: true })
+    return
+  }
   if (plugin.store.state.momentBusy === true) throw new HttpError(409, '正在写上一条，稍等一下')
   const sid = await ensureMomentSession(plugin)
   if (!sid) throw new HttpError(503, '朋友圈的会话建不出来')
