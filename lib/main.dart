@@ -22,7 +22,7 @@ class XiApp extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([ThemeController.I, AppPrefs.I]),
       builder: (_, __) => MaterialApp(
-        title: '汐',
+        title: 'DSH Chat',
         debugShowCheckedModeBanner: false,
         theme: xiTheme(false),
         darkTheme: xiTheme(true),
