@@ -79,6 +79,24 @@ export function apply(ctx, rawConfig = {}) {
     }, 'xiaoxi-unify: mood section')
 
     webCtx.effect(() => {
+      let sp = null
+      try { sp = webCtx.get?.('systemPrompt') || webCtx.systemPrompt || null } catch { sp = null }
+      if (!sp || typeof sp.section !== 'function') return () => {}
+      let off = null
+      try {
+        off = sp.section({
+          name: 'xiaoxi-unify:plan',
+          order: 10310,
+          text: () => plugin.store.state.planMode === true
+            ? '\n\n[计划模式·先出方案] 用户开了「先出方案」：动手前先把方案讲清楚，等用户明确同意再执行；同意之前不要调用会改动东西的工具。照常遵守权限和审批。\n'
+            : '',
+          interpolate: false,
+        })
+      } catch { off = null }
+      return () => { try { if (typeof off === 'function') off() } catch { /* ignore */ } }
+    }, 'xiaoxi-unify: plan section')
+
+    webCtx.effect(() => {
       const off = webCtx.on('approval/request', (req, next) => handleApprovalRequest(plugin, req, next))
       return () => {
         try { if (typeof off === 'function') off() } catch { /* ignore */ }

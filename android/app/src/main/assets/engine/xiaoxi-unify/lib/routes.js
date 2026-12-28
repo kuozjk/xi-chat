@@ -1526,24 +1526,31 @@ async function handlePlan(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const sessionId = await boundSessionId(plugin)
   const svc = plugin.ctx.get?.('planMode')
-  if (!svc || typeof svc.get !== 'function' || typeof svc.set !== 'function') {
-    throw new HttpError(503, '这个引擎没有计划模式')
-  }
   const agent = plugin.ctx.get?.('agents')?.get?.(sessionId) || plugin.ctx.agents?.get?.(sessionId)
-  if (!agent) throw new HttpError(503, '汐这会儿不在线')
+  const native = !!(svc && typeof svc.get === 'function' && typeof svc.set === 'function' && agent)
   if (req.method === 'POST') {
     const body = await readJson(req, 8 * 1024)
     const active = body.active === true
-    const result = svc.set(agent, active)
-    const s = svc.get(agent)
-    sendJson(res, 200, {
-      ok: true, result,
-      active: s?.active === true, pending: s?.pending === true,
-    })
+    if (native) {
+      const result = svc.set(agent, active)
+      const s = svc.get(agent)
+      sendJson(res, 200, {
+        ok: true, result, native: true,
+        active: s?.active === true, pending: s?.pending === true,
+      })
+      return
+    }
+    plugin.store.state.planMode = active
+    plugin.store.save()
+    sendJson(res, 200, { ok: true, native: false, active, pending: false })
     return
   }
-  const s = svc.get(agent)
-  sendJson(res, 200, { ok: true, active: s?.active === true, pending: s?.pending === true })
+  if (native) {
+    const s = svc.get(agent)
+    sendJson(res, 200, { ok: true, native: true, active: s?.active === true, pending: s?.pending === true })
+    return
+  }
+  sendJson(res, 200, { ok: true, native: false, active: plugin.store.state.planMode === true, pending: false })
 }
 
 /* ------------------------------------------------------------------- pat */
