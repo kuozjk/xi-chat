@@ -242,12 +242,24 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 8),
           AnimatedBuilder(
             animation: AppPrefs.I,
-            builder: (_, __) => Wrap(
-              spacing: 8,
+            builder: (_, __) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _sizeChip(context, '标准', 1.0),
-                _sizeChip(context, '大', 1.15),
-                _sizeChip(context, '特大', 1.3),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    _sizeChip(context, '标准', 1.0),
+                    _sizeChip(context, '大', 1.15),
+                    _sizeChip(context, '特大', 1.3),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('减少动画'),
+                  subtitle: const Text('启动不等、长回复不分条慢慢出'),
+                  value: AppPrefs.I.reduceMotion,
+                  onChanged: (v) => AppPrefs.I.setReduceMotion(v),
+                ),
               ],
             ),
           ),

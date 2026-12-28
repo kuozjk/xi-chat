@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import 'home_page.dart';
 import 'welcome_page.dart';
@@ -23,7 +24,11 @@ class _SplashPageState extends State<SplashPage> with SingleTickerProviderStateM
     _fade = CurvedAnimation(parent: _c, curve: Curves.easeOut);
     _scale = Tween<double>(begin: 0.85, end: 1).animate(
         CurvedAnimation(parent: _c, curve: Curves.easeOutBack));
-    Future<void>.delayed(const Duration(milliseconds: 1400), _go);
+    if (AppPrefs.I.reduceMotion) {
+      Future<void>.delayed(Duration.zero, _go);
+    } else {
+      Future<void>.delayed(const Duration(milliseconds: 1400), _go);
+    }
   }
 
   Future<void> _go() async {

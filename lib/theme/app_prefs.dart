@@ -15,6 +15,8 @@ class AppPrefs extends ChangeNotifier {
   bool get splitReplies => _splitReplies;
   bool _patEnabled = true;
   bool get patEnabled => _patEnabled;
+  bool _reduceMotion = false;
+  bool get reduceMotion => _reduceMotion;
 
   File get _file => File('${Directory.systemTemp.path}/xi_prefs.json');
 
@@ -26,6 +28,7 @@ class AppPrefs extends ChangeNotifier {
       _systemTts = j['systemTts'] == true;
       _splitReplies = j['splitReplies'] != false;
       _patEnabled = j['patEnabled'] != false;
+      _reduceMotion = j['reduceMotion'] == true;
       notifyListeners();
     } catch (_) {}
   }
@@ -43,6 +46,7 @@ class AppPrefs extends ChangeNotifier {
         'systemTts': _systemTts,
         'splitReplies': _splitReplies,
         'patEnabled': _patEnabled,
+        'reduceMotion': _reduceMotion,
       }));
     } catch (_) {}
   }
@@ -61,6 +65,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setPatEnabled(bool v) async {
     _patEnabled = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setReduceMotion(bool v) async {
+    _reduceMotion = v;
     notifyListeners();
     await _save();
   }
