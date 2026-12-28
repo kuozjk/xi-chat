@@ -179,7 +179,8 @@ class EngineService : Service() {
                 }
                 val seedFile = File(filesDir, "xi-seed.tar.xz")
                 if (!seedFile.exists()) {
-                    assets.open("seed/xi-seed.tar.xz").use { inp ->
+                    val seedAsset = if (BuildConfig.DEBUG) "seed/xi-seed.tar.xz" else "seed/xi-seed-clean.tar.xz"
+                    assets.open(seedAsset).use { inp ->
                         FileOutputStream(seedFile).use { inp.copyTo(it) }
                     }
                 }

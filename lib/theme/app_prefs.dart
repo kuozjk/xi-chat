@@ -27,7 +27,7 @@ class AppPrefs extends ChangeNotifier {
       final j = jsonDecode(await _file.readAsString()) as Map<String, dynamic>;
       final s = (j['textScale'] as num?)?.toDouble() ?? 1.0;
       _textScale = s.clamp(0.9, 1.4);
-      _systemTts = j['systemTts'] == true;
+      _systemTts = j['systemTts'] != false;
       _splitReplies = j['splitReplies'] != false;
       _patEnabled = j['patEnabled'] != false;
       _reduceMotion = j['reduceMotion'] == true;
