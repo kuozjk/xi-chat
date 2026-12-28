@@ -544,11 +544,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  void _todo(String name) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$name 后面会做')));
-  }
-
   Widget _toolsBar() {
     return GestureDetector(
       onTap: () => showModalBottomSheet<void>(

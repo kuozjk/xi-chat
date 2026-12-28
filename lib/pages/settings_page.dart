@@ -548,7 +548,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 24),
-          Text('其他设置后面做', style: TextStyle(fontSize: 12, color: xi.muted)),
         ],
       ),
     );

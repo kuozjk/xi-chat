@@ -139,7 +139,7 @@ class _PermissionPageState extends State<PermissionPage> {
                 if (_defaultPreset.isNotEmpty)
                   Text('新聊天默认：${_label(_defaultPreset)}',
                       style: TextStyle(fontSize: 12, color: xi.muted)),
-                Text('手机操控的确认方式，后面接上',
+                Text('手机操控也走上面这套确认',
                     style: TextStyle(fontSize: 12, color: xi.muted)),
                 const SizedBox(height: 16),
                 Text('最近审批', style: TextStyle(fontSize: 13, color: xi.muted)),
