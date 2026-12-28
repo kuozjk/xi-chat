@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
+import '../character/character.dart';
+import '../widgets/tide.dart';
 
 class ModelPage extends StatefulWidget {
   const ModelPage({super.key});
@@ -84,7 +86,7 @@ class _ModelPageState extends State<ModelPage> {
             children: [
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(ctx, ''),
-                child: const Text('默认'),
+                child: const Text('跟随模型默认'),
               ),
               for (final e in efforts)
                 SimpleDialogOption(
@@ -115,6 +117,10 @@ class _ModelPageState extends State<ModelPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final cur = _current;
+    final curLabel = cur == null
+        ? '还没选'
+        : '${cur['provider'] ?? cur['providerId'] ?? ''} · ${cur['model'] ?? cur['modelId'] ?? cur['id'] ?? ''}';
     return Scaffold(
       appBar: AppBar(title: const Text('模型')),
       body: _loading
@@ -126,30 +132,48 @@ class _ModelPageState extends State<ModelPage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_error, textAlign: TextAlign.center, style: TextStyle(color: xi.muted)),
+                        Text(_error,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: xi.muted)),
                         const SizedBox(height: 12),
-                        FilledButton(onPressed: _load, child: const Text('重试')),
+                        TidePillButton(label: '重试', small: true, onTap: _load),
                       ],
                     ),
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   children: [
+                    Text('模型',
+                        style: TextStyle(
+                            fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
+                    const SizedBox(height: 6),
+                    Text('当前这个聊天：$curLabel',
+                        style: TextStyle(fontSize: 12, color: xi.muted)),
                     for (final g in _groups) ...[
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
-                        child: Text((g['name'] ?? g['id'] ?? '').toString(),
-                            style: TextStyle(fontSize: 13, color: xi.muted)),
-                      ),
-                      for (final m in (g['models'] as List? ?? const []).whereType<Map>())
-                        ListTile(
-                          title: Text((m['name'] ?? m['id'] ?? '').toString()),
-                          trailing: _isCurrent(g['id'].toString(), (m['id'] ?? '').toString())
-                              ? Icon(Icons.check_circle, color: xi.primary)
-                              : null,
-                          onTap: () => _pick(g['id'].toString(), Map<String, dynamic>.from(m)),
+                      TideSectionTitle((g['name'] ?? g['id'] ?? '').toString()),
+                      TideCard(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Column(
+                          children: [
+                            for (final m in (g['models'] as List? ?? const []).whereType<Map>())
+                              TideListTile(
+                                leading: TideIconCircle(
+                                  child: Text(initialOf((g['name'] ?? g['id'] ?? '?').toString())),
+                                ),
+                                title: (m['name'] ?? m['id'] ?? '').toString(),
+                                subtitle: m['reasoning'] is Map ? '可选思考档位' : '不支持思考档位',
+                                trailing: _isCurrent(
+                                        g['id'].toString(), (m['id'] ?? '').toString())
+                                    ? Icon(Icons.check_circle_rounded,
+                                        color: xi.primary, size: 18)
+                                    : null,
+                                onTap: () => _pick(
+                                    g['id'].toString(), Map<String, dynamic>.from(m)),
+                              ),
+                          ],
                         ),
+                      ),
                     ],
                   ],
                 ),
