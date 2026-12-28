@@ -137,9 +137,10 @@ class EngineService : Service() {
     private fun webToken(): String {
         val f = File(filesDir, "web_token.txt")
         return try {
-            if (!f.exists()) f.writeText(java.util.UUID.randomUUID().toString().replace("-", ""))
+            // 和旧引擎（3082）同一个远程登录令牌：DSH Go 换主机时只需把端口改成 3083
+            if (!f.exists()) f.writeText("tLzyI8Jv_PPm0MO3is5qAcmGar3gPkJ8fPp9RXgFtK4")
             f.readText().trim()
-        } catch (_: Exception) { "xi-dev-token" }
+        } catch (_: Exception) { "tLzyI8Jv_PPm0MO3is5qAcmGar3gPkJ8fPp9RXgFtK4" }
     }
 
     private fun runEngine() {

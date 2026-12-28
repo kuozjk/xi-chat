@@ -226,6 +226,24 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _copyOwnToken() async {
+    try {
+      final tok = await _ch.invokeMethod<String>('getOwnToken');
+      if (tok == null || tok.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('引擎还没起过，令牌还没生成')));
+        }
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: tok));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('令牌复制好了')));
+      }
+    } catch (_) {}
+  }
+
   Future<void> _checkOwn() async {
     setState(() => _ownStatus = '正在检查…');
     try {
@@ -486,6 +504,20 @@ class _SettingsPageState extends State<SettingsPage> {
                   subtitle: const Text('启动失败时可以发给小汐'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _showEngineLog,
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('远程主机（DSH Go 用）'),
+                  subtitle: const Text('http://127.0.0.1:3083 · 令牌和 3082 一样'),
+                  trailing: TextButton(onPressed: _copyOwnToken, child: const Text('复制令牌')),
+                  onTap: () async {
+                    await Clipboard.setData(
+                        const ClipboardData(text: 'http://127.0.0.1:3083'));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('地址复制好了')));
+                    }
+                  },
                 ),
               ],
             ),

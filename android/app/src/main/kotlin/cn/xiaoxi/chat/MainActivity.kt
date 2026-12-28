@@ -439,6 +439,10 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "getDataDir" -> result.success(filesDir.absolutePath)
+                    "getOwnToken" -> {
+                        val f = java.io.File(filesDir, "web_token.txt")
+                        result.success(if (f.exists()) f.readText().trim() else "")
+                    }
                     "getEngineStatus" -> {
                         val f = java.io.File(filesDir, "engine-status.txt")
                         val txt = try {
