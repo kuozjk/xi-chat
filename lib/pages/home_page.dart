@@ -236,15 +236,178 @@ class _ChatsTabState extends State<_ChatsTab> {
   }
 }
 
-class _DiscoverTab extends StatelessWidget {
+class _DiscoverTab extends StatefulWidget {
   const _DiscoverTab();
+
+  @override
+  State<_DiscoverTab> createState() => _DiscoverTabState();
+}
+
+class _DiscoverTabState extends State<_DiscoverTab> {
+  bool _loading = true;
+  bool _busy = false;
+  String _err = '';
+  List<Map<String, dynamic>> _items = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    await XiAutoLogin.ensure();
+    try {
+      final j = await XiApi.I.moments();
+      if (!mounted) return;
+      setState(() {
+        _items = (j['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _busy = j['busy'] == true;
+        _loading = false;
+        _err = '';
+      });
+      if (_busy) _watch();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _err = '$e';
+        });
+      }
+    }
+  }
+
+  void _watch() {
+    Future<void>.delayed(const Duration(seconds: 3), () async {
+      if (!mounted) return;
+      try {
+        final j = await XiApi.I.moments();
+        if (!mounted) return;
+        setState(() {
+          _items = (j['items'] as List? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          _busy = j['busy'] == true;
+        });
+        if (_busy) _watch();
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _newMoment() async {
+    try {
+      await XiApi.I.momentNew();
+      if (mounted) {
+        setState(() => _busy = true);
+        _watch();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没写成：$e')));
+      }
+    }
+  }
+
+  String _ago(dynamic v) {
+    final ms = (v as num?)?.toInt() ?? 0;
+    if (ms <= 0) return '';
+    final d = DateTime.now().millisecondsSinceEpoch - ms;
+    if (d < 60000) return '刚发';
+    if (d < 3600000) return '${(d / 60000).floor()} 分钟前';
+    if (d < 86400000) return '${(d / 3600000).floor()} 小时前';
+    return '${(d / 86400000).floor()} 天前';
+  }
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
-      appBar: AppBar(title: const Text('发现')),
-      body: Center(child: Text('朋友圈（后面接上）', style: TextStyle(color: xi.muted))),
+      appBar: AppBar(
+        title: const Text('朋友圈'),
+        actions: [
+          IconButton(
+            tooltip: '让汐发一条',
+            onPressed: _busy ? null : _newMoment,
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _err.isNotEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text('这会儿读不到朋友圈：$_err',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: xi.muted)),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(12),
+                  children: [
+                    if (_busy)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text('汐正在写一条新动态…',
+                            style: TextStyle(fontSize: 12, color: xi.muted)),
+                      ),
+                    if (_items.isEmpty && !_busy)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 60),
+                        child: Center(
+                            child: Text('汐还没有发过动态',
+                                style: TextStyle(color: xi.muted))),
+                      ),
+                    for (final m in _items)
+                      Card(
+                        elevation: 0,
+                        color: xi.surface,
+                        margin: const EdgeInsets.only(bottom: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          side: BorderSide(color: xi.line, width: 0.6),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 13,
+                                    backgroundColor: xi.mine,
+                                    child: Text('汐',
+                                        style: TextStyle(
+                                            fontSize: 10, color: xi.onMine)),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Text('汐',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w600)),
+                                  const Spacer(),
+                                  Text(_ago(m['time']),
+                                      style: TextStyle(
+                                          fontSize: 11, color: xi.muted)),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Text((m['text'] ?? '').toString(),
+                                  style: const TextStyle(
+                                      fontSize: 15, height: 1.5)),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
     );
   }
 }

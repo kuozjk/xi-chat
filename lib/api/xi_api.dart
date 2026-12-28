@@ -236,6 +236,10 @@ class XiApi {
   Future<Map<String, dynamic>> memoryDelete(String id) =>
       _post('/api/memory/delete', {'id': id});
 
+  Future<Map<String, dynamic>> moments() => _get('/api/moments');
+
+  Future<Map<String, dynamic>> momentNew() => _post('/api/moment/new', {});
+
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
 
   Future<Map<String, dynamic>> setPermission(String preset) =>

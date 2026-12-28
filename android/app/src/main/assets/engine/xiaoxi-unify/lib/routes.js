@@ -49,6 +49,12 @@ function isOrdinary(item) {
   return Boolean(item) && !item.parentSessionId && item.origin !== 'subagent'
 }
 
+function hideMomentSession(plugin, items) {
+  const hid = String(plugin.store.state.momentSessionId || '')
+  if (!hid) return items
+  return items.filter((item) => String(item?.sessionId || '') !== hid)
+}
+
 async function boundSessionId(plugin, options = {}) {
   const { config, store, ctx } = plugin
   if (config.sessionId) return config.sessionId
@@ -56,7 +62,7 @@ async function boundSessionId(plugin, options = {}) {
     return store.state.sessionId
   }
   const list = await ctx.sessionController.list({}, noSignal())
-  const items = (list?.items || []).filter(isOrdinary)
+  const items = hideMomentSession(plugin, (list?.items || []).filter(isOrdinary))
   const nonBlank = items.filter((item) => item.blank !== true)
   const preferred = config.cwd ? nonBlank.filter((item) => item.cwd === config.cwd) : nonBlank
   const chosen = preferred[0] || nonBlank[0] || items[0]
@@ -705,7 +711,7 @@ async function handleImport(plugin, req, res, url) {
 async function handleSessions(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const list = await plugin.ctx.sessionController.list({}, noSignal())
-  const items = (list?.items || []).filter(isOrdinary).map((item) => ({
+  const items = hideMomentSession(plugin, (list?.items || []).filter(isOrdinary)).map((item) => ({
     sessionId: String(item.sessionId),
     title: typeof item.projections?.values?.title === 'string' ? item.projections.values.title : '',
     updatedAt: item.updatedAt,
@@ -1580,6 +1586,80 @@ async function handlePat(plugin, req, res, url) {
   sendJson(res, 200, { ok: true })
 }
 
+/* ------------------------------------------------------------- moments */
+
+async function ensureMomentSession(plugin) {
+  const old = String(plugin.store.state.momentSessionId || '')
+  if (old) {
+    try {
+      const list = await plugin.ctx.sessionController.list({}, noSignal())
+      if ((list?.items || []).some((i) => String(i.sessionId) === old)) return old
+    } catch { /* ignore */ }
+  }
+  const created = await plugin.ctx.sessionController.create({ cwd: plugin.config.cwd || '/root/workspace' })
+  const sid = String(created?.sessionId || '')
+  if (sid) {
+    plugin.store.state.momentSessionId = sid
+    plugin.store.save()
+  }
+  return sid
+}
+
+async function handleMoments(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
+  sendJson(res, 200, {
+    ok: true,
+    busy: plugin.store.state.momentBusy === true,
+    items: arr.slice(-50).reverse(),
+  })
+}
+
+async function handleMomentNew(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  await readJson(req, 4 * 1024)
+  if (plugin.store.state.momentBusy === true) throw new HttpError(409, '正在写上一条，稍等一下')
+  const sid = await ensureMomentSession(plugin)
+  if (!sid) throw new HttpError(503, '朋友圈的会话建不出来')
+  plugin.store.state.momentBusy = true
+  plugin.store.save()
+  const text = '[[xi-moment]] 写一条你自己的朋友圈动态：一两句话，像真人随手发的日常（此刻的心情或一件小事），不要提“朋友圈/动态/系统提示”，可以带一点小表情。'
+  try {
+    await plugin.ctx.sessionController.prompt({
+      requestId: `wx-moment-${randomUUID()}`,
+      sessionId: sid,
+      mode: 'queue',
+      content: [{ type: 'text', text }],
+    }, noSignal())
+  } catch (error) {
+    plugin.store.state.momentBusy = false
+    plugin.store.save()
+    throw new HttpError(503, '这会儿写不出动态：' + (error?.message || '引擎没准备好'))
+  }
+  ;(async () => {
+    try {
+      const start = Date.now()
+      let sawRun = false
+      while (Date.now() - start < 90000) {
+        await new Promise((r) => setTimeout(r, 1500))
+        const st = await sessionState(plugin, sid)
+        if (st?.running === true) sawRun = true
+        else if (sawRun || Date.now() - start > 6000) break
+      }
+      const msgs = await loadAllMessages(plugin, sid)
+      const last = [...msgs].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim())
+      if (last) {
+        const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
+        arr.push({ id: 'mo-' + Date.now(), text: String(last.text).trim().slice(0, 500), time: Date.now() })
+        plugin.store.state.moments = arr.slice(-100)
+      }
+    } catch { /* ignore */ }
+    plugin.store.state.momentBusy = false
+    try { plugin.store.save() } catch { /* ignore */ }
+  })()
+  sendJson(res, 200, { ok: true, started: true })
+}
+
 /* --------------------------------------------------------------- memory del */
 
 async function handleMemoryDelete(plugin, req, res) {
@@ -1788,6 +1868,8 @@ export function createRoutes(plugin) {
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
     route('exact', '/api/memory/delete', byMethod({ POST: (req, res) => handleMemoryDelete(plugin, req, res) })),
+    route('exact', '/api/moments', byMethod({ GET: (req, res, url) => handleMoments(plugin, req, res, url) })),
+    route('exact', '/api/moment/new', byMethod({ POST: (req, res) => handleMomentNew(plugin, req, res) })),
     route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url) })),
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),
