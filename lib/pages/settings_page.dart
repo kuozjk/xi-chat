@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
 import '../audio/xi_notify.dart';
+import '../audio/xi_audio.dart';
+import '../xi_paths.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
@@ -228,6 +230,35 @@ class _SettingsPageState extends State<SettingsPage> {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('选取没成：$e')));
       }
+    }
+  }
+
+  Future<void> _exportDiagnostics() async {
+    String log = '';
+    try {
+      log = await _ch.invokeMethod<String>('readEngineLog') ?? '';
+    } catch (_) {}
+    String status = '';
+    try {
+      status = await XiPaths.file('engine-status.txt').readAsString();
+    } catch (_) {}
+    final lines = log.split('\n');
+    if (lines.length > 300) {
+      log = lines.sublist(lines.length - 300).join('\n');
+    }
+    final sb = StringBuffer()
+      ..writeln('DSH Chat 诊断（已做基础脱敏，发之前自己再看一眼）')
+      ..writeln('时间: ${DateTime.now().toIso8601String()}')
+      ..writeln('App 版本: 0.4.0 (197)')
+      ..writeln('引擎状态: ${status.split('\n').first}')
+      ..writeln('--- 引擎日志 ---')
+      ..writeln(log);
+    final clean = sb.toString().replaceAll(RegExp(r'[A-Za-z0-9_\-]{24,}'), '***');
+    final b64 = base64Encode(utf8.encode(clean));
+    final ok = await XiAudio.saveBytes('DSH-Chat-diagnostics.txt', 'text/plain', b64);
+    if (mounted && !ok) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('没存下来')));
     }
   }
 
@@ -527,6 +558,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   subtitle: const Text('启动失败时可以发给小汐'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _showEngineLog,
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('导出诊断'),
+                  subtitle: const Text('已脱敏的日志文本，选位置保存'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _exportDiagnostics,
                 ),
                 Divider(height: 1, color: xi.line),
                 ListTile(
