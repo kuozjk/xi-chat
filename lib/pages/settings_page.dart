@@ -40,6 +40,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _refreshEngineStatus();
     _enginePoll = Timer.periodic(const Duration(seconds: 2), (_) {
       final s = _engineState;
+      if (s.contains('失败') || s.contains('退出') || s.contains('已启动')) return;
       if (s.isEmpty || s.contains('启动') || s.contains('准备') || s.contains('解包') || s.contains('铺设')) {
         _refreshEngineStatus();
       }
@@ -55,7 +56,9 @@ class _SettingsPageState extends State<SettingsPage> {
   bool get _engineBusy {
     final s = _engineState;
     if (s.isEmpty) return false;
-    if (s.contains('已启动')) return false;
+    if (s.contains('失败') || s.contains('退出') || s.contains('已启动') || s.contains('没')) {
+      return false;
+    }
     return s.contains('开始') || s.contains('服务') || s.contains('启动') || s.contains('准备') || s.contains('解包') || s.contains('铺设') || s.contains('读取');
   }
 

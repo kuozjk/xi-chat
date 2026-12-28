@@ -107,6 +107,29 @@ class EngineService : Service() {
         } catch (_: Exception) {}
     }
 
+    /** busybox 靠命令行名字/applet 判定：在私有目录建个名为 busybox 的软链接指向 nativeLibraryDir 里的本体。 */
+    private fun busyboxPath(): File {
+        val lib = File(applicationInfo.nativeLibraryDir, "libxi_busybox.so")
+        val link = File(filesDir, "busybox")
+        try {
+            if (lib.exists()) {
+                try { java.nio.file.Files.deleteIfExists(link.toPath()) } catch (_: Exception) {}
+                java.nio.file.Files.createSymbolicLink(link.toPath(), lib.toPath())
+                return link
+            }
+        } catch (e: Exception) {
+            log("symlink busybox failed: " + e.message)
+        }
+        try {
+            if (!link.exists()) {
+                assets.open("busybox").use { inp -> FileOutputStream(link).use { inp.copyTo(it) } }
+                link.setExecutable(true)
+            }
+            return link
+        } catch (_: Exception) {}
+        return lib
+    }
+
     private fun log(line: String) {
         try { File(filesDir, "engine.log").appendText(line + "\n") } catch (_: Exception) {}
     }
@@ -167,7 +190,7 @@ class EngineService : Service() {
                     log("missing rootfs tar")
                     return
                 }
-                val busybox = File(applicationInfo.nativeLibraryDir, "libxi_busybox.so")
+                val busybox = busyboxPath()
                 val extract = ProcessBuilder(
                     busybox.absolutePath, "tar", "-xJf", tar.absolutePath, "-C", rootfs.absolutePath
                 ).redirectErrorStream(true)
@@ -186,7 +209,7 @@ class EngineService : Service() {
             val seedMarker = File(rootfs, ".xi-seed-ok")
             if (!seedMarker.exists() && !oldData) {
                 setText("正在铺设运行环境（第一次会久一点）…")
-                val busybox = File(applicationInfo.nativeLibraryDir, "libxi_busybox.so")
+                val busybox = busyboxPath()
                 val seedFile = File(filesDir, "xi-seed.tar.xz")
                 if (!seedFile.exists()) {
                     val seedAsset = if (BuildConfig.DEBUG) "seed/xi-seed.tar.xz" else "seed/xi-seed-clean.tar.xz"
