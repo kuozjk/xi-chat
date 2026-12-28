@@ -81,6 +81,36 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _exportHtml() async {
+    await XiAutoLogin.ensure();
+    if (!mounted) return;
+    if (!XiApi.I.loggedIn) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('先连上引擎再导出')));
+      return;
+    }
+    try {
+      final html = await XiApi.I.exportHtml();
+      final now = DateTime.now();
+      final mm = now.month.toString().padLeft(2, '0');
+      final dd = now.day.toString().padLeft(2, '0');
+      final name = 'xi-chat-${now.year}$mm$dd.html';
+      final ok = await _ch.invokeMethod<bool>('saveText', {
+        'name': name,
+        'content': html,
+        'mime': 'text/html',
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(ok == true ? '导出好了' : '没保存')));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导出没成：$e')));
+      }
+    }
+  }
+
   Future<void> _backupChat() async {
     await XiAutoLogin.ensure();
     if (!XiApi.I.loggedIn) {
@@ -341,6 +371,13 @@ class _SettingsPageState extends State<SettingsPage> {
                   subtitle: const Text('导出成 JSON 文件，存在自己选的位置'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _backupChat,
+                ),
+                Divider(height: 1, color: xi.line),
+                ListTile(
+                  title: const Text('导出成网页（HTML）'),
+                  subtitle: const Text('能直接用浏览器打开看'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _exportHtml,
                 ),
               ],
             ),

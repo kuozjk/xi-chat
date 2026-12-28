@@ -180,6 +180,19 @@ class XiApi {
 
   Future<Map<String, dynamic>> exportChat() => _get('/api/export');
 
+  Future<String> exportHtml() => _getText('/api/export?format=html');
+
+  Future<String> _getText(String path) async {
+    final req = await _http.getUrl(Uri.parse('$_base$path'));
+    if (_cookie != null) req.headers.set('cookie', _cookie!);
+    final res = await req.close();
+    final body = await res.transform(utf8.decoder).join();
+    if (res.statusCode != 200) {
+      throw HttpException(body.length > 120 ? body.substring(0, 120) : body);
+    }
+    return body;
+  }
+
   Future<List<int>> attachmentBytes(String id) async {
     final req = await _http.getUrl(Uri.parse('$_base/api/att?id=$id'));
     if (_cookie != null) req.headers.set('cookie', _cookie!);

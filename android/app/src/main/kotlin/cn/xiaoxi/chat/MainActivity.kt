@@ -457,11 +457,12 @@ class MainActivity : FlutterActivity() {
                         }
                         val name = call.argument<String>("name") ?: "xi-backup.json"
                         val content = call.argument<String>("content") ?: ""
+                        val mime = call.argument<String>("mime") ?: "application/json"
                         pendingSaveResult = result
                         pendingSaveContent = content
                         val intent = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
                             addCategory(android.content.Intent.CATEGORY_OPENABLE)
-                            type = "application/json"
+                            type = mime
                             putExtra(android.content.Intent.EXTRA_TITLE, name)
                         }
                         try {

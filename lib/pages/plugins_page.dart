@@ -14,6 +14,7 @@ class _PluginsPageState extends State<PluginsPage> {
   bool _loading = true;
   String _err = '';
   List<Map<String, dynamic>> _items = const [];
+  List<Map<String, dynamic>> _skills = const [];
   bool _busy = false;
 
   @override
@@ -26,12 +27,21 @@ class _PluginsPageState extends State<PluginsPage> {
     await XiAutoLogin.ensure();
     try {
       final j = await XiApi.I.plugins();
+      List<Map<String, dynamic>> skills = const [];
+      try {
+        final sj = await XiApi.I.skills();
+        skills = (sj['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _items = (j['items'] as List? ?? const [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
+        _skills = skills;
         _loading = false;
         _err = '';
       });
@@ -97,6 +107,26 @@ class _PluginsPageState extends State<PluginsPage> {
                             ? null
                             : (v) => _toggle((p['name'] ?? '').toString(), v),
                       ),
+                    if (_skills.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 18, 6, 6),
+                        child: Text('技能（${_skills.length}）',
+                            style: TextStyle(fontSize: 13, color: xi.muted)),
+                      ),
+                      for (final sk in _skills)
+                        ListTile(
+                          title: Text((sk['name'] ?? '').toString()),
+                          subtitle: Text(
+                            [
+                              (sk['description'] ?? '').toString(),
+                              (sk['whenToUse'] ?? '').toString(),
+                            ].where((t) => t.isNotEmpty).join(' · '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: xi.muted),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
     );
