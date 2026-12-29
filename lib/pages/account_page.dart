@@ -5,6 +5,7 @@ import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({super.key});
@@ -131,7 +132,7 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _logout() async {
-    final yes = await showDialog<bool>(
+    final yes = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('退出账号？'),

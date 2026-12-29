@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 /// 关心我的日常：默认关；打开后可以加生活提醒（到点通知 + 潮汐铃）。
 class LifeAssistantPage extends StatefulWidget {
@@ -101,7 +102,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
     final ctl = TextEditingController();
     TimeOfDay tod = const TimeOfDay(hour: 8, minute: 0);
     bool repeat = true;
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(

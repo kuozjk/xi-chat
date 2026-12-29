@@ -3,6 +3,7 @@ import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key});
@@ -46,7 +47,7 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   Future<void> _delete(Map<String, dynamic> m) async {
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('忘了这条？'),
@@ -71,7 +72,7 @@ class _MemoryPageState extends State<MemoryPage> {
 
   Future<void> _add() async {
     final ctl = TextEditingController();
-    final text = await showDialog<String>(
+    final text = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('让她记住一件事'),

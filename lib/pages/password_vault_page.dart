@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 /// 密码本：默认关；打开后密码存本机 Keystore 加密的保险箱，
 /// 不发给模型、不进聊天记录/记忆。
@@ -44,7 +45,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
     final site = TextEditingController();
     final user = TextEditingController();
     final pass = TextEditingController();
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('记一条密码'),
@@ -104,7 +105,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   }
 
   Future<void> _delete(Map<String, dynamic> m) async {
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('删掉这条密码？'),

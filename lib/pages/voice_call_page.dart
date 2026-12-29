@@ -142,7 +142,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
     return Scaffold(
-      backgroundColor: xi.bg,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 24, 20, 28),

@@ -9,6 +9,7 @@ import '../xi_paths.dart';
 import 'account_page.dart';
 import 'home_page.dart';
 import 'model_page.dart';
+import '../widgets/glass.dart';
 
 /// 首次进入：3 屏引导（关系/称呼 → 模型 → 偏好），每屏可跳过用默认。
 class WelcomePage extends StatefulWidget {
@@ -44,7 +45,7 @@ class _WelcomePageState extends State<WelcomePage> {
   void _pickTemplate(int i) async {
     final t = kCharacterTemplates[i];
     if (t.adultOnly) {
-      final ok = await showDialog<bool>(
+      final ok = await showGlassDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('确认一下'),
@@ -423,7 +424,7 @@ class _WelcomePageState extends State<WelcomePage> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
-      backgroundColor: xi.bg,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Column(
           children: [

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../xi_paths.dart';
+import '../widgets/glass.dart';
 
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
@@ -46,7 +47,7 @@ class _AboutPageState extends State<AboutPage> {
           .toList();
       final url = apk.isEmpty ? '' : (apk.first['browser_download_url'] ?? '').toString();
       if (!mounted) return;
-      final go = await showDialog<bool>(
+      final go = await showGlassDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('检查更新'),

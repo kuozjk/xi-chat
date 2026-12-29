@@ -9,6 +9,7 @@ import '../widgets/tide.dart';
 import 'memory_page.dart';
 import 'persona_page.dart';
 import 'settings_page.dart';
+import '../widgets/glass.dart';
 
 class MyXiPage extends StatelessWidget {
   const MyXiPage({super.key});
@@ -147,7 +148,7 @@ class _RoleCardState extends State<_RoleCard> {
   Future<void> _pick(CharacterTemplate t) async {
     final xi = context.xi;
     if (t.adultOnly) {
-      final ok = await showDialog<bool>(
+      final ok = await showGlassDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('确认一下'),
@@ -161,7 +162,7 @@ class _RoleCardState extends State<_RoleCard> {
       if (ok != true) return;
     }
     if (!mounted) return;
-    final choice = await showDialog<String>(
+    final choice = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('换成「${t.relation} · ${t.name}」'),

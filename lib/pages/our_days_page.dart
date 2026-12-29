@@ -76,7 +76,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
         ? null
         : DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(tsList.reduce((a, b) => a < b ? a : b))).inDays;
     return Scaffold(
-      backgroundColor: xi.bg,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Column(
           children: [

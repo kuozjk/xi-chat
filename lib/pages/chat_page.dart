@@ -17,6 +17,7 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/tide_markdown.dart';
+import '../widgets/glass.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage({super.key});
@@ -271,7 +272,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final reason = (a['displayReason'] ?? '').toString().isNotEmpty
         ? (a['displayReason']).toString()
         : (a['reason'] ?? '').toString();
-    final picked = await showDialog<String>(
+    final picked = await showGlassDialog<String>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
@@ -1014,10 +1015,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _showSteps() {
-    showModalBottomSheet<void>(
+    showGlassSheet<void>(
       context: context,
-      backgroundColor: context.xi.surface,
-      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: ListView(
           shrinkWrap: true,
@@ -1150,10 +1149,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   void _showEmojiPanel() {
     const emojis = ['😀', '😂', '🥺', '😳', '😏', '😤', '🙄', '😴', '🤔', '😭', '❤️', '🐋', '🦐', '🌊', '✨', '👀', '👍', '🎉', '🙏', '😘'];
-    showModalBottomSheet<void>(
+    showGlassSheet<void>(
       context: context,
-      backgroundColor: context.xi.surface,
-      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
@@ -1213,10 +1210,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _showAttachMenu() {
-    showModalBottomSheet<void>(
+    showGlassSheet<void>(
       context: context,
-      backgroundColor: context.xi.surface,
-      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1309,7 +1304,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     ];
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: context.xi.bg,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         titleSpacing: 0,
         title: GestureDetector(
@@ -1472,8 +1467,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               children: [
                 if (_quote != null) _quoteBar(),
                 Padding(
-              padding: const EdgeInsets.fromLTRB(6, 6, 8, 10),
-              child: Row(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+              child: GlassBlur(
+                borderRadius: BorderRadius.circular(28),
+                blur: 14,
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: Row(
                 children: [
                   GestureDetector(
                     onLongPressStart: (_) => _startRecord(),
@@ -1530,6 +1529,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   ),
                 ],
               ),
+                ),
             ),
               ],
             ),
@@ -1696,10 +1696,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             (a['kind'] ?? '').toString() == 'image' ||
             (a['mime'] ?? '').toString().startsWith('image/'))
         .toList();
-    showModalBottomSheet<void>(
+    showGlassSheet<void>(
       context: context,
-      backgroundColor: context.xi.surface,
-      showDragHandle: true,
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2012,9 +2010,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Widget _pinView() {
     return Scaffold(
-      backgroundColor: context.xi.bg,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: context.xi.bg,
+        backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         title: Text(CharacterStore.I.profile.name),
       ),

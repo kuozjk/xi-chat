@@ -23,6 +23,7 @@ import 'memory_page.dart';
 import 'tasks_page.dart';
 import 'plugins_page.dart';
 import 'files_page.dart';
+import '../widgets/glass.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -130,22 +131,12 @@ class _TideNavBar extends StatelessWidget {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-        child: Container(
-          height: 58,
-          decoration: BoxDecoration(
-            color: xi.surface,
-            borderRadius: BorderRadius.circular(29),
-            border: Border.all(color: xi.line, width: 0.7),
-            boxShadow: [
-              BoxShadow(
-                color: (dark ? Colors.black : const Color(0xFF0F3C48))
-                    .withValues(alpha: dark ? 0.35 : 0.08),
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Row(
+        child: GlassBlur(
+          borderRadius: BorderRadius.circular(29),
+          blur: 14,
+          child: SizedBox(
+            height: 58,
+            child: Row(
             children: [
               for (var i = 0; i < items.length; i++)
                 Expanded(
@@ -178,6 +169,7 @@ class _TideNavBar extends StatelessWidget {
                   ),
                 ),
             ],
+          ),
           ),
         ),
       ),
@@ -341,7 +333,7 @@ class _ChatsTabState extends State<_ChatsTab> {
 
   Future<void> _rename(String sessionId, String title) async {
     final ctl = TextEditingController(text: title);
-    final next = await showDialog<String>(
+    final next = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('改个名字'),
@@ -449,7 +441,7 @@ class _ChatsTabState extends State<_ChatsTab> {
         .where((it) => q.isEmpty || (it['title'] ?? '').toString().toLowerCase().contains(q))
         .toList();
     return Scaffold(
-      backgroundColor: xi.bg,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
         child: RefreshIndicator(
@@ -692,7 +684,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   Future<void> _myMoment() async {
     final ctl = TextEditingController();
-    final text = await showDialog<String>(
+    final text = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('发一条朋友圈'),
@@ -736,7 +728,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   Future<void> _comment(Map<String, dynamic> m) async {
     final ctl = TextEditingController();
-    final text = await showDialog<String>(
+    final text = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('说点什么'),
@@ -777,7 +769,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
     return Scaffold(
-      backgroundColor: xi.bg,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
         child: Column(
@@ -1038,7 +1030,7 @@ class _MeTabState extends State<_MeTab> {
     final energy = _mood?['energy'] ?? '';
     final doing = _mood?['doing'] ?? '';
     return Scaffold(
-      backgroundColor: xi.bg,
+      backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
         child: AnimatedBuilder(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// 潮汐调色板（Tide）：浅色 / 深色。
 class XiPalette extends ThemeExtension<XiPalette> {
@@ -29,31 +30,31 @@ class XiPalette extends ThemeExtension<XiPalette> {
   });
 
   static const light = XiPalette(
-    bg: Color(0xFFF3FAFA),
-    surface: Colors.white,
+    bg: Color(0xFFEFF8FA),
+    surface: Color(0xD9FFFFFF),
     primary: Color(0xFF1B7D8F),
     accent: Color(0xFF2E9FB5),
-    text: Color(0xFF12313B),
-    muted: Color(0xFF6D8A94),
-    line: Color(0xFFDDECEF),
+    text: Color(0xFF0F2E38),
+    muted: Color(0xFF4F6B75),
+    line: Color(0xFFCFE3E8),
     danger: Color(0xFFD35B52),
     mine: Color(0xFF1B7D8F),
     onMine: Colors.white,
-    soft: Color(0xFFE5F4F6),
+    soft: Color(0xC4E2F3F6),
   );
 
   static const dark = XiPalette(
-    bg: Color(0xFF071921),
-    surface: Color(0xFF10262F),
+    bg: Color(0xFF0B2029),
+    surface: Color(0x2EFFFFFF),
     primary: Color(0xFF57C7D8),
     accent: Color(0xFF2E9FB5),
     text: Color(0xFFE8F5F7),
-    muted: Color(0xFF86A6B0),
-    line: Color(0xFF1D3B45),
+    muted: Color(0xFF8FB3BD),
+    line: Color(0x33FFFFFF),
     danger: Color(0xFFF08C84),
     mine: Color(0xFF1F6C7C),
     onMine: Colors.white,
-    soft: Color(0xFF12303A),
+    soft: Color(0x2457C7D8),
   );
 
   @override
@@ -137,40 +138,91 @@ ThemeData xiTheme(bool dark) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: p.bg,
+    scaffoldBackgroundColor: Colors.transparent,
+    canvasColor: Colors.transparent,
     extensions: [p],
     fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif'],
     appBarTheme: AppBarTheme(
-      backgroundColor: p.bg,
+      backgroundColor: Colors.transparent,
       foregroundColor: p.text,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
+      systemOverlayStyle: dark
+          ? const SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness: Brightness.light,
+              statusBarBrightness: Brightness.dark,
+              systemNavigationBarColor: Colors.transparent,
+              systemNavigationBarIconBrightness: Brightness.light)
+          : const SystemUiOverlayStyle(
+              statusBarColor: Colors.transparent,
+              statusBarIconBrightness: Brightness.dark,
+              statusBarBrightness: Brightness.light,
+              systemNavigationBarColor: Colors.transparent,
+              systemNavigationBarIconBrightness: Brightness.dark),
     ),
     dividerTheme: DividerThemeData(color: p.line, thickness: 0.7, space: 1),
+    cardTheme: CardThemeData(
+      color: p.surface,
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(26),
+          side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF), width: 1)),
+      titleTextStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.text),
+      contentTextStyle: TextStyle(fontSize: 14, height: 1.5, color: p.text),
+    ),
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: Colors.transparent,
+      modalBackgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: dark ? const Color(0xFF1B3A45) : const Color(0xFF12313B),
-      contentTextStyle: const TextStyle(color: Colors.white, fontSize: 13),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      backgroundColor: dark ? const Color(0xF0102630) : const Color(0xF0183A44),
+      contentTextStyle: const TextStyle(fontSize: 13, color: Colors.white),
+      actionTextColor: const Color(0xFF8FE0EC),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(21),
+          side: const BorderSide(color: Color(0x33FFFFFF), width: 1)),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: p.surface,
-      hintStyle: TextStyle(color: p.muted),
+      hintStyle: TextStyle(color: p.muted, fontSize: 13),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(18),
-        borderSide: BorderSide(color: p.line),
-      ),
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(18),
-        borderSide: BorderSide(color: p.line),
-      ),
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(18),
-        borderSide: BorderSide(color: p.primary, width: 1.4),
-      ),
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide(color: p.primary, width: 1.4)),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: p.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 6,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
+      textStyle: TextStyle(fontSize: 14, color: p.text),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -183,11 +235,21 @@ ThemeData xiTheme(bool dark) {
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(foregroundColor: p.primary),
     ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        shape: WidgetStatePropertyAll(const StadiumBorder()),
+        backgroundColor: WidgetStateProperty.resolveWith((s) =>
+            s.contains(WidgetState.selected) ? p.primary : p.surface),
+        foregroundColor: WidgetStateProperty.resolveWith((s) =>
+            s.contains(WidgetState.selected) ? Colors.white : p.text),
+        side: WidgetStatePropertyAll(BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF))),
+      ),
+    ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((s) =>
           s.contains(WidgetState.selected) ? Colors.white : null),
       trackColor: WidgetStateProperty.resolveWith((s) =>
-          s.contains(WidgetState.selected) ? p.primary : p.soft),
+          s.contains(WidgetState.selected) ? p.accent : p.soft),
     ),
   );
 }

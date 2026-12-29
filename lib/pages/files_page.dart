@@ -4,6 +4,7 @@ import '../api/xi_api.dart';
 import '../picker/xi_picker.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class FilesPage extends StatefulWidget {
   const FilesPage({super.key});
@@ -73,7 +74,7 @@ class _FilesPageState extends State<FilesPage> {
       final j = await XiApi.I.file(path);
       if (!mounted) return;
       final content = j['content'];
-      await showDialog<void>(
+      await showGlassDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: Text(name, overflow: TextOverflow.ellipsis),

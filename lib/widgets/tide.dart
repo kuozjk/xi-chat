@@ -29,14 +29,26 @@ class TideCard extends StatelessWidget {
     final body = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: color ?? xi.surface,
+        color: color,
+        gradient: color == null
+            ? LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: dark
+                    ? const [Color(0x2BFFFFFF), Color(0x12FFFFFF)]
+                    : const [Color(0xE6FFFFFF), Color(0xC6FFFFFF)],
+              )
+            : null,
         borderRadius: BorderRadius.circular(radius),
-        border: outline ? Border.all(color: xi.line, width: 0.7) : null,
+        border: outline
+            ? Border.all(
+                color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF),
+                width: 1)
+            : null,
         boxShadow: [
           BoxShadow(
-            color: dark
-                ? Colors.black.withValues(alpha: 0.35)
-                : const Color(0xFF0F3C48).withValues(alpha: 0.07),
+            color: (dark ? Colors.black : const Color(0xFF0F3C48))
+                .withValues(alpha: dark ? 0.28 : 0.07),
             blurRadius: 16,
             offset: const Offset(0, 4),
           ),

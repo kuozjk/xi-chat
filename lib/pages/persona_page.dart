@@ -4,6 +4,7 @@ import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../character/character.dart';
+import '../widgets/glass.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key});
@@ -55,7 +56,7 @@ class _PersonaPageState extends State<PersonaPage> {
   Future<void> _edit() async {
     final nameCtl = TextEditingController(text: _name);
     final textCtl = TextEditingController(text: _text);
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('改${CharacterStore.I.profile.name}的人设'),

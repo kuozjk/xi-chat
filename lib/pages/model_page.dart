@@ -4,6 +4,7 @@ import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 import '../character/character.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class ModelPage extends StatefulWidget {
   const ModelPage({super.key});
@@ -79,7 +80,7 @@ class _ModelPageState extends State<ModelPage> {
           ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
           : <Map<String, dynamic>>[];
       if (efforts.isNotEmpty) {
-        final picked = await showDialog<String>(
+        final picked = await showGlassDialog<String>(
           context: context,
           builder: (ctx) => SimpleDialog(
             title: const Text('想多久'),

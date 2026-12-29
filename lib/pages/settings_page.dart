@@ -27,6 +27,7 @@ import 'engine_page.dart';
 import 'voice_page.dart';
 import 'appearance_page.dart';
 import 'about_page.dart';
+import '../widgets/glass.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -328,7 +329,7 @@ class _SettingsPageState extends State<SettingsPage> {
       log = await _ch.invokeMethod<String>('readEngineLog') ?? '';
     } catch (_) {}
     if (!mounted) return;
-    await showDialog<void>(
+    await showGlassDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('引擎日志（最后 60 行）'),
@@ -347,7 +348,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _pickBase() async {
-    final picked = await showDialog<String>(
+    final picked = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('引擎地址'),
@@ -422,7 +423,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
-      backgroundColor: xi.bg,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('')),
       body: SafeArea(
         bottom: false,

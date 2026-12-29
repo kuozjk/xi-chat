@@ -3,6 +3,7 @@ import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class TasksPage extends StatefulWidget {
   const TasksPage({super.key});
@@ -50,7 +51,7 @@ class _TasksPageState extends State<TasksPage> {
     final title = TextEditingController();
     final prompt = TextEditingController();
     final time = TextEditingController(text: '09:00');
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('新建定时任务'),

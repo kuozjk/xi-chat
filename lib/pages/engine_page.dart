@@ -9,6 +9,7 @@ import '../audio/xi_audio.dart';
 import '../xi_paths.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class EnginePage extends StatefulWidget {
   const EnginePage({super.key});
@@ -164,7 +165,7 @@ class _EnginePageState extends State<EnginePage> {
       log = await _ch.invokeMethod<String>('readEngineLog') ?? '';
     } catch (_) {}
     if (!mounted) return;
-    await showDialog<void>(
+    await showGlassDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('引擎日志（最后 60 行）'),
@@ -183,7 +184,7 @@ class _EnginePageState extends State<EnginePage> {
   }
 
   Future<void> _pickBase() async {
-    final picked = await showDialog<String>(
+    final picked = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('引擎地址'),
