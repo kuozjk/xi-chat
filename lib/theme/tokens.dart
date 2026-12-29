@@ -245,6 +245,22 @@ ThemeData xiTheme(bool dark) {
         side: WidgetStatePropertyAll(BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF))),
       ),
     ),
+    timePickerTheme: TimePickerThemeData(
+      backgroundColor: p.surface,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(26),
+          side: BorderSide(
+              color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF))),
+      dialBackgroundColor: p.soft,
+      dialHandColor: p.primary,
+      hourMinuteColor: p.soft,
+      hourMinuteTextColor: p.text,
+      dayPeriodColor: p.soft,
+      dayPeriodTextColor: p.text,
+      entryModeIconColor: p.primary,
+      helpTextStyle: TextStyle(color: p.muted, fontSize: 12),
+    ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((s) =>
           s.contains(WidgetState.selected) ? Colors.white : null),
