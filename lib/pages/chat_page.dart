@@ -90,6 +90,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _resumed = state == AppLifecycleState.resumed;
+    if (!_resumed && _draftReady) {
+      _draftTimer?.cancel();
+      try {
+        XiPaths.file(_draftName).writeAsString(_controller.text);
+      } catch (_) {}
+    }
   }
 
   void _onScroll() {
