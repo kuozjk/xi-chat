@@ -268,7 +268,13 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: danger ? xi.danger : xi.surface,
-          border: danger ? null : Border.all(color: xi.line, width: 0.8),
+          border: danger
+              ? null
+              : Border.all(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0x33FFFFFF)
+                      : const Color(0xF2FFFFFF),
+                  width: 1),
         ),
         child: Icon(icon, color: danger ? Colors.white : color, size: 26),
       ),
