@@ -82,6 +82,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _nearBottom = d < 80;
     final show = d > 140;
     if (show != _showJump && mounted) setState(() => _showJump = show);
+    // 滑到顶部时才自动加载更早的消息
+    if (_scroll.offset <= 40 &&
+        _hasMore &&
+        !_loadingOlder &&
+        _olderBefore != null) {
+      _loadOlder();
+    }
   }
 
   void _toBottom({bool animate = true}) {
@@ -1603,46 +1610,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_offline) _offlineBar(),
           if (_autoAllow) _autoAllowBar(),
           if (_planActive) _planBar(),
-          if (_hasMore && _olderBefore != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Center(
-                child: GestureDetector(
-                  onTap: _loadingOlder ? null : _loadOlder,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: context.xi.soft,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                          color: Theme.of(context).brightness == Brightness.dark
-                              ? const Color(0x33FFFFFF)
-                              : const Color(0xE6FFFFFF),
-                          width: 1),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_loadingOlder)
-                          SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: context.xi.primary),
-                          )
-                        else
-                          Icon(Icons.history_rounded,
-                              size: 14, color: context.xi.primary),
-                        const SizedBox(width: 6),
-                        Text(_loadingOlder ? '正在加载…' : '看看更早的消息',
-                            style: TextStyle(
-                                fontSize: 12, color: context.xi.primary)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
           Expanded(
             child: rows.isEmpty
                 ? Center(
@@ -1651,10 +1618,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                    itemCount: rows.length + extras.length,
+                    itemCount: rows.length + extras.length + (_loadingOlder ? 1 : 0),
                     itemBuilder: (_, i) {
-                      if (i >= rows.length) return extras[i - rows.length];
-                      final r = rows[i];
+                      if (_loadingOlder && i == 0) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Center(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                    width: 12,
+                                    height: 12,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: context.xi.primary)),
+                                const SizedBox(width: 6),
+                                Text('正在加载更早的消息…',
+                                    style: TextStyle(
+                                        fontSize: 11, color: context.xi.muted)),
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+                      final idx = i - (_loadingOlder ? 1 : 0);
+                      if (idx >= rows.length) return extras[idx - rows.length];
+                      final r = rows[idx];
                       if (r.msg == null) {
                         return r.system
                             ? _systemLine(r.timeLabel ?? '')
