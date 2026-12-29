@@ -1958,6 +1958,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     onLongPressStart: (_) => _startRecord(),
                     onLongPressEnd: (_) => _stopRecordSend(),
                     child: IconButton(
+                      tooltip: _recording ? '松开发送' : '按住说话',
                       onPressed: () {
                         if (_recording) {
                           _stopRecordSend();
@@ -1991,9 +1992,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                  IconButton(onPressed: _showEmojiPanel, icon: const Icon(Icons.emoji_emotions_outlined)),
-                  IconButton(onPressed: _showAttachMenu, icon: const Icon(Icons.add_circle_outline)),
-                  GestureDetector(
+                  IconButton(tooltip: '表情', onPressed: _showEmojiPanel, icon: const Icon(Icons.emoji_emotions_outlined)),
+                  IconButton(tooltip: '更多：图片、文件、语音转文字', onPressed: _showAttachMenu, icon: const Icon(Icons.add_circle_outline)),
+                  Tooltip(
+                    message: '发送',
+                    child: GestureDetector(
                     onTap: _busy
                         ? null
                         : () => _send(
@@ -2013,6 +2016,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       child: const Icon(Icons.arrow_forward_rounded,
                           size: 20, color: Colors.white),
                     ),
+                  ),
                   ),
                 ],
               ),
