@@ -1,7 +1,7 @@
 name: xi_chat
 description: 汐 — 更像真人的聊天客户端
 publish_to: 'none'
-version: 0.4.2+199
+version: 0.4.3+200
 
 environment:
   sdk: '>=3.5.0 <4.0.0'
