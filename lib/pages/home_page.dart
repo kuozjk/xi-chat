@@ -882,6 +882,45 @@ class _MeTab extends StatefulWidget {
 }
 
 class _MeTabState extends State<_MeTab> {
+  Map<String, String>? _mood;
+  String _modelLabel = '';
+
+  void _open(Widget page) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMood();
+    _loadModel();
+  }
+
+  Future<void> _loadMood() async {
+    try {
+      final j = await XiApi.I.mood();
+      if (!mounted) return;
+      setState(() => _mood = {
+            'mood': (j['mood'] ?? '').toString(),
+            'energy': (j['energy'] ?? '').toString(),
+            'doing': (j['doing'] ?? j['activity'] ?? '').toString(),
+          });
+    } catch (_) {}
+  }
+
+  Future<void> _loadModel() async {
+    try {
+      final j = await XiApi.I.currentModel();
+      final sel = j['selected'];
+      if (mounted && sel is Map) {
+        final p = (sel['provider'] ?? '').toString();
+        final m = (sel['model'] ?? '').toString();
+        setState(() => _modelLabel =
+            m.isEmpty ? p : (m.length > 18 ? '${m.substring(0, 18)}…' : m));
+      }
+    } catch (_) {}
+  }
+
   String _themeLabel() {
     switch (ThemeController.I.mode) {
       case ThemeMode.light:
@@ -893,196 +932,252 @@ class _MeTabState extends State<_MeTab> {
     }
   }
 
-  void _open(Widget page) {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
-  }
-
   Widget _divider(BuildContext context) => Divider(
       height: 1,
       color: context.xi.line,
       indent: 58,
       endIndent: 14);
 
+  Widget _wave(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          children: [
+            for (var i = 0; i < 3; i++)
+              Expanded(
+                child: Container(
+                  height: 6,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(4),
+                    color: Colors.white.withValues(alpha: 0.18),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+
+  Widget _stat(BuildContext context, Color dot, String label, String value) {
+    final xi = context.xi;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+            Text(label, style: TextStyle(fontSize: 12, color: xi.muted)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(value.isEmpty ? '—' : value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 18, fontWeight: FontWeight.w700, color: xi.text)),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
+    final mood = _mood?['mood'] ?? '';
+    final energy = _mood?['energy'] ?? '';
+    final doing = _mood?['doing'] ?? '';
     return Scaffold(
       backgroundColor: xi.bg,
       body: SafeArea(
         bottom: false,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            Text('我',
-                style: TextStyle(
-                    fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
-            const SizedBox(height: 12),
-            GestureDetector(
-              onTap: () => _open(const MyXiPage()),
-              child: Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(22),
-                  gradient: const LinearGradient(
-                      colors: [Color(0xFF1B7D8F), Color(0xFF2E9FB5)]),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 60,
-                      height: 60,
-                      alignment: Alignment.center,
-                      decoration: const BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: Color(0xFFE4F7FA),
-                      ),
-                      child: Text(ch.initial,
-                          style: const TextStyle(
-                              fontSize: 26,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF165868))),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+        child: AnimatedBuilder(
+          animation: Listenable.merge([CharacterStore.I, AppPrefs.I, ThemeController.I]),
+          builder: (context, _) => ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            children: [
+              Text('我',
+                  style: TextStyle(
+                      fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+              const SizedBox(height: 12),
+              GestureDetector(
+                onTap: () => _open(const SettingsPage()),
+                child: Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(22),
+                    gradient: const LinearGradient(
+                        colors: [Color(0xFF1B7D8F), Color(0xFF2E9FB5)]),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
                         children: [
-                          Text(ch.name,
-                              style: const TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white)),
-                          const SizedBox(height: 4),
-                          Text('点这里看人设、记忆和语音 · ${ch.relation}',
-                              style: const TextStyle(
-                                  fontSize: 12, color: Color(0xFFD3F0F5))),
+                          Container(
+                            width: 60,
+                            height: 60,
+                            alignment: Alignment.center,
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Color(0xFFE4F7FA),
+                            ),
+                            child: Text(ch.initial,
+                                style: const TextStyle(
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF165868))),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(ch.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 20,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white)),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Text(ch.relation,
+                                          style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFF165868))),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                const Text('今天也在陪你',
+                                    style: TextStyle(
+                                        fontSize: 12, color: Color(0xFFD3F0F5))),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right, color: Color(0xFFD3F0F5)),
                         ],
                       ),
+                      const SizedBox(height: 14),
+                      _wave(context),
+                      const SizedBox(height: 8),
+                      Text(
+                          [
+                            if (mood.isNotEmpty) '心情 $mood',
+                            if (energy.isNotEmpty) '精神 $energy',
+                          ].join(' · '),
+                          style: const TextStyle(
+                              fontSize: 11, color: Color(0xFFD3F0F5))),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TideCard(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('此刻的她', style: TextStyle(fontSize: 12, color: xi.muted)),
+                    const SizedBox(height: 10),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: _stat(context, xi.primary, '心情', mood)),
+                        Expanded(child: _stat(context, xi.accent, '精神', energy)),
+                        Expanded(child: _stat(context, const Color(0xFFFFB020), '正在', doing)),
+                      ],
                     ),
-                    const Icon(Icons.chevron_right, color: Color(0xFFD3F0F5)),
                   ],
                 ),
               ),
-            ),
-            TideSectionTitle('常用'),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                children: [
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.palette_outlined, size: 16)),
-                    title: '外观',
-                    subtitle: '主题 · 字号 · 动效',
-                    trailingText: _themeLabel(),
-                    onTap: () => _open(const AppearancePage()),
-                  ),
-                  _divider(context),
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.graphic_eq_rounded, size: 16)),
-                    title: '语音',
-                    subtitle: '朗读与音色',
-                    onTap: () => _open(const VoicePage()),
-                  ),
-                  _divider(context),
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.tune_rounded, size: 16)),
-                    title: '模型',
-                    subtitle: '新对话默认 · 思考深度',
-                    onTap: () => _open(const ModelPage()),
-                  ),
-                  _divider(context),
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.notifications_none_rounded, size: 16)),
-                    title: '通知',
-                    subtitle: '新消息与提醒',
-                    onTap: () => _open(const SettingsPage()),
-                  ),
-                ],
+              TideSectionTitle('常用', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.auto_awesome_outlined, size: 16)),
+                      title: '外观',
+                      trailingText: _themeLabel(),
+                      onTap: () => _open(const AppearancePage()),
+                    ),
+                    _divider(context),
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.graphic_eq_rounded, size: 16)),
+                      title: '语音',
+                      trailingText: AppPrefs.I.systemTts ? '手机自带' : '温柔版A',
+                      onTap: () => _open(const VoicePage()),
+                    ),
+                    _divider(context),
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.diamond_outlined, size: 16)),
+                      title: '模型',
+                      trailingText: _modelLabel.isEmpty ? '管理' : _modelLabel,
+                      onTap: () => _open(const ModelPage()),
+                    ),
+                    _divider(context),
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.notifications_none_rounded, size: 16)),
+                      title: '通知',
+                      trailingText: '声音 · 震动',
+                      onTap: () => _open(const NotificationPage()),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            TideSectionTitle('她的事'),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                children: [
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.face_outlined, size: 16)),
-                    title: '人设',
-                    subtitle: '${ch.name}现在是什么样的人',
-                    onTap: () => _open(const PersonaPage()),
-                  ),
-                  _divider(context),
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.psychology_outlined, size: 16)),
-                    title: '记忆',
-                    subtitle: '${ch.name}记着的事',
-                    onTap: () => _open(const MemoryPage()),
-                  ),
-                ],
+              TideSectionTitle('她的事', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.face_outlined, size: 16)),
+                      title: '人设',
+                      trailingText: ch.relation,
+                      onTap: () => _open(const PersonaPage()),
+                    ),
+                    _divider(context),
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.psychology_outlined, size: 16)),
+                      title: '记忆',
+                      trailingText: ch.name,
+                      onTap: () => _open(const MemoryPage()),
+                    ),
+                    _divider(context),
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.history_rounded, size: 16)),
+                      title: '设置',
+                      trailingText: '更多',
+                      onTap: () => _open(const SettingsPage()),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            TideSectionTitle('干活'),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                children: [
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.folder_outlined, size: 16)),
-                    title: '文件',
-                    subtitle: '看文件、传文件',
-                    onTap: () => _open(const FilesPage()),
-                  ),
-                  _divider(context),
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.checklist_rounded, size: 16)),
-                    title: '任务',
-                    subtitle: '定时与待办',
-                    onTap: () => _open(const TasksPage()),
-                  ),
-                  _divider(context),
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.extension_outlined, size: 16)),
-                    title: '插件',
-                    subtitle: '扩展能力',
-                    onTap: () => _open(const PluginsPage()),
-                  ),
-                ],
-              ),
-            ),
-            TideSectionTitle('系统'),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                children: [
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.settings_outlined, size: 16)),
-                    title: '设置',
-                    subtitle: '权限、通知、引擎',
-                    onTap: () => _open(const SettingsPage()),
-                  ),
-                  _divider(context),
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.info_outline_rounded, size: 16)),
-                    title: '关于 DSH Chat',
-                    subtitle: '版本与许可',
-                    onTap: () => _open(const AboutPage()),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
