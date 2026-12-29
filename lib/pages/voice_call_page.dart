@@ -23,7 +23,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   final Set<String> _known = {};
   bool _recording = false;
   bool _thinking = false;
-  bool _speaker = false;
+  bool _speaker = AppPrefs.I.callHandsFree;
   bool _muted = false;
   int _seconds = 0;
   Timer? _timer;
@@ -88,7 +88,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
       return;
     }
     try {
-      final j = await XiApi.I.tts(id);
+      final j = await XiApi.I.tts(id, mode: AppPrefs.I.ttsMode == 'system' ? 'breeze' : AppPrefs.I.ttsMode);
       final att = j['attachment'];
       final attId = att is Map ? (att['id'] ?? '').toString() : '';
       if (attId.isEmpty) return;

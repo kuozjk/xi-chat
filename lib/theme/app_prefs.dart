@@ -12,6 +12,28 @@ class AppPrefs extends ChangeNotifier {
   double get textScale => _textScale;
   bool _systemTts = false;
   bool get systemTts => _systemTts;
+  String _ttsMode = 'breeze';
+  String get ttsMode => _ttsMode;
+  double _ttsSpeed = 1.0;
+  double get ttsSpeed => _ttsSpeed;
+  String _asrMode = 'auto';
+  String get asrMode => _asrMode;
+  String _asrLang = 'zh';
+  String get asrLang => _asrLang;
+  bool _callAutoRead = true;
+  bool get callAutoRead => _callAutoRead;
+  bool _callBargeIn = true;
+  bool get callBargeIn => _callBargeIn;
+  bool _callSpeakShort = false;
+  bool get callSpeakShort => _callSpeakShort;
+  bool _callHandsFree = false;
+  bool get callHandsFree => _callHandsFree;
+  bool _callThinkTone = false;
+  bool get callThinkTone => _callThinkTone;
+  bool _callBg = true;
+  bool get callBg => _callBg;
+  int _callPauseMs = 1200;
+  int get callPauseMs => _callPauseMs;
   bool _splitReplies = true;
   bool get splitReplies => _splitReplies;
   bool _patEnabled = true;
@@ -51,6 +73,23 @@ class AppPrefs extends ChangeNotifier {
       final s = (j['textScale'] as num?)?.toDouble() ?? 1.0;
       _textScale = s.clamp(0.9, 1.4);
       _systemTts = j['systemTts'] != false;
+      final tmode = (j['ttsMode'] ?? '').toString();
+      _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(tmode)
+          ? tmode
+          : (_systemTts ? 'system' : 'breeze');
+      _systemTts = _ttsMode == 'system';
+      final sp = (j['ttsSpeed'] as num?)?.toDouble() ?? 1.0;
+      _ttsSpeed = sp.clamp(0.5, 2.0);
+      final am = (j['asrMode'] ?? 'auto').toString();
+      _asrMode = ['auto', 'deepseek', 'openai'].contains(am) ? am : 'auto';
+      _asrLang = (j['asrLang'] ?? 'zh').toString();
+      _callAutoRead = j['callAutoRead'] != false;
+      _callBargeIn = j['callBargeIn'] != false;
+      _callSpeakShort = j['callSpeakShort'] == true;
+      _callHandsFree = j['callHandsFree'] == true;
+      _callThinkTone = j['callThinkTone'] == true;
+      _callBg = j['callBg'] != false;
+      _callPauseMs = (j['callPauseMs'] as num?)?.toInt() ?? 1200;
       _splitReplies = j['splitReplies'] != false;
       _patEnabled = j['patEnabled'] != false;
       _reduceMotion = j['reduceMotion'] == true;
@@ -83,6 +122,17 @@ class AppPrefs extends ChangeNotifier {
       await _file.writeAsString(jsonEncode({
         'textScale': _textScale,
         'systemTts': _systemTts,
+        'ttsMode': _ttsMode,
+        'ttsSpeed': _ttsSpeed,
+        'asrMode': _asrMode,
+        'asrLang': _asrLang,
+        'callAutoRead': _callAutoRead,
+        'callBargeIn': _callBargeIn,
+        'callSpeakShort': _callSpeakShort,
+        'callHandsFree': _callHandsFree,
+        'callThinkTone': _callThinkTone,
+        'callBg': _callBg,
+        'callPauseMs': _callPauseMs,
         'splitReplies': _splitReplies,
         'patEnabled': _patEnabled,
         'reduceMotion': _reduceMotion,
@@ -104,6 +154,7 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setSystemTts(bool v) async {
     _systemTts = v;
+    _ttsMode = v ? 'system' : 'breeze';
     notifyListeners();
     await _save();
   }
@@ -194,6 +245,73 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setNotifyDigest(bool v) async {
     _notifyDigest = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setTtsMode(String v) async {
+    _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(v) ? v : 'breeze';
+    _systemTts = _ttsMode == 'system';
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setTtsSpeed(double v) async {
+    _ttsSpeed = v.clamp(0.5, 2.0);
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setAsrMode(String v) async {
+    _asrMode = ['auto', 'deepseek', 'openai'].contains(v) ? v : 'auto';
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setAsrLang(String v) async {
+    _asrLang = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setCallAutoRead(bool v) async {
+    _callAutoRead = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setCallBargeIn(bool v) async {
+    _callBargeIn = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setCallSpeakShort(bool v) async {
+    _callSpeakShort = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setCallHandsFree(bool v) async {
+    _callHandsFree = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setCallThinkTone(bool v) async {
+    _callThinkTone = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setCallBg(bool v) async {
+    _callBg = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setCallPauseMs(int v) async {
+    _callPauseMs = v;
     notifyListeners();
     await _save();
   }

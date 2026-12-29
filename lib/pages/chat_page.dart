@@ -2293,7 +2293,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return;
     }
     try {
-      final j = await XiApi.I.tts(m.id);
+      final j = await XiApi.I.tts(m.id, mode: AppPrefs.I.ttsMode == 'system' ? 'breeze' : AppPrefs.I.ttsMode);
       final att = j['attachment'];
       final attId = att is Map ? (att['id'] ?? '').toString() : '';
       if (attId.isEmpty) throw Exception('没有返回语音');

@@ -142,9 +142,23 @@ class XiApi {
     return (j['text'] ?? '').toString();
   }
 
-  Future<Map<String, dynamic>> tts(String messageId) async {
-    return _post('/api/tts', {'id': messageId});
+  Future<Map<String, dynamic>> tts(String messageId, {String? mode}) async {
+    return _post('/api/tts', {'id': messageId, if (mode != null) 'mode': mode});
   }
+
+  Future<Map<String, dynamic>> ttsText(String text, {String? mode, double? speed}) async {
+    return _post('/api/tts', {
+      'text': text,
+      if (mode != null) 'mode': mode,
+      if (speed != null) 'speed': speed,
+    });
+  }
+
+  Future<Map<String, dynamic>> voice() => _get('/api/voice');
+  Future<Map<String, dynamic>> voiceSave(Map<String, dynamic> body) =>
+      _post('/api/voice/save', body);
+  Future<Map<String, dynamic>> voiceTest(Map<String, dynamic> body) =>
+      _post('/api/voice/test', body);
 
   Future<Map<String, dynamic>> models() => _get('/api/models');
 
