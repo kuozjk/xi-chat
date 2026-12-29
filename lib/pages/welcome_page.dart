@@ -91,6 +91,15 @@ class _WelcomePageState extends State<WelcomePage> {
     }
   }
 
+  void _useDefault() {
+    setState(() {
+      _tpl = 0;
+      _nameCtl.text = kCharacterTemplates.first.name;
+      _callCtl.text = '哥哥';
+    });
+    _next();
+  }
+
   Future<void> _finish() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -140,6 +149,69 @@ class _WelcomePageState extends State<WelcomePage> {
     );
   }
 
+  Widget _tplCard(BuildContext context, int i) {
+    final xi = context.xi;
+    final t = kCharacterTemplates[i];
+    final selected = i == _tpl;
+    return GestureDetector(
+      onTap: () => _pickTemplate(i),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected ? xi.soft : xi.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+              color: selected ? xi.primary : xi.line,
+              width: selected ? 1.2 : 0.6),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: xi.primary.withValues(alpha: 0.18),
+                  ),
+                  child: Text(
+                      t.relation.isEmpty ? '?' : t.relation.substring(0, 1),
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: xi.primary)),
+                ),
+                const Spacer(),
+                if (selected)
+                  Icon(Icons.check_circle_rounded, size: 18, color: xi.primary),
+              ],
+            ),
+            const Spacer(),
+            Row(
+              children: [
+                Text(t.relation,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: xi.text)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(t.desc,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: xi.muted)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _chips<T>(List<(T, String)> options, T selected, ValueChanged<T> onTap) {
     final xi = context.xi;
     return Wrap(
@@ -173,60 +245,47 @@ class _WelcomePageState extends State<WelcomePage> {
   Widget _stepBody() {
     final xi = context.xi;
     if (_step == 0) {
-      final t = kCharacterTemplates[_tpl];
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('先认识一下吧',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+          Text('先认识一下吧',
+              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
           const SizedBox(height: 6),
-          Text('TA 对你来说是谁？之后随时能改', style: TextStyle(fontSize: 12, color: xi.muted)),
+          Text('TA 对你来说是谁？之后随时能改',
+              style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 18),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 1.5,
             children: [
               for (var i = 0; i < kCharacterTemplates.length; i++)
-                GestureDetector(
-                  onTap: () => _pickTemplate(i),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      gradient: i == _tpl
-                          ? LinearGradient(colors: [xi.primary, xi.accent])
-                          : null,
-                      color: i == _tpl ? null : xi.surface,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                          color: i == _tpl ? xi.primary : xi.line, width: 0.8),
-                    ),
-                    child: Text(templateOf(kCharacterTemplates[i].id).relation == t.relation && i == _tpl
-                        ? kCharacterTemplates[i].relation
-                        : kCharacterTemplates[i].relation,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: i == _tpl ? FontWeight.w600 : FontWeight.w400,
-                            color: i == _tpl ? Colors.white : xi.text)),
-                  ),
-                ),
+                _tplCard(context, i),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(t.desc, style: TextStyle(fontSize: 12, color: xi.muted)),
-          const SizedBox(height: 18),
-          Text('TA 叫什么名字', style: TextStyle(fontSize: 12, color: xi.muted)),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _nameCtl,
-            onChanged: (_) => _nameEdited = true,
-            decoration: const InputDecoration(hintText: '名字（可改）'),
-          ),
-          const SizedBox(height: 14),
-          Text('怎么称呼你', style: TextStyle(fontSize: 12, color: xi.muted)),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _callCtl,
-            decoration: const InputDecoration(hintText: '比如 哥哥、你、名字…'),
+          const SizedBox(height: 16),
+          Text('怎么称呼你？',
+              style: TextStyle(fontSize: 13, color: xi.muted)),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            decoration: BoxDecoration(
+              color: xi.surface,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: xi.line, width: 0.7),
+            ),
+            child: TextField(
+              controller: _callCtl,
+              decoration: InputDecoration(
+                border: InputBorder.none,
+                hintText: '哥哥（可以自己填）',
+                hintStyle: TextStyle(fontSize: 14, color: xi.muted),
+                suffixIcon: Icon(Icons.edit_outlined, size: 18, color: xi.primary),
+              ),
+            ),
           ),
         ],
       );
@@ -302,6 +361,14 @@ class _WelcomePageState extends State<WelcomePage> {
         const SizedBox(height: 6),
         Text('之后都能在「我」和「设置」里改', style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 18),
+        Text('TA 叫什么名字', style: TextStyle(fontSize: 12, color: xi.muted)),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _nameCtl,
+          onChanged: (_) => _nameEdited = true,
+          decoration: const InputDecoration(hintText: '名字（可改）'),
+        ),
+        const SizedBox(height: 18),
         Text('朗读', style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 8),
         _chips<String>([('system', '手机自带声音')], 'system', (_) {}),
@@ -369,9 +436,13 @@ class _WelcomePageState extends State<WelcomePage> {
                       child: Text(initialOf(_nameCtl.text.trim().isEmpty ? '汐' : _nameCtl.text.trim()),
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
                   const SizedBox(width: 10),
-                  const Text('DSH Chat', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                  const Spacer(),
-                  TextButton(onPressed: _skip, child: const Text('跳过')),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('DSH Chat', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                      Text('潮汐陪伴', style: TextStyle(fontSize: 11, color: xi.muted)),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -392,6 +463,15 @@ class _WelcomePageState extends State<WelcomePage> {
                 ),
               ),
             ),
+            if (_step == 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: GestureDetector(
+                  onTap: _busy ? null : _useDefault,
+                  child: Text('先用默认“汐·妹妹”也行',
+                      style: TextStyle(fontSize: 12, color: xi.muted)),
+                ),
+              ),
           ],
         ),
       ),

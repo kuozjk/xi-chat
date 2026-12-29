@@ -155,10 +155,18 @@ class _OurDaysPageState extends State<OurDaysPage> {
                                       ],
                                     ),
                                   ),
-                                  Text('${_items.length} 条回忆',
-                                      style: const TextStyle(
-                                          fontSize: 12,
-                                          color: Color(0xFFD3F0F5))),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text('${_items.length} 条回忆',
+                                          style: const TextStyle(
+                                              fontSize: 12,
+                                              color: Color(0xFFD3F0F5))),
+                                      const SizedBox(width: 4),
+                                      const Icon(Icons.chevron_right,
+                                          size: 18, color: Color(0xFFD3F0F5)),
+                                    ],
+                                  ),
                                 ],
                               ),
                             ),
@@ -187,6 +195,9 @@ class _OurDaysPageState extends State<OurDaysPage> {
     final xi = context.xi;
     final ts = _ts(m);
     final text = (m['text'] ?? '').toString();
+    final cut = text.indexOf('\n');
+    final title = cut > 0 ? text.substring(0, cut) : (text.length > 18 ? '${text.substring(0, 18)}…' : text);
+    final quote = cut > 0 ? text.substring(cut + 1).trim() : '';
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -233,9 +244,25 @@ class _OurDaysPageState extends State<OurDaysPage> {
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: Text(text,
-                              style: TextStyle(
-                                  fontSize: 14, height: 1.5, color: xi.text)),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(title,
+                                  style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: xi.text)),
+                              if (quote.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Text('“$quote”',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          height: 1.4,
+                                          color: xi.muted)),
+                                ),
+                            ],
+                          ),
                         ),
                       ],
                     ),

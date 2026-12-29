@@ -39,6 +39,8 @@ class _SettingsPageState extends State<SettingsPage> {
   static const _ch = MethodChannel('xi/audio');
   String _ownStatus = '';
   String _engineState = '';
+  String _modelLabel = '';
+  String _permLabel = '';
   Timer? _enginePoll;
   bool? _accessibilityOn;
   bool? _proactive;
@@ -49,6 +51,7 @@ class _SettingsPageState extends State<SettingsPage> {
     super.initState();
     _loadProactive();
     _checkAccessibility();
+    _loadTrailing();
     _refreshEngineStatus();
     _enginePoll = Timer.periodic(const Duration(seconds: 2), (_) {
       final s = _engineState;
@@ -72,6 +75,28 @@ class _SettingsPageState extends State<SettingsPage> {
       return false;
     }
     return s.contains('开始') || s.contains('服务') || s.contains('启动') || s.contains('准备') || s.contains('解包') || s.contains('铺设') || s.contains('读取');
+  }
+
+  Future<void> _loadTrailing() async {
+    try { await XiAutoLogin.ensure(); } catch (_) {}
+    try {
+      final j = await XiApi.I.currentModel();
+      final sel = j['selected'];
+      if (mounted && sel is Map) {
+        final m = (sel['model'] ?? sel['provider'] ?? '').toString();
+        setState(() => _modelLabel =
+            m.length > 20 ? '${m.substring(0, 20)}…' : m);
+      }
+    } catch (_) {}
+    try {
+      final j = await XiApi.I.permission();
+      final p = (j['current'] ?? '').toString();
+      String label = '';
+      if (p.contains('read')) label = '只看看';
+      else if (p.contains('workspace')) label = '先问我再动';
+      else if (p.contains('danger')) label = '放手干';
+      if (mounted && label.isNotEmpty) setState(() => _permLabel = label);
+    } catch (_) {}
   }
 
   Future<void> _refreshEngineStatus() async {
@@ -437,7 +462,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   _cardNav(context, Icons.diamond_outlined, '模型与渠道', null,
                       () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const ModelPage()))),
+                          builder: (_) => const ModelPage())),
+                      trailing: _modelLabel.isEmpty ? null : _modelLabel),
                   _line(context),
                   AnimatedBuilder(
                     animation: AppPrefs.I,
@@ -464,7 +490,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   _cardNav(context, Icons.verified_user_outlined, '权限', '只看看 / 先问我再动 / 放手干',
                       () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const PermissionPage()))),
+                          builder: (_) => const PermissionPage())),
+                      trailing: _permLabel.isEmpty ? null : _permLabel),
                   _line(context),
                   _cardNav(context, Icons.touch_app_outlined, '手机操控', null, _openAccessibility,
                       trailing: _accessibilityOn == true ? '已开启' : '未开启'),

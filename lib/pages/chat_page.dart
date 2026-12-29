@@ -1,3 +1,4 @@
+import 'dart:math' show sin;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -845,6 +846,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final curLabel = cur != null
         ? _stepLabel(cur)
         : (total > 0 ? _stepLabel(_steps.last) : '');
+    final cardTitle = !active
+        ? '这一步做完了'
+        : (curLabel.isEmpty
+            ? '正在帮你处理…'
+            : (curLabel.startsWith('正在') ? curLabel : '正在$curLabel'));
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: TideCard(
@@ -883,7 +889,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(active ? '正在帮你处理…' : '这一步做完了',
+                      Text(cardTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
@@ -1308,22 +1316,40 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           onDoubleTap: _patPat,
           child: Row(
             children: [
-              Container(
-                width: 32,
-                height: 32,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                      colors: [context.xi.primary, context.xi.accent]),
-                ),
-                child: Text(CharacterStore.I.profile.initial,
-                    style: const TextStyle(
-                        fontSize: 14,
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600)),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                          colors: [context.xi.primary, context.xi.accent]),
+                    ),
+                    child: Text(CharacterStore.I.profile.initial,
+                        style: const TextStyle(
+                            fontSize: 16,
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      width: 11,
+                      height: 11,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF3DDC97),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: context.xi.bg, width: 2),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1478,24 +1504,29 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         contentPadding:
                             const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(21),
+                            borderRadius: BorderRadius.circular(28),
                             borderSide: BorderSide(color: context.xi.line, width: 0.6)),
                         enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(21),
+                            borderRadius: BorderRadius.circular(28),
                             borderSide: BorderSide(color: context.xi.line, width: 0.6)),
                       ),
                     ),
                   ),
                   IconButton(onPressed: _showEmojiPanel, icon: const Icon(Icons.emoji_emotions_outlined)),
                   IconButton(onPressed: _showAttachMenu, icon: const Icon(Icons.add_circle_outline)),
-                  FilledButton(
-                    onPressed: _busy ? null : _send,
-                    style: FilledButton.styleFrom(
-                        backgroundColor: context.xi.accent,
-                        foregroundColor: context.xi.surface,
-                        minimumSize: const Size(48, 40),
-                        padding: const EdgeInsets.symmetric(horizontal: 12)),
-                    child: const Icon(Icons.send_rounded, size: 18),
+                  GestureDetector(
+                    onTap: _busy ? null : _send,
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                            colors: [context.xi.primary, context.xi.accent]),
+                      ),
+                      child: const Icon(Icons.arrow_forward_rounded,
+                          size: 20, color: Colors.white),
+                    ),
                   ),
                 ],
               ),
@@ -1559,10 +1590,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _timeLabel(String label) {
+    final wave = _MiniWave(color: context.xi.line);
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(label, style: TextStyle(fontSize: 11, color: context.xi.muted)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(width: 34, height: 8, child: CustomPaint(painter: wave)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Text(label,
+                  style: TextStyle(fontSize: 11, color: context.xi.muted)),
+            ),
+            SizedBox(width: 34, height: 8, child: CustomPaint(painter: wave)),
+          ],
+        ),
       ),
     );
   }
@@ -1576,12 +1619,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             topLeft: Radius.circular(18),
             topRight: Radius.circular(18),
             bottomLeft: Radius.circular(18),
-            bottomRight: Radius.circular(6))
+            bottomRight: Radius.circular(8))
         : const BorderRadius.only(
             topLeft: Radius.circular(18),
             topRight: Radius.circular(18),
             bottomRight: Radius.circular(18),
-            bottomLeft: Radius.circular(6));
+            bottomLeft: Radius.circular(8));
     return Row(
       mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2039,4 +2082,32 @@ class _Msg {
     this.attachments = const [],
     this.pending = false,
   });
+}
+
+class _MiniWave extends CustomPainter {
+  final Color color;
+  _MiniWave({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round;
+    final path = Path();
+    const waves = 3.0;
+    for (double x = 0; x <= size.width; x += 1) {
+      final y = size.height / 2 + (size.height / 2 - 1) * sin(x * waves * 2 * 3.14159 / size.width);
+      if (x == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(path, p);
+  }
+
+  @override
+  bool shouldRepaint(covariant _MiniWave oldDelegate) => oldDelegate.color != color;
 }

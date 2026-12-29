@@ -515,7 +515,25 @@ class _ChatsTabState extends State<_ChatsTab> {
                 ),
                 child: Row(
                   children: [
-                    _TideAvatar(size: 56, text: ch.initial),
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        _TideAvatar(size: 56, text: ch.initial),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            width: 13,
+                            height: 13,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF3DDC97),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: xi.soft, width: 2),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
