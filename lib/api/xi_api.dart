@@ -154,6 +154,10 @@ class XiApi {
     });
   }
 
+  Future<Map<String, dynamic>> backupAll() => _get('/api/backup');
+  Future<Map<String, dynamic>> restoreAll(Map<String, dynamic> data) =>
+      _post('/api/restore', data);
+
   Future<Map<String, dynamic>> voice() => _get('/api/voice');
   Future<Map<String, dynamic>> voiceSave(Map<String, dynamic> body) =>
       _post('/api/voice/save', body);

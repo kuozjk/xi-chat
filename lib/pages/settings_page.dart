@@ -7,6 +7,7 @@ import '../api/xi_api.dart';
 import '../audio/xi_notify.dart';
 import '../audio/xi_audio.dart';
 import '../xi_paths.dart';
+import '../picker/xi_picker.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
@@ -230,6 +231,68 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('备份没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _fullBackup() async {
+    await XiAutoLogin.ensure();
+    if (!mounted) return;
+    if (!XiApi.I.loggedIn) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('先连上引擎再备份')));
+      return;
+    }
+    try {
+      final j = await XiApi.I.backupAll();
+      final content = const JsonEncoder.withIndent('  ').convert(j);
+      final now = DateTime.now();
+      final mm = now.month.toString().padLeft(2, '0');
+      final dd = now.day.toString().padLeft(2, '0');
+      final name = 'xi-chat-full-backup-${now.year}$mm$dd.json';
+      final ok = await _ch.invokeMethod<bool>('saveText', {
+        'name': name,
+        'content': content,
+        'mime': 'application/json',
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok == true ? '完整备份存好了' : '没保存成')));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('备份没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    await XiAutoLogin.ensure();
+    if (!mounted) return;
+    if (!XiApi.I.loggedIn) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('先连上引擎再恢复')));
+      return;
+    }
+    final r = await XiPicker.pick('file');
+    if (r == null || !mounted) return;
+    try {
+      final b64 = (r['base64'] ?? '').toString();
+      if (b64.isEmpty) throw Exception('读不到文件内容');
+      final text = utf8.decode(base64Decode(b64));
+      final j = jsonDecode(text);
+      if (j is! Map<String, dynamic>) throw Exception('不是小汐的备份文件');
+      final res = await XiApi.I.restoreAll(j);
+      final re = res['restored'];
+      final m = re is Map ? re : const {};
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              '恢复好了：记忆 ${m['memories'] ?? 0} 条 · 朋友圈 ${m['moments'] ?? 0} 条 · 人设 ${m['persona'] == true ? '已恢复' : '没改'}')));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('恢复没成：$e')));
       }
     }
   }
@@ -611,6 +674,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   _cardNav(context, Icons.save_alt_rounded, '备份聊天记录', '导出成 JSON 文件，存在自己选的位置', _backupChat),
                   _line(context),
                   _cardNav(context, Icons.language_rounded, '导出成网页（HTML）', '能直接用浏览器打开看', _exportHtml),
+                  _line(context),
+                  _cardNav(context, Icons.backup_outlined, '完整备份（不含 Key）', '聊天、记忆、朋友圈、人设打包成 JSON；不含密钥、密码本', _fullBackup),
+                  _line(context),
+                  _cardNav(context, Icons.restore_rounded, '从备份恢复', '合并记忆、朋友圈和人设，不删现有内容', _restoreBackup),
                 ],
               ),
             ),

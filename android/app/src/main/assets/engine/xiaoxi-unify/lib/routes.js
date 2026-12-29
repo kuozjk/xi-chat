@@ -2165,6 +2165,104 @@ async function handleChannelAuthCancel(plugin, req, res) {
 
 
 
+
+/* --------------------------------------------------------------- backup */
+const BACKUP_MEMORY_FILE = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
+function readBackupMemories() {
+  try {
+    const j = JSON.parse(readFileSync(BACKUP_MEMORY_FILE, 'utf8'))
+    return Array.isArray(j.memories) ? j.memories : []
+  } catch { return [] }
+}
+async function handleBackup(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  let chat = []
+  try {
+    const sessionId = await boundSessionId(plugin)
+    const msgs = await loadAllMessages(plugin, sessionId)
+    chat = (msgs || []).map((m) => ({
+      role: String(m.role || ''),
+      text: String(m.text || ''),
+      time: m.time || null,
+      attachments: Array.isArray(m.attachments)
+        ? m.attachments.map((a) => ({ name: a?.name || '', kind: a?.kind || '', size: a?.size || 0 }))
+        : [],
+    }))
+  } catch { /* ignore */ }
+  const memories = readBackupMemories().map((m) => ({
+    id: String(m.id || ''),
+    text: String(m.text || ''),
+    at: m.at || null,
+    category: String(m.category || ''),
+    importance: typeof m.importance === 'number' ? m.importance : null,
+    tags: Array.isArray(m.tags) ? m.tags.slice(0, 6) : [],
+  })).filter((m) => m.text)
+  const moments = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments.slice(-500) : []
+  const persona = plugin.store.state.personaOverride || null
+  sendJson(res, 200, {
+    ok: true,
+    app: 'xi-chat',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    note: '不包含 API Key、密码本、账号凭据；恢复会合并记忆、朋友圈与人设，聊天记录只做留档不自动导入。',
+    data: { chat, memories, moments, persona },
+  })
+}
+async function handleRestore(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 16 * 1024 * 1024)
+  const data = body && typeof body.data === 'object' && body.data ? body.data : body
+  if (!data || typeof data !== 'object') throw new HttpError(400, '备份文件看不懂')
+  const restored = { memories: 0, moments: 0, persona: false }
+  try {
+    if (Array.isArray(data.memories)) {
+      let j = {}
+      try { j = JSON.parse(readFileSync(BACKUP_MEMORY_FILE, 'utf8')) } catch { j = {} }
+      if (!Array.isArray(j.memories)) j.memories = []
+      const seen = new Set(j.memories.map((m) => String(m?.text || '')))
+      for (const m of data.memories) {
+        const text = String(m?.text || '').trim()
+        if (!text || seen.has(text)) continue
+        seen.add(text)
+        j.memories.push({
+          id: String(m.id || ('restore-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8))),
+          text,
+          at: m.at || new Date().toISOString(),
+          category: String(m.category || ''),
+          importance: typeof m.importance === 'number' ? m.importance : null,
+          tags: Array.isArray(m.tags) ? m.tags.slice(0, 6) : [],
+        })
+        restored.memories++
+      }
+      mkdirSync('/root/.dsh/fish-memory', { recursive: true })
+      writeFileSync(BACKUP_MEMORY_FILE, JSON.stringify(j, null, 2))
+    }
+  } catch { /* ignore */ }
+  if (Array.isArray(data.moments)) {
+    const cur = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
+    const seen = new Set(cur.map((m) => String(m?.id || '') + '|' + String(m?.text || '')))
+    for (const m of data.moments) {
+      if (!m || typeof m !== 'object') continue
+      const key = String(m.id || '') + '|' + String(m.text || '')
+      if (seen.has(key)) continue
+      seen.add(key)
+      cur.push(m)
+      restored.moments++
+    }
+    plugin.store.state.moments = cur.slice(-1000)
+  }
+  if (data.persona && typeof data.persona === 'object' && String(data.persona.text || '').trim()) {
+    plugin.store.state.personaOverride = {
+      name: String(data.persona.name || '汐').slice(0, 30),
+      text: String(data.persona.text).slice(0, 20000),
+      updatedAt: Date.now(),
+    }
+    restored.persona = true
+  }
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, restored })
+}
+
 /* ----------------------------------------------------------------- voice */
 function voiceRef(kind) { return kind === 'tts' ? 'XIAOXI_VOICE_TTS_KEY' : 'XIAOXI_VOICE_ASR_KEY' }
 async function handleVoiceConfig(plugin, req, res, url) {
@@ -2625,6 +2723,8 @@ export function createRoutes(plugin) {
     route('exact', '/api/att', byMethod({ GET: (req, res, url) => handleAtt(plugin, req, res, url), HEAD: (req, res, url) => handleAtt(plugin, req, res, url) })),
     route('exact', '/api/asr', byMethod({ POST: (req, res, url) => handleAsr(plugin, req, res, url) })),
     route('exact', '/api/tts', byMethod({ POST: (req, res, url) => handleTts(plugin, req, res, url) })),
+    route('exact', '/api/backup', byMethod({ GET: (req, res, url) => handleBackup(plugin, req, res, url) })),
+    route('exact', '/api/restore', byMethod({ POST: (req, res) => handleRestore(plugin, req, res) })),
     route('exact', '/api/voice', byMethod({ GET: (req, res, url) => handleVoiceConfig(plugin, req, res, url) })),
     route('exact', '/api/voice/save', byMethod({ POST: (req, res) => handleVoiceSave(plugin, req, res) })),
     route('exact', '/api/voice/test', byMethod({ POST: (req, res) => handleVoiceTest(plugin, req, res) })),
