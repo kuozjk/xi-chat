@@ -2216,7 +2216,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       minLines: 1,
                       maxLines: 4,
                       textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
+                      onSubmitted: (_) => _send(
+                          steer: (_status == 'thinking' || _approvals.isNotEmpty)
+                              ? false
+                              : null),
                       decoration: InputDecoration(
                         hintText: '说点什么…',
                         filled: true,
