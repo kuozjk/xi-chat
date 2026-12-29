@@ -1368,7 +1368,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           Expanded(
             child: rows.isEmpty
                 ? Center(
-                    child: Text('和汐说句话吧', style: TextStyle(color: context.xi.muted)))
+                    child: Text('和${CharacterStore.I.profile.name}说句话吧',
+                        style: TextStyle(color: context.xi.muted)))
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
