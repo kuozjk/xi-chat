@@ -834,6 +834,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final active = _status == 'thinking';
     final done = _steps.where((s) => s['done'] == true).length;
     final total = _steps.length;
+    final pct = total == 0 ? 0.0 : done / total;
+    Map<String, dynamic>? cur;
+    for (final s in _steps) {
+      if (s['done'] != true) {
+        cur = s;
+        break;
+      }
+    }
+    final curLabel = cur != null
+        ? _stepLabel(cur)
+        : (total > 0 ? _stepLabel(_steps.last) : '');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: TideCard(
@@ -843,35 +854,77 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           children: [
             Row(
               children: [
-                if (active)
-                  SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: xi.primary),
-                  )
-                else
-                  Icon(Icons.check_circle_rounded, size: 18, color: xi.primary),
-                const SizedBox(width: 8),
-                Text(active ? '正在帮你处理…' : '这一步做完了',
-                    style: TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w600, color: xi.text)),
-                const Spacer(),
-                Text('$done/$total', style: TextStyle(fontSize: 11, color: xi.muted)),
+                SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: CircularProgressIndicator(
+                          value: pct,
+                          strokeWidth: 3,
+                          backgroundColor: xi.soft,
+                          color: xi.primary,
+                        ),
+                      ),
+                      Text('${(pct * 100).round()}%',
+                          style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w600,
+                              color: xi.primary)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(active ? '正在帮你处理…' : '这一步做完了',
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: xi.text)),
+                      if (curLabel.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                              '第 ${done + (active ? 1 : 0)}/$total 步 · $curLabel',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: xi.muted)),
+                        ),
+                    ],
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: pct,
+                minHeight: 5,
+                backgroundColor: xi.soft,
+                color: xi.primary,
+              ),
+            ),
+            const SizedBox(height: 8),
             for (final s in _steps.skip(_steps.length > 4 ? _steps.length - 4 : 0))
               Padding(
-                padding: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.only(top: 3),
                 child: Row(
                   children: [
                     Icon(
                       s['done'] == true
                           ? (s['ok'] == false
                               ? Icons.cancel_outlined
-                              : Icons.check_circle_outline)
-                          : Icons.radio_button_unchecked,
-                      size: 14,
+                              : Icons.check_rounded)
+                          : Icons.circle,
+                      size: 13,
                       color: s['done'] == true
                           ? (s['ok'] == false ? xi.danger : xi.primary)
                           : xi.muted,

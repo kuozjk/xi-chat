@@ -378,6 +378,68 @@ class _ChatsTabState extends State<_ChatsTab> {
     return '';
   }
 
+  Widget _chatRow(BuildContext context, Map<String, dynamic> item) {
+    final xi = context.xi;
+    final ch = CharacterStore.I.profile;
+    final title = ((item['title'] ?? '').toString().trim().isEmpty)
+        ? '新聊天'
+        : item['title'].toString();
+    final sid = item['sessionId'].toString();
+    final preview = (item['preview'] ?? item['lastText'] ?? '').toString().trim();
+    final avatarText = (item['title'] ?? '').toString().trim().isEmpty
+        ? ch.initial
+        : title.substring(0, 1);
+    return TideCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onTap: () => _open(sid),
+      child: Row(
+        children: [
+          _TideAvatar(size: 40, text: avatarText),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: xi.text)),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(_time(item['updatedAt']),
+                        style: TextStyle(fontSize: 11, color: xi.muted)),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  preview.isEmpty
+                      ? (sid == _bound ? '正在聊这个' : '点开聊聊')
+                      : preview,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: xi.muted),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: '改名字',
+            onPressed: () =>
+                _rename(item['sessionId'].toString(), (item['title'] ?? '').toString()),
+            icon: Icon(Icons.more_horiz, size: 20, color: xi.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
@@ -400,14 +462,6 @@ class _ChatsTabState extends State<_ChatsTab> {
                   Text('DSH Chat',
                       style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
                   const Spacer(),
-                  _RoundIconButton(
-                    icon: _searching ? Icons.close : Icons.search,
-                    onTap: () => setState(() {
-                      _searching = !_searching;
-                      if (!_searching) _query = '';
-                    }),
-                  ),
-                  const SizedBox(width: 8),
                   _RoundIconButton(icon: Icons.add, onTap: _new),
                 ],
               ),
@@ -461,14 +515,16 @@ class _ChatsTabState extends State<_ChatsTab> {
                 ),
                 child: Row(
                   children: [
-                    _TideAvatar(size: 40, text: ch.initial),
-                    const SizedBox(width: 12),
+                    _TideAvatar(size: 56, text: ch.initial),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('当前角色 · ${ch.name}',
-                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: xi.text)),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: xi.text)),
                           const SizedBox(height: 2),
                           Text('在线 · ${ch.relation}', style: TextStyle(fontSize: 11, color: xi.muted)),
                         ],
@@ -530,47 +586,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                 )
               else
                 for (final item in visible)
-                  TideCard(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    onTap: () => _open(item['sessionId'].toString()),
-                    child: Row(
-                      children: [
-                        _TideAvatar(size: 40, text: ch.initial),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                ((item['title'] ?? '').toString().trim().isEmpty)
-                                    ? '新聊天'
-                                    : item['title'].toString(),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 15, fontWeight: FontWeight.w600, color: xi.text),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                item['sessionId'] == _bound
-                                    ? '当前 · ${_time(item['updatedAt'])}'
-                                    : _time(item['updatedAt']),
-                                style: TextStyle(fontSize: 11, color: xi.muted),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        IconButton(
-                          tooltip: '改名字',
-                          onPressed: () => _rename(
-                              item['sessionId'].toString(), (item['title'] ?? '').toString()),
-                          icon: Icon(Icons.more_horiz, size: 20, color: xi.muted),
-                        ),
-                      ],
-                    ),
-                  ),
+                  _chatRow(context, item),
             ],
           ),
         ),
