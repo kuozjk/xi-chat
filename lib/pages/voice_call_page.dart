@@ -83,6 +83,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
 
   Future<void> _speak(String id) async {
     if (_muted) return;
+    if (!AppPrefs.I.callAutoRead) return;
     if (AppPrefs.I.systemTts) {
       if (_lastText.trim().isNotEmpty) await XiAudio.speakSystem(_lastText);
       return;

@@ -472,7 +472,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     builder: (_, __) => _cardNav(context, Icons.graphic_eq_rounded, '语音', null,
                         () => Navigator.of(context).push(MaterialPageRoute(
                             builder: (_) => const VoicePage())),
-                        trailing: AppPrefs.I.systemTts ? '手机自带' : '温柔版A'),
+                        trailing: AppPrefs.I.ttsLabel),
                   ),
                 ],
               ),

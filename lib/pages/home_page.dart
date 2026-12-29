@@ -1188,7 +1188,7 @@ class _MeTabState extends State<_MeTab> {
                       leading: TideIconCircle(
                           child: Icon(Icons.graphic_eq_rounded, size: 16)),
                       title: '语音',
-                      trailingText: AppPrefs.I.systemTts ? '手机自带' : '温柔版A',
+                      trailingText: AppPrefs.I.ttsLabel,
                       onTap: () => _open(const VoicePage()),
                     ),
                     _divider(context),

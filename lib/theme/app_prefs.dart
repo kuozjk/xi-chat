@@ -14,6 +14,19 @@ class AppPrefs extends ChangeNotifier {
   bool get systemTts => _systemTts;
   String _ttsMode = 'breeze';
   String get ttsMode => _ttsMode;
+
+  String get ttsLabel {
+    switch (_ttsMode) {
+      case 'system':
+        return '手机自带';
+      case 'deepseek':
+        return 'DeepSeek 声音';
+      case 'openai':
+        return '自定义语音';
+      default:
+        return '温柔版A';
+    }
+  }
   double _ttsSpeed = 1.0;
   double get ttsSpeed => _ttsSpeed;
   String _asrMode = 'auto';

@@ -97,7 +97,7 @@ class MyXiPage extends StatelessWidget {
                           leading: TideIconCircle(
                               child: Icon(Icons.graphic_eq_rounded, size: 16)),
                           title: '朗读',
-                          subtitle: AppPrefs.I.systemTts ? '手机自带声音' : '温柔版A',
+                          subtitle: AppPrefs.I.ttsLabel,
                           onTap: () => Navigator.of(context).push(MaterialPageRoute(
                               builder: (_) => const SettingsPage())),
                         ),
