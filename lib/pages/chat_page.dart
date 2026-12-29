@@ -57,6 +57,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String? _failedUserText;
   String _failedHint = '';
   bool _turnFailed = false;
+  Map<String, dynamic>? _goal;
+  bool _goalAvailable = true;
+  Timer? _goalTimer;
   bool _hasMore = false;
   bool _loadingOlder = false;
   int? _olderBefore;
@@ -76,6 +79,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     _controller.addListener(_onDraftChanged);
+    _goalTimer = Timer.periodic(const Duration(seconds: 3), (_) => _loadGoal(silent: true));
     XiNotify.chatOpen = true;
     XiNotify.unread.value = 0;
     _restoreDraft();
@@ -141,6 +145,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
     _draftTimer?.cancel();
+    _goalTimer?.cancel();
     try { XiPaths.file(_draftName).writeAsString(_controller.text); } catch (_) {}
     _controller.removeListener(_onDraftChanged);
     XiAudio.stop();
@@ -260,6 +265,231 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _loadGoal({bool silent = false}) async {
+    if (!XiApi.I.loggedIn) return;
+    try {
+      final j = await XiApi.I.goalGet();
+      if (!mounted) return;
+      final g = j['goal'];
+      setState(() {
+        _goalAvailable = j['available'] != false;
+        _goal = g is Map ? Map<String, dynamic>.from(g) : null;
+      });
+    } catch (_) {
+      if (!silent && mounted) {
+        setState(() => _goalAvailable = false);
+      }
+    }
+  }
+
+  Future<void> _goalAction(String action, {Map<String, dynamic> extra = const {}}) async {
+    if (_goal == null && action != 'create') return;
+    setState(() => _goalBusy = true);
+    try {
+      final j = await XiApi.I.goalAction({
+        'action': action,
+        if (_goal != null) 'revision': _goal!['revision'] ?? 0,
+        ...extra,
+      });
+      if (!mounted) return;
+      final g = j['goal'];
+      setState(() => _goal = g is Map ? Map<String, dynamic>.from(g) : null);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$e')));
+      }
+      await _loadGoal(silent: true);
+    } finally {
+      if (mounted) setState(() => _goalBusy = false);
+    }
+  }
+
+  Future<void> _goalDialog() async {
+    final g = _goal;
+    if (g == null) {
+      final ctl = TextEditingController();
+      int rounds = 20;
+      final ok = await showGlassDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: const Text('设一个自动目标'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('我会自己一轮轮往下做到完成，你随时能暂停、继续或改目标。',
+                    style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: ctl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                      hintText: '要做什么？比如：把语音页剩余功能做完并检查一遍'),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text('最多自动跑', style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+                    const SizedBox(width: 6),
+                    DropdownButton<int>(
+                      value: rounds,
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(value: 10, child: Text('10 轮', style: TextStyle(fontSize: 12))),
+                        DropdownMenuItem(value: 20, child: Text('20 轮', style: TextStyle(fontSize: 12))),
+                        DropdownMenuItem(value: 50, child: Text('50 轮', style: TextStyle(fontSize: 12))),
+                        DropdownMenuItem(value: 100, child: Text('100 轮', style: TextStyle(fontSize: 12))),
+                      ],
+                      onChanged: (v) => setS(() => rounds = v ?? 20),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('算了')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('开始')),
+            ],
+          ),
+        ),
+      );
+      if (ok != true) return;
+      final text = ctl.text.trim();
+      if (text.isEmpty) return;
+      await _goalAction('create',
+          extra: {'objective': text, 'maxGoalRounds': rounds});
+      return;
+    }
+    final ctl = TextEditingController(text: (g['objective'] ?? '').toString());
+    final phase = (g['phase'] ?? '').toString();
+    await showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('自动目标'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: ctl,
+              maxLines: 3,
+              decoration: const InputDecoration(labelText: '目标内容'),
+            ),
+            const SizedBox(height: 8),
+            Text(
+                '第 ${g['roundsStarted'] ?? 0}/${g['maxGoalRounds'] ?? 0} 轮 · 状态：${_goalPhaseLabel(phase)}',
+                style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await _goalAction('edit', extra: {'objective': ctl.text.trim()});
+              },
+              child: const Text('保存修改')),
+          FilledButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.push(
+                    ctx,
+                    MaterialPageRoute(
+                        builder: (_) => const ModelPage()));
+              },
+              child: const Text('换模型')),
+        ],
+      ),
+    );
+  }
+
+  String _goalPhaseLabel(String phase) {
+    if (phase == 'active') return '进行中（自己接着做）';
+    if (phase == 'paused') return '已暂停';
+    if (phase == 'blocked') return '被卡住了';
+    if (phase == 'complete') return '已完成';
+    return phase;
+  }
+
+  Widget _goalBar() {
+    final g = _goal;
+    if (g == null) return const SizedBox.shrink();
+    final xi = context.xi;
+    final phase = (g['phase'] ?? '').toString();
+    final active = phase == 'active';
+    final objective = (g['objective'] ?? '').toString();
+    final rounds = '${g['roundsStarted'] ?? 0}/${g['maxGoalRounds'] ?? 0} 轮';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+      decoration: BoxDecoration(
+        color: xi.soft,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+            color: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0x33FFFFFF)
+                : const Color(0xE6FFFFFF)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.flag_rounded, size: 18, color: active ? xi.primary : xi.muted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: GestureDetector(
+              onTap: _goalDialog,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(objective,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: xi.text)),
+                  Text('自动目标 · ${_goalPhaseLabel(phase)} · $rounds',
+                      style: TextStyle(fontSize: 10, color: xi.muted)),
+                ],
+              ),
+            ),
+          ),
+          if (active)
+            IconButton(
+              tooltip: '暂停',
+              visualDensity: VisualDensity.compact,
+              onPressed: _goalBusy ? null : () => _goalAction('pause'),
+              icon: Icon(Icons.pause_circle_outline, size: 22, color: xi.primary),
+            )
+          else if (phase == 'paused' || phase == 'blocked')
+            IconButton(
+              tooltip: '继续',
+              visualDensity: VisualDensity.compact,
+              onPressed: _goalBusy ? null : () => _goalAction('resume'),
+              icon: Icon(Icons.play_circle_outline, size: 22, color: xi.primary),
+            ),
+          PopupMenuButton<String>(
+            tooltip: '目标操作',
+            onSelected: (v) {
+              if (v == 'edit') _goalDialog();
+              if (v == 'complete') _goalAction('complete');
+              if (v == 'clear') _goalAction('clear');
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('看/改目标')),
+              PopupMenuItem(value: 'complete', child: Text('标记完成')),
+              PopupMenuItem(value: 'clear', child: Text('清除目标')),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _boot() async {
     await XiAutoLogin.ensure();
     if (!mounted) return;
@@ -277,6 +507,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _loadPerm();
     _loadApprovals();
     _loadPlan();
+    _loadGoal(silent: true);
     _loadMood();
     _loadQueue();
   }
@@ -1845,6 +2076,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           PopupMenuButton<String>(
             onSelected: (v) {
               if (v == 'plan') _togglePlan();
+              if (v == 'goal') _goalDialog();
               if (v == 'perm') {
                 Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => const PermissionPage()))
@@ -1858,6 +2090,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 value: 'plan',
                 child: Text(_planActive ? '先出方案：开（点掉落）' : '先出方案：关（点开）'),
               ),
+              PopupMenuItem(
+                  value: 'goal',
+                  child: Text(_goal == null ? '自动目标（自己接着做）…' : '自动目标…')),
               const PopupMenuItem(value: 'perm', child: Text('权限')),
               const PopupMenuItem(value: 'export', child: Text('导出聊天记录')),
               const PopupMenuItem(value: 'refresh', child: Text('刷新')),
@@ -1893,6 +2128,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_mood != null) _moodPill(),
           if (_offline) _offlineBar(),
           if (_autoAllow) _autoAllowBar(),
+          if (_goal != null && ((_goal!['phase'] ?? '').toString()) != 'cleared') _goalBar(),
           if (_planActive) _planBar(),
           Expanded(
             child: rows.isEmpty

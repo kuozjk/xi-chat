@@ -55,7 +55,7 @@ class _AboutPageState extends State<AboutPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('当前：0.4.4'),
+              const Text('当前：0.4.5'),
               const SizedBox(height: 4),
               Text('最新发布：${tag.isEmpty ? '（没有）' : tag}'),
               if (url.isEmpty) ...[
@@ -152,7 +152,7 @@ class _AboutPageState extends State<AboutPage> {
                 const SizedBox(height: 10),
                 const Text('DSH Chat', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
-                Text('版本 0.4.4', style: TextStyle(fontSize: 12, color: xi.muted)),
+                Text('版本 0.4.5', style: TextStyle(fontSize: 12, color: xi.muted)),
               ],
             ),
           ),
@@ -206,7 +206,7 @@ class _AboutPageState extends State<AboutPage> {
               onTap: () => showLicensePage(
                 context: context,
                 applicationName: 'DSH Chat',
-                applicationVersion: '0.4.4',
+                applicationVersion: '0.4.5',
               ),
             ),
           ),

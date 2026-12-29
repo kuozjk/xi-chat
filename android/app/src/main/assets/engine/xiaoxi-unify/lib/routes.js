@@ -1670,6 +1670,60 @@ async function handlePlan(plugin, req, res, url) {
   sendJson(res, 200, { ok: true, native: false, active: plugin.store.state.planMode === true, pending: false })
 }
 
+
+/* ------------------------------------------------------------------ goal */
+async function handleGoal(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const sessionId = await boundSessionId(plugin)
+  const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
+  const goals = plugin.ctx.get?.('goals')
+  const method = String(req.method || 'GET').toUpperCase()
+  if (!agent || !goals || typeof goals.get !== 'function') {
+    if (method === 'GET') { sendJson(res, 200, { ok: true, available: false, goal: null }); return }
+    throw new HttpError(503, '这台引擎还不支持自动目标，更新引擎环境后再试')
+  }
+  if (method === 'GET') {
+    sendJson(res, 200, { ok: true, available: true, goal: goals.get(agent) ?? null })
+    return
+  }
+  const body = await readJson(req, 8 * 1024)
+  const action = String(body.action || '')
+  try {
+    const cur = goals.get(agent)
+    const rev = Number(body.revision ?? cur?.revision ?? 0)
+    if (action === 'create') {
+      const objective = String(body.objective || '').trim().slice(0, 2000)
+      if (!objective) throw new HttpError(400, '先写目标')
+      const max = Math.max(1, Math.min(200, Number(body.maxGoalRounds) || 20))
+      goals.create(agent, { objective, maxGoalRounds: max })
+    } else if (action === 'resume') {
+      goals.resume(agent, rev)
+    } else if (action === 'pause') {
+      goals.pause(agent, rev)
+    } else if (action === 'complete') {
+      goals.complete(agent, rev)
+    } else if (action === 'clear') {
+      goals.clear(agent, rev)
+    } else if (action === 'edit') {
+      const patch = {}
+      if (typeof body.objective === 'string' && body.objective.trim()) patch.objective = body.objective.trim().slice(0, 2000)
+      if (body.maxGoalRounds !== undefined) patch.maxGoalRounds = Math.max(1, Math.min(200, Number(body.maxGoalRounds) || 20))
+      if (!Object.keys(patch).length) throw new HttpError(400, '没改什么')
+      goals.edit(agent, rev, patch)
+    } else {
+      throw new HttpError(400, '不认识的目标操作')
+    }
+    sendJson(res, 200, { ok: true, available: true, goal: goals.get(agent) ?? null })
+  } catch (e) {
+    if (e instanceof HttpError) throw e
+    const msg = String(e?.message || '')
+    if (msg.includes('already exists')) throw new HttpError(409, '已经有一个目标了，先完成或清除它')
+    if (msg.includes('exhausted')) throw new HttpError(409, '这个目标的轮数用完了，可以改大轮数再继续')
+    if (msg.includes('cannot ')) throw new HttpError(409, '现在这个状态不能这么操作')
+    throw new HttpError(503, '目标没弄成：' + msg.slice(0, 120))
+  }
+}
+
 /* ------------------------------------------------------------------- pat */
 
 async function handlePat(plugin, req, res, url) {
@@ -2776,6 +2830,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url), POST: (req, res) => handlePersonaSave(plugin, req, res) })),
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),
+    route('exact', '/api/goal', byMethod({ GET: (req, res, url) => handleGoal(plugin, req, res, url), POST: (req, res, url) => handleGoal(plugin, req, res, url) })),
     route('exact', '/api/mood', byMethod({ GET: (req, res, url) => handleMood(plugin, req, res, url) })),
     route('exact', '/api/approvals', byMethod({ GET: (req, res, url) => handleApprovals(plugin, req, res, url) })),
     route('exact', '/api/approval', byMethod({ POST: (req, res) => handleApprovalAnswer(plugin, req, res) })),

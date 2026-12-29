@@ -158,6 +158,10 @@ class XiApi {
     });
   }
 
+  Future<Map<String, dynamic>> goalGet() => _get('/api/goal');
+  Future<Map<String, dynamic>> goalAction(Map<String, dynamic> body) =>
+      _post('/api/goal', body);
+
   Future<Map<String, dynamic>> backupAll() => _get('/api/backup');
   Future<Map<String, dynamic>> restoreAll(Map<String, dynamic> data) =>
       _post('/api/restore', data);
