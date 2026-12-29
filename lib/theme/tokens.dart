@@ -173,7 +173,8 @@ ThemeData xiTheme(bool dark) {
           side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: p.surface,
+      backgroundColor:
+          dark ? const Color(0xF20E2832) : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -216,7 +217,7 @@ ThemeData xiTheme(bool dark) {
           borderSide: BorderSide(color: p.primary, width: 1.4)),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: p.surface,
+      color: dark ? const Color(0xF2102630) : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 6,
       shape: RoundedRectangleBorder(
