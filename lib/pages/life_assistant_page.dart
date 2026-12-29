@@ -183,6 +183,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
   Future<void> _loadA11y() async {
     try {
       await _ch.invokeMethod('setPhoneBlocklist', {'list': AppPrefs.I.sensitiveApps});
+      await _ch.invokeMethod('setPhoneControl', {'on': AppPrefs.I.phoneControl});
     } catch (_) {}
     try {
       final on = await _ch.invokeMethod<bool>('isAccessibilityEnabled');
@@ -231,6 +232,24 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                 ],
               ),
               const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('允许小汐看屏幕和操作手机（默认关，开了才生效）',
+                        style: TextStyle(fontSize: 12, color: xi.text)),
+                  ),
+                  Switch(
+                    value: AppPrefs.I.phoneControl,
+                    onChanged: (v) async {
+                      await AppPrefs.I.setPhoneControl(v);
+                      try {
+                        await _ch.invokeMethod('setPhoneControl', {'on': v});
+                      } catch (_) {}
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ],
+              ),
               Text('读屏拿到的只有屏幕文字和控件，不会截图、不读密码框；在「权限」页选「先问我再动」后，每次动手都要你批准。',
                   style: TextStyle(fontSize: 11, height: 1.4, color: xi.muted)),
               const SizedBox(height: 6),

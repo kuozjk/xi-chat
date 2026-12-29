@@ -330,6 +330,13 @@ public final class PhoneBridge {
 
     private static final String DEFAULT_BLOCKLIST = "com.android.settings,com.eg.android.AlipayGphone,com.tencent.mm,com.unionpay,com.icbc,com.chinamworld.main";
 
+    private static boolean phoneEnabled(Context ctx) {
+        try {
+            return ctx.getSharedPreferences("xi-phone", Context.MODE_PRIVATE)
+                .getBoolean("enabled", false);
+        } catch (Exception ignored) { return false; }
+    }
+
     private static boolean phoneBlocked(Context ctx, String pkg) {
         if (pkg == null || pkg.isEmpty()) return false;
         try {
@@ -349,7 +356,10 @@ public final class PhoneBridge {
         String text = "";
         boolean error = false;
         try {
-        if ("screen".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
+        if (!phoneEnabled(appContext)) {
+            text = "手机操控在 App 里是关着的，需要你在『生活助手 → 手机操控』里打开允许开关";
+            error = true;
+        } else if ("screen".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
             text = "当前应用在敏感名单里，小汐不碰（可以在生活助手页的『敏感 App 黑名单』里调整）";
             error = true;
         } else if ("tap".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {

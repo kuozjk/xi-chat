@@ -664,6 +664,16 @@ class MainActivity : FlutterActivity() {
                         result.success(pendingOpenChat)
                         pendingOpenChat = false
                     }
+                    "setPhoneControl" -> {
+                        try {
+                            val on = call.argument<Boolean>("on") == true
+                            getSharedPreferences("xi-phone", MODE_PRIVATE).edit()
+                                .putBoolean("enabled", on).apply()
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("phone_ctl_failed", e.message, null)
+                        }
+                    }
                     "setPhoneBlocklist" -> {
                         try {
                             val list = call.argument<String>("list") ?: ""
