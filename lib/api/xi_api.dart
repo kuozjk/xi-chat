@@ -209,6 +209,9 @@ class XiApi {
   Future<Map<String, dynamic>> setProactive(bool on) =>
       _post('/api/proactive', {'on': on});
 
+  Future<Map<String, dynamic>> setProactiveCfg(Map<String, dynamic> body) =>
+      _post('/api/proactive', body);
+
   Future<Map<String, dynamic>> exportChat() => _get('/api/export');
 
   Future<String> exportHtml() => _getText('/api/export?format=html');

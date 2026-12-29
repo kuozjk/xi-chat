@@ -717,42 +717,33 @@ async function findProactiveTasks(plugin) {
   return (page?.items || []).filter((task) => String(task?.title || '').startsWith(PROACTIVE_PREFIX))
 }
 
-async function handleProactive(plugin, req, res, url) {
-  if (!ensureAuthed(plugin, req, res, url)) return
-  if (req.method === 'GET') {
-    let tasks = 0
-    try { tasks = (await findProactiveTasks(plugin)).length } catch { /* lazy status */ }
-    sendJson(res, 200, { ok: true, proactive: { on: plugin.store.state.proactive === true, tasks } })
-    return
+function todayShanghai() {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
+  } catch { return new Date().toISOString().slice(0, 10) }
+}
+function proactiveCfg(plugin) {
+  const c = plugin.store.state.proactiveCfg || {}
+  return {
+    careLevel: ['low', 'normal', 'high'].includes(c.careLevel) ? c.careLevel : 'normal',
+    dailyMax: Math.max(1, Math.min(3, Number(c.dailyMax) || 2)),
   }
-  const body = await readJson(req, 64 * 1024)
-  const on = body.on === true
+}
+function proactiveSlots(cfg) {
+  let slots = PROACTIVE_SLOTS
+  if (cfg.careLevel === 'low') slots = PROACTIVE_SLOTS.filter((x) => x.label === '晚上')
+  else if (cfg.careLevel === 'normal') slots = PROACTIVE_SLOTS.filter((x) => x.label !== '早上')
+  return slots.slice(0, cfg.dailyMax)
+}
+async function rebuildProactive(plugin, sessionId, existing) {
   const schedule = plugin.ctx.get?.('schedule')
-  if (!schedule || typeof schedule.create !== 'function' || typeof schedule.edit !== 'function') {
-    throw new HttpError(503, '本体的定时任务服务还没准备好，主动找你暂时打不开')
+  const cfg = proactiveCfg(plugin)
+  for (const task of existing) {
+    try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
   }
-  const sessionId = await boundSessionId(plugin)
-  const existing = await findProactiveTasks(plugin)
-  if (!on) {
-    for (const task of existing) {
-      await schedule.edit({ id: task.id, action: 'delete' }, sessionId)
-    }
-    plugin.store.state.proactive = false
-    plugin.store.save()
-    sendJson(res, 200, { ok: true, proactive: { on: false, tasks: 0 } })
-    return
-  }
-  if (existing.length === PROACTIVE_SLOTS.length) {
-    plugin.store.state.proactive = true
-    plugin.store.save()
-    sendJson(res, 200, { ok: true, proactive: { on: true, tasks: existing.length } })
-    return
-  }
-  // Rebuild a complete set when an older/partial set is present.
-  for (const task of existing) await schedule.edit({ id: task.id, action: 'delete' }, sessionId)
   const created = []
   try {
-    for (const slot of PROACTIVE_SLOTS) {
+    for (const slot of proactiveSlots(cfg)) {
       const task = await schedule.create({
         title: `${PROACTIVE_PREFIX}${slot.label}`,
         prompt: PROACTIVE_PROMPT,
@@ -763,13 +754,88 @@ async function handleProactive(plugin, req, res, url) {
     }
   } catch (error) {
     for (const task of created) {
-      try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore cleanup */ }
+      try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
     }
     throw new HttpError(503, `主动找你开启失败：${error?.message || '定时任务没建成'}`)
   }
-  plugin.store.state.proactive = true
-  plugin.store.save()
-  sendJson(res, 200, { ok: true, proactive: { on: true, tasks: created.length } })
+  return created.length
+}
+
+async function handleProactive(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const schedule = plugin.ctx.get?.('schedule')
+  if (!schedule || typeof schedule.create !== 'function' || typeof schedule.edit !== 'function' || typeof schedule.list !== 'function') {
+    throw new HttpError(503, '本体的定时任务服务还没准备好，主动找你暂时打不开')
+  }
+  const sessionId = await boundSessionId(plugin)
+  let existing = await findProactiveTasks(plugin)
+  const cfg = proactiveCfg(plugin)
+  const today = todayShanghai()
+  const quietDate = String(plugin.store.state.proactiveQuiet || '')
+  const isPost = String(req.method || 'GET').toUpperCase() === 'POST'
+  let body = {}
+  if (isPost) body = await readJson(req, 8 * 1024)
+  // 新的一天自动恢复
+  if (quietDate && quietDate !== today) {
+    plugin.store.state.proactiveQuiet = ''
+    try { plugin.store.save() } catch { /* ignore */ }
+  }
+  const quietToday = String(plugin.store.state.proactiveQuiet || '') === today
+  let on = plugin.store.state.proactive === true
+  if (isPost) {
+    if (typeof body.careLevel === 'string' && ['low', 'normal', 'high'].includes(body.careLevel)) {
+      plugin.store.state.proactiveCfg = { ...proactiveCfg(plugin), careLevel: body.careLevel }
+    }
+    if (body.dailyMax !== undefined) {
+      plugin.store.state.proactiveCfg = { ...proactiveCfg(plugin), dailyMax: Math.max(1, Math.min(3, Number(body.dailyMax) || 1)) }
+    }
+    if (body.quietToday === true) {
+      plugin.store.state.proactiveQuiet = today
+      for (const task of existing) {
+        try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
+      }
+      existing = []
+    }
+    if (typeof body.on === 'boolean') on = body.on
+    plugin.store.state.proactive = on
+    plugin.store.save()
+  } else if (on && !quietToday && existing.length === 0) {
+    on = false
+  } else if (on && !quietToday && existing.length > 0) {
+    const want = proactiveSlots(proactiveCfg(plugin)).length
+    if (existing.length !== want) {
+      // 设置变了：重建
+      await rebuildProactive(plugin, sessionId, existing)
+      existing = await findProactiveTasks(plugin)
+    }
+  }
+  if (isPost) {
+    const cfgNow = proactiveCfg(plugin)
+    const quietNow = String(plugin.store.state.proactiveQuiet || '') === today
+    if (!on) {
+      for (const task of existing) {
+        try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
+      }
+      existing = []
+    } else if (!quietNow) {
+      const want = proactiveSlots(cfgNow).length
+      if (existing.length !== want) {
+        await rebuildProactive(plugin, sessionId, existing)
+        existing = await findProactiveTasks(plugin)
+      }
+    }
+  }
+  const c = proactiveCfg(plugin)
+  sendJson(res, 200, {
+    ok: true,
+    proactive: {
+      on: plugin.store.state.proactive === true,
+      tasks: existing.length,
+      careLevel: c.careLevel,
+      dailyMax: c.dailyMax,
+      quietToday: String(plugin.store.state.proactiveQuiet || '') === today,
+    },
+  })
 }
 
 async function handleExport(plugin, req, res, url) {

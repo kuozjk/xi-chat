@@ -1,6 +1,7 @@
 import 'dart:convert';
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
+import '../api/xi_api.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -18,6 +19,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
   static const _ch = MethodChannel('xi/audio');
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
+  Map<String, dynamic>? _proactive;
   bool _usageGranted = true;
   List<Map<String, dynamic>> _usage = [];
   bool _notifGranted = false;
@@ -45,6 +47,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
     }
     await _loadUsage();
     await _loadNotif();
+    _loadProactive();
   }
 
   Future<void> _loadNotif() async {
@@ -173,6 +176,101 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
       await _ch.invokeMethod('reminderDelete', {'id': m['id']});
       await _load();
     } catch (_) {}
+  }
+
+  Future<void> _loadProactive() async {
+    try {
+      final j = await XiApi.I.proactive();
+      if (!mounted) return;
+      final p = j['proactive'];
+      setState(() => _proactive = p is Map ? Map<String, dynamic>.from(p) : null);
+    } catch (_) {}
+  }
+
+  Future<void> _saveProactive(Map<String, dynamic> body) async {
+    try {
+      final j = await XiApi.I.setProactiveCfg(body);
+      if (!mounted) return;
+      final p = j['proactive'];
+      setState(() => _proactive = p is Map ? Map<String, dynamic>.from(p) : null);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没改成：$e')));
+      }
+    }
+  }
+
+  Widget _proactiveSection(BuildContext context) {
+    final xi = context.xi;
+    final cfg = _proactive ?? const <String, dynamic>{};
+    final on = cfg['on'] == true;
+    final level = (cfg['careLevel'] ?? 'normal').toString();
+    final dailyMax = (cfg['dailyMax'] as num?)?.toInt() ?? 2;
+    final quiet = cfg['quietToday'] == true;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TideSectionTitle('主动找你', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+        TideCard(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('开关在首页「我」页；这里调她多关心你一点',
+                  style: TextStyle(fontSize: 11, color: xi.muted)),
+              const SizedBox(height: 8),
+              Text('关心程度', style: TextStyle(fontSize: 12, color: xi.muted)),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final l in [('low', '少一点'), ('normal', '正常'), ('high', '多一点')])
+                    ChoiceChip(
+                      label: Text(l.$2, style: const TextStyle(fontSize: 12)),
+                      selected: level == l.$1,
+                      onSelected: on ? (_) => _saveProactive({'careLevel': l.$1}) : null,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text('每天最多主动发几条', style: TextStyle(fontSize: 12, color: xi.muted)),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final n in [1, 2, 3])
+                    ChoiceChip(
+                      label: Text('$n 条', style: const TextStyle(fontSize: 12)),
+                      selected: dailyMax == n,
+                      onSelected: on ? (_) => _saveProactive({'dailyMax': n}) : null,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('今天别管我（今天不发主动消息，明天自动恢复）',
+                        style: TextStyle(fontSize: 12, color: xi.text)),
+                  ),
+                  Switch(
+                    value: quiet,
+                    onChanged: (v) => _saveProactive({'quietToday': v}),
+                  ),
+                ],
+              ),
+              if (!on)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text('现在是关的，先在首页「我」页打开主动找你',
+                      style: TextStyle(fontSize: 11, color: xi.muted)),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -337,7 +435,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                 ],
               ],
               if (on) ...[
-                TideSectionTitle('提醒清单', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                _proactiveSection(context),
+              TideSectionTitle('提醒清单', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                 if (_loading)
                   const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
                 else if (_items.isEmpty)
