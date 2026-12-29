@@ -8,7 +8,7 @@ class ThemeController extends ChangeNotifier {
   static final ThemeController I = ThemeController._();
   ThemeController._();
 
-  ThemeMode _mode = ThemeMode.system;
+  ThemeMode _mode = ThemeMode.light;
   ThemeMode get mode => _mode;
 
   File get _file => XiPaths.file('xi_theme.json');
@@ -19,7 +19,8 @@ class ThemeController extends ChangeNotifier {
       _mode = switch (j['mode']) {
         'light' => ThemeMode.light,
         'dark' => ThemeMode.dark,
-        _ => ThemeMode.system,
+        'system' => ThemeMode.system,
+        _ => ThemeMode.light,
       };
       notifyListeners();
     } catch (_) {}

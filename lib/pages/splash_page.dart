@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
 import '../theme/app_prefs.dart';
+import '../theme/tokens.dart';
 import '../xi_paths.dart';
 import 'home_page.dart';
 import 'welcome_page.dart';
@@ -70,19 +71,14 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final reduce = AppPrefs.I.reduceMotion;
+    final xi = context.xi;
     return GestureDetector(
       onTap: _go,
       behavior: HitTestBehavior.opaque,
       child: Scaffold(
-        backgroundColor: const Color(0xFF03161F),
+        backgroundColor: Colors.transparent,
         body: DecoratedBox(
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF03161F), Color(0xFF0A3A48)],
-            ),
-          ),
+          decoration: const BoxDecoration(color: Colors.transparent),
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -108,23 +104,23 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                           child: child,
                         ),
                       ),
-                      child: const Column(
+                      child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
                             'DSH Chat',
                             style: TextStyle(
-                              color: Colors.white,
+                              color: xi.text,
                               fontSize: 34,
                               fontWeight: FontWeight.w700,
                               letterSpacing: 1.2,
                             ),
                           ),
-                          SizedBox(height: 10),
+                          const SizedBox(height: 10),
                           Text(
                             '陪你说说话，也帮你把事办了',
                             style: TextStyle(
-                              color: Color(0xFFB9DDE6),
+                              color: xi.muted,
                               fontSize: 13,
                               letterSpacing: 0.4,
                             ),
@@ -142,7 +138,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                             width: 132,
                             height: 4,
                             decoration: BoxDecoration(
-                              color: Colors.white.withValues(alpha: 0.16),
+                              color: xi.line.withValues(alpha: 0.6),
                               borderRadius: BorderRadius.circular(2),
                             ),
                             child: FractionallySizedBox(
@@ -162,14 +158,14 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                       },
                     ),
                     const SizedBox(height: 10),
-                    const Text(
+                    Text(
                       '正在准备…',
-                      style: TextStyle(color: Color(0xFF9BC7D2), fontSize: 11),
+                      style: TextStyle(color: xi.muted, fontSize: 11),
                     ),
                     const Spacer(flex: 2),
-                    const Text(
+                    Text(
                       '点一下跳过',
-                      style: TextStyle(color: Color(0xFF6F97A4), fontSize: 10),
+                      style: TextStyle(color: xi.muted, fontSize: 10),
                     ),
                     const SizedBox(height: 26),
                   ],
@@ -221,7 +217,7 @@ class _TideSplashPainter extends CustomPainter {
     for (var i = 0; i < 3; i++) {
       final phase = (wave + i / 3) % 1.0;
       final rx = (88 + 62 * phase) * u;
-      rippleBase.color = const Color(0xFF9FE3ED).withValues(alpha: (1 - phase) * 0.28);
+      rippleBase.color = const Color(0xFF5FBFD0).withValues(alpha: (1 - phase) * 0.28);
       canvas.drawOval(
         Rect.fromCenter(center: Offset(cx, cy + 100 * u), width: rx * 2, height: rx * 0.9),
         rippleBase,
@@ -229,7 +225,7 @@ class _TideSplashPainter extends CustomPainter {
     }
 
     // 鲸尾
-    final tail = Paint()..color = const Color(0xFF9FE3ED).withValues(alpha: t);
+    final tail = Paint()..color = const Color(0xFF5FBFD0).withValues(alpha: t);
     canvas.save();
     canvas.translate(0, (1 - t) * 16 * u);
     final stemTop = Offset(cx, cy + 38 * u);
@@ -258,7 +254,7 @@ class _TideSplashPainter extends CustomPainter {
     final wavePaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.3 * u
-      ..color = const Color(0xFF9FE3ED).withValues(alpha: 0.18);
+      ..color = const Color(0xFF5FBFD0).withValues(alpha: 0.18);
     for (var k = 0; k < 2; k++) {
       final path = Path();
       for (var i = 0; i <= 60; i++) {
