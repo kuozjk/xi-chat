@@ -902,6 +902,14 @@ class _ModelPageState extends State<ModelPage> {
             if (raw.contains('Paste code') || raw.contains('paste')) return '把页面上显示的登录码粘贴到这里';
             return raw;
           }
+          String zhNotice(String raw) {
+            final r = raw.toLowerCase();
+            if (r.contains('open this page')) return '打开这个页面继续登录';
+            if (r.contains('verification page') || r.contains('enter this code')) return '在验证页面输入下面的码完成登录';
+            if (r.contains('signing in')) return '正在登录…';
+            if (r.contains('enter the code')) return '把下面这个码填到页面里';
+            return raw;
+          }
           return AlertDialog(
             title: Text(title),
             content: SizedBox(
@@ -916,7 +924,7 @@ class _ModelPageState extends State<ModelPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text((n['message'] ?? '').toString(),
+                              Text(zhNotice((n['message'] ?? '').toString()),
                                   style: TextStyle(fontSize: 13, color: ctx.xi.text)),
                               if ((n['code'] ?? '').toString().isNotEmpty)
                                 SelectableText((n['code']).toString(),
