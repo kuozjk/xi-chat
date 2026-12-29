@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'character/character.dart';
 import 'pages/splash_page.dart';
 import 'theme/app_prefs.dart';
@@ -29,6 +30,17 @@ class XiApp extends StatelessWidget {
         theme: xiTheme(false),
         darkTheme: xiTheme(true),
         themeMode: ThemeController.I.mode,
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [
+          Locale('zh', 'CN'),
+          Locale('zh', 'TW'),
+          Locale('en'),
+        ],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
         builder: (context, child) {
           final mq = MediaQuery.of(context);
           final scale = AppPrefs.I.simpleMode
