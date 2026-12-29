@@ -328,7 +328,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3083'),
-            child: const Text('3083 · 自带引擎（测试）'),
+            child: const Text('3083 · 自带引擎'),
           ),
         ],
       ),
@@ -513,7 +513,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 24),
-          TideSectionTitle('引擎（测试）', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
+          TideSectionTitle('引擎', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
           TideCard(
             padding: EdgeInsets.zero,
             outline: true,
