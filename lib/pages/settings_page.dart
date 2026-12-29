@@ -335,7 +335,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (picked == null) return;
     await XiApi.setBase(picked);
-    const msg = '切好了，回消息页重新打开角色连接。';
+    String msg = '切好了，回消息页重新打开角色连接。';
     if (picked.endsWith('3083')) {
       try {
         final pin = await _ch.invokeMethod<String>('getOwnPin');
