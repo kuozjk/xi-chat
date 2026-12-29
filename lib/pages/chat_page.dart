@@ -765,10 +765,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: xi.soft,
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0x33FF8A6B)
+                    : const Color(0xB3FFE6D8),
                 borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0x3DFFFFFF)
+                        : const Color(0xE6FFFFFF),
+                    width: 1),
               ),
-              child: Text('等你点头…', style: TextStyle(fontSize: 11, color: xi.primary)),
+              child: Text('等你点头…',
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFFFFC48F)
+                          : const Color(0xFFB2571F))),
             ),
             const SizedBox(height: 10),
             Row(

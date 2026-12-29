@@ -489,9 +489,19 @@ class _ChatsTabState extends State<_ChatsTab> {
                     height: 46,
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     decoration: BoxDecoration(
-                      color: xi.surface,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: Theme.of(context).brightness == Brightness.dark
+                            ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
+                            : const [Color(0xE0FFFFFF), Color(0xB0FFFFFF)],
+                      ),
                       borderRadius: BorderRadius.circular(23),
-                      border: Border.all(color: xi.line, width: 0.7),
+                      border: Border.all(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0x33FFFFFF)
+                              : const Color(0xF2FFFFFF),
+                          width: 1),
                     ),
                     child: Row(
                       children: [
