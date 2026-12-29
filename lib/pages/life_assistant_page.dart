@@ -20,6 +20,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   Map<String, dynamic>? _proactive;
+  bool _a11yOn = false;
   bool _usageGranted = true;
   List<Map<String, dynamic>> _usage = [];
   bool _notifGranted = false;
@@ -48,6 +49,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
     await _loadUsage();
     await _loadNotif();
     _loadProactive();
+    _loadA11y();
   }
 
   Future<void> _loadNotif() async {
@@ -176,6 +178,63 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
       await _ch.invokeMethod('reminderDelete', {'id': m['id']});
       await _load();
     } catch (_) {}
+  }
+
+  Future<void> _loadA11y() async {
+    try {
+      final on = await _ch.invokeMethod<bool>('isAccessibilityEnabled');
+      if (mounted) setState(() => _a11yOn = on == true);
+    } catch (_) {}
+  }
+
+  Future<void> _clearNotif() async {
+    try {
+      await _ch.invokeMethod('notifClear');
+      if (mounted) setState(() => _notifItems = []);
+    } catch (_) {}
+  }
+
+  Widget _phoneSection(BuildContext context) {
+    final xi = context.xi;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TideSectionTitle('手机操控', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+        TideCard(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                        _a11yOn
+                            ? '无障碍服务已开：小汐能看屏幕、按编号点、输入文字、打开应用；需要你点头的操作会弹审批卡'
+                            : '还没开无障碍服务：开了以后小汐才能帮你看屏幕、点按、输入',
+                        style: TextStyle(
+                            fontSize: 12, height: 1.4, color: _a11yOn ? xi.text : xi.muted)),
+                  ),
+                  const SizedBox(width: 8),
+                  TidePillButton(
+                      label: _a11yOn ? '查看' : '去开启',
+                      small: true,
+                      primary: !_a11yOn,
+                      onTap: () async {
+                        try {
+                          await _ch.invokeMethod('openAccessibilitySettings');
+                        } catch (_) {}
+                      }),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text('读屏拿到的只有屏幕文字和控件，不会截图、不读密码框；在「权限」页选「先问我再动」后，每次动手都要你批准。',
+                  style: TextStyle(fontSize: 11, height: 1.4, color: xi.muted)),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Future<void> _loadProactive() async {
@@ -435,6 +494,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                 ],
               ],
               if (on) ...[
+                _phoneSection(context),
                 _proactiveSection(context),
               TideSectionTitle('提醒清单', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                 if (_loading)
