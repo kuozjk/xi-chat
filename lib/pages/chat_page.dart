@@ -1171,6 +1171,71 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  bool _voiceApprovalRec = false;
+  String _voiceApprovalId = '';
+
+  Future<void> _voiceApproval(String id) async {
+    if (!_voiceApprovalRec) {
+      final ok = await XiAudio.startRecord();
+      if (ok && mounted) {
+        setState(() {
+          _voiceApprovalRec = true;
+          _voiceApprovalId = id;
+        });
+      } else if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('需要麦克风权限')));
+      }
+      return;
+    }
+    final recId = _voiceApprovalId;
+    setState(() => _voiceApprovalRec = false);
+    try {
+      final path = await XiAudio.stopRecord();
+      if (path == null) return;
+      final bytes = await File(path).readAsBytes();
+      final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
+      final am = AppPrefs.I.asrMode;
+      final text = (await XiApi.I.asr(dataUrl,
+              mode: am == 'auto' ? null : am, lang: AppPrefs.I.asrLang))
+          .trim();
+      String decision = '';
+      if (text.contains('不行') ||
+          text.contains('不可以') ||
+          text.contains('不要') ||
+          text.contains('不许') ||
+          text.contains('拒绝') ||
+          text.contains('不')) {
+        decision = 'reject';
+      } else if (text.contains('以后') ||
+          text.contains('一直') ||
+          text.contains('总是') ||
+          text.contains('都行') ||
+          text.contains('都可以') ||
+          text.contains('这个聊天')) {
+        decision = 'session';
+      } else if (text.contains('可以') ||
+          text.contains('好') ||
+          text.contains('行') ||
+          text.contains('同意') ||
+          text.contains('允许') ||
+          text.contains('确认')) {
+        decision = 'once';
+      }
+      if (decision.isEmpty) {
+        XiAudio.speakSystem('没听清，请说可以或不行');
+        return;
+      }
+      XiAudio.speakSystem(decision == 'reject' ? '好，不许' : '好，允许');
+      await _answerApproval(recId.isEmpty ? id : recId, decision);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('语音没听清：${_friendlyError('$e').$1}')));
+      }
+    }
+  }
+
   Future<void> _answerApproval(String id, String decision) async {
     try {
       await XiApi.I.answerApproval(id, decision);
@@ -1292,6 +1357,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ),
               ],
             ),
+            if (AppPrefs.I.blindMode)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TidePillButton(
+                  label: _voiceApprovalRec && _voiceApprovalId == id
+                      ? '说完了，点一下识别'
+                      : '语音回答：说「可以」或「不行」',
+                  small: true,
+                  primary: _voiceApprovalRec && _voiceApprovalId == id,
+                  onTap: id.isEmpty ? null : () => _voiceApproval(id),
+                ),
+              ),
           ],
         ),
       ),
