@@ -129,24 +129,22 @@ class _TasksPageState extends State<TasksPage> {
                       children: [
                         for (final t in _items)
                           TideCard(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          child: ListTile(
-                            title: Text((t['title'] ?? '').toString()),
-                            subtitle: Text(
-                              [
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: TideListTile(
+                              leading: TideIconCircle(
+                                  child: Icon(Icons.schedule_rounded,
+                                      size: 16, color: xi.primary)),
+                              title: (t['title'] ?? '').toString(),
+                              subtitle: [
                                 (t['time'] ?? '').toString(),
                                 (t['prompt'] ?? '').toString(),
                               ].where((s) => s.isNotEmpty).join(' · '),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, color: xi.muted),
+                              trailing: TextButton(
+                                onPressed: () => _run((t['id'] ?? '').toString()),
+                                child: const Text('跑一次'),
+                              ),
                             ),
-                            trailing: TextButton(
-                              onPressed: () => _run((t['id'] ?? '').toString()),
-                              child: const Text('跑一次'),
-                            ),
-                          ),
                           ),
                       ],
                     ),

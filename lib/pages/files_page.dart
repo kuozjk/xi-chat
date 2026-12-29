@@ -173,16 +173,19 @@ class _FilesPageState extends State<FilesPage> {
                               final isDir = (it['type'] ?? '') == 'dir';
                               return TideCard(
                                 margin: const EdgeInsets.only(bottom: 8),
-                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
-                                child: ListTile(
-                                dense: true,
-                                leading: Icon(isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
-                                    color: isDir ? xi.accent : xi.muted),
-                                title: Text((it['name'] ?? '').toString(),
-                                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                                subtitle: isDir ? null : Text(_size(it['size']),
-                                    style: TextStyle(fontSize: 11, color: xi.muted)),
-                                onTap: () => _enter(it),
+                                padding: const EdgeInsets.symmetric(vertical: 2),
+                                child: TideListTile(
+                                  leading: TideIconCircle(
+                                    child: Icon(
+                                        isDir
+                                            ? Icons.folder_outlined
+                                            : Icons.insert_drive_file_outlined,
+                                        size: 16,
+                                        color: isDir ? xi.accent : xi.primary),
+                                  ),
+                                  title: (it['name'] ?? '').toString(),
+                                  subtitle: isDir ? null : _size(it['size']),
+                                  onTap: () => _enter(it),
                                 ),
                               );
                             },

@@ -112,16 +112,18 @@ class _PluginsPageState extends State<PluginsPage> {
                     if (_skills.isNotEmpty) ...[
                       TideSectionTitle('技能（${_skills.length}）', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                       for (final sk in _skills)
-                        ListTile(
-                          title: Text((sk['name'] ?? '').toString()),
-                          subtitle: Text(
-                            [
+                        TideCard(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: TideListTile(
+                            leading: TideIconCircle(
+                                child: Icon(Icons.auto_awesome_outlined,
+                                    size: 16, color: xi.primary)),
+                            title: (sk['name'] ?? '').toString(),
+                            subtitle: [
                               (sk['description'] ?? '').toString(),
                               (sk['whenToUse'] ?? '').toString(),
                             ].where((t) => t.isNotEmpty).join(' · '),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: xi.muted),
                           ),
                         ),
                     ],

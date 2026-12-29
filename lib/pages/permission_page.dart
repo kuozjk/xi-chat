@@ -121,13 +121,21 @@ class _PermissionPageState extends State<PermissionPage> {
                 ],
                 for (final p in _presets)
                   TideCard(
-                    padding: EdgeInsets.zero,
-                    outline: true,
-                    child: ListTile(
-                      title: Text(p.$2),
-                      subtitle: Text(p.$3, style: TextStyle(fontSize: 12, color: xi.muted)),
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(
+                              p.$1.contains('read')
+                                  ? Icons.visibility_outlined
+                                  : (p.$1.contains('workspace')
+                                      ? Icons.pan_tool_outlined
+                                      : Icons.bolt_outlined),
+                              size: 16,
+                              color: xi.primary)),
+                      title: p.$2,
+                      subtitle: p.$3,
                       trailing: _current == p.$1
-                          ? Icon(Icons.check_circle, color: xi.primary)
+                          ? Icon(Icons.check_circle_rounded, color: xi.primary, size: 18)
                           : null,
                       onTap: _busy ? null : () => _set(p.$1),
                     ),
@@ -143,16 +151,28 @@ class _PermissionPageState extends State<PermissionPage> {
                 if (_log.isEmpty)
                   Text('还没有记录', style: TextStyle(fontSize: 12, color: xi.muted))
                 else
-                  for (final it in _log)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text((it['toolName'] ?? '工具').toString()),
-                      subtitle: Text(
-                          _decision(it['decision']) +
-                              (it['auto'] == true ? '（本聊天放行）' : ''),
-                          style: TextStyle(fontSize: 12, color: xi.muted)),
+                  TideCard(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        for (final it in _log)
+                          TideListTile(
+                            leading: TideIconCircle(
+                                child: Icon(
+                                    (it['decision'] ?? '').toString() == 'allow'
+                                        ? Icons.check_rounded
+                                        : Icons.close_rounded,
+                                    size: 16,
+                                    color: (it['decision'] ?? '').toString() == 'allow'
+                                        ? xi.primary
+                                        : xi.danger)),
+                            title: (it['toolName'] ?? '工具').toString(),
+                            subtitle: _decision(it['decision']) +
+                                (it['auto'] == true ? '（本聊天放行）' : ''),
+                          ),
+                      ],
                     ),
+                  ),
               ],
             ),
     );
