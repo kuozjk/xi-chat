@@ -37,10 +37,10 @@ class MainActivity : FlutterActivity() {
         if (intent?.action == "cn.xiaoxi.chat.OPEN_CHAT") pendingOpenChat = true
     }
 
-    override fun onNewIntent(intent: android.content.Intent?) {
+    override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent?.action == "cn.xiaoxi.chat.OPEN_CHAT") pendingOpenChat = true
+        if (intent.action == "cn.xiaoxi.chat.OPEN_CHAT") pendingOpenChat = true
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
