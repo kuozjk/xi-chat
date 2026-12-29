@@ -45,6 +45,8 @@ class AppPrefs extends ChangeNotifier {
   bool get callThinkTone => _callThinkTone;
   bool _callBg = true;
   bool get callBg => _callBg;
+  bool _attachHintSeen = false;
+  bool get attachHintSeen => _attachHintSeen;
   int _callPauseMs = 1200;
   int get callPauseMs => _callPauseMs;
   bool _splitReplies = true;
@@ -102,6 +104,7 @@ class AppPrefs extends ChangeNotifier {
       _callHandsFree = j['callHandsFree'] == true;
       _callThinkTone = j['callThinkTone'] == true;
       _callBg = j['callBg'] != false;
+      _attachHintSeen = j['attachHintSeen'] == true;
       _callPauseMs = (j['callPauseMs'] as num?)?.toInt() ?? 1200;
       _splitReplies = j['splitReplies'] != false;
       _patEnabled = j['patEnabled'] != false;
@@ -145,6 +148,7 @@ class AppPrefs extends ChangeNotifier {
         'callHandsFree': _callHandsFree,
         'callThinkTone': _callThinkTone,
         'callBg': _callBg,
+        'attachHintSeen': _attachHintSeen,
         'callPauseMs': _callPauseMs,
         'splitReplies': _splitReplies,
         'patEnabled': _patEnabled,
@@ -320,6 +324,11 @@ class AppPrefs extends ChangeNotifier {
   Future<void> setCallBg(bool v) async {
     _callBg = v;
     notifyListeners();
+    await _save();
+  }
+
+  Future<void> setAttachHintSeen() async {
+    _attachHintSeen = true;
     await _save();
   }
 

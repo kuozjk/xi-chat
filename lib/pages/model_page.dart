@@ -543,11 +543,19 @@ class _ModelPageState extends State<ModelPage> {
     );
   }
 
-  Future<void> _addChannelDialog({required String category, Map<String, dynamic>? channel}) async {
-    final nameCtl = TextEditingController(text: (channel?['name'] ?? '').toString());
-    var api = (channel?['api'] ?? '').toString();
+  Future<void> _addChannelDialog({
+    required String category,
+    Map<String, dynamic>? channel,
+    String? presetName,
+    String? presetApi,
+    String? presetBase,
+  }) async {
+    final nameCtl = TextEditingController(
+        text: (channel?['name'] ?? presetName ?? '').toString());
+    var api = (channel?['api'] ?? presetApi ?? '').toString();
     if (api.isEmpty) api = 'openai-completions';
-    final baseCtl = TextEditingController(text: (channel?['baseURL'] ?? '').toString());
+    final baseCtl = TextEditingController(
+        text: (channel?['baseURL'] ?? presetBase ?? '').toString());
     final keyCtl = TextEditingController();
     final modelsCtl = TextEditingController(
         text: ((channel?['models'] as List?) ?? const [])
@@ -1036,6 +1044,77 @@ class _ModelPageState extends State<ModelPage> {
     timer?.cancel();
   }
 
+  Widget _presetGrid(BuildContext context, String category, List<(String, String, String)> presets) {
+    final xi = context.xi;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return GridView.count(
+      crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      mainAxisSpacing: 8,
+      crossAxisSpacing: 8,
+      childAspectRatio: 2.5,
+      children: [
+        for (final p in presets)
+          GestureDetector(
+            onTap: () => _addChannelDialog(
+                category: category,
+                presetName: p.$1,
+                presetApi: p.$2,
+                presetBase: p.$3),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: dark
+                      ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
+                      : const [Color(0xE0FFFFFF), Color(0xB0FFFFFF)],
+                ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                    color: dark ? const Color(0x33FFFFFF) : const Color(0xE6FFFFFF)),
+              ),
+              child: Row(
+                children: [
+                  TideIconCircle(
+                    child: Text(p.$1.substring(0, 1),
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: xi.primary)),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.$1,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: xi.text)),
+                        Text(p.$3.replaceFirst(RegExp(r'^https?://'), ''),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 9, color: xi.muted)),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.add_circle_outline,
+                      size: 16, color: xi.primary),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _div(BuildContext context) => Divider(
       height: 1, color: context.xi.line, indent: 58, endIndent: 14);
 
@@ -1320,6 +1399,26 @@ class _ModelPageState extends State<ModelPage> {
                           ],
                         ),
                       ),
+                      TideSectionTitle('常用服务', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                        child: Text('点一下填好地址，再填 Key 就能用（Gemini、OpenAI 等）',
+                            style: TextStyle(fontSize: 11, color: xi.muted)),
+                      ),
+                      _presetGrid(context, 'custom', const [
+                        ('OpenAI', 'openai-completions', 'https://api.openai.com/v1'),
+                        ('Gemini', 'google-generative-ai', 'https://generativelanguage.googleapis.com/v1beta'),
+                        ('Anthropic', 'anthropic-messages', 'https://api.anthropic.com'),
+                        ('OpenRouter', 'openai-completions', 'https://openrouter.ai/api/v1'),
+                        ('硅基流动', 'openai-completions', 'https://api.siliconflow.cn/v1'),
+                        ('阿里云百炼', 'openai-completions', 'https://dashscope.aliyuncs.com/compatible-mode/v1'),
+                        ('Kimi', 'openai-completions', 'https://api.moonshot.cn/v1'),
+                        ('智谱 GLM', 'openai-completions', 'https://open.bigmodel.cn/api/paas/v4'),
+                        ('xAI Grok', 'openai-completions', 'https://api.x.ai/v1'),
+                        ('Groq', 'openai-completions', 'https://api.groq.com/openai/v1'),
+                        ('Mistral', 'openai-completions', 'https://api.mistral.ai/v1'),
+                        ('Together', 'openai-completions', 'https://api.together.xyz/v1'),
+                      ]),
                       TideSectionTitle('自定义', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                       if (custom.isEmpty)
                         Padding(
@@ -1381,6 +1480,12 @@ class _ModelPageState extends State<ModelPage> {
                             ],
                           ),
                         ),
+                      const SizedBox(height: 8),
+                      _presetGrid(context, 'local', const [
+                        ('Ollama', 'openai-completions', 'http://127.0.0.1:11434/v1'),
+                        ('LM Studio', 'openai-completions', 'http://127.0.0.1:1234/v1'),
+                        ('vLLM', 'openai-completions', 'http://127.0.0.1:8000/v1'),
+                      ]),
                       const SizedBox(height: 8),
                       _addTile(context, '添加本地模型',
                           () => _addChannelDialog(category: 'local')),

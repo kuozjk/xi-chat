@@ -16,6 +16,7 @@ class _MemoryPageState extends State<MemoryPage> {
   bool _loading = true;
   String _err = '';
   List<Map<String, dynamic>> _items = const [];
+  String _filter = 'all';
 
   @override
   void initState() {
@@ -137,13 +138,46 @@ class _MemoryPageState extends State<MemoryPage> {
                     ),
                   ),
                 )
-              : _items.isEmpty
-                  ? Center(child: Text('还没有记住的事', style: TextStyle(color: xi.muted)))
-                  : ListView.builder(
+              : Builder(builder: (context) {
+                  final shown = _items.where((m) {
+                    final tags = (m['tags'] as List? ?? const []).map((e) => e.toString()).toList();
+                    final manual = tags.contains('手动');
+                    if (_filter == 'manual') return manual;
+                    if (_filter == 'auto') return !manual;
+                    return true;
+                  }).toList();
+                  return Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                        child: Row(
+                          children: [
+                            for (final f in [
+                              ('all', '全部'),
+                              ('auto', '她自己记的'),
+                              ('manual', '我让她记的'),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(f.$2, style: const TextStyle(fontSize: 12)),
+                                  selected: _filter == f.$1,
+                                  onSelected: (_) => setState(() => _filter = f.$1),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: shown.isEmpty
+                            ? Center(
+                                child: Text('这一类还没有',
+                                    style: TextStyle(color: xi.muted)))
+                            : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                      itemCount: _items.length,
+                      itemCount: shown.length,
                       itemBuilder: (_, i) {
-                        final m = _items[i];
+                        final m = shown[i];
                         final date = _date(m['at']);
                         return TideCard(
                           margin: const EdgeInsets.only(bottom: 10),
@@ -177,7 +211,11 @@ class _MemoryPageState extends State<MemoryPage> {
                           ),
                         );
                       },
-                    ),
+                        ),
+                      ),
+                    ],
+                  );
+                }),
     ));
   }
 }

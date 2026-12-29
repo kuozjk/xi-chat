@@ -1284,6 +1284,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _moodPill() {
+    if (AppPrefs.I.simpleMode) return const SizedBox.shrink();
     final xi = context.xi;
     final m = _mood;
     if (m == null) return const SizedBox.shrink();
@@ -1707,8 +1708,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final att = await XiApi.I.upload(name: name, mime: mime, base64Data: b64);
       if (!mounted) return;
       setState(() => _pendingAtts.add(att));
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('已放进输入框，可以继续打字或说话一起发')));
+      if (!AppPrefs.I.attachHintSeen) {
+        AppPrefs.I.setAttachHintSeen();
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已放进输入框，可以继续打字或说话一起发')));
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)

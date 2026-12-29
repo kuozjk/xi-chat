@@ -44,7 +44,7 @@ class XiApp extends StatelessWidget {
         builder: (context, child) {
           final mq = MediaQuery.of(context);
           final scale = AppPrefs.I.simpleMode
-              ? (AppPrefs.I.textScale < 1.15 ? 1.15 : AppPrefs.I.textScale)
+              ? (AppPrefs.I.textScale < 1.25 ? 1.25 : AppPrefs.I.textScale)
               : AppPrefs.I.textScale;
           return MediaQuery(
             data: mq.copyWith(textScaler: TextScaler.linear(scale)),

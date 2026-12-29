@@ -45,10 +45,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     // 第一次进来就把通知权限要了（引擎进度/后台回复提醒都要用）
     XiNotify.request();
     _listenEvents();
+    AppPrefs.I.addListener(_onPrefs);
+  }
+
+  void _onPrefs() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    AppPrefs.I.removeListener(_onPrefs);
     WidgetsBinding.instance.removeObserver(this);
     _evSub?.cancel();
     _evRetry?.cancel();
@@ -100,14 +106,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final simple = AppPrefs.I.simpleMode;
+    final idx = simple ? (_index == 2 ? 1 : 0) : _index;
     return GlassRoot(child: Scaffold(
       body: IndexedStack(
-        index: _index,
-        children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
+        index: idx,
+        children: simple
+            ? const [_ChatsTab(), _MeTab()]
+            : const [_ChatsTab(), _DiscoverTab(), _MeTab()],
       ),
       bottomNavigationBar: _TideNavBar(
-        index: _index,
-        onChanged: (i) => setState(() => _index = i),
+        index: idx,
+        simple: simple,
+        onChanged: (i) => setState(() => _index = simple ? (i == 1 ? 2 : 0) : i),
       ),
     ));
   }
@@ -116,17 +127,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 class _TideNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onChanged;
-  const _TideNavBar({required this.index, required this.onChanged});
+  final bool simple;
+  const _TideNavBar({required this.index, required this.onChanged, this.simple = false});
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    const items = [
-      (Icons.chat_bubble_outline, Icons.chat_bubble, '消息'),
-      (Icons.explore_outlined, Icons.explore, '发现'),
-      (Icons.person_outline, Icons.person, '我'),
-    ];
+    final items = simple
+        ? const [
+            (Icons.chat_bubble_outline, Icons.chat_bubble, '消息'),
+            (Icons.person_outline, Icons.person, '我'),
+          ]
+        : const [
+            (Icons.chat_bubble_outline, Icons.chat_bubble, '消息'),
+            (Icons.explore_outlined, Icons.explore, '发现'),
+            (Icons.person_outline, Icons.person, '我'),
+          ];
     return SafeArea(
       top: false,
       child: Padding(
