@@ -280,14 +280,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(tool.isEmpty ? '汐想动一下，得你许可' : '汐想动：$tool'),
+            Text(tool.isEmpty ? '${CharacterStore.I.profile.name}想动一下，得你许可' : '${CharacterStore.I.profile.name}想动：$tool'),
             if (reason.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(reason, style: TextStyle(fontSize: 13, color: ctx.xi.muted)),
               ),
             const SizedBox(height: 10),
-            Text('不点的话，汐会一直停在这儿等你。',
+            Text('不点的话，${CharacterStore.I.profile.name}会一直停在这儿等你。',
                 style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
           ],
         ),
@@ -602,7 +602,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!AppPrefs.I.patEnabled) return;
     HapticFeedback.lightImpact();
     _patTimer?.cancel();
-    setState(() => _patNotice = '你 拍了拍 汐');
+    setState(() => _patNotice = '你 拍了拍 ${CharacterStore.I.profile.name}');
     _patTimer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _patNotice = null);
     });
@@ -612,7 +612,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (!mounted) return;
       final m = e.toString();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(m.contains('忙') ? '汐正忙着呢，等会儿再拍' : (m.contains('急') ? '拍太急啦' : '汐没理你：$m'))));
+          content: Text(m.contains('忙') ? '${CharacterStore.I.profile.name}正忙着呢，等会儿再拍' : (m.contains('急') ? '拍太急啦' : '${CharacterStore.I.profile.name}没理你：$m'))));
     }
   }
 
@@ -1107,7 +1107,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           Icon(Icons.wifi_off_outlined, size: 15, color: context.xi.muted),
           const SizedBox(width: 6),
           Expanded(
-            child: Text('连不上汐了，正在重连…',
+            child: Text('连不上${CharacterStore.I.profile.name}了，正在重连…',
                 style: TextStyle(fontSize: 12, color: context.xi.muted)),
           ),
         ],
@@ -2024,7 +2024,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('连接汐',
+              Text('连接${CharacterStore.I.profile.name}',
                   style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: context.xi.primary)),
               const SizedBox(height: 8),
               Text('输入连接暗号', style: TextStyle(color: context.xi.muted)),
