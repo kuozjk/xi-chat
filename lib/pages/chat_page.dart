@@ -47,6 +47,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final List<Map<String, dynamic>> _pendingAtts = [];
   List<Map<String, dynamic>> _queue = [];
   Timer? _draftTimer;
+  String _sessionId = '';
+  bool _draftReady = false;
   bool _recording = false;
   bool _resumed = true;
   bool _approvalOpen = false;
@@ -137,7 +139,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
     _draftTimer?.cancel();
-    try { XiPaths.file('chat_draft.txt').writeAsString(_controller.text); } catch (_) {}
+    try { XiPaths.file(_draftName).writeAsString(_controller.text); } catch (_) {}
     _controller.removeListener(_onDraftChanged);
     XiAudio.stop();
     _sub?.cancel();
@@ -147,9 +149,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  String get _draftName =>
+      _sessionId.isEmpty ? 'chat_draft_default.txt' : 'chat_draft_$_sessionId.txt';
+
   Future<void> _restoreDraft() async {
+    if (!_draftReady) return;
     try {
-      final f = XiPaths.file('chat_draft.txt');
+      final f = XiPaths.file(_draftName);
       if (await f.exists()) {
         final t = await f.readAsString();
         if (mounted && t.isNotEmpty && _controller.text.isEmpty) {
@@ -160,9 +166,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _onDraftChanged() {
+    if (!_draftReady) return;
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 400), () {
-      try { XiPaths.file('chat_draft.txt').writeAsString(_controller.text); } catch (_) {}
+      try { XiPaths.file(_draftName).writeAsString(_controller.text); } catch (_) {}
     });
   }
 
@@ -460,6 +467,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     try {
       final page = await XiApi.I.historyPage(limit: 100);
       if (!mounted) return;
+      final sid = (page['sessionId'] ?? '').toString();
+      if (sid.isNotEmpty) _sessionId = sid;
+      if (!_draftReady && _sessionId.isNotEmpty) {
+        _draftReady = true;
+        Future<void>.delayed(Duration.zero, _restoreDraft);
+      }
       final list = (page['messages'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
@@ -800,7 +813,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final quote = _quoteJson();
     final keepProgress = _status == 'thinking' || _approvals.isNotEmpty;
     _controller.clear();
-    try { XiPaths.file('chat_draft.txt').writeAsString(''); } catch (_) {}
+    try { XiPaths.file(_draftName).writeAsString(''); } catch (_) {}
     final now = DateTime.now().millisecondsSinceEpoch;
     final localId = 'local-$now';
     setState(() {

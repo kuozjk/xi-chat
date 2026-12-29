@@ -462,8 +462,9 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Column(
                 children: [
                   _cardNav(context, Icons.diamond_outlined, '模型与渠道', null,
-                      () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const ModelPage())),
+                      () => Navigator.of(context)
+                          .push(MaterialPageRoute(builder: (_) => const ModelPage()))
+                          .then((_) => _loadTrailing()),
                       trailing: _modelLabel.isEmpty ? null : _modelLabel),
                   _line(context),
                   AnimatedBuilder(
@@ -490,8 +491,9 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Column(
                 children: [
                   _cardNav(context, Icons.verified_user_outlined, '权限', '只看看 / 先问我再动 / 放手干',
-                      () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const PermissionPage())),
+                      () => Navigator.of(context)
+                          .push(MaterialPageRoute(builder: (_) => const PermissionPage()))
+                          .then((_) => _loadTrailing()),
                       trailing: _permLabel.isEmpty ? null : _permLabel),
                   _line(context),
                   _cardNav(context, Icons.touch_app_outlined, '手机操控', null, _openAccessibility,

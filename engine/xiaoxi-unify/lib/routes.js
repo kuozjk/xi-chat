@@ -333,6 +333,7 @@ async function handleHistory(plugin, req, res, url) {
   const [title, state] = await Promise.all([sessionTitle(plugin, sessionId), sessionState(plugin, sessionId)])
   sendJson(res, 200, {
     ok: true,
+    sessionId,
     messages,
     tools,
     hasMore: page?.hasMore === true,
