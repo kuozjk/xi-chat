@@ -42,6 +42,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String _status = 'idle';
   final List<Map<String, dynamic>> _steps = [];
   final List<Map<String, dynamic>> _approvals = [];
+  final List<Map<String, dynamic>> _pendingAtts = [];
   bool _recording = false;
   bool _resumed = true;
   bool _approvalOpen = false;
@@ -385,7 +386,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!_hasMore || _loadingOlder || _olderBefore == null) return;
     setState(() => _loadingOlder = true);
     try {
-      final page = await XiApi.I.historyPage(limit: 100, before: _olderBefore);
+      final page = await XiApi.I.historyPage(limit: 40, before: _olderBefore);
       if (!mounted) return;
       final older = (page['messages'] as List? ?? const [])
           .whereType<Map>()
@@ -619,35 +620,41 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _send() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _busy) return;
+    final atts = _pendingAtts.map((a) => Map<String, dynamic>.from(a)).toList();
+    if ((text.isEmpty && atts.isEmpty) || _busy) return;
     final quote = _quoteJson();
+    final keepProgress = _status == 'thinking' || _approvals.isNotEmpty;
     _controller.clear();
     final now = DateTime.now().millisecondsSinceEpoch;
     final localId = 'local-$now';
     setState(() {
       _busy = true;
       _quote = null;
-      _steps.clear();
-      _failedUserText = null;
+      if (!keepProgress) {
+        _steps.clear();
+        _failedUserText = null;
+      }
+      _pendingAtts.clear();
       _msgs.add(_Msg(
           id: localId,
           role: 'user',
           text: text,
           time: now,
-          pending: true));
+          pending: true,
+          attachments: atts));
       _parts[localId] = <String>[text];
       _shown[localId] = 1;
-      _status = 'thinking';
     });
     _maybeFollow();
     try {
-      await XiApi.I.send(text, quote: quote);
+      await XiApi.I.send(text, attachments: atts, quote: quote);
     } catch (e) {
       if (mounted) {
         setState(() {
           _msgs.removeWhere((m) => m.id == localId);
           _parts.remove(localId);
           _shown.remove(localId);
+          if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
         });
         if (_controller.text.trim().isEmpty) _controller.text = text;
         ScaffoldMessenger.of(context)
@@ -859,11 +866,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final curLabel = cur != null
         ? _stepLabel(cur)
         : (total > 0 ? _stepLabel(_steps.last) : '');
-    final cardTitle = !active
-        ? '这一步做完了'
-        : (curLabel.isEmpty
-            ? '正在帮你处理…'
-            : (curLabel.startsWith('正在') ? curLabel : '正在$curLabel'));
+    final cardTitle = active ? '正在帮你处理…' : '这一步做完了';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: TideCard(
@@ -909,11 +912,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                               color: xi.text)),
-                      if (curLabel.isNotEmpty)
+                      if (total > 0)
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(
-                              '第 ${done + (active ? 1 : 0)}/$total 步 · $curLabel',
+                              active
+                                  ? '第 ${done.clamp(0, total - 1) + 1}/$total 步${curLabel.isEmpty ? '' : ' · $curLabel'}'
+                                  : '共 $total 步 · 已完成',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 11, color: xi.muted)),
@@ -934,7 +939,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(height: 8),
-            for (final s in _steps.skip(_steps.length > 4 ? _steps.length - 4 : 0))
+            for (final s in _steps.skip(_steps.length > 3 ? _steps.length - 3 : 0))
               Padding(
                 padding: const EdgeInsets.only(top: 3),
                 child: Row(
@@ -1032,37 +1037,75 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _showSteps() {
+    final xi = context.xi;
+    final steps = _steps.reversed.toList();
     showGlassSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: ListView(
           shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
           children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Text('这一步干了些什么'),
+            Text('看过程',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: xi.text)),
+            const SizedBox(height: 2),
+            Text(
+              _status == 'thinking'
+                  ? '正在处理 · 最新在最上面'
+                  : '已做完 · 共 ${_steps.length} 步',
+              style: TextStyle(fontSize: 11, color: xi.muted),
             ),
-            for (final s in _steps)
-              ListTile(
-                dense: true,
-                leading: Icon(
-                  s['done'] == true
-                      ? (s['ok'] == false ? Icons.cancel_outlined : Icons.check_circle_outline)
-                      : Icons.radio_button_unchecked,
-                  size: 18,
-                  color: s['done'] == true
-                      ? (s['ok'] == false ? context.xi.danger : context.xi.primary)
-                      : context.xi.muted,
-                ),
-                title: Text(_stepLabel(s)),
-                subtitle: _stepDetail(s).isEmpty
-                    ? null
-                    : Text(
-                        _stepDetail(s),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11, height: 1.35),
+            const SizedBox(height: 10),
+            for (var i = 0; i < steps.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Icon(
+                        steps[i]['done'] == true
+                            ? (steps[i]['ok'] == false
+                                ? Icons.cancel_rounded
+                                : Icons.check_circle_rounded)
+                            : Icons.radio_button_unchecked,
+                        size: 16,
+                        color: steps[i]['done'] == true
+                            ? (steps[i]['ok'] == false ? xi.danger : xi.primary)
+                            : xi.muted,
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(_stepLabel(steps[i]),
+                                    style: TextStyle(fontSize: 13, color: xi.text)),
+                              ),
+                              if (i == 0 && _status == 'thinking')
+                                Text('最新',
+                                    style: TextStyle(fontSize: 10, color: xi.primary)),
+                            ],
+                          ),
+                          if (_stepDetail(steps[i]).isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(_stepDetail(steps[i]),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 11, height: 1.35, color: xi.muted)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
           ],
         ),
@@ -1202,6 +1245,112 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return {'id': q.id, 'text': q.text, 'role': q.role};
   }
 
+  Widget _pendingBar() {
+    final xi = context.xi;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: xi.soft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.6), width: 1),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (final a in _pendingAtts) ...[
+              _pendingChip(a),
+              const SizedBox(width: 8),
+            ],
+            GestureDetector(
+              onTap: _showAttachMenu,
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: xi.surface,
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.7)),
+                ),
+                child: Icon(Icons.add, size: 18, color: xi.primary),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pendingChip(Map<String, dynamic> a) {
+    final xi = context.xi;
+    final kind = (a['kind'] ?? '').toString();
+    final id = (a['id'] ?? '').toString();
+    final name = (a['name'] ?? '附件').toString();
+    final isImg = kind == 'image' || (a['mime'] ?? '').toString().startsWith('image/');
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: xi.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.7)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isImg && id.isNotEmpty)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.network(
+                    '${XiApi.base}/api/att?id=$id',
+                    headers: {'cookie': XiApi.I.cookie ?? ''},
+                    width: 32,
+                    height: 32,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) =>
+                        Icon(Icons.image_outlined, size: 18, color: xi.primary),
+                  ),
+                )
+              else
+                Icon(
+                    kind == 'voice'
+                        ? Icons.graphic_eq
+                        : Icons.insert_drive_file_outlined,
+                    size: 16,
+                    color: xi.primary),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 110),
+                child: Text(name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: xi.text)),
+              ),
+            ],
+          ),
+        ),
+        Positioned(
+          right: -6,
+          top: -6,
+          child: GestureDetector(
+            onTap: () => setState(() => _pendingAtts.remove(a)),
+            child: Container(
+              width: 18,
+              height: 18,
+              decoration:
+                  BoxDecoration(shape: BoxShape.circle, color: xi.danger),
+              child: const Icon(Icons.close, size: 12, color: Colors.white),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _quoteBar() {
     final q = _quote!;
     return Container(
@@ -1238,7 +1387,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               title: const Text('相册'),
               onTap: () {
                 Navigator.pop(ctx);
-                _pickAndSend('image');
+                _pickAttachment('image');
               },
             ),
             ListTile(
@@ -1246,7 +1395,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               title: const Text('文件'),
               onTap: () {
                 Navigator.pop(ctx);
-                _pickAndSend('file');
+                _pickAttachment('file');
               },
             ),
           ],
@@ -1255,25 +1404,29 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _pickAndSend(String kind) async {
+  Future<void> _pickAttachment(String kind) async {
     final f = await XiPicker.pick(kind);
     if (f == null || !mounted) return;
     final name = (f['name'] ?? 'file').toString();
     final mime = (f['mime'] ?? 'application/octet-stream').toString();
     final b64 = (f['base64'] ?? '').toString();
     if (b64.isEmpty) return;
+    if (_pendingAtts.length >= 8) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('一次最多带 8 个附件')));
+      return;
+    }
     setState(() => _busy = true);
     try {
       final att = await XiApi.I.upload(name: name, mime: mime, base64Data: b64);
-      await XiApi.I.send('', attachments: [att]);
       if (!mounted) return;
-      setState(() => _status = 'thinking');
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-      await _reload();
+      setState(() => _pendingAtts.add(att));
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已放进输入框，可以继续打字或说话一起发')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('发送没成：$e')));
+            .showSnackBar(SnackBar(content: Text('没加上：$e')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1451,10 +1604,44 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_autoAllow) _autoAllowBar(),
           if (_planActive) _planBar(),
           if (_hasMore && _olderBefore != null)
-            TextButton(
-              onPressed: _loadingOlder ? null : _loadOlder,
-              child: Text(_loadingOlder ? '正在拉…' : '加载更早的消息',
-                  style: const TextStyle(fontSize: 12)),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Center(
+                child: GestureDetector(
+                  onTap: _loadingOlder ? null : _loadOlder,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: context.xi.soft,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0x33FFFFFF)
+                              : const Color(0xE6FFFFFF),
+                          width: 1),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_loadingOlder)
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: context.xi.primary),
+                          )
+                        else
+                          Icon(Icons.history_rounded,
+                              size: 14, color: context.xi.primary),
+                        const SizedBox(width: 6),
+                        Text(_loadingOlder ? '正在加载…' : '看看更早的消息',
+                            style: TextStyle(
+                                fontSize: 12, color: context.xi.primary)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           Expanded(
             child: rows.isEmpty
@@ -1482,6 +1669,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_pendingAtts.isNotEmpty) _pendingBar(),
                 if (_quote != null) _quoteBar(),
                 Padding(
               padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
@@ -1514,7 +1702,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
                       decoration: InputDecoration(
-                        hintText: '说点什么…',
+                        hintText: (_status == 'thinking' || _approvals.isNotEmpty)
+                            ? '正在忙，可以直接插话…'
+                            : '说点什么…',
                         filled: true,
                         fillColor: context.xi.surface,
                         contentPadding:
@@ -1530,20 +1720,44 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   ),
                   IconButton(onPressed: _showEmojiPanel, icon: const Icon(Icons.emoji_emotions_outlined)),
                   IconButton(onPressed: _showAttachMenu, icon: const Icon(Icons.add_circle_outline)),
-                  GestureDetector(
-                    onTap: _busy ? null : _send,
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: LinearGradient(
-                            colors: [context.xi.primary, context.xi.accent]),
-                      ),
-                      child: const Icon(Icons.arrow_forward_rounded,
-                          size: 20, color: Colors.white),
-                    ),
-                  ),
+                  (_status == 'thinking' || _approvals.isNotEmpty)
+                      ? GestureDetector(
+                          onTap: _busy ? null : _send,
+                          child: Container(
+                            height: 40,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(20),
+                              gradient: LinearGradient(colors: [
+                                context.xi.primary,
+                                context.xi.accent
+                              ]),
+                            ),
+                            child: const Center(
+                              child: Text('插话',
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white)),
+                            ),
+                          ),
+                        )
+                      : GestureDetector(
+                          onTap: _busy ? null : _send,
+                          child: Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: LinearGradient(colors: [
+                                context.xi.primary,
+                                context.xi.accent
+                              ]),
+                            ),
+                            child: const Icon(Icons.arrow_forward_rounded,
+                                size: 20, color: Colors.white),
+                          ),
+                        ),
                 ],
               ),
                 ),
@@ -1875,9 +2089,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           base64Data: base64Encode(bytes),
         );
         if (!mounted) return;
-        await XiApi.I.send('', attachments: [att]);
+        final atts = <Map<String, dynamic>>[..._pendingAtts, att];
+        final text = _controller.text.trim();
+        _controller.clear();
+        setState(() => _pendingAtts.clear());
+        await XiApi.I.send(text, attachments: atts);
         if (!mounted) return;
         setState(() => _status = 'thinking');
+        await _reload();
         return;
       }
       final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
