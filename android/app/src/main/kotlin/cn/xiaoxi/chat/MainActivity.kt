@@ -644,6 +644,16 @@ class MainActivity : FlutterActivity() {
                             result.error("verify_failed", e.message, null)
                         }
                     }
+                    "setPhoneBlocklist" -> {
+                        try {
+                            val list = call.argument<String>("list") ?: ""
+                            getSharedPreferences("xi-phone", MODE_PRIVATE).edit()
+                                .putString("blocklist", list).apply()
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("blocklist_failed", e.message, null)
+                        }
+                    }
                     "setSecureScreen" -> {
                         try {
                             val on = call.argument<Boolean>("on") == true

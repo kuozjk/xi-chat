@@ -182,6 +182,9 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
 
   Future<void> _loadA11y() async {
     try {
+      await _ch.invokeMethod('setPhoneBlocklist', {'list': AppPrefs.I.sensitiveApps});
+    } catch (_) {}
+    try {
       final on = await _ch.invokeMethod<bool>('isAccessibilityEnabled');
       if (mounted) setState(() => _a11yOn = on == true);
     } catch (_) {}
@@ -230,10 +233,65 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
               const SizedBox(height: 6),
               Text('读屏拿到的只有屏幕文字和控件，不会截图、不读密码框；在「权限」页选「先问我再动」后，每次动手都要你批准。',
                   style: TextStyle(fontSize: 11, height: 1.4, color: xi.muted)),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: _editBlocklist,
+                  child: const Text('敏感 App 黑名单', style: TextStyle(fontSize: 12)),
+                ),
+              ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Future<void> _editBlocklist() async {
+    final ctl = TextEditingController(text: AppPrefs.I.sensitiveApps);
+    await showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('敏感 App 黑名单'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('这些包名开头/完全匹配的应用，小汐不会读屏、点按、输入或打开。每行或逗号分隔一个包名。',
+                style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: ctl,
+              maxLines: 4,
+              decoration: const InputDecoration(hintText: 'com.android.settings'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          FilledButton(
+            onPressed: () async {
+              final text = ctl.text
+                  .split(RegExp(r'[\n,，]+'))
+                  .map((e) => e.trim())
+                  .where((e) => e.isNotEmpty)
+                  .join(',');
+              await AppPrefs.I.setSensitiveApps(text);
+              try {
+                await _ch.invokeMethod('setPhoneBlocklist', {'list': text});
+              } catch (_) {}
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('敏感名单存好了')));
+              }
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
     );
   }
 

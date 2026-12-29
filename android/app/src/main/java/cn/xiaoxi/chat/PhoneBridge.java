@@ -327,13 +327,38 @@ public final class PhoneBridge {
         return s;
     }
 
+
+    private static final String DEFAULT_BLOCKLIST = "com.android.settings,com.eg.android.AlipayGphone,com.tencent.mm,com.unionpay,com.icbc,com.chinamworld.main";
+
+    private static boolean phoneBlocked(Context ctx, String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        try {
+            String raw = ctx.getSharedPreferences("xi-phone", Context.MODE_PRIVATE)
+                .getString("blocklist", DEFAULT_BLOCKLIST);
+            if (raw == null) raw = DEFAULT_BLOCKLIST;
+            for (String item : raw.split(",")) {
+                if (pkg.equals(item.trim())) return true;
+            }
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     private static JSONObject callTool(String name, JSONObject args) throws Exception {
         if (args == null) args = new JSONObject();
         int gen = indicatorStart(name);
         String text = "";
         boolean error = false;
         try {
-        if ("screen".equals(name)) {
+        if ("screen".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
+            text = "当前应用在敏感名单里，小汐不碰（可以在生活助手页的『敏感 App 黑名单』里调整）";
+            error = true;
+        } else if ("tap".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
+            text = "当前应用在敏感名单里，小汐不碰";
+            error = true;
+        } else if ("type".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
+            text = "当前应用在敏感名单里，小汐不碰";
+            error = true;
+        } else if ("screen".equals(name)) {
             String snap = XiaoxiAccessibilityService.snapshot();
             if (snap == null) {
                 text = "无障碍服务没开，或当前拿不到屏幕。请在系统设置里打开汐的无障碍服务。";
@@ -359,9 +384,15 @@ public final class PhoneBridge {
             text = ok ? "已回桌面" : "回桌面失败：无障碍服务没开";
             error = !ok;
         } else if ("open".equals(name)) {
-            String r = XiaoxiAccessibilityService.openApp(appContext, args.optString("package", ""));
-            text = r;
-            error = !r.startsWith("已打开");
+            String pkg = args.optString("package", "");
+            if (phoneBlocked(appContext, pkg)) {
+                text = "这个应用在敏感名单里，小汐不打开（可以在生活助手页的『敏感 App 黑名单』里调整）";
+                error = true;
+            } else {
+                String r = XiaoxiAccessibilityService.openApp(appContext, pkg);
+                text = r;
+                error = !r.startsWith("已打开");
+            }
         } else {
             text = "未知手机工具：" + name;
             error = true;

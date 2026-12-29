@@ -51,6 +51,9 @@ class AppPrefs extends ChangeNotifier {
   bool get dndOn => _dndOn;
   String _language = 'zh_CN';
   String get language => _language;
+  String _sensitiveApps =
+      'com.android.settings,com.eg.android.AlipayGphone,com.tencent.mm,com.unionpay,com.icbc,com.chinamworld.main';
+  String get sensitiveApps => _sensitiveApps;
   int _dndStart = 23;
   int get dndStart => _dndStart;
   int _dndEnd = 7;
@@ -122,6 +125,7 @@ class AppPrefs extends ChangeNotifier {
       _callBg = j['callBg'] != false;
       _attachHintSeen = j['attachHintSeen'] == true;
       _dndOn = j['dndOn'] == true;
+      _sensitiveApps = (j['sensitiveApps'] ?? _sensitiveApps).toString();
       final lg = (j['language'] ?? 'zh_CN').toString();
       _language = ['zh_CN', 'zh_TW', 'en'].contains(lg) ? lg : 'zh_CN';
       _dndStart = ((j['dndStart'] as num?)?.toInt() ?? 23).clamp(0, 23);
@@ -172,6 +176,7 @@ class AppPrefs extends ChangeNotifier {
         'attachHintSeen': _attachHintSeen,
         'dndOn': _dndOn,
         'language': _language,
+        'sensitiveApps': _sensitiveApps,
         'dndStart': _dndStart,
         'dndEnd': _dndEnd,
         'callPauseMs': _callPauseMs,
@@ -348,6 +353,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setCallBg(bool v) async {
     _callBg = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setSensitiveApps(String v) async {
+    _sensitiveApps = v;
     notifyListeners();
     await _save();
   }
