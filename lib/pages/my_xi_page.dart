@@ -87,7 +87,7 @@ class MyXiPage extends StatelessWidget {
                           leading: TideIconCircle(
                               child: Icon(Icons.face_outlined, size: 16)),
                           title: '人设',
-                          subtitle: '汐现在是什么样的人',
+                          subtitle: '${ch.name}现在是什么样的人',
                           onTap: () => Navigator.of(context).push(MaterialPageRoute(
                               builder: (_) => const PersonaPage())),
                         ),
@@ -120,7 +120,7 @@ class MyXiPage extends StatelessWidget {
                       leading: TideIconCircle(
                           child: Icon(Icons.psychology_outlined, size: 16)),
                       title: '记忆',
-                      subtitle: '汐记着的事',
+                      subtitle: '${ch.name}记着的事',
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const MemoryPage())),
                     ),

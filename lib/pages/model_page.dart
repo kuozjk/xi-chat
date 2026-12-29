@@ -30,7 +30,7 @@ class _ModelPageState extends State<ModelPage> {
     if (!XiApi.I.loggedIn) {
       setState(() {
         _loading = false;
-        _error = '先回消息页点开汐，输入暗号连接';
+        _error = '先回消息页点开角色，输入暗号连接';
       });
       return;
     }

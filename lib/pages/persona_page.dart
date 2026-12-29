@@ -3,6 +3,7 @@ import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../character/character.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key});
@@ -57,7 +58,7 @@ class _PersonaPageState extends State<PersonaPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('改汐的人设'),
+        title: Text('改${CharacterStore.I.profile.name}的人设'),
         content: SizedBox(
           width: double.maxFinite,
           height: 380,

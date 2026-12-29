@@ -324,7 +324,7 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3082'),
-            child: const Text('3082 · 旧汐 App 的引擎'),
+            child: const Text('3082 · 旧版引擎'),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3083'),
@@ -335,7 +335,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (picked == null) return;
     await XiApi.setBase(picked);
-    String msg = '切好了，回消息页重进汐（可能要重新输暗号）。';
+    const msg = '切好了，回消息页重新打开角色连接。';
     if (picked.endsWith('3083')) {
       try {
         final pin = await _ch.invokeMethod<String>('getOwnPin');
@@ -555,7 +555,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 Divider(height: 1, color: xi.line),
                 ListTile(
                   title: const Text('看引擎日志'),
-                  subtitle: const Text('启动失败时可以发给小汐'),
+                  subtitle: const Text('启动失败时可以发给开发者'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _showEngineLog,
                 ),
@@ -601,7 +601,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   Divider(height: 1, color: xi.line),
                   SwitchListTile(
                     title: const Text('拍一拍'),
-                    subtitle: const Text('双击汐的头像拍她一下'),
+                    subtitle: const Text('双击聊天里对方的头像拍一拍'),
                     value: AppPrefs.I.patEnabled,
                     onChanged: (v) => AppPrefs.I.setPatEnabled(v),
                   ),
@@ -653,7 +653,7 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 ListTile(
                   title: const Text('后台保活设置'),
-                  subtitle: const Text('在系统里把汐设为不省电、允许自启动，锁屏也能收消息'),
+                  subtitle: const Text('把本应用设为不省电、允许自启动，锁屏也能收消息'),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _openAppSettings,
                 ),
@@ -669,8 +669,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   title: const Text('手机操控（读屏权限）'),
                   subtitle: Text(
                       _accessibilityOn == true
-                          ? '已开：汐能看屏幕、点东西'
-                          : '还没开：去系统里给汐开无障碍服务',
+                          ? '已开：能看屏幕、点东西'
+                          : '还没开：去系统里开启无障碍服务',
                       style: TextStyle(fontSize: 12, color: xi.muted)),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _openAccessibility,
