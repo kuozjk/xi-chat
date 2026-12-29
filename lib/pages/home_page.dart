@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import '../widgets/tr_text.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
@@ -46,6 +47,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     XiNotify.request();
     _listenEvents();
     AppPrefs.I.addListener(_onPrefs);
+    _checkOpenChat();
+  }
+
+  Future<void> _checkOpenChat() async {
+    try {
+      final open = await const MethodChannel('xi/audio').invokeMethod<bool>('consumeOpenChat');
+      if (open == true && mounted) {
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChatPage()));
+      }
+    } catch (_) {}
   }
 
   void _onPrefs() {
@@ -66,6 +77,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _resumed = state == AppLifecycleState.resumed;
     if (_resumed) {
       _listenEvents();
+      _checkOpenChat();
     }
   }
 

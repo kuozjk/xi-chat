@@ -30,6 +30,18 @@ class MainActivity : FlutterActivity() {
     private var pendingBytesResult: MethodChannel.Result? = null
     private var pendingBytesData: ByteArray? = null
     private val recLock = Object()
+    private var pendingOpenChat = false
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (intent?.action == "cn.xiaoxi.chat.OPEN_CHAT") pendingOpenChat = true
+    }
+
+    override fun onNewIntent(intent: android.content.Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent?.action == "cn.xiaoxi.chat.OPEN_CHAT") pendingOpenChat = true
+    }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -438,8 +450,12 @@ class MainActivity : FlutterActivity() {
                                 ch.enableVibration(true)
                                 nm.createNotificationChannel(ch)
                             }
+                            val openIntent = android.content.Intent(this, MainActivity::class.java).apply {
+                                action = "cn.xiaoxi.chat.OPEN_CHAT"
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            }
                             val pi = android.app.PendingIntent.getActivity(
-                                this, 1, android.content.Intent(this, MainActivity::class.java),
+                                this, 1, openIntent,
                                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                             )
                             val b = if (Build.VERSION.SDK_INT >= 26)
@@ -643,6 +659,10 @@ class MainActivity : FlutterActivity() {
                         } catch (e: Exception) {
                             result.error("verify_failed", e.message, null)
                         }
+                    }
+                    "consumeOpenChat" -> {
+                        result.success(pendingOpenChat)
+                        pendingOpenChat = false
                     }
                     "setPhoneBlocklist" -> {
                         try {
