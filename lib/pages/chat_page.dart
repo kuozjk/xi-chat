@@ -59,6 +59,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _turnFailed = false;
   Map<String, dynamic>? _goal;
   bool _goalAvailable = true;
+  bool _goalBusy = false;
   Timer? _goalTimer;
   bool _hasMore = false;
   bool _loadingOlder = false;
