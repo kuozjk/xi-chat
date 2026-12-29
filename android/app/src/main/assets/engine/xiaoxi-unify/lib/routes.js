@@ -2105,14 +2105,17 @@ async function chFetchModels({ api, baseURL, key }) {
   const base = chBase(baseURL)
   if (!base || !/^https?:\/\//i.test(base)) throw new HttpError(400, '地址要以 http:// 或 https:// 开头')
   const isAnthropic = api === 'anthropic-messages'
-  const url = isAnthropic
-    ? (/\/v1$/i.test(base) ? base + '/models' : base + '/v1/models')
-    : base + '/models'
+  const isGemini = api === 'google-generative-ai'
+  const url = isGemini
+    ? base + '/models' + (key ? ('?key=' + encodeURIComponent(key)) : '')
+    : (isAnthropic
+      ? (/\/v1$/i.test(base) ? base + '/models' : base + '/v1/models')
+      : base + '/models')
   const headers = { Accept: 'application/json' }
   if (isAnthropic) {
     if (key) headers['x-api-key'] = key
     headers['anthropic-version'] = '2023-06-01'
-  } else if (key) {
+  } else if (key && !isGemini) {
     headers.Authorization = 'Bearer ' + key
   }
   let r
@@ -2130,7 +2133,10 @@ async function chFetchModels({ api, baseURL, key }) {
   }
   const list = Array.isArray(j?.data) ? j.data : (Array.isArray(j?.models) ? j.models : [])
   const ids = list
-    .map((m) => (typeof m === 'string' ? m : (m?.id || m?.name || '')))
+    .map((m) => {
+      const raw = typeof m === 'string' ? m : (m?.id || m?.name || '')
+      return isGemini ? String(raw).replace(/^models\//, '') : raw
+    })
     .filter(Boolean)
   if (!ids.length) throw new HttpError(400, '没拿到模型列表，可以手动填模型名')
   return ids

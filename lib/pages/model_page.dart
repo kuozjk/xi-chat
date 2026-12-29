@@ -189,8 +189,8 @@ class _ModelPageState extends State<ModelPage> {
   }
 
   Future<void> _pickModel(String provider, String model,
-      {bool alsoDefault = false}) async {
-    final effort = await _chooseEffort(provider, model);
+      {bool alsoDefault = false, String? effortChosen}) async {
+    final effort = effortChosen ?? await _chooseEffort(provider, model);
     if (effort == null) return;
     try {
       await XiApi.I.setModel(provider, model,
@@ -217,54 +217,256 @@ class _ModelPageState extends State<ModelPage> {
     }
   }
 
+  String _effortShort(String id) {
+    const map = {
+      'off': '不想思考',
+      'none': '不想思考',
+      'minimal': '最低',
+      'low': '低',
+      'medium': '中',
+      'high': '高',
+      'max': '最高',
+      'xhigh': '超高',
+    };
+    return map[id.toLowerCase()] ?? id;
+  }
+
+  Widget _effortChip(BuildContext context, String label, bool selected, VoidCallback onTap) {
+    final xi = context.xi;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          gradient: selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
+          color: selected ? null : xi.soft,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+              color: selected
+                  ? Colors.white.withValues(alpha: 0.5)
+                  : (dark ? const Color(0x33FFFFFF) : const Color(0xE6FFFFFF)),
+              width: 1),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? Colors.white : xi.text)),
+      ),
+    );
+  }
+
+  Widget _modelCard(BuildContext context, Map<String, dynamic> m, bool selected, VoidCallback onTap) {
+    final xi = context.xi;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final hasReasoning = m['reasoning'] is Map;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected ? xi.soft : null,
+          gradient: selected
+              ? null
+              : LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: dark
+                      ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
+                      : const [Color(0xE0FFFFFF), Color(0xB0FFFFFF)],
+                ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+              color: selected
+                  ? xi.primary
+                  : (dark ? const Color(0x33FFFFFF) : const Color(0xE6FFFFFF)),
+              width: selected ? 1.4 : 1),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text((m['name'] ?? m['id'] ?? '').toString(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 14, fontWeight: FontWeight.w600, color: xi.text)),
+                ),
+                Icon(selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+                    size: 18, color: selected ? xi.primary : xi.muted),
+              ],
+            ),
+            const Spacer(),
+            Text(hasReasoning ? '可选思考档位' : '不支持思考档位',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10, color: xi.muted)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickAnyModel() async {
     if (_groups.isEmpty) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('还没有可用模型，先添加渠道')));
       return;
     }
-    final picked = await showGlassSheet<Map<String, String>>(
+    String curP = (_current?['provider'] ?? _current?['providerId'] ?? '').toString();
+    if (curP.isEmpty) curP = (_default['provider'] ?? '').toString();
+    String selProvider = _groups.any((g) => (g['id'] ?? '').toString() == curP)
+        ? curP
+        : (_groups.first['id'] ?? '').toString();
+    String selModel = '';
+    String selEffort = '';
+    final curM = (_current?['model'] ?? _current?['modelId'] ?? _current?['id'] ?? '').toString();
+    if (curM.isNotEmpty && (_current?['provider'] ?? _current?['providerId'] ?? '').toString() == selProvider) {
+      selModel = curM;
+    }
+    if ((_default['provider'] ?? '').toString() == selProvider) {
+      if (selModel.isEmpty) selModel = (_default['model'] ?? '').toString();
+      selEffort = (_default['reasoningEffort'] ?? '').toString();
+    }
+    final ok = await showGlassSheet<bool>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text('选模型',
-                  style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: ctx.xi.text)),
-            ),
-            for (final g in _groups)
-              for (final m in (g['models'] as List? ?? const []).whereType<Map>())
-                TideCard(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.diamond_outlined,
-                            size: 16, color: ctx.xi.primary)),
-                    title: (m['name'] ?? m['id'] ?? '').toString(),
-                    subtitle: (g['name'] ?? g['id'] ?? '').toString(),
-                    trailing: _isCurrent(g['id'].toString(), (m['id'] ?? '').toString())
-                        ? Icon(Icons.check_circle_rounded,
-                            color: ctx.xi.primary, size: 18)
-                        : null,
-                    onTap: () => Navigator.pop(ctx, {
-                      'provider': g['id'].toString(),
-                      'model': (m['id'] ?? '').toString(),
-                    }),
-                  ),
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final xi = ctx.xi;
+          final g = _groups.firstWhere((x) => (x['id'] ?? '').toString() == selProvider,
+              orElse: () => _groups.first);
+          final models = (g['models'] as List? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          if (models.isNotEmpty && !models.any((m) => (m['id'] ?? '').toString() == selModel)) {
+            selModel = (models.first['id'] ?? '').toString();
+            selEffort = '';
+          }
+          List<String> efforts = const [];
+          for (final m in models) {
+            if ((m['id'] ?? '').toString() == selModel && m['reasoning'] is Map) {
+              final r = m['reasoning'] as Map;
+              if (r['efforts'] is List) {
+                efforts = (r['efforts'] as List)
+                    .whereType<Map>()
+                    .map((e) => (e['id'] ?? '').toString())
+                    .where((e) => e.isNotEmpty)
+                    .toList();
+              }
+            }
+          }
+          final effortChoices = efforts.isEmpty ? const <String>[] : <String>['off', ...efforts];
+          if (effortChoices.isNotEmpty && !effortChoices.contains(selEffort)) {
+            selEffort = effortChoices.first;
+          }
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('选择模型',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: xi.text)),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 36,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: [
+                          for (final x in _groups)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: _effortChip(
+                                  ctx,
+                                  (x['name'] ?? x['id'] ?? '').toString(),
+                                  (x['id'] ?? '').toString() == selProvider,
+                                  () => setS(() {
+                                        selProvider = (x['id'] ?? '').toString();
+                                        selEffort = '';
+                                      })),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (models.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                        child: Text('这个渠道还没有可用模型',
+                            style: TextStyle(fontSize: 12, color: xi.muted)),
+                      )
+                    else
+                      GridView.count(
+                        crossAxisCount: 2,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: 1.6,
+                        children: [
+                          for (final m in models)
+                            _modelCard(ctx, m, (m['id'] ?? '').toString() == selModel,
+                                () => setS(() {
+                                      selModel = (m['id'] ?? '').toString();
+                                      selEffort = '';
+                                    })),
+                        ],
+                      ),
+                    if (effortChoices.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text('思考深度', style: TextStyle(fontSize: 12, color: xi.muted)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final e in effortChoices)
+                            _effortChip(ctx, _effortShort(e), e == selEffort,
+                                () => setS(() => selEffort = e)),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    GestureDetector(
+                      onTap: () => Navigator.pop(ctx, true),
+                      child: Container(
+                        width: double.infinity,
+                        height: 46,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(23),
+                          gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+                        ),
+                        child: const Text('保存',
+                            style: TextStyle(
+                                fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Center(
+                      child: TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: Text('管理模型 ›', style: TextStyle(color: xi.primary, fontSize: 12)),
+                      ),
+                    ),
+                  ],
                 ),
-          ],
-        ),
+              ),
+            ),
+          );
+        },
       ),
     );
-    if (picked == null) return;
-    await _pickModel(picked['provider']!, picked['model']!);
+    if (ok == true && selModel.isNotEmpty) {
+      await _pickModel(selProvider, selModel, effortChosen: selEffort);
+    }
   }
 
   Future<void> _setRemember(bool remember) async {
@@ -429,16 +631,47 @@ class _ModelPageState extends State<ModelPage> {
                         runSpacing: 6,
                         children: [
                           for (final p in [
-                            ('Ollama', 'http://127.0.0.1:11434/v1', 'ollama'),
-                            ('LM Studio', 'http://127.0.0.1:1234/v1', 'lmstudio'),
-                            ('vLLM', 'http://127.0.0.1:8000/v1', 'vllm'),
+                            ('Ollama', 'Ollama', 'http://127.0.0.1:11434/v1'),
+                            ('LM Studio', 'LM Studio', 'http://127.0.0.1:1234/v1'),
+                            ('vLLM', 'vLLM', 'http://127.0.0.1:8000/v1'),
                           ])
                             ActionChip(
                               label: Text(p.$1),
                               onPressed: () {
-                                nameCtl.text = p.$1;
-                                baseCtl.text = p.$2;
+                                nameCtl.text = p.$2;
+                                baseCtl.text = p.$3;
                                 api = 'openai-completions';
+                                setS(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ] else ...[
+                      Text('常见服务（点一下自动填地址）',
+                          style: TextStyle(fontSize: 11, color: ctx.xi.muted)),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final p in [
+                            ('OpenAI', 'OpenAI', 'openai-completions', 'https://api.openai.com/v1'),
+                            ('Anthropic', 'Anthropic', 'anthropic-messages', 'https://api.anthropic.com'),
+                            ('Gemini', 'Gemini', 'google-generative-ai', 'https://generativelanguage.googleapis.com/v1beta'),
+                            ('OpenRouter', 'OpenRouter', 'openai-completions', 'https://openrouter.ai/api/v1'),
+                            ('硅基流动', '硅基流动', 'openai-completions', 'https://api.siliconflow.cn/v1'),
+                            ('阿里云百炼', '阿里云百炼', 'openai-completions', 'https://dashscope.aliyuncs.com/compatible-mode/v1'),
+                            ('Kimi', 'Kimi', 'openai-completions', 'https://api.moonshot.cn/v1'),
+                            ('智谱 GLM', '智谱 GLM', 'openai-completions', 'https://open.bigmodel.cn/api/paas/v4'),
+                            ('xAI Grok', 'xAI Grok', 'openai-completions', 'https://api.x.ai/v1'),
+                          ])
+                            ActionChip(
+                              label: Text(p.$1),
+                              onPressed: () {
+                                nameCtl.text = p.$2;
+                                baseCtl.text = p.$4;
+                                api = p.$3;
                                 setS(() {});
                               },
                             ),
@@ -454,6 +687,8 @@ class _ModelPageState extends State<ModelPage> {
                       items: const [
                         DropdownMenuItem(value: 'openai-completions', child: Text('OpenAI 兼容（常用）')),
                         DropdownMenuItem(value: 'anthropic-messages', child: Text('Anthropic 兼容')),
+                        DropdownMenuItem(value: 'openai-responses', child: Text('OpenAI Responses 兼容')),
+                        DropdownMenuItem(value: 'google-generative-ai', child: Text('Gemini（Google）')),
                       ],
                       onChanged: (v) => setS(() => api = v ?? api),
                     ),
