@@ -92,8 +92,9 @@ class XiApi {
         .toList();
   }
 
-  Future<Map<String, dynamic>> send(String text, {List<Map<String, dynamic>>? attachments, Map<String, dynamic>? quote}) async {
+  Future<Map<String, dynamic>> send(String text, {List<Map<String, dynamic>>? attachments, Map<String, dynamic>? quote, bool? steer}) async {
     final body = <String, dynamic>{'text': text, 'client': 'app', 'async': true};
+    if (steer != null) body['steer'] = steer;
     if (attachments != null && attachments.isNotEmpty) {
       body['attachments'] = attachments.map((a) => {'id': a['id']}).toList();
     }

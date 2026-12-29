@@ -425,7 +425,9 @@ async function handleSend(plugin, req, res) {
   for (const entry of plugin.approvals?.pending?.values() || []) {
     if (entry?.info?.sessionId === sessionId) { hasPendingApproval = true; break }
   }
-  const mode = hasPendingApproval ? 'queue' : (body.steer === true || running ? 'steer' : 'queue')
+  const mode = body.steer === false
+    ? 'queue'
+    : (hasPendingApproval && body.steer !== true ? 'queue' : (body.steer === true || running ? 'steer' : 'queue'))
   const requestId = makeRequestId(body)
   await plugin.ctx.sessionController.prompt({ requestId, sessionId, mode, content }, noSignal())
   sendJson(res, 200, { ok: true, queued: true, steer: mode === 'steer', id: requestId })

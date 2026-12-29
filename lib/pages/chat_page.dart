@@ -235,7 +235,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       onTap: () => _queueAction(q, 'steer'),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Text('立即发送',
+                        child: Text('直接插',
                             style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
@@ -806,16 +806,45 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _send() async {
+  Future<void> _send({bool? steer}) async {
     final text = _controller.text.trim();
     final atts = _pendingAtts.map((a) => Map<String, dynamic>.from(a)).toList();
     if ((text.isEmpty && atts.isEmpty) || _busy) return;
     final quote = _quoteJson();
+    final queueOnly = steer == false;
     final keepProgress = _status == 'thinking' || _approvals.isNotEmpty;
     _controller.clear();
     try { XiPaths.file(_draftName).writeAsString(''); } catch (_) {}
     final now = DateTime.now().millisecondsSinceEpoch;
     final localId = 'local-$now';
+    if (queueOnly) {
+      setState(() {
+        _busy = true;
+        _quote = null;
+        _pendingAtts.clear();
+      });
+      try {
+        await XiApi.I.send(text, attachments: atts, quote: quote, steer: false);
+        await _loadQueue();
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('已排队，等这轮说完就发')));
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
+          });
+          if (_controller.text.trim().isEmpty) _controller.text = text;
+          final fe = _friendlyError('$e');
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('没排上：${fe.$1}')));
+        }
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     setState(() {
       _busy = true;
       _quote = null;
@@ -834,10 +863,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           attachments: atts));
       _parts[localId] = <String>[text];
       _shown[localId] = 1;
+      _status = 'thinking';
     });
     _maybeFollow();
     try {
-      await XiApi.I.send(text, attachments: atts, quote: quote);
+      await XiApi.I.send(text, attachments: atts, quote: quote, steer: steer);
       await _loadQueue();
     } catch (e) {
       if (mounted) {
@@ -1907,9 +1937,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
                       decoration: InputDecoration(
-                        hintText: (_status == 'thinking' || _approvals.isNotEmpty)
-                            ? '插话…'
-                            : '说点什么…',
+                        hintText: '说点什么…',
                         filled: true,
                         fillColor: context.xi.surface,
                         contentPadding:
@@ -1925,48 +1953,78 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   ),
                   IconButton(onPressed: _showEmojiPanel, icon: const Icon(Icons.emoji_emotions_outlined)),
                   IconButton(onPressed: _showAttachMenu, icon: const Icon(Icons.add_circle_outline)),
-                  (_status == 'thinking' || _approvals.isNotEmpty)
-                      ? GestureDetector(
-                          onTap: _busy ? null : _send,
-                          child: Container(
-                            height: 40,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(20),
-                              gradient: LinearGradient(colors: [
-                                context.xi.primary,
-                                context.xi.accent
-                              ]),
-                            ),
-                            child: const Center(
-                              child: Text('插话',
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.white)),
-                            ),
-                          ),
-                        )
-                      : GestureDetector(
-                          onTap: _busy ? null : _send,
-                          child: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: LinearGradient(colors: [
-                                context.xi.primary,
-                                context.xi.accent
-                              ]),
-                            ),
-                            child: const Icon(Icons.arrow_forward_rounded,
-                                size: 20, color: Colors.white),
-                          ),
+                  if (!(_status == 'thinking' || _approvals.isNotEmpty))
+                    GestureDetector(
+                      onTap: _busy ? null : () => _send(),
+                      child: Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(colors: [
+                            context.xi.primary,
+                            context.xi.accent
+                          ]),
                         ),
+                        child: const Icon(Icons.arrow_forward_rounded,
+                            size: 20, color: Colors.white),
+                      ),
+                    ),
                 ],
               ),
                 ),
             ),
+              if (_status == 'thinking' || _approvals.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      GestureDetector(
+                        onTap: _busy ? null : () => _send(steer: false),
+                        child: Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: context.xi.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                                color: Theme.of(context).brightness == Brightness.dark
+                                    ? const Color(0x33FFFFFF)
+                                    : const Color(0xE6FFFFFF)),
+                          ),
+                          child: Text('排队发送',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: context.xi.text)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: _busy ? null : () => _send(steer: true),
+                        child: Container(
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            gradient: LinearGradient(colors: [
+                              context.xi.primary,
+                              context.xi.accent
+                            ]),
+                          ),
+                          child: const Text('直接插',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -2137,7 +2195,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               if (mine && m.pending)
                 Padding(
                   padding: const EdgeInsets.only(right: 4, bottom: 2),
-                  child: Text('已插话 · 排队中…',
+                  child: Text('发送中…',
                       style: TextStyle(fontSize: 10, color: xi.muted)),
                 ),
             ],
