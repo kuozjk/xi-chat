@@ -1690,26 +1690,29 @@ async function handleGoal(plugin, req, res, url) {
   const action = String(body.action || '')
   try {
     const cur = goals.get(agent)
-    const rev = Number(body.revision ?? cur?.revision ?? 0)
+    const ref = {
+      id: String(body.id || cur?.id || ''),
+      revision: Number(body.revision ?? cur?.revision ?? 0),
+    }
     if (action === 'create') {
       const objective = String(body.objective || '').trim().slice(0, 2000)
       if (!objective) throw new HttpError(400, '先写目标')
       const max = Math.max(1, Math.min(200, Number(body.maxGoalRounds) || 20))
       goals.create(agent, { objective, maxGoalRounds: max })
     } else if (action === 'resume') {
-      goals.resume(agent, rev)
+      goals.resume(agent, ref)
     } else if (action === 'pause') {
-      goals.pause(agent, rev)
+      goals.pause(agent, ref)
     } else if (action === 'complete') {
-      goals.complete(agent, rev)
+      goals.complete(agent, ref)
     } else if (action === 'clear') {
-      goals.clear(agent, rev)
+      goals.clear(agent, ref)
     } else if (action === 'edit') {
       const patch = {}
       if (typeof body.objective === 'string' && body.objective.trim()) patch.objective = body.objective.trim().slice(0, 2000)
       if (body.maxGoalRounds !== undefined) patch.maxGoalRounds = Math.max(1, Math.min(200, Number(body.maxGoalRounds) || 20))
       if (!Object.keys(patch).length) throw new HttpError(400, '没改什么')
-      goals.edit(agent, rev, patch)
+      goals.edit(agent, ref, patch)
     } else {
       throw new HttpError(400, '不认识的目标操作')
     }

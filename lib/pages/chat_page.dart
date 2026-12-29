@@ -289,6 +289,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     try {
       final j = await XiApi.I.goalAction({
         'action': action,
+        if (_goal != null) 'id': _goal!['id'] ?? '',
         if (_goal != null) 'revision': _goal!['revision'] ?? 0,
         ...extra,
       });
