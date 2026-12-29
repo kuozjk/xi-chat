@@ -65,7 +65,11 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     final type = ev['type'];
     if (type == 'status') {
       final s = (ev['status'] ?? 'idle').toString();
+      final was = _thinking;
       setState(() => _thinking = s == 'thinking');
+      if (!was && _thinking && AppPrefs.I.callThinkTone) {
+        XiAudio.playEffect('call');
+      }
       return;
     }
     if (type != 'update' && type != 'message') return;
@@ -84,8 +88,14 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   Future<void> _speak(String id) async {
     if (_muted) return;
     if (!AppPrefs.I.callAutoRead) return;
+    String speakText = _lastText;
+    if (AppPrefs.I.callSpeakShort) {
+      // 口语回答：只读开头两句，别把长回复整段念完
+      final m = RegExp(r'[。！？!?\n]').allMatches(speakText).toList();
+      if (m.length > 1) speakText = speakText.substring(0, m[1].end);
+    }
     if (AppPrefs.I.systemTts) {
-      if (_lastText.trim().isNotEmpty) await XiAudio.speakSystem(_lastText);
+      if (speakText.trim().isNotEmpty) await XiAudio.speakSystem(speakText);
       return;
     }
     try {
@@ -102,7 +112,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
 
   Future<void> _startRec() async {
     if (_recording) return;
-    XiAudio.stop();
+    if (AppPrefs.I.callBargeIn) XiAudio.stop();
     setState(() => _recording = true);
     final ok = await XiAudio.startRecord();
     if (!ok && mounted) {
@@ -121,7 +131,13 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
       final bytes = await File(path).readAsBytes();
       if (bytes.length < 2000) return;
       final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
-      final text = (await XiApi.I.asr(dataUrl)).trim();
+      final am = AppPrefs.I.asrMode;
+      final text = (await XiApi.I.asr(
+        dataUrl,
+        mode: am == 'auto' ? null : am,
+        lang: AppPrefs.I.asrLang,
+      ))
+          .trim();
       if (!mounted) return;
       if (text.isEmpty) {
         ScaffoldMessenger.of(context)

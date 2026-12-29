@@ -137,8 +137,12 @@ class XiApi {
     return Map<String, dynamic>.from(j);
   }
 
-  Future<String> asr(String dataUrl) async {
-    final j = await _post('/api/asr', {'data': dataUrl});
+  Future<String> asr(String dataUrl, {String? mode, String? lang}) async {
+    final j = await _post('/api/asr', {
+      'data': dataUrl,
+      if (mode != null && mode.isNotEmpty) 'mode': mode,
+      if (lang != null && lang.isNotEmpty) 'lang': lang,
+    });
     return (j['text'] ?? '').toString();
   }
 

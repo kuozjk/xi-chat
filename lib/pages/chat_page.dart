@@ -2387,7 +2387,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         return;
       }
       final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
-      final text = await XiApi.I.asr(dataUrl);
+      final am = AppPrefs.I.asrMode;
+      final text = await XiApi.I.asr(
+        dataUrl,
+        mode: am == 'auto' ? null : am,
+        lang: AppPrefs.I.asrLang,
+      );
       if (!mounted) return;
       if (text.trim().isEmpty) {
         ScaffoldMessenger.of(context)

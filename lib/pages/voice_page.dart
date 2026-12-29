@@ -437,31 +437,6 @@ class _VoicePageState extends State<VoicePage> {
                   _switchTile('默认免提', '打开通话默认外放', p.callHandsFree, p.setCallHandsFree),
                   _div(),
                   _switchTile('思考提示音', '她正在想的时候轻轻响一下', p.callThinkTone, p.setCallThinkTone),
-                  _div(),
-                  _switchTile('后台保持通话', '切到别的应用或锁屏时继续通话', p.callBg, p.setCallBg),
-                  _div(),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                    child: Row(
-                      children: [
-                        Text('停顿多久算说完',
-                            style: TextStyle(fontSize: 13, color: xi.text)),
-                        const Spacer(),
-                        DropdownButton<int>(
-                          value: const [800, 1200, 1800].contains(p.callPauseMs)
-                              ? p.callPauseMs
-                              : 1200,
-                          underline: const SizedBox.shrink(),
-                          items: const [
-                            DropdownMenuItem(value: 800, child: Text('0.8 秒', style: TextStyle(fontSize: 12))),
-                            DropdownMenuItem(value: 1200, child: Text('1.2 秒', style: TextStyle(fontSize: 12))),
-                            DropdownMenuItem(value: 1800, child: Text('1.8 秒', style: TextStyle(fontSize: 12))),
-                          ],
-                          onChanged: (v) => p.setCallPauseMs(v ?? 1200),
-                        ),
-                      ],
-                    ),
-                  ),
                 ]),
               ),
               const SizedBox(height: 10),
