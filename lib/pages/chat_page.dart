@@ -2070,12 +2070,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               icon: Icon(Icons.stop_circle_outlined, color: context.xi.danger),
             ),
           IconButton(
+            tooltip: '语音通话',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const VoiceCallPage()),
             ),
             icon: const Icon(Icons.call_outlined),
           ),
           PopupMenuButton<String>(
+            tooltip: '更多',
             onSelected: (v) {
               if (v == 'plan') _togglePlan();
               if (v == 'goal') _goalDialog();
