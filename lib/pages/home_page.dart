@@ -12,6 +12,7 @@ import '../character/character.dart';
 import 'about_page.dart';
 import 'my_xi_page.dart';
 import 'notification_page.dart';
+import 'our_days_page.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
 import 'appearance_page.dart';
@@ -886,6 +887,7 @@ class _MeTab extends StatefulWidget {
 class _MeTabState extends State<_MeTab> {
   Map<String, String>? _mood;
   String _modelLabel = '';
+  int _memCount = 0;
 
   void _open(Widget page) {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
@@ -896,6 +898,15 @@ class _MeTabState extends State<_MeTab> {
     super.initState();
     _loadMood();
     _loadModel();
+    _loadMemCount();
+  }
+
+  Future<void> _loadMemCount() async {
+    try {
+      final j = await XiApi.I.memory();
+      if (!mounted) return;
+      setState(() => _memCount = (j['items'] as List? ?? const []).length);
+    } catch (_) {}
   }
 
   Future<void> _loadMood() async {
@@ -1001,10 +1012,20 @@ class _MeTabState extends State<_MeTab> {
           builder: (context, _) => ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
-              Text('我',
-                  style: TextStyle(
-                      fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
-              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text('我',
+                      style: TextStyle(
+                          fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: '设置',
+                    onPressed: () => _open(const SettingsPage()),
+                    icon: Icon(Icons.settings_outlined, color: xi.muted),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               GestureDetector(
                 onTap: () => _open(const SettingsPage()),
                 child: Container(
@@ -1164,16 +1185,16 @@ class _MeTabState extends State<_MeTab> {
                       leading: TideIconCircle(
                           child: Icon(Icons.psychology_outlined, size: 16)),
                       title: '记忆',
-                      trailingText: ch.name,
+                      trailingText: _memCount > 0 ? '$_memCount 条' : '',
                       onTap: () => _open(const MemoryPage()),
                     ),
                     _divider(context),
                     TideListTile(
                       leading: TideIconCircle(
                           child: Icon(Icons.history_rounded, size: 16)),
-                      title: '设置',
-                      trailingText: '更多',
-                      onTap: () => _open(const SettingsPage()),
+                      title: '我们的日子',
+                      trailingText: '$_memCount 条回忆',
+                      onTap: () => _open(const OurDaysPage()),
                     ),
                   ],
                 ),
