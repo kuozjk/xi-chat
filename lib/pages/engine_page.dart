@@ -1,0 +1,331 @@
+
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../api/xi_api.dart';
+import '../audio/xi_audio.dart';
+import '../xi_paths.dart';
+import '../theme/tokens.dart';
+import '../widgets/tide.dart';
+
+class EnginePage extends StatefulWidget {
+  const EnginePage({super.key});
+
+  @override
+  State<EnginePage> createState() => _EnginePageState();
+}
+
+class _EnginePageState extends State<EnginePage> {
+  static const _ch = MethodChannel('xi/audio');
+  String _ownStatus = '';
+  String _engineState = '';
+  Timer? _enginePoll;
+
+  bool get _engineBusy {
+    final s = _engineState;
+    return s.isEmpty ||
+        (!s.contains('失败') &&
+            !s.contains('已启动') &&
+            !s.contains('已停止') &&
+            !s.contains('退出'));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshEngineStatus();
+    _enginePoll = Timer.periodic(const Duration(seconds: 2), (_) {
+      final s = _engineState;
+      if (s.contains('失败') || s.contains('退出') || s.contains('已启动')) return;
+      if (s.isEmpty ||
+          s.contains('启动') ||
+          s.contains('准备') ||
+          s.contains('解包') ||
+          s.contains('铺设')) {
+        _refreshEngineStatus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _enginePoll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshEngineStatus() async {
+    try {
+      final st = await _ch.invokeMethod<String>('getEngineStatus');
+      if (!mounted) return;
+      final s = (st ?? '').split('\n').first.trim();
+      if (s.isNotEmpty) setState(() => _engineState = s);
+    } catch (_) {}
+  }
+
+  Future<void> _startOwnEngine() async {
+    try {
+      try { await _ch.invokeMethod('requestNotifyPermission'); } catch (_) {}
+      await _ch.invokeMethod('startOwnEngine');
+      if (mounted) setState(() => _engineState = '正在启动…');
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      await _refreshEngineStatus();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('正在准备自带引擎（第一次解包要几分钟）。好了之后把引擎地址切到 3083 试试')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('启动没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _pickRootfs() async {
+    try {
+      final ok = await _ch.invokeMethod<bool>('pickRootfs');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(ok == true
+              ? '选好了，开始准备自带引擎（第一次解包要几分钟）'
+              : '没选环境包')));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('选取没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _exportDiagnostics() async {
+    String log = '';
+    try {
+      log = await _ch.invokeMethod<String>('readEngineLog') ?? '';
+    } catch (_) {}
+    String status = '';
+    try {
+      status = await XiPaths.file('engine-status.txt').readAsString();
+    } catch (_) {}
+    final lines = log.split('\n');
+    if (lines.length > 300) {
+      log = lines.sublist(lines.length - 300).join('\n');
+    }
+    final sb = StringBuffer()
+      ..writeln('DSH Chat 诊断（已做基础脱敏，发之前自己再看一眼）')
+      ..writeln('时间: ${DateTime.now().toIso8601String()}')
+      ..writeln('App 版本: 0.4.0 (197)')
+      ..writeln('引擎状态: ${status.split('\n').first}')
+      ..writeln('--- 引擎日志 ---')
+      ..writeln(log);
+    final clean = sb.toString().replaceAll(RegExp(r'[A-Za-z0-9_\-]{24,}'), '***');
+    final b64 = base64Encode(utf8.encode(clean));
+    final ok = await XiAudio.saveBytes('DSH-Chat-diagnostics.txt', 'text/plain', b64);
+    if (mounted && !ok) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('没存下来')));
+    }
+  }
+
+  Future<void> _copyOwnToken() async {
+    try {
+      final tok = await _ch.invokeMethod<String>('getOwnToken');
+      if (tok == null || tok.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('引擎还没起过，令牌还没生成')));
+        }
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: tok));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('令牌复制好了')));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _checkOwn() async {
+    setState(() => _ownStatus = '正在检查…');
+    try {
+      final r = await http
+          .get(Uri.parse('http://127.0.0.1:3083/'))
+          .timeout(const Duration(seconds: 3));
+      if (mounted) setState(() => _ownStatus = '有响应（HTTP ${r.statusCode}）');
+    } catch (_) {
+      if (mounted) setState(() => _ownStatus = '没起来（首次解包可能要几分钟，看通知栏）');
+    }
+  }
+
+  Future<void> _showEngineLog() async {
+    String log = '';
+    try {
+      log = await _ch.invokeMethod<String>('readEngineLog') ?? '';
+    } catch (_) {}
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('引擎日志（最后 60 行）'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(log.isEmpty ? '还没有日志' : log,
+                style: const TextStyle(fontSize: 11, height: 1.4)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickBase() async {
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('引擎地址'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3082'),
+            child: const Text('3082 · 旧版引擎'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3083'),
+            child: const Text('3083 · 自带引擎'),
+          ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    await XiApi.setBase(picked);
+    String msg = '切好了，回消息页重新打开角色连接。';
+    if (picked.endsWith('3083')) {
+      try {
+        final pin = await _ch.invokeMethod<String>('getOwnPin');
+        if (pin != null && pin.isNotEmpty) {
+          final ok = await XiApi.I.login(pin);
+          msg = ok
+              ? '切到自带引擎了，暗号也自动登上了。'
+              : '切到自带引擎了，暗号 $pin 没登上，回聊天重输一下。';
+        } else {
+          msg = '切到自带引擎了，但引擎还没准备好暗号——等它起来（看通知栏）再切一次。';
+        }
+      } catch (_) {}
+    }
+    setState(() {});
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Widget _div(BuildContext context) => Divider(
+      height: 1,
+      color: context.xi.line,
+      indent: 58,
+      endIndent: 14);
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return Scaffold(
+      appBar: AppBar(title: const Text('本机引擎')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          TideSectionTitle('状态', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
+          TideCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.memory, size: 16, color: xi.primary)),
+                  title: '自带引擎（3083）',
+                  subtitle: _engineState.isEmpty
+                      ? '自带运行环境，点启动就行（首次解包会久一点）'
+                      : _engineState,
+                  trailing: TidePillButton(
+                      label: _engineBusy ? '启动中…' : '启动',
+                      small: true,
+                      onTap: _engineBusy ? null : _startOwnEngine),
+                ),
+                _div(context),
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.check_circle_outline,
+                          size: 16, color: xi.primary)),
+                  title: '检查自带引擎',
+                  subtitle: _ownStatus.isEmpty ? '3083 通不通' : _ownStatus,
+                  trailing: TextButton(onPressed: _checkOwn, child: const Text('检查')),
+                ),
+                _div(context),
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.link, size: 16, color: xi.primary)),
+                  title: '当前连的引擎',
+                  subtitle: XiApi.base,
+                  onTap: _pickBase,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          TideSectionTitle('维护', padding: const EdgeInsets.fromLTRB(8, 10, 8, 6)),
+          TideCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.folder_open_outlined,
+                          size: 16, color: xi.primary)),
+                  title: '选择运行环境包',
+                  subtitle: '包里已经带了基础环境；要换别的包时再选',
+                  onTap: _pickRootfs,
+                ),
+                _div(context),
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.description_outlined,
+                          size: 16, color: xi.primary)),
+                  title: '看引擎日志',
+                  subtitle: '启动失败时可以发给开发者',
+                  onTap: _showEngineLog,
+                ),
+                _div(context),
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.bug_report_outlined,
+                          size: 16, color: xi.primary)),
+                  title: '导出诊断',
+                  subtitle: '已脱敏的日志文本，选位置保存',
+                  onTap: _exportDiagnostics,
+                ),
+                _div(context),
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.devices_outlined,
+                          size: 16, color: xi.primary)),
+                  title: '远程主机（DSH Go 用）',
+                  subtitle: 'http://127.0.0.1:3083',
+                  trailing: TextButton(
+                      onPressed: _copyOwnToken, child: const Text('复制令牌')),
+                  onTap: () async {
+                    await Clipboard.setData(
+                        const ClipboardData(text: 'http://127.0.0.1:3083'));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('地址复制好了')));
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

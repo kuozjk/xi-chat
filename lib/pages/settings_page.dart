@@ -22,6 +22,11 @@ import 'tasks_page.dart';
 import 'permission_page.dart';
 import 'files_page.dart';
 import 'plugins_page.dart';
+import 'text_motion_page.dart';
+import 'engine_page.dart';
+import 'voice_page.dart';
+import 'appearance_page.dart';
+import 'about_page.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -355,331 +360,272 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  String _themeLabel() {
+    switch (ThemeController.I.mode) {
+      case ThemeMode.light:
+        return '浅色';
+      case ThemeMode.dark:
+        return '深色';
+      case ThemeMode.system:
+        return '跟随系统';
+    }
+  }
+
+  String _scaleLabel() {
+    final s = AppPrefs.I.textScale;
+    if (s > 1.25) return '特大';
+    if (s > 1.05) return '大';
+    return '标准';
+  }
+
+  Widget _ic(BuildContext context, IconData icon) => TideIconCircle(
+      child: Icon(icon, size: 16, color: context.xi.primary));
+
+  Widget _line(BuildContext context) => Divider(
+      height: 1, color: context.xi.line, indent: 58, endIndent: 14);
+
+  Widget _cardNav(BuildContext context, IconData icon, String title, String? subtitle, VoidCallback onTap, {String? trailing}) =>
+      TideListTile(
+        leading: _ic(context, icon),
+        title: title,
+        subtitle: subtitle,
+        trailingText: trailing,
+        onTap: onTap,
+      );
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: [
-          TideSectionTitle('外观', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
-          AnimatedBuilder(
-            animation: ThemeController.I,
-            builder: (_, __) => Column(
-              children: [
-                _modeTile(context, '跟随系统', ThemeMode.system),
-                _modeTile(context, '浅色', ThemeMode.light),
-                _modeTile(context, '深色', ThemeMode.dark),
-              ],
+      backgroundColor: xi.bg,
+      appBar: AppBar(title: const Text('')),
+      body: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
+              child: Text('设置',
+                  style: TextStyle(
+                      fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
             ),
-          ),
-          const SizedBox(height: 16),
-          TideSectionTitle('对话字号', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
-          AnimatedBuilder(
-            animation: AppPrefs.I,
-            builder: (_, __) => Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 8,
+            TideSectionTitle('通用', padding: const EdgeInsets.fromLTRB(8, 10, 8, 6)),
+            AnimatedBuilder(
+              animation: Listenable.merge([ThemeController.I, AppPrefs.I]),
+              builder: (_, __) => TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
                   children: [
-                    _sizeChip(context, '标准', 1.0),
-                    _sizeChip(context, '大', 1.15),
-                    _sizeChip(context, '特大', 1.3),
+                    _cardNav(context, Icons.auto_awesome_outlined, '外观', null,
+                        () => Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => const AppearancePage())),
+                        trailing: _themeLabel()),
+                    _line(context),
+                    _cardNav(context, Icons.text_fields_rounded, '字号与动效', null,
+                        () => Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => const TextMotionPage())),
+                        trailing: _scaleLabel()),
                   ],
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('减少动画'),
-                  subtitle: const Text('启动不等、长回复不分条慢慢出'),
-                  value: AppPrefs.I.reduceMotion,
-                  onChanged: (v) => AppPrefs.I.setReduceMotion(v),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          TideSectionTitle('朗读', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
-          AnimatedBuilder(
-            animation: AppPrefs.I,
-            builder: (_, __) => TideCard(
-              padding: EdgeInsets.zero,
-              outline: true,
-              child: SwitchListTile(
-                title: const Text('用手机自带朗读'),
-                subtitle: const Text('省 Breeze 额度；关着就用温柔版A'),
-                value: AppPrefs.I.systemTts,
-                onChanged: (v) => AppPrefs.I.setSystemTts(v),
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-          TideSectionTitle('使用', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
-          TideCard(
-            padding: EdgeInsets.zero,
-            outline: true,
-            child: Column(
-              children: [
-                ListTile(
-                  title: const Text('账号'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const AccountPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('模型'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const ModelPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('权限'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const PermissionPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('无障碍'),
-                  subtitle: const Text('盲人模式、简单模式'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const AccessibilityPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('密码本'),
-                  subtitle: const Text('默认关；打开后可帮你记网站密码'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const PasswordVaultPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('通知'),
-                  subtitle: const Text('分类开关、权限、试听音效'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const NotificationPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('关心我的日常'),
-                  subtitle: const Text('生活提醒（默认关）'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const LifeAssistantPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('文件'),
-                  subtitle: const Text('看看工作区里有什么'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const FilesPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('插件与技能'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const PluginsPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('定时任务'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const TasksPage())),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('备份聊天记录'),
-                  subtitle: const Text('导出成 JSON 文件，存在自己选的位置'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _backupChat,
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('导出成网页（HTML）'),
-                  subtitle: const Text('能直接用浏览器打开看'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _exportHtml,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          TideSectionTitle('引擎', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
-          TideCard(
-            padding: EdgeInsets.zero,
-            outline: true,
-            child: Column(
-              children: [
-                ListTile(
-                  title: const Text('自带引擎（3083）'),
-                  subtitle: Text(
-                      _engineState.isEmpty
-                          ? '自带运行环境，点启动就行（首次要解包会久一点）'
-                          : '状态：$_engineState',
-                      style: const TextStyle(fontSize: 13)),
-                  trailing: TextButton(
-                    onPressed: _engineBusy ? null : _startOwnEngine,
-                    child: Text(_engineBusy ? '正在启动…' : '启动'),
-                  ),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('选择运行环境包（一般不用）'),
-                  subtitle: const Text('包里已经带了基础环境；要换别的包时再选'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _pickRootfs,
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('当前连的引擎'),
-                  subtitle: Text(XiApi.base, style: TextStyle(fontSize: 12, color: xi.muted)),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _pickBase,
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('检查自带引擎'),
-                  subtitle: Text(_ownStatus.isEmpty ? '3083 通不通' : _ownStatus,
-                      style: const TextStyle(fontSize: 12)),
-                  trailing: TextButton(onPressed: _checkOwn, child: const Text('检查')),
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('看引擎日志'),
-                  subtitle: const Text('启动失败时可以发给开发者'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _showEngineLog,
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('导出诊断'),
-                  subtitle: const Text('已脱敏的日志文本，选位置保存'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _exportDiagnostics,
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('远程主机（DSH Go 用）'),
-                  subtitle: const Text('http://127.0.0.1:3083 · 令牌和 3082 一样'),
-                  trailing: TextButton(onPressed: _copyOwnToken, child: const Text('复制令牌')),
-                  onTap: () async {
-                    await Clipboard.setData(
-                        const ClipboardData(text: 'http://127.0.0.1:3083'));
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('地址复制好了')));
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 24),
-          TideSectionTitle('像真人', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
-          TideCard(
-            padding: EdgeInsets.zero,
-            outline: true,
-            child: AnimatedBuilder(
-              animation: AppPrefs.I,
-              builder: (_, __) => Column(
+            TideSectionTitle('模型与语音', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
                 children: [
-                  SwitchListTile(
-                    title: const Text('主动找你'),
-                    subtitle: const Text('早、中、晚各一次；关了就不打扰'),
-                    value: _proactive == true,
-                    onChanged: _proactiveBusy ? null : (v) => _setProactive(v),
-                  ),
-                  Divider(height: 1, color: xi.line),
-                  SwitchListTile(
-                    title: const Text('拍一拍'),
-                    subtitle: const Text('双击聊天里对方的头像拍一拍'),
-                    value: AppPrefs.I.patEnabled,
-                    onChanged: (v) => AppPrefs.I.setPatEnabled(v),
-                  ),
-                  Divider(height: 1, color: xi.line),
-                  SwitchListTile(
-                    title: const Text('分条显示'),
-                    subtitle: const Text('长回复拆成几条慢慢发；关掉就整段显示'),
-                    value: AppPrefs.I.splitReplies,
-                    onChanged: (v) => AppPrefs.I.setSplitReplies(v),
-                  ),
-                  Divider(height: 1, color: xi.line),
-                  SwitchListTile(
-                    title: const Text('发语音条'),
-                    subtitle: const Text('说话时直接发录音，不转成文字'),
-                    value: AppPrefs.I.voiceAsMessage,
-                    onChanged: (v) => AppPrefs.I.setVoiceAsMessage(v),
-                  ),
-                  Divider(height: 1, color: xi.line),
-                  ListTile(
-                    title: const Text('回复节奏'),
-                    subtitle: Text(
-                        (AppPrefs.I.replyPace - 0.6).abs() < 0.01
-                            ? '快'
-                            : (AppPrefs.I.replyPace - 1.4).abs() < 0.01
-                                ? '慢'
-                                : '标准',
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
-                    trailing: SegmentedButton<double>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(value: 0.6, label: Text('快')),
-                        ButtonSegment(value: 1.0, label: Text('标准')),
-                        ButtonSegment(value: 1.4, label: Text('慢')),
-                      ],
-                      selected: {AppPrefs.I.replyPace},
-                      onSelectionChanged: (v) => AppPrefs.I.setReplyPace(v.first),
-                    ),
+                  _cardNav(context, Icons.diamond_outlined, '模型与渠道', null,
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const ModelPage()))),
+                  _line(context),
+                  AnimatedBuilder(
+                    animation: AppPrefs.I,
+                    builder: (_, __) => _cardNav(context, Icons.graphic_eq_rounded, '语音', null,
+                        () => Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => const VoicePage())),
+                        trailing: AppPrefs.I.systemTts ? '手机自带' : '温柔版A'),
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 24),
-          TideSectionTitle('打不断', padding: const EdgeInsets.fromLTRB(8, 2, 8, 6)),
-          TideCard(
-            padding: EdgeInsets.zero,
-            outline: true,
-            child: Column(
-              children: [
-                ListTile(
-                  title: const Text('后台保活设置'),
-                  subtitle: const Text('把本应用设为不省电、允许自启动，锁屏也能收消息'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _openAppSettings,
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('通知权限'),
-                  subtitle: const Text('新回复到的时候在通知栏提醒'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _askNotify,
-                ),
-                Divider(height: 1, color: xi.line),
-                ListTile(
-                  title: const Text('手机操控（读屏权限）'),
-                  subtitle: Text(
-                      _accessibilityOn == true
-                          ? '已开：能看屏幕、点东西'
-                          : '还没开：去系统里开启无障碍服务',
-                      style: TextStyle(fontSize: 12, color: xi.muted)),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _openAccessibility,
-                ),
-              ],
+            TideSectionTitle('通知', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: _cardNav(context, Icons.notifications_none_rounded, '新消息提醒', null,
+                  () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const NotificationPage())),
+                  trailing: '声音 · 震动'),
             ),
-          ),
-          const SizedBox(height: 24),
-        ],
+            TideSectionTitle('权限与隐私', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  _cardNav(context, Icons.verified_user_outlined, '权限', '只看看 / 先问我再动 / 放手干',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const PermissionPage()))),
+                  _line(context),
+                  _cardNav(context, Icons.touch_app_outlined, '手机操控', null, _openAccessibility,
+                      trailing: _accessibilityOn == true ? '已开启' : '未开启'),
+                  _line(context),
+                  _cardNav(context, Icons.lock_outline_rounded, '密码本', '默认关；打开后可帮你记网站密码',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const PasswordVaultPage()))),
+                  _line(context),
+                  _cardNav(context, Icons.accessibility_new_rounded, '无障碍', '盲人模式、简单模式',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const AccessibilityPage()))),
+                  _line(context),
+                  _cardNav(context, Icons.favorite_border_rounded, '关心我的日常', '生活提醒等（默认关）',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const LifeAssistantPage()))),
+                ],
+              ),
+            ),
+            TideSectionTitle('引擎', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  _cardNav(
+                      context,
+                      Icons.memory_rounded,
+                      '本机引擎',
+                      null,
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const EnginePage())),
+                      trailing: _engineState.isEmpty
+                          ? '查看'
+                          : (_engineState.contains('已启动') ? '运行中' : '查看')),
+                  _line(context),
+                  _cardNav(context, Icons.hub_outlined, '远程主机', null, () async {
+                    await Clipboard.setData(const ClipboardData(text: 'http://127.0.0.1:3083'));
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('地址复制好了')));
+                    }
+                  }, trailing: '127.0.0.1'),
+                ],
+              ),
+            ),
+            TideSectionTitle('像真人', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: EdgeInsets.zero,
+              child: AnimatedBuilder(
+                animation: AppPrefs.I,
+                builder: (_, __) => Column(
+                  children: [
+                    SwitchListTile(
+                      title: const Text('主动找你'),
+                      subtitle: const Text('早、中、晚各一次；关了就不打扰'),
+                      value: _proactive == true,
+                      onChanged: _proactiveBusy ? null : (v) => _setProactive(v),
+                    ),
+                    _line(context),
+                    SwitchListTile(
+                      title: const Text('拍一拍'),
+                      subtitle: const Text('双击聊天里对方的头像拍一拍'),
+                      value: AppPrefs.I.patEnabled,
+                      onChanged: (v) => AppPrefs.I.setPatEnabled(v),
+                    ),
+                    _line(context),
+                    SwitchListTile(
+                      title: const Text('分条显示'),
+                      subtitle: const Text('长回复拆成几条慢慢发；关掉就整段显示'),
+                      value: AppPrefs.I.splitReplies,
+                      onChanged: (v) => AppPrefs.I.setSplitReplies(v),
+                    ),
+                    _line(context),
+                    SwitchListTile(
+                      title: const Text('发语音条'),
+                      subtitle: const Text('说话时直接发录音，不转成文字'),
+                      value: AppPrefs.I.voiceAsMessage,
+                      onChanged: (v) => AppPrefs.I.setVoiceAsMessage(v),
+                    ),
+                    _line(context),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text('回复节奏',
+                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: xi.text)),
+                          ),
+                          SegmentedButton<double>(
+                            showSelectedIcon: false,
+                            segments: const [
+                              ButtonSegment(value: 0.6, label: Text('快')),
+                              ButtonSegment(value: 1.0, label: Text('标准')),
+                              ButtonSegment(value: 1.4, label: Text('慢')),
+                            ],
+                            selected: {AppPrefs.I.replyPace},
+                            onSelectionChanged: (v) => AppPrefs.I.setReplyPace(v.first),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            TideSectionTitle('数据', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  _cardNav(context, Icons.account_circle_outlined, '账号', 'DeepSeek 登录',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const AccountPage()))),
+                  _line(context),
+                  _cardNav(context, Icons.save_alt_rounded, '备份聊天记录', '导出成 JSON 文件，存在自己选的位置', _backupChat),
+                  _line(context),
+                  _cardNav(context, Icons.language_rounded, '导出成网页（HTML）', '能直接用浏览器打开看', _exportHtml),
+                ],
+              ),
+            ),
+            TideSectionTitle('文件与任务', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  _cardNav(context, Icons.folder_outlined, '文件', '看看工作区里有什么',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const FilesPage()))),
+                  _line(context),
+                  _cardNav(context, Icons.extension_outlined, '插件与技能', null,
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const PluginsPage()))),
+                  _line(context),
+                  _cardNav(context, Icons.schedule_rounded, '定时任务', null,
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const TasksPage()))),
+                ],
+              ),
+            ),
+            TideSectionTitle('打不断', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  _cardNav(context, Icons.battery_charging_full_rounded, '后台保活设置',
+                      '把本应用设为不省电、允许自启动，锁屏也能收消息', _openAppSettings),
+                  _line(context),
+                  _cardNav(context, Icons.notifications_active_outlined, '通知权限',
+                      '新回复到的时候在通知栏提醒', _askNotify),
+                ],
+              ),
+            ),
+            TideSectionTitle('关于', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: _cardNav(context, Icons.info_outline_rounded, '关于 DSH Chat', null,
+                  () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const AboutPage())),
+                  trailing: '0.4.0'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -690,21 +636,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return ChoiceChip(
       label: Text(label),
       selected: selected,
-      selectedColor: xi.accent.withValues(alpha: 0.25),
       onSelected: (_) => AppPrefs.I.setTextScale(scale),
-    );
-  }
-
-  Widget _modeTile(BuildContext context, String label, ThemeMode mode) {
-    final xi = context.xi;
-    final selected = ThemeController.I.mode == mode;
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-      title: Text(label),
-      trailing: selected
-          ? Icon(Icons.check_circle, color: xi.primary)
-          : Icon(Icons.circle_outlined, color: xi.line),
-      onTap: () => ThemeController.I.set(mode),
     );
   }
 }
