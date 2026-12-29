@@ -73,16 +73,16 @@ jobs:
         run: |
           flutter pub get
           flutter build apk --release --target-platform android-arm64
-      - name: publish debug apk to ci-latest release
+      - name: publish APKs to apk-latest branch
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release view ci-latest >/dev/null 2>&1 || gh release create ci-latest --prerelease --title "CI 最新构建" --notes "自动构建的开发版/正式版（每次覆盖）"
-          gh release upload ci-latest /tmp/out/app-debug.apk --clobber
-      - name: publish release apk to ci-latest release
-        if: github.event_name == 'workflow_dispatch' && inputs.release == true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release view ci-latest >/dev/null 2>&1 || gh release create ci-latest --prerelease --title "CI 最新构建" --notes "自动构建的开发版/正式版（每次覆盖）"
-          gh release upload ci-latest build/app/outputs/flutter-apk/app-release.apk --clobber
+          mkdir -p /tmp/apkpub && cd /tmp/apkpub
+          cp /tmp/out/app-debug.apk xi-chat-debug.apk
+          if [ -f "$GITHUB_WORKSPACE/build/app/outputs/flutter-apk/app-release.apk" ]; then
+            cp "$GITHUB_WORKSPACE/build/app/outputs/flutter-apk/app-release.apk" xi-chat-release.apk
+          fi
+          git init -q && git checkout -q -b apk-latest
+          git config user.email "actions@github.com" && git config user.name "github-actions"
+          git add . && git commit -qm "apk ${GITHUB_SHA}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apk-latest
