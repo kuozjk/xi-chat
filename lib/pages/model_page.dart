@@ -782,14 +782,19 @@ class _ModelPageState extends State<ModelPage> {
             ('ChatGPT（订阅）', 'llm-pi-ai/openai-codex', ''),
             ('Claude（订阅）', 'llm-pi-ai/anthropic', ''),
           ]
-        : _flows.map((f) {
-            final label = (f['label'] ?? '').toString();
-            final key = (f['key'] ?? '').toString();
-            final nm = key.contains('openai-codex')
-                ? 'ChatGPT（订阅）'
-                : (key.contains('anthropic') ? 'Claude（订阅）' : label);
-            return (nm, key, '');
-          }).toList();
+        : _flows
+            .where((f) {
+              final k = (f['key'] ?? '').toString();
+              return k.contains('openai-codex') || k.contains('anthropic');
+            })
+            .map((f) {
+              final key = (f['key'] ?? '').toString();
+              final nm = key.contains('openai-codex')
+                  ? 'ChatGPT（订阅）'
+                  : 'Claude（订阅）';
+              return (nm, key, '');
+            })
+            .toList();
 
     return GlassRoot(
       child: Scaffold(
