@@ -100,7 +100,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       body: IndexedStack(
         index: _index,
         children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
@@ -109,7 +109,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         index: _index,
         onChanged: (i) => setState(() => _index = i),
       ),
-    );
+    ));
   }
 }
 
@@ -445,7 +445,7 @@ class _ChatsTabState extends State<_ChatsTab> {
     final visible = _items
         .where((it) => q.isEmpty || (it['title'] ?? '').toString().toLowerCase().contains(q))
         .toList();
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
@@ -616,7 +616,7 @@ class _ChatsTabState extends State<_ChatsTab> {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -783,7 +783,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
@@ -914,7 +914,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -952,6 +952,7 @@ class _MeTabState extends State<_MeTab> {
 
   Future<void> _loadMood() async {
     try {
+      await XiAutoLogin.ensure();
       final j = await XiApi.I.mood();
       if (!mounted) return;
       setState(() => _mood = {
@@ -1044,7 +1045,7 @@ class _MeTabState extends State<_MeTab> {
     final mood = _mood?['mood'] ?? '';
     final energy = _mood?['energy'] ?? '';
     final doing = _mood?['doing'] ?? '';
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
@@ -1244,6 +1245,6 @@ class _MeTabState extends State<_MeTab> {
           ),
         ),
       ),
-    );
+    ));
   }
 }

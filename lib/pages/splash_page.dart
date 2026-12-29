@@ -7,6 +7,7 @@ import '../theme/tokens.dart';
 import '../xi_paths.dart';
 import 'home_page.dart';
 import 'welcome_page.dart';
+import '../widgets/glass.dart';
 
 /// 启动页：潮汐深海 + 鲸尾水花 + 进度。
 class SplashPage extends StatefulWidget {
@@ -75,7 +76,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     return GestureDetector(
       onTap: _go,
       behavior: HitTestBehavior.opaque,
-      child: Scaffold(
+      child: GlassRoot(child: child: Scaffold(
         backgroundColor: Colors.transparent,
         body: DecoratedBox(
           decoration: const BoxDecoration(color: Colors.transparent),
@@ -174,7 +175,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
 }

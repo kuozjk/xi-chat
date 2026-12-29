@@ -107,7 +107,7 @@ class _PersonaPageState extends State<PersonaPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(
         title: const Text('人设'),
         actions: [
@@ -152,6 +152,6 @@ class _PersonaPageState extends State<PersonaPage> {
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ],
                 ),
-    );
+    ));
   }
 }

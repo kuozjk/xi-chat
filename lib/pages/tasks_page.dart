@@ -107,7 +107,7 @@ class _TasksPageState extends State<TasksPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(
         title: const Text('定时任务'),
         actions: [IconButton(onPressed: _new, icon: const Icon(Icons.add))],
@@ -149,6 +149,6 @@ class _TasksPageState extends State<TasksPage> {
                           ),
                       ],
                     ),
-    );
+    ));
   }
 }

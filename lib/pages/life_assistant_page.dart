@@ -178,7 +178,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('关心我的日常')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
@@ -384,6 +384,6 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
           );
         },
       ),
-    );
+    ));
   }
 }

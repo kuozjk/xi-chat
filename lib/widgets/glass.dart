@@ -19,6 +19,23 @@ class GlassBackground extends StatelessWidget {
   }
 }
 
+/// 每个页面自带的背景层：路由切换时不会透出上一页。
+class GlassRoot extends StatelessWidget {
+  final Widget child;
+  const GlassRoot({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const GlassBackground(),
+        child,
+      ],
+    );
+  }
+}
+
 class _GlassBgPainter extends CustomPainter {
   final bool dark;
   _GlassBgPainter({required this.dark});

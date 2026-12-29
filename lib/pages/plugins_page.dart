@@ -3,6 +3,7 @@ import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class PluginsPage extends StatefulWidget {
   const PluginsPage({super.key});
@@ -75,7 +76,7 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('插件与技能')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -129,6 +130,6 @@ class _PluginsPageState extends State<PluginsPage> {
                     ],
                   ],
                 ),
-    );
+    ));
   }
 }

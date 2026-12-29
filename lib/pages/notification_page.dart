@@ -4,6 +4,7 @@ import '../audio/xi_notify.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 /// 通知设置：分类开关、权限、试听自己的音效。
 class NotificationPage extends StatefulWidget {
@@ -40,7 +41,7 @@ class _NotificationPageState extends State<NotificationPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('通知')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
@@ -135,6 +136,6 @@ class _NotificationPageState extends State<NotificationPage> {
           );
         },
       ),
-    );
+    ));
   }
 }

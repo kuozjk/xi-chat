@@ -231,7 +231,7 @@ class _EnginePageState extends State<EnginePage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('本机引擎')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -328,6 +328,6 @@ class _EnginePageState extends State<EnginePage> {
           ),
         ],
       ),
-    );
+    ));
   }
 }

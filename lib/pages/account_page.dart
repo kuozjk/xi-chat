@@ -163,7 +163,7 @@ class _AccountPageState extends State<AccountPage> {
     final links = _data?['state'] is Map ? (_data!['state'] as Map)['links'] : null;
     final usage = links is Map ? (links['usageUrl'] ?? '').toString() : '';
     final topup = links is Map ? (links['topUpUrl'] ?? '').toString() : '';
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('账号')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -283,6 +283,6 @@ class _AccountPageState extends State<AccountPage> {
                     ),
                   ],
                 ),
-    );
+    ));
   }
 }

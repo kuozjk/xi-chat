@@ -422,7 +422,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('')),
       body: SafeArea(
@@ -655,7 +655,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   Widget _sizeChip(BuildContext context, String label, double scale) {

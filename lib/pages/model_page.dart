@@ -140,7 +140,7 @@ class _ModelPageState extends State<ModelPage> {
     final curLabel = cur == null
         ? '还没选'
         : '${cur['provider'] ?? cur['providerId'] ?? ''} · ${cur['model'] ?? cur['modelId'] ?? cur['id'] ?? ''}';
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('模型')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -196,6 +196,6 @@ class _ModelPageState extends State<ModelPage> {
                     ],
                   ],
                 ),
-    );
+    ));
   }
 }

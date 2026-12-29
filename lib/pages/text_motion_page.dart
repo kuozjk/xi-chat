@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 /// 字号与动效：从设置里拆出来的小页，样式与外观页一致。
 class TextMotionPage extends StatelessWidget {
@@ -30,7 +31,7 @@ class TextMotionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('字号与动效')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
@@ -74,6 +75,6 @@ class TextMotionPage extends StatelessWidget {
           ],
         ),
       ),
-    );
+    ));
   }
 }

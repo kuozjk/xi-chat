@@ -1319,7 +1319,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (thinking && (_msgs.isEmpty || _msgs.last.role == 'user') && _revealActive == 0)
         _typing(),
     ];
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
@@ -1581,7 +1581,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
         ],
       ),
-    );
+    ));
   }
 
   String _fmtTime(int ms) {
@@ -1998,7 +1998,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final url = '${XiApi.base}/api/att?id=$id';
     final headers = {'cookie': XiApi.I.cookie ?? ''};
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => Scaffold(
+      builder: (_) => GlassRoot(child: => Scaffold(
         backgroundColor: Colors.black,
         appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: const Text('图片')),
         body: Center(
@@ -2014,7 +2014,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
           ),
         ),
-      ),
+      )),
     ));
   }
 
@@ -2048,7 +2048,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _pinView() {
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
@@ -2079,7 +2079,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ),
         ),
       ),
-    );
+    ));
   }
 }
 

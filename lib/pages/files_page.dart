@@ -134,7 +134,7 @@ class _FilesPageState extends State<FilesPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(
         title: const Text('文件'),
         actions: [
@@ -194,6 +194,6 @@ class _FilesPageState extends State<FilesPage> {
           ),
         ],
       ),
-    );
+    ));
   }
 }

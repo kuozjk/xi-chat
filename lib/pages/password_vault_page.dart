@@ -126,7 +126,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('密码本')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
@@ -205,6 +205,6 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
           );
         },
       ),
-    );
+    ));
   }
 }

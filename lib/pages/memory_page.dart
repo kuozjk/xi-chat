@@ -110,7 +110,7 @@ class _MemoryPageState extends State<MemoryPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(
         title: const Text('记忆'),
         actions: [
@@ -178,6 +178,6 @@ class _MemoryPageState extends State<MemoryPage> {
                         );
                       },
                     ),
-    );
+    ));
   }
 }

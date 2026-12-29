@@ -5,6 +5,7 @@ import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class AppearancePage extends StatelessWidget {
   const AppearancePage({super.key});
@@ -32,7 +33,7 @@ class AppearancePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('外观')),
       body: AnimatedBuilder(
         animation: Listenable.merge([ThemeController.I, AppPrefs.I]),
@@ -160,6 +161,6 @@ class AppearancePage extends StatelessWidget {
           );
         },
       ),
-    );
+    ));
   }
 }

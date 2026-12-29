@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 /// 无障碍：盲人模式 / 简单模式。两个开关都默认关，只在打开后生效。
 class AccessibilityPage extends StatelessWidget {
@@ -10,7 +11,7 @@ class AccessibilityPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('无障碍')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
@@ -68,6 +69,6 @@ class AccessibilityPage extends StatelessWidget {
           );
         },
       ),
-    );
+    ));
   }
 }

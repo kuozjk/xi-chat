@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class VoicePage extends StatelessWidget {
   const VoicePage({super.key});
@@ -9,7 +10,7 @@ class VoicePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('语音')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
@@ -55,6 +56,6 @@ class VoicePage extends StatelessWidget {
           );
         },
       ),
-    );
+    ));
   }
 }

@@ -3,6 +3,7 @@ import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 class PermissionPage extends StatefulWidget {
   const PermissionPage({super.key});
@@ -102,7 +103,7 @@ class _PermissionPageState extends State<PermissionPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       appBar: AppBar(title: const Text('权限')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -175,6 +176,6 @@ class _PermissionPageState extends State<PermissionPage> {
                   ),
               ],
             ),
-    );
+    ));
   }
 }

@@ -8,6 +8,7 @@ import '../audio/xi_audio.dart';
 import '../character/character.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
+import '../widgets/glass.dart';
 
 /// 简易语音通话：按住说话 → 识别发送 → 汐回复后朗读。
 class VoiceCallPage extends StatefulWidget {
@@ -141,7 +142,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Padding(
@@ -254,7 +255,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
           ),
         ),
       ),
-    );
+    ));
   }
 
   Widget _roundBtn(BuildContext context, {required IconData icon, required Color color, required VoidCallback onTap}) {

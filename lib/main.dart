@@ -4,7 +4,6 @@ import 'pages/splash_page.dart';
 import 'theme/app_prefs.dart';
 import 'theme/theme_controller.dart';
 import 'theme/tokens.dart';
-import 'widgets/glass.dart';
 import 'xi_paths.dart';
 
 Future<void> main() async {
@@ -35,14 +34,9 @@ class XiApp extends StatelessWidget {
           final scale = AppPrefs.I.simpleMode
               ? (AppPrefs.I.textScale < 1.15 ? 1.15 : AppPrefs.I.textScale)
               : AppPrefs.I.textScale;
-          return Stack(
-            children: [
-              const Positioned.fill(child: GlassBackground()),
-              MediaQuery(
-                data: mq.copyWith(textScaler: TextScaler.linear(scale)),
-                child: child!,
-              ),
-            ],
+          return MediaQuery(
+            data: mq.copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
           );
         },
         home: const SplashPage(),

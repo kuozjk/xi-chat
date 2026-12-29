@@ -3,6 +3,7 @@ import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/glass.dart';
 
 /// 我们的日子：用真实记忆条目按日期排成时间线（定稿 07）。
 class OurDaysPage extends StatefulWidget {
@@ -75,7 +76,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
     final days = tsList.isEmpty
         ? null
         : DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(tsList.reduce((a, b) => a < b ? a : b))).inDays;
-    return Scaffold(
+    return GlassRoot(child: return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Column(
@@ -188,7 +189,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   Widget _timelineItem(BuildContext context, Map<String, dynamic> m, bool last) {
