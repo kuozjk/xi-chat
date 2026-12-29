@@ -1646,6 +1646,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.2),
                 ),
                 child: Text(CharacterStore.I.profile.initial,
                     style: const TextStyle(
@@ -1665,10 +1666,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.74),
                   decoration: BoxDecoration(
-                    color: mine ? null : xi.surface,
-                    gradient: mine ? LinearGradient(colors: [xi.mine, xi.accent]) : null,
+                    gradient: mine
+                        ? LinearGradient(colors: [xi.primary, xi.accent])
+                        : LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: Theme.of(context).brightness == Brightness.dark
+                                ? const [Color(0x2BFFFFFF), Color(0x12FFFFFF)]
+                                : const [Color(0xE6FFFFFF), Color(0xC4FFFFFF)],
+                          ),
                     borderRadius: radius,
-                    border: mine ? null : Border.all(color: xi.line, width: 0.7),
+                    border: Border.all(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0x33FFFFFF)
+                            : const Color(0xE6FFFFFF),
+                        width: 1),
+                    boxShadow: [
+                      BoxShadow(
+                        color: (Theme.of(context).brightness == Brightness.dark
+                                ? Colors.black
+                                : const Color(0xFF0F3C48))
+                            .withValues(alpha: 0.07),
+                        blurRadius: 12,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
