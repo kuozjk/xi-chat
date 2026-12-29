@@ -35,8 +35,8 @@ class TideCard extends StatelessWidget {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
                 colors: dark
-                    ? const [Color(0x2BFFFFFF), Color(0x12FFFFFF)]
-                    : const [Color(0xE6FFFFFF), Color(0xC6FFFFFF)],
+                    ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
+                    : const [Color(0xE0FFFFFF), Color(0xB0FFFFFF)],
               )
             : null,
         borderRadius: BorderRadius.circular(radius),

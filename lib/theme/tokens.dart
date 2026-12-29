@@ -261,6 +261,11 @@ ThemeData xiTheme(bool dark) {
       entryModeIconColor: p.primary,
       helpTextStyle: TextStyle(color: p.muted, fontSize: 12),
     ),
+    splashColor: Colors.transparent,
+    highlightColor: Colors.transparent,
+    hoverColor: Colors.transparent,
+    focusColor: Colors.transparent,
+    splashFactory: NoSplash.splashFactory,
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((s) =>
           s.contains(WidgetState.selected) ? Colors.white : null),

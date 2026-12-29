@@ -50,18 +50,18 @@ class _GlassBgPainter extends CustomPainter {
       blob(0.80, 0.46, w * 0.44, const Color(0x88206070));
       blob(0.15, 0.78, w * 0.46, const Color(0x772A8899));
     } else {
-      blob(0.10, 0.15, w * 0.42, const Color(0x99A9E0EB));
-      blob(0.92, 0.08, w * 0.36, const Color(0x88C4E8F2));
-      blob(0.85, 0.36, w * 0.40, const Color(0x73FFE0D0));
-      blob(0.16, 0.50, w * 0.38, const Color(0x73CCE2FF));
-      blob(0.78, 0.76, w * 0.44, const Color(0x73B6EAE0));
-      blob(0.15, 0.90, w * 0.36, const Color(0x5CFFE2E8));
+      blob(0.10, 0.15, w * 0.42, const Color(0xB3A9E0EB));
+      blob(0.92, 0.08, w * 0.36, const Color(0xA6C4E8F2));
+      blob(0.85, 0.36, w * 0.40, const Color(0x8CFFE0D0));
+      blob(0.16, 0.50, w * 0.38, const Color(0x8CCCE2FF));
+      blob(0.78, 0.76, w * 0.44, const Color(0x8CB6EAE0));
+      blob(0.15, 0.90, w * 0.36, const Color(0x70FFE2E8));
     }
 
     final wv = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4
-      ..color = dark ? const Color(0x2257C7D8) : const Color(0x3378CDE0);
+      ..color = dark ? const Color(0x2E57C7D8) : const Color(0x5578CDE0);
     for (var k = 0; k < 3; k++) {
       final path = Path();
       for (double x = -10; x <= w + 12; x += 6) {
@@ -154,19 +154,11 @@ Future<T?> showGlassDialog<T>({
   required WidgetBuilder builder,
   bool barrierDismissible = true,
 }) {
-  final disable = MediaQuery.of(context).disableAnimations;
   return showDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     barrierColor: const Color(0x66102A33),
-    builder: (ctx) {
-      final content = builder(ctx);
-      if (disable) return content;
-      return BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-        child: content,
-      );
-    },
+    builder: (ctx) => builder(ctx),
   );
 }
 

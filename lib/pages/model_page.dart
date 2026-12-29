@@ -93,7 +93,9 @@ class _ModelPageState extends State<ModelPage> {
                 SimpleDialogOption(
                   onPressed: () =>
                       Navigator.pop(ctx, (e['id'] ?? '').toString()),
-                  child: Text((e['name'] ?? e['id'] ?? '').toString()),
+                  child: Text(_effortLabel(
+                      (e['id'] ?? e['name'] ?? '').toString(),
+                      (e['name'] ?? '').toString())),
                 ),
             ],
           ),
@@ -113,6 +115,22 @@ class _ModelPageState extends State<ModelPage> {
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('没换成：$e')));
     }
+  }
+
+  String _effortLabel(String id, String name) {
+    final k = (id.isNotEmpty ? id : name).toLowerCase();
+    final map = {
+      'off': '不想（关）',
+      'none': '不想（关）',
+      'minimal': '最低',
+      'low': '低',
+      'medium': '中',
+      'high': '高',
+      'max': '最高',
+      'xhigh': '超高',
+    };
+    if (map.containsKey(k)) return map[k]!;
+    return name.isNotEmpty ? name : id;
   }
 
   @override

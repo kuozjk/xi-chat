@@ -1672,7 +1672,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
                             colors: Theme.of(context).brightness == Brightness.dark
-                                ? const [Color(0x2BFFFFFF), Color(0x12FFFFFF)]
+                                ? const [Color(0x40FFFFFF), Color(0x1EFFFFFF)]
                                 : const [Color(0xE6FFFFFF), Color(0xC4FFFFFF)],
                           ),
                     borderRadius: radius,
