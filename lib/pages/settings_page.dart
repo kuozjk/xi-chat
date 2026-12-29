@@ -280,7 +280,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final sb = StringBuffer()
       ..writeln('DSH Chat 诊断（已做基础脱敏，发之前自己再看一眼）')
       ..writeln('时间: ${DateTime.now().toIso8601String()}')
-      ..writeln('App 版本: 0.4.1 (197)')
+      ..writeln('App 版本: 0.4.2 (197)')
       ..writeln('引擎状态: ${status.split('\n').first}')
       ..writeln('--- 引擎日志 ---')
       ..writeln(log);
@@ -652,7 +652,7 @@ class _SettingsPageState extends State<SettingsPage> {
               child: _cardNav(context, Icons.info_outline_rounded, '关于 DSH Chat', null,
                   () => Navigator.of(context).push(MaterialPageRoute(
                       builder: (_) => const AboutPage())),
-                  trailing: '0.4.1'),
+                  trailing: '0.4.2'),
             ),
           ],
         ),
