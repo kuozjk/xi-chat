@@ -37,6 +37,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _index = 0;
   StreamSubscription<Map<String, dynamic>>? _evSub;
   Timer? _evRetry;
+  Timer? _bannerTimer;
+  String _bannerText = '';
   bool _resumed = true;
 
   @override
@@ -69,6 +71,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _evSub?.cancel();
     _evRetry?.cancel();
+    _bannerTimer?.cancel();
     super.dispose();
   }
 
@@ -114,6 +117,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (XiNotify.chatOpen) return;
     final preview = text.length > 80 ? '${text.substring(0, 80)}…' : text;
     XiNotify.show(CharacterStore.I.profile.name, preview);
+    if (AppPrefs.I.notifyNew && !AppPrefs.I.inDnd) {
+      setState(() => _bannerText = preview);
+      _bannerTimer?.cancel();
+      _bannerTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted) setState(() => _bannerText = '');
+      });
+    }
+  }
+
+  void _openChatFromBanner() {
+    _bannerTimer?.cancel();
+    setState(() => _bannerText = '');
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChatPage()));
   }
 
   @override
@@ -121,11 +137,57 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final simple = AppPrefs.I.simpleMode;
     final idx = simple ? (_index == 2 ? 1 : 0) : _index;
     return GlassRoot(child: Scaffold(
-      body: IndexedStack(
-        index: idx,
-        children: simple
-            ? const [_ChatsTab(), _MeTab()]
-            : const [_ChatsTab(), _DiscoverTab(), _MeTab()],
+      body: Stack(
+        children: [
+          IndexedStack(
+            index: idx,
+            children: simple
+                ? const [_ChatsTab(), _MeTab()]
+                : const [_ChatsTab(), _DiscoverTab(), _MeTab()],
+          ),
+          if (_bannerText.isNotEmpty)
+            Positioned(
+              top: MediaQuery.of(context).padding.top + 8,
+              left: 12,
+              right: 12,
+              child: GestureDetector(
+                onTap: _openChatFromBanner,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                  decoration: BoxDecoration(
+                    color: context.xi.surface,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0x33FFFFFF)
+                            : const Color(0xE6FFFFFF)),
+                    boxShadow: const [
+                      BoxShadow(
+                          color: Color(0x22000000),
+                          blurRadius: 16,
+                          offset: Offset(0, 6))
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.chat_bubble_rounded,
+                          size: 16, color: context.xi.primary),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text('${CharacterStore.I.profile.name}：$_bannerText',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 12, color: context.xi.text)),
+                      ),
+                      Icon(Icons.chevron_right,
+                          size: 16, color: context.xi.muted),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
       bottomNavigationBar: _TideNavBar(
         index: idx,
