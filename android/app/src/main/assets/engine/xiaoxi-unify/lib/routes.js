@@ -2070,6 +2070,44 @@ async function handleChannelAuthCancel(plugin, req, res) {
   sendJson(res, 200, { ok: true })
 }
 
+
+/* ---------------------------------------------------------------- queue */
+async function handleQueue(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const sessionId = await boundSessionId(plugin)
+  const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
+  const items = []
+  try {
+    const inbox = agent?.inbox
+    const running = agent?.status === 'running'
+    for (const [target, list] of [['next-step', inbox?.nextStep || []], ['next-turn', inbox?.nextTurn || []]]) {
+      for (const m of list) {
+        if (!m || !m.id) continue
+        const text = (m.content || []).filter((b) => b && b.type === 'text').map((b) => b.text || '').join(' ').trim()
+        const src = m.source || {}
+        if (src.kind !== 'user' && src.kind !== 'retry') continue
+        items.push({
+          itemId: String(m.id),
+          text: text.slice(0, 500),
+          target,
+          steerable: target === 'next-turn' && running,
+        })
+      }
+    }
+  } catch { /* empty */ }
+  sendJson(res, 200, { ok: true, items })
+}
+async function handleQueueAction(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 8 * 1024)
+  const itemId = String(body.itemId || '').trim()
+  if (!itemId) throw new HttpError(400, '缺少消息 id')
+  const kind = body.action === 'steer' ? 'steer' : 'remove'
+  const sessionId = await boundSessionId(plugin)
+  await plugin.ctx.sessionController.updateQueue({ sessionId, itemId, action: { kind } })
+  sendJson(res, 200, { ok: true })
+}
+
 /* ------------------------------------------------------------ channels */
 function chSettings(plugin) {
   const svc = plugin.ctx.get?.('settings')
@@ -2414,6 +2452,8 @@ export function createRoutes(plugin) {
     route('exact', '/api/raw', byMethod({ GET: (req, res, url) => handleRawFile(plugin, req, res, url) })),
     route('exact', '/api/model', byMethod({ GET: (req, res, url) => handleModel(plugin, req, res, url), POST: (req, res, url) => handleModel(plugin, req, res, url) })),
     route('exact', '/api/channels', byMethod({ GET: (req, res, url) => handleChannels(plugin, req, res, url), POST: (req, res) => handleChannelAdd(plugin, req, res) })),
+    route('exact', '/api/queue', byMethod({ GET: (req, res, url) => handleQueue(plugin, req, res, url) })),
+    route('exact', '/api/queue/action', byMethod({ POST: (req, res) => handleQueueAction(plugin, req, res) })),
     route('exact', '/api/channels/models', byMethod({ POST: (req, res) => handleChannelModels(plugin, req, res) })),
     route('exact', '/api/channels/delete', byMethod({ POST: (req, res) => handleChannelDelete(plugin, req, res) })),
     route('exact', '/api/channels/default', byMethod({ POST: (req, res) => handleChannelDefault(plugin, req, res) })),

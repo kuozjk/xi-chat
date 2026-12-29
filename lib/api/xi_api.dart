@@ -230,6 +230,10 @@ class XiApi {
 
   Future<Map<String, dynamic>> mood() => _get('/api/mood');
   Future<Map<String, dynamic>> channels() => _get('/api/channels');
+
+  Future<Map<String, dynamic>> queue() => _get('/api/queue');
+  Future<Map<String, dynamic>> queueAction(String itemId, String action) =>
+      _post('/api/queue/action', {'itemId': itemId, 'action': action});
   Future<Map<String, dynamic>> channelModels(
           {String api = '', String baseURL = '', String apiKey = '', String providerId = '', String keyRef = ''}) =>
       _post('/api/channels/models', {

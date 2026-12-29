@@ -18,6 +18,7 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/tide_markdown.dart';
 import '../widgets/glass.dart';
+import '../xi_paths.dart';
 
 class ChatPage extends StatefulWidget {
   const ChatPage({super.key});
@@ -43,6 +44,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final List<Map<String, dynamic>> _steps = [];
   final List<Map<String, dynamic>> _approvals = [];
   final List<Map<String, dynamic>> _pendingAtts = [];
+  List<Map<String, dynamic>> _queue = [];
+  Timer? _draftTimer;
   bool _recording = false;
   bool _resumed = true;
   bool _approvalOpen = false;
@@ -67,7 +70,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
+    _controller.addListener(_onDraftChanged);
     XiNotify.chatOpen = true;
+    _restoreDraft();
     _boot();
   }
 
@@ -129,12 +134,119 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     XiNotify.chatOpen = false;
     WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
+    _draftTimer?.cancel();
+    try { XiPaths.file('chat_draft.txt').writeAsString(_controller.text); } catch (_) {}
+    _controller.removeListener(_onDraftChanged);
     XiAudio.stop();
     _sub?.cancel();
     _scroll.dispose();
     _controller.dispose();
     _pinController.dispose();
     super.dispose();
+  }
+
+  Future<void> _restoreDraft() async {
+    try {
+      final f = XiPaths.file('chat_draft.txt');
+      if (await f.exists()) {
+        final t = await f.readAsString();
+        if (mounted && t.isNotEmpty && _controller.text.isEmpty) {
+          _controller.text = t;
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _onDraftChanged() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 400), () {
+      try { XiPaths.file('chat_draft.txt').writeAsString(_controller.text); } catch (_) {}
+    });
+  }
+
+  Future<void> _loadQueue() async {
+    try {
+      final j = await XiApi.I.queue();
+      if (!mounted) return;
+      setState(() {
+        _queue = (j['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _queueAction(Map<String, dynamic> q, String action) async {
+    try {
+      await XiApi.I.queueAction((q['itemId'] ?? '').toString(), action);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没弄成：$e')));
+      }
+    }
+    await _loadQueue();
+  }
+
+  Widget _queueBar() {
+    final xi = context.xi;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: xi.soft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+            color: Theme.of(context).brightness == Brightness.dark
+                ? const Color(0x33FFFFFF)
+                : const Color(0xE6FFFFFF)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final q in _queue)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  Icon(Icons.schedule_rounded, size: 14, color: xi.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                        (q['text'] ?? '').toString().trim().isEmpty
+                            ? '（图片/文件）'
+                            : q['text'].toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: xi.text)),
+                  ),
+                  if (q['steerable'] == true)
+                    GestureDetector(
+                      onTap: () => _queueAction(q, 'steer'),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Text('立即发送',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: xi.primary)),
+                      ),
+                    ),
+                  GestureDetector(
+                    onTap: () => _queueAction(q, 'remove'),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: Text('撤回',
+                          style: TextStyle(fontSize: 11, color: xi.danger)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _boot() async {
@@ -155,6 +267,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _loadApprovals();
     _loadPlan();
     _loadMood();
+    _loadQueue();
   }
 
   Future<void> _loadMood() async {
@@ -547,6 +660,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (prev != 'idle' && s == 'idle') {
         _reload();
         _loadMood();
+        _loadQueue();
       }
       if (prev == 'idle' && s == 'idle') _reload();
       return;
@@ -632,6 +746,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final quote = _quoteJson();
     final keepProgress = _status == 'thinking' || _approvals.isNotEmpty;
     _controller.clear();
+    try { XiPaths.file('chat_draft.txt').writeAsString(''); } catch (_) {}
     final now = DateTime.now().millisecondsSinceEpoch;
     final localId = 'local-$now';
     setState(() {
@@ -655,6 +770,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _maybeFollow();
     try {
       await XiApi.I.send(text, attachments: atts, quote: quote);
+      await _loadQueue();
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -1405,6 +1521,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 _pickAttachment('file');
               },
             ),
+            Divider(height: 1, color: ctx.xi.line),
+            SwitchListTile(
+              title: const Text('语音转文字'),
+              subtitle: const Text('关着时按住说话直接发语音条'),
+              value: !AppPrefs.I.voiceAsMessage,
+              onChanged: (v) {
+                AppPrefs.I.setVoiceAsMessage(!v);
+                Navigator.pop(ctx);
+              },
+            ),
           ],
         ),
       ),
@@ -1659,6 +1785,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_queue.isNotEmpty) _queueBar(),
                 if (_pendingAtts.isNotEmpty) _pendingBar(),
                 if (_quote != null) _quoteBar(),
                 Padding(
@@ -2082,11 +2209,43 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         final atts = <Map<String, dynamic>>[..._pendingAtts, att];
         final text = _controller.text.trim();
         _controller.clear();
-        setState(() => _pendingAtts.clear());
-        await XiApi.I.send(text, attachments: atts);
-        if (!mounted) return;
-        setState(() => _status = 'thinking');
-        await _reload();
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final localId = 'local-voice-$now';
+        final keepProgress = _status == 'thinking' || _approvals.isNotEmpty;
+        setState(() {
+          _pendingAtts.clear();
+          if (!keepProgress) {
+            _steps.clear();
+            _failedUserText = null;
+          }
+          _msgs.add(_Msg(
+              id: localId,
+              role: 'user',
+              text: text.isEmpty ? '语音' : text,
+              time: now,
+              pending: true,
+              attachments: atts));
+          _parts[localId] = <String>[text.isEmpty ? '语音' : text];
+          _shown[localId] = 1;
+          _status = 'thinking';
+        });
+        _maybeFollow();
+        try {
+          await XiApi.I.send(text, attachments: atts);
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          await _reload();
+          await _loadQueue();
+        } catch (e) {
+          if (mounted) {
+            setState(() {
+              _msgs.removeWhere((m) => m.id == localId);
+              _parts.remove(localId);
+              _shown.remove(localId);
+            });
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text('语音没发出去：$e')));
+          }
+        }
         return;
       }
       final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';

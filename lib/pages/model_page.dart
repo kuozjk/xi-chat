@@ -886,8 +886,24 @@ class _ModelPageState extends State<ModelPage> {
             timer = Timer.periodic(const Duration(milliseconds: 1500), (_) => poll());
             Future<void>.delayed(const Duration(milliseconds: 200), poll);
           }
+          final fkey = key;
+          final title = fkey.contains('openai-codex')
+              ? 'ChatGPT（订阅）'
+              : (fkey.contains('anthropic') ? 'Claude（订阅）' : (flow['label'] ?? '登录').toString());
+          String zhLabel(String raw) {
+            final r = raw.toLowerCase();
+            if (r.contains('browser')) return '浏览器登录（推荐）';
+            if (r.contains('copy code')) return '复制登录码（无浏览器）';
+            if (r.contains('device code')) return '设备码登录（无浏览器）';
+            return raw;
+          }
+          String zhText(String raw) {
+            if (raw.contains('login method')) return '选择登录方式：';
+            if (raw.contains('Paste code') || raw.contains('paste')) return '把页面上显示的登录码粘贴到这里';
+            return raw;
+          }
           return AlertDialog(
-            title: Text('${flow['label'] ?? '登录'}'),
+            title: Text(title),
             content: SizedBox(
               width: double.maxFinite,
               child: SingleChildScrollView(
@@ -921,24 +937,71 @@ class _ModelPageState extends State<ModelPage> {
                         )),
                     if (prompt != null) ...[
                       const SizedBox(height: 4),
-                      Text((prompt!['message'] ?? '').toString(),
-                          style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: ctl,
-                        obscureText: (prompt!['kind'] ?? '') == 'secret',
-                        decoration: const InputDecoration(hintText: '填这里'),
-                      ),
-                      const SizedBox(height: 6),
-                      TidePillButton(
-                          label: '确定',
-                          small: true,
-                          onTap: () async {
-                            try {
-                              await XiApi.I.channelAuthAnswer(key, ctl.text.trim());
-                              ctl.clear();
-                            } catch (_) {}
-                          }),
+                      Text(zhText((prompt!['message'] ?? '').toString()),
+                          style: TextStyle(fontSize: 13, color: ctx.xi.text)),
+                      const SizedBox(height: 8),
+                      if ((prompt!['kind'] ?? '') == 'select' &&
+                          prompt!['options'] is List &&
+                          (prompt!['options'] as List).isNotEmpty) ...[
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final o in (prompt!['options'] as List).whereType<Map>())
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: GestureDetector(
+                                  onTap: () async {
+                                    final oid = (o['id'] ?? o['value'] ?? '').toString();
+                                    try {
+                                      await XiApi.I.channelAuthAnswer(key, oid);
+                                    } catch (_) {}
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                    decoration: BoxDecoration(
+                                      color: ctx.xi.soft,
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                          color: Theme.of(ctx).brightness == Brightness.dark
+                                              ? const Color(0x33FFFFFF)
+                                              : const Color(0xE6FFFFFF)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                              zhLabel((o['label'] ?? o['id'] ?? '').toString()),
+                                              style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: ctx.xi.text)),
+                                        ),
+                                        Icon(Icons.chevron_right,
+                                            size: 18, color: ctx.xi.primary),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ] else ...[
+                        TextField(
+                          controller: ctl,
+                          obscureText: (prompt!['kind'] ?? '') == 'secret',
+                          decoration: const InputDecoration(hintText: '填这里'),
+                        ),
+                        const SizedBox(height: 6),
+                        TidePillButton(
+                            label: '确定',
+                            small: true,
+                            onTap: () async {
+                              try {
+                                await XiApi.I.channelAuthAnswer(key, ctl.text.trim());
+                                ctl.clear();
+                              } catch (_) {}
+                            }),
+                      ],
                     ],
                     if (!running && status == 'failed')
                       Text('这个登录方式暂时没走通，可以改用 API Key 添加自定义渠道。',
