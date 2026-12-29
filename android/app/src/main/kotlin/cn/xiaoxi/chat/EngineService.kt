@@ -245,26 +245,28 @@ class EngineService : Service() {
             if (!patch.exists()) patch.writeText("[]\n")
             // 自带运行环境里的网关插件可能是旧版：用 APK 里带的新版覆盖（带权限接口等）。
             val syncMarker = File(filesDir, "plugin-sync-v20")
-            if (!syncMarker.exists()) {
-                try {
-                    for (name in listOf("routes.js", "map.js", "approvals.js", "mood.js")) {
-                        val dest = File(rootfs, "root/workspace/xiaoxi-unify/lib/$name")
-                        dest.parentFile?.mkdirs()
-                        assets.open("engine/xiaoxi-unify/lib/$name").use { inp ->
-                            FileOutputStream(dest).use { outp -> inp.copyTo(outp) }
-                        }
+            try {
+                // 每次启动都把 APK 里最新的网关文件覆盖进 rootfs（文件很小），
+                // 这样更新 App 后新接口立刻生效，不再依赖一次性标记。
+                for (name in listOf("routes.js", "map.js", "approvals.js", "mood.js")) {
+                    val dest = File(rootfs, "root/workspace/xiaoxi-unify/lib/$name")
+                    dest.parentFile?.mkdirs()
+                    assets.open("engine/xiaoxi-unify/lib/$name").use { inp ->
+                        FileOutputStream(dest).use { outp -> inp.copyTo(outp) }
                     }
-                    assets.open("engine/xiaoxi-unify/index.js").use { inp ->
-                        FileOutputStream(File(rootfs, "root/workspace/xiaoxi-unify/index.js")).use { outp -> inp.copyTo(outp) }
-                    }
-                    // 清掉旧的绑定，让网关自动绑到最近活跃的会话
+                }
+                assets.open("engine/xiaoxi-unify/index.js").use { inp ->
+                    FileOutputStream(File(rootfs, "root/workspace/xiaoxi-unify/index.js")).use { outp -> inp.copyTo(outp) }
+                }
+                if (!syncMarker.exists()) {
+                    // 只在第一次同步时清掉旧的绑定，让网关自动绑到最近活跃的会话
                     try {
                         File(rootfs, "root/.dsh/xiaoxi-unify/state.json").delete()
                     } catch (_: Exception) {}
                     syncMarker.createNewFile()
-                } catch (e: Exception) {
-                    log("plugin sync failed: " + e.message)
                 }
+            } catch (e: Exception) {
+                log("plugin sync failed: " + e.message)
             }
             setText("正在启动汐…")
             val proot = File(applicationInfo.nativeLibraryDir, "libtawcroot.so")
