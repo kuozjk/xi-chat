@@ -69,6 +69,12 @@ class MainActivity : FlutterActivity() {
             }
             return
         }
+        if (requestCode == 7007) {
+            val r = pendingPickResult
+            pendingPickResult = null
+            r?.success(resultCode == RESULT_OK)
+            return
+        }
         if (requestCode == 7006) {
             val r = pendingPickResult
             pendingPickResult = null
@@ -616,6 +622,26 @@ class MainActivity : FlutterActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("reminder_failed", e.message, null)
+                        }
+                    }
+                    "verifyDevice" -> {
+                        try {
+                            val km = getSystemService(android.app.KeyguardManager::class.java)
+                            if (km == null || !km.isDeviceSecure) {
+                                result.success(true)
+                            } else {
+                                val intent = km.createConfirmDeviceCredentialIntent("验证是你", "验证后才能打开密码本")
+                                if (intent == null) {
+                                    result.success(true)
+                                } else if (pendingPickResult != null) {
+                                    result.error("busy", "正在验证", null)
+                                } else {
+                                    pendingPickResult = result
+                                    startActivityForResult(intent, 7007)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            result.error("verify_failed", e.message, null)
                         }
                     }
                     "setSecureScreen" -> {

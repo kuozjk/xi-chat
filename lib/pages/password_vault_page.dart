@@ -23,7 +23,22 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   void initState() {
     super.initState();
     try { _ch.invokeMethod('setSecureScreen', {'on': true}); } catch (_) {}
-    _load();
+    _verifyThenLoad();
+  }
+
+  Future<void> _verifyThenLoad() async {
+    try {
+      final ok = await _ch.invokeMethod<bool>('verifyDevice');
+      if (ok != true) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('没验证通过，密码本先不打开')));
+          Navigator.of(context).maybePop();
+        }
+        return;
+      }
+    } catch (_) {}
+    await _load();
   }
 
   @override
