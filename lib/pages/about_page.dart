@@ -157,15 +157,12 @@ class _AboutPageState extends State<AboutPage> {
           ),
           const SizedBox(height: 16),
           TideCard(
-            padding: EdgeInsets.zero,
-            child: ListTile(
-              leading: Icon(Icons.system_update_alt, color: xi.primary),
-              title: const Text('检查更新'),
-              subtitle: _downloading
-                  ? Text('正在下载新版本$pct…',
-                      style: TextStyle(fontSize: 12, color: xi.muted))
-                  : null,
-              enabled: !_downloading,
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: TideListTile(
+              leading: const TideIconCircle(
+                  child: Icon(Icons.system_update_alt, size: 16)),
+              title: '检查更新',
+              subtitle: _downloading ? '正在下载新版本$pct…' : null,
               trailing: _downloading
                   ? SizedBox(
                       width: 22,
@@ -199,11 +196,12 @@ class _AboutPageState extends State<AboutPage> {
           const Text('代码计划以 MIT 协议开源（完成后公开）。', style: TextStyle(fontSize: 14, height: 1.6)),
           const SizedBox(height: 10),
           TideCard(
-            padding: EdgeInsets.zero,
-            child: ListTile(
-              title: const Text('开源许可'),
-              subtitle: const Text('用到的开源组件及许可'),
-              trailing: const Icon(Icons.chevron_right),
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: TideListTile(
+              leading: const TideIconCircle(
+                  child: Icon(Icons.description_outlined, size: 16)),
+              title: '开源许可',
+              subtitle: '用到的开源组件及许可',
               onTap: () => showLicensePage(
                 context: context,
                 applicationName: 'DSH Chat',
