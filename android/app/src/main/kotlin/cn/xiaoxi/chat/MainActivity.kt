@@ -618,6 +618,18 @@ class MainActivity : FlutterActivity() {
                             result.error("reminder_failed", e.message, null)
                         }
                     }
+                    "setSecureScreen" -> {
+                        try {
+                            val on = call.argument<Boolean>("on") == true
+                            runOnUiThread {
+                                if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("secure_failed", e.message, null)
+                        }
+                    }
                     "playEffect" -> {
                         try {
                             val name = call.argument<String>("name") ?: ""

@@ -22,7 +22,14 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   @override
   void initState() {
     super.initState();
+    try { _ch.invokeMethod('setSecureScreen', {'on': true}); } catch (_) {}
     _load();
+  }
+
+  @override
+  void dispose() {
+    try { _ch.invokeMethod('setSecureScreen', {'on': false}); } catch (_) {}
+    super.dispose();
   }
 
   Future<void> _load() async {
