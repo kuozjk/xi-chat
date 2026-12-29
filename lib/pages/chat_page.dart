@@ -92,6 +92,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  void _followSoon() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _toBottom(animate: false);
+      Future<void>.delayed(const Duration(milliseconds: 150), () {
+        if (mounted) _toBottom(animate: false);
+      });
+    });
+  }
+
   void _maybeFollow() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
@@ -466,6 +476,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               'ok': true,
               'summary': '',
             }));
+        _followSoon();
       }
       return;
     }
@@ -482,6 +493,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           }
         }
       });
+      _followSoon();
       return;
     }
     if (type == 'approval') {
@@ -510,7 +522,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               text: '没弄成：$msg',
               time: DateTime.now().millisecondsSinceEpoch));
         });
-        _maybeFollow();
+        _followSoon();
       }
       return;
     }
@@ -800,6 +812,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return _toolLabel((s['name'] ?? '').toString());
   }
 
+  String _stepDetail(Map<String, dynamic> s) {
+    final arg = (s['arg'] ?? '').toString();
+    final parts = <String>[];
+    final sum = (s['summary'] ?? '').toString().trim();
+    if (sum.isNotEmpty) parts.add(sum);
+    final cmd = RegExp(r'command=([^=]+?)(?=\s[a-zA-Z]+=|$)').firstMatch(arg);
+    if (cmd != null) {
+      final c = cmd.group(1)!.trim();
+      if (c.isNotEmpty && c != sum) {
+        parts.add(c.length > 160 ? '${c.substring(0, 160)}…' : c);
+      }
+    } else if (arg.isNotEmpty && !arg.contains('description=')) {
+      parts.add(arg.length > 160 ? '${arg.substring(0, 160)}…' : arg);
+    }
+    return parts.join('\n');
+  }
+
   Widget _stepsCard() {
     final xi = context.xi;
     final active = _status == 'thinking';
@@ -948,14 +977,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       ? (s['ok'] == false ? context.xi.danger : context.xi.primary)
                       : context.xi.muted,
                 ),
-                title: Text((s['name'] ?? '').toString()),
-                subtitle: Text(
-                  [
-                    if ((s['arg'] ?? '').toString().trim().isNotEmpty) (s['arg']).toString(),
-                    if ((s['summary'] ?? '').toString().trim().isNotEmpty)
-                      (s['summary']).toString(),
-                  ].join('\n'),
-                ),
+                title: Text(_stepLabel(s)),
+                subtitle: _stepDetail(s).isEmpty
+                    ? null
+                    : Text(
+                        _stepDetail(s),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, height: 1.35),
+                      ),
               ),
           ],
         ),
