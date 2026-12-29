@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';
 import '../xi_paths.dart';
