@@ -41,7 +41,7 @@ class _NotificationPageState extends State<NotificationPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       appBar: AppBar(title: const Text('通知')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,

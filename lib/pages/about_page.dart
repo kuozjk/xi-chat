@@ -136,7 +136,7 @@ class _AboutPageState extends State<AboutPage> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final pct = _progress == null ? '' : ' ${(_progress! * 100).round()}%';
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       appBar: AppBar(title: const Text('关于')),
       body: ListView(
         padding: const EdgeInsets.all(20),

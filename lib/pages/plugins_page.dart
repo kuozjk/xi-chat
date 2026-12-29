@@ -76,7 +76,7 @@ class _PluginsPageState extends State<PluginsPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       appBar: AppBar(title: const Text('插件与技能')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())

@@ -31,7 +31,7 @@ class TextMotionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       appBar: AppBar(title: const Text('字号与动效')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,

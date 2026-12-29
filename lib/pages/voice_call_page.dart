@@ -142,7 +142,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Padding(

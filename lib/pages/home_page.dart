@@ -100,7 +100,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       body: IndexedStack(
         index: _index,
         children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
@@ -445,7 +445,7 @@ class _ChatsTabState extends State<_ChatsTab> {
     final visible = _items
         .where((it) => q.isEmpty || (it['title'] ?? '').toString().toLowerCase().contains(q))
         .toList();
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
@@ -783,7 +783,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
@@ -1045,7 +1045,7 @@ class _MeTabState extends State<_MeTab> {
     final mood = _mood?['mood'] ?? '';
     final energy = _mood?['energy'] ?? '';
     final doing = _mood?['doing'] ?? '';
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,

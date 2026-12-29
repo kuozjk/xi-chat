@@ -423,7 +423,7 @@ class _WelcomePageState extends State<WelcomePage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Column(

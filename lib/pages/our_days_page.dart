@@ -76,7 +76,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
     final days = tsList.isEmpty
         ? null
         : DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(tsList.reduce((a, b) => a < b ? a : b))).inDays;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Column(

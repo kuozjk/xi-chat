@@ -76,7 +76,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     return GestureDetector(
       onTap: _go,
       behavior: HitTestBehavior.opaque,
-      child: GlassRoot(child: child: Scaffold(
+      child: GlassRoot(child: Scaffold(
         backgroundColor: Colors.transparent,
         body: DecoratedBox(
           decoration: const BoxDecoration(color: Colors.transparent),

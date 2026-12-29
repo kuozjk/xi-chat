@@ -18,7 +18,7 @@ class MyXiPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       appBar: AppBar(title: const Text('我的角色')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),

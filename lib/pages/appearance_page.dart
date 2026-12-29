@@ -33,7 +33,7 @@ class AppearancePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: return Scaffold(
+    return GlassRoot(child: Scaffold(
       appBar: AppBar(title: const Text('外观')),
       body: AnimatedBuilder(
         animation: Listenable.merge([ThemeController.I, AppPrefs.I]),
