@@ -126,6 +126,66 @@ class _NotificationPageState extends State<NotificationPage> {
                   ],
                 ),
               ),
+              TideSectionTitle('免打扰', padding: const EdgeInsets.fromLTRB(8, 12, 8, 6)),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.do_not_disturb_on_outlined,
+                              size: 16, color: xi.primary)),
+                      title: '免打扰时段',
+                      subtitle: '这段时间不弹新消息和生活提醒',
+                      trailing: Switch(
+                        value: p.dndOn,
+                        onChanged: (v) {
+                          p.setDndOn(v);
+                          setState(() {});
+                        },
+                      ),
+                      onTap: () => p.setDndOn(!p.dndOn),
+                    ),
+                    Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+                      child: Row(
+                        children: [
+                          Text('从', style: TextStyle(fontSize: 13, color: xi.text)),
+                          const SizedBox(width: 8),
+                          DropdownButton<int>(
+                            value: p.dndStart,
+                            underline: const SizedBox.shrink(),
+                            items: [
+                              for (var h = 0; h < 24; h++)
+                                DropdownMenuItem(
+                                    value: h,
+                                    child: Text('${h.toString().padLeft(2, '0')}:00',
+                                        style: const TextStyle(fontSize: 12))),
+                            ],
+                            onChanged: (v) => p.setDndStart(v ?? 23),
+                          ),
+                          const SizedBox(width: 12),
+                          Text('到', style: TextStyle(fontSize: 13, color: xi.text)),
+                          const SizedBox(width: 8),
+                          DropdownButton<int>(
+                            value: p.dndEnd,
+                            underline: const SizedBox.shrink(),
+                            items: [
+                              for (var h = 0; h < 24; h++)
+                                DropdownMenuItem(
+                                    value: h,
+                                    child: Text('${h.toString().padLeft(2, '0')}:00',
+                                        style: const TextStyle(fontSize: 12))),
+                            ],
+                            onChanged: (v) => p.setDndEnd(v ?? 7),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 8),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8),

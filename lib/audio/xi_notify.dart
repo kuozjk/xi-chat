@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_prefs.dart';
 
@@ -7,6 +8,7 @@ class XiNotify {
 
   /// 聊天页是否在前台（在聊天页里不重复弹通知）。
   static bool chatOpen = false;
+  static final ValueNotifier<int> unread = ValueNotifier<int>(0);
 
   static Future<bool> request() async {
     try {
@@ -23,9 +25,13 @@ class XiNotify {
     if (channel == 'alert' && !p.notifyAlert) return false;
     if (channel == 'remind' && !p.notifyRemind) return false;
     if (channel == 'msg' && !p.notifyNew) return false;
+    if (p.inDnd && (channel == 'msg' || channel == 'remind')) return false;
     try {
       final r = await _ch.invokeMethod<bool>(
           'notify', {'title': title, 'text': text, 'channel': channel});
+      if (r == true && channel == 'msg' && !chatOpen) {
+        unread.value = unread.value + 1;
+      }
       return r == true;
     } catch (_) {
       return false;

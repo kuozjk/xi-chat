@@ -170,8 +170,37 @@ class _TideNavBar extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(index == i ? items[i].$2 : items[i].$1,
-                                size: 21, color: index == i ? xi.primary : xi.muted),
+                            Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Icon(index == i ? items[i].$2 : items[i].$1,
+                                    size: 21, color: index == i ? xi.primary : xi.muted),
+                                if (i == 0)
+                                  ValueListenableBuilder<int>(
+                                    valueListenable: XiNotify.unread,
+                                    builder: (_, n, __) => n <= 0
+                                        ? const SizedBox.shrink()
+                                        : Positioned(
+                                            right: -6,
+                                            top: -3,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 4, vertical: 1),
+                                              decoration: BoxDecoration(
+                                                color: xi.danger,
+                                                borderRadius: BorderRadius.circular(8),
+                                              ),
+                                              child: Text(n > 99 ? '99+' : '$n',
+                                                  style: const TextStyle(
+                                                      fontSize: 9,
+                                                      height: 1.1,
+                                                      color: Colors.white,
+                                                      fontWeight: FontWeight.w600)),
+                                            ),
+                                          ),
+                                  ),
+                              ],
+                            ),
                             const SizedBox(height: 1),
                             Text(items[i].$3,
                                 style: TextStyle(

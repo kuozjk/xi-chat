@@ -47,6 +47,20 @@ class AppPrefs extends ChangeNotifier {
   bool get callBg => _callBg;
   bool _attachHintSeen = false;
   bool get attachHintSeen => _attachHintSeen;
+  bool _dndOn = false;
+  bool get dndOn => _dndOn;
+  int _dndStart = 23;
+  int get dndStart => _dndStart;
+  int _dndEnd = 7;
+  int get dndEnd => _dndEnd;
+
+  bool get inDnd {
+    if (!_dndOn) return false;
+    final h = DateTime.now().hour;
+    if (_dndStart == _dndEnd) return false;
+    if (_dndStart < _dndEnd) return h >= _dndStart && h < _dndEnd;
+    return h >= _dndStart || h < _dndEnd;
+  }
   int _callPauseMs = 1200;
   int get callPauseMs => _callPauseMs;
   bool _splitReplies = true;
@@ -105,6 +119,9 @@ class AppPrefs extends ChangeNotifier {
       _callThinkTone = j['callThinkTone'] == true;
       _callBg = j['callBg'] != false;
       _attachHintSeen = j['attachHintSeen'] == true;
+      _dndOn = j['dndOn'] == true;
+      _dndStart = ((j['dndStart'] as num?)?.toInt() ?? 23).clamp(0, 23);
+      _dndEnd = ((j['dndEnd'] as num?)?.toInt() ?? 7).clamp(0, 23);
       _callPauseMs = (j['callPauseMs'] as num?)?.toInt() ?? 1200;
       _splitReplies = j['splitReplies'] != false;
       _patEnabled = j['patEnabled'] != false;
@@ -149,6 +166,9 @@ class AppPrefs extends ChangeNotifier {
         'callThinkTone': _callThinkTone,
         'callBg': _callBg,
         'attachHintSeen': _attachHintSeen,
+        'dndOn': _dndOn,
+        'dndStart': _dndStart,
+        'dndEnd': _dndEnd,
         'callPauseMs': _callPauseMs,
         'splitReplies': _splitReplies,
         'patEnabled': _patEnabled,
@@ -323,6 +343,24 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setCallBg(bool v) async {
     _callBg = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setDndOn(bool v) async {
+    _dndOn = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setDndStart(int v) async {
+    _dndStart = v.clamp(0, 23);
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setDndEnd(int v) async {
+    _dndEnd = v.clamp(0, 23);
     notifyListeners();
     await _save();
   }

@@ -77,6 +77,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _scroll.addListener(_onScroll);
     _controller.addListener(_onDraftChanged);
     XiNotify.chatOpen = true;
+    XiNotify.unread.value = 0;
     _restoreDraft();
     _boot();
   }
