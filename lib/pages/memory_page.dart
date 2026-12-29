@@ -73,27 +73,49 @@ class _MemoryPageState extends State<MemoryPage> {
 
   Future<void> _add() async {
     final ctl = TextEditingController();
-    final text = await showGlassDialog<String>(
+    String category = '她的记忆';
+    final res = await showGlassDialog<(String, String)>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('让她记住一件事'),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(hintText: '比如：我喜欢喝热美式，不吃香菜'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('让她记住一件事'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  for (final c in ['她的记忆', '我们的日子', '她记着的事', '她自己的生活'])
+                    ChoiceChip(
+                      label: Text(c, style: const TextStyle(fontSize: 11)),
+                      selected: category == c,
+                      onSelected: (_) => setS(() => category = c),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: ctl,
+                autofocus: true,
+                maxLines: 3,
+                decoration: const InputDecoration(hintText: '比如：我喜欢喝热美式，不吃香菜'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, (ctl.text.trim(), category)),
+                child: const Text('记住')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
-              child: const Text('记住')),
-        ],
       ),
     );
-    if (text == null || text.isEmpty) return;
+    if (res == null || res.$1.isEmpty) return;
     try {
-      await XiApi.I.memoryAdd(text);
+      await XiApi.I.memoryAdd(res.$1, category: res.$2);
       await _load();
     } catch (e) {
       if (mounted) {
@@ -192,10 +214,11 @@ class _MemoryPageState extends State<MemoryPage> {
                                     Text((m['text'] ?? '').toString(),
                                         style: TextStyle(
                                             fontSize: 14, height: 1.45, color: xi.text)),
-                                    if (date.isNotEmpty)
+                                    if (date.isNotEmpty || (m['category'] ?? '').toString().isNotEmpty)
                                       Padding(
                                         padding: const EdgeInsets.only(top: 4),
-                                        child: Text(date,
+                                        child: Text(
+                                            [if ((m['category'] ?? '').toString().isNotEmpty) (m['category']).toString(), if (date.isNotEmpty) date].join(' · '),
                                             style:
                                                 TextStyle(fontSize: 11, color: xi.muted)),
                                       ),

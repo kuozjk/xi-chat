@@ -296,8 +296,8 @@ class XiApi {
   Future<Map<String, dynamic>> momentPost(String text) =>
       _post('/api/moment/new', {'text': text});
 
-  Future<Map<String, dynamic>> memoryAdd(String text) =>
-      _post('/api/memory/add', {'text': text});
+  Future<Map<String, dynamic>> memoryAdd(String text, {String category = ''}) =>
+      _post('/api/memory/add', {'text': text, if (category.isNotEmpty) 'category': category});
 
   Future<Map<String, dynamic>> savePersona(String name, String text) =>
       _post('/api/persona', {'name': name, 'text': text});
