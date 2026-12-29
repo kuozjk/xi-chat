@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';

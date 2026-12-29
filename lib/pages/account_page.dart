@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';

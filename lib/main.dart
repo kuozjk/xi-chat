@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'widgets/tr_text.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'character/character.dart';
 import 'pages/splash_page.dart';
@@ -30,7 +30,11 @@ class XiApp extends StatelessWidget {
         theme: xiTheme(false),
         darkTheme: xiTheme(true),
         themeMode: ThemeController.I.mode,
-        locale: const Locale('zh', 'CN'),
+        locale: AppPrefs.I.language == 'en'
+            ? const Locale('en')
+            : (AppPrefs.I.language == 'zh_TW'
+                ? const Locale('zh', 'TW')
+                : const Locale('zh', 'CN')),
         supportedLocales: const [
           Locale('zh', 'CN'),
           Locale('zh', 'TW'),

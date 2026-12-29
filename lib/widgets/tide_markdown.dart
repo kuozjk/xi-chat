@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';

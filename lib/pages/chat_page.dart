@@ -2,7 +2,7 @@ import 'dart:math' show sin;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../audio/xi_audio.dart';
 import '../audio/xi_notify.dart';

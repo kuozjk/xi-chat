@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';

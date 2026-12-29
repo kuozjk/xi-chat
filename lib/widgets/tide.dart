@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import '../theme/tokens.dart';
 
 /// 潮汐卡片：圆角 20、细描边、轻阴影。

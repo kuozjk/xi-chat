@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
 import '../theme/app_prefs.dart';

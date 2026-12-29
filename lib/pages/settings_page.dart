@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';

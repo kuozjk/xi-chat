@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
 import '../audio/xi_notify.dart';

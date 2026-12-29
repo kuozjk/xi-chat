@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
@@ -43,7 +43,35 @@ class AppearancePage extends StatelessWidget {
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
-              TideSectionTitle('主题', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+              TideSectionTitle('语言', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    for (final l in [
+                      ('zh_CN', '简体中文', Icons.translate_rounded),
+                      ('zh_TW', '繁體中文', Icons.translate_rounded),
+                      ('en', 'English', Icons.translate_rounded),
+                    ])
+                      TideListTile(
+                        leading: TideIconCircle(child: Icon(l.$3, size: 16)),
+                        title: l.$2,
+                        trailing: prefs.language == l.$1
+                            ? Icon(Icons.check_circle_rounded,
+                                color: xi.primary, size: 18)
+                            : null,
+                        onTap: () async {
+                          await prefs.setLanguage(l.$1);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('语言改好了')));
+                          }
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              TideSectionTitle('主题', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
