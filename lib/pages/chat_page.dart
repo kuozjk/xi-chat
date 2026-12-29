@@ -13,6 +13,7 @@ import '../character/character.dart';
 import '../picker/xi_picker.dart';
 import 'permission_page.dart';
 import 'voice_call_page.dart';
+import 'model_page.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -52,6 +53,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _autoAllow = false;
   bool _planActive = false;
   String? _failedUserText;
+  String _failedHint = '';
   bool _hasMore = false;
   bool _loadingOlder = false;
   int? _olderBefore;
@@ -578,6 +580,56 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  (String, String) _friendlyError(String raw) {
+    final s = raw.toLowerCase();
+    if (s.contains('transport failed') ||
+        s.contains('socket') ||
+        s.contains('connection') ||
+        s.contains('timeout') ||
+        s.contains('timed out') ||
+        s.contains('failed to fetch') ||
+        s.contains('network') ||
+        s.contains('econnrefused') ||
+        s.contains('unreachable')) {
+      return (
+        '连不上模型服务（网络不通或服务没开）',
+        '看看网络，或去「模型」里换个渠道；也可以点重试',
+      );
+    }
+    if (s.contains('401') ||
+        s.contains('403') ||
+        s.contains('unauthorized') ||
+        s.contains('invalid api key') ||
+        s.contains('no api key') ||
+        s.contains('authentication')) {
+      return ('API Key 不对或过期了', '去「模型」里检查或重新填一下 Key');
+    }
+    if (s.contains('429') ||
+        s.contains('rate limit') ||
+        s.contains('quota') ||
+        s.contains('insufficient') ||
+        s.contains('balance') ||
+        s.contains('too many')) {
+      return ('额度用完或被限流了', '等一会儿再试，或去「模型」里换个渠道');
+    }
+    if (s.contains('500') ||
+        s.contains('502') ||
+        s.contains('503') ||
+        s.contains('504') ||
+        s.contains('overload') ||
+        s.contains('internal server')) {
+      return ('模型服务那边出错了', '等一会儿重试，或换个模型试试');
+    }
+    if (s.contains('context') && (s.contains('length') || s.contains('long') || s.contains('window'))) {
+      return ('对话太长了', '开个新对话，或删掉一些旧消息再试');
+    }
+    if (s.contains('content') &&
+        (s.contains('filter') || s.contains('policy') || s.contains('refus') || s.contains('safety'))) {
+      return ('内容被模型拒绝了', '换个说法再试');
+    }
+    return ('模型这次没回复成功', '可以重试，或去「模型」里换个渠道');
+  }
+
   void _onEvent(Map<String, dynamic> ev) {
     if (!mounted) return;
     final type = ev['type'];
@@ -637,12 +689,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             break;
           }
         }
+        final friendly = _friendlyError(msg);
         setState(() {
           _failedUserText = lastUser;
+          _failedHint = friendly.$2;
           _msgs.add(_Msg(
               id: 'sys-${DateTime.now().microsecondsSinceEpoch}',
               role: 'system',
-              text: '没弄成：$msg',
+              text: '没能成：${friendly.$1}',
               time: DateTime.now().millisecondsSinceEpoch));
         });
         _followSoon();
@@ -755,6 +809,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (!keepProgress) {
         _steps.clear();
         _failedUserText = null;
+        _failedHint = '';
       }
       _pendingAtts.clear();
       _msgs.add(_Msg(
@@ -780,8 +835,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
         });
         if (_controller.text.trim().isEmpty) _controller.text = text;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没发出去：$e')));
+        final fe = _friendlyError('$e');
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('没发出去：${fe.$1} · ${fe.$2}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -978,7 +1034,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final active = _status == 'thinking';
     final done = _steps.where((s) => s['done'] == true).length;
     final total = _steps.length;
-    final pct = total == 0 ? 0.0 : done / total;
+    var pct = total == 0 ? 0.0 : done / total;
+    if (active && pct >= 1.0) pct = 0.99;
     Map<String, dynamic>? cur;
     for (final s in _steps) {
       if (s['done'] != true) {
@@ -1040,7 +1097,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(
                               active
-                                  ? '第 ${done.clamp(0, total - 1) + 1}/$total 步${curLabel.isEmpty ? '' : ' · $curLabel'}'
+                                  ? (done >= total
+                                      ? '正在收尾…'
+                                      : '第 ${done + 1}/$total 步${curLabel.isEmpty ? '' : ' · $curLabel'}')
                                   : '共 $total 步 · 已完成',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -1115,8 +1174,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             Icon(Icons.error_outline_rounded, size: 18, color: xi.danger),
             const SizedBox(width: 8),
             Expanded(
-              child: Text('这一步没成，要不要再试一次？',
-                  style: TextStyle(fontSize: 13, color: xi.text)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('这一步没成，要不要再试一次？',
+                      style: TextStyle(fontSize: 13, color: xi.text)),
+                  if (_failedHint.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(_failedHint,
+                          style: TextStyle(fontSize: 11, color: xi.muted)),
+                    ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ModelPage())),
+              child: const Text('换模型', style: TextStyle(fontSize: 11)),
             ),
             TidePillButton(label: '重试', small: true, onTap: _retryLast),
             IconButton(
@@ -1820,7 +1895,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       onSubmitted: (_) => _send(),
                       decoration: InputDecoration(
                         hintText: (_status == 'thinking' || _approvals.isNotEmpty)
-                            ? '正在忙，可以直接插话…'
+                            ? '插话…'
                             : '说点什么…',
                         filled: true,
                         fillColor: context.xi.surface,
