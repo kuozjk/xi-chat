@@ -1004,6 +1004,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           decoration: BoxDecoration(
             color: xi.soft,
             borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0x33FFFFFF)
+                    : const Color(0xE6FFFFFF),
+                width: 1),
           ),
           child: Text('此刻 · ${parts.join(' · ')}',
               maxLines: 1,

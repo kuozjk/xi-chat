@@ -198,7 +198,11 @@ class _RoundIconButton extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: xi.surface,
-            border: Border.all(color: xi.line, width: 0.7),
+            border: Border.all(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? const Color(0x33FFFFFF)
+                    : const Color(0xF2FFFFFF),
+                width: 1),
           ),
           child: Icon(icon, size: 19, color: xi.text),
         ),
@@ -222,6 +226,7 @@ class _TideAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
       ),
       child: Text(text,
           style: TextStyle(
