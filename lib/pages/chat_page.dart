@@ -416,6 +416,69 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _compactDialog() async {
+    bool busy = false;
+    String status = '';
+    await showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('上下文与压缩'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('自动压缩：上下文用到约 80% 时，引擎会自动把旧对话收成摘要，保留最近约 16% 的内容。',
+                  style: TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.text)),
+              const SizedBox(height: 6),
+              Text('压缩只改“聊天上下文”，不会删长期记忆：人设、记忆、我们的日子、朋友圈都单独保存；开新聊天也共用同一份记忆。',
+                  style: TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.muted)),
+              const SizedBox(height: 6),
+              Text('想让她牢牢记住的事，直接说“记住：……”或去记忆页手动加一条。',
+                  style: TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.muted)),
+              if (status.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(status,
+                      style: TextStyle(fontSize: 12, color: ctx.xi.primary)),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: busy ? null : () => Navigator.pop(ctx),
+                child: const Text('关')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      setS(() {
+                        busy = true;
+                        status = '';
+                      });
+                      try {
+                        final j = await XiApi.I.compact();
+                        final msg = (j['message'] ?? '好了').toString();
+                        setS(() {
+                          busy = false;
+                          status = msg;
+                        });
+                        await _reload();
+                      } catch (e) {
+                        setS(() {
+                          busy = false;
+                          status = '$e';
+                        });
+                      }
+                    },
+              child: Text(busy ? '压缩中…' : '立即压缩上下文'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   String _goalPhaseLabel(String phase) {
     if (phase == 'active') return '进行中（自己接着做）';
     if (phase == 'paused') return '已暂停';
@@ -2164,6 +2227,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             onSelected: (v) {
               if (v == 'plan') _togglePlan();
               if (v == 'goal') _goalDialog();
+              if (v == 'compact') _compactDialog();
               if (v == 'perm') {
                 Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => const PermissionPage()))
@@ -2180,6 +2244,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               PopupMenuItem(
                   value: 'goal',
                   child: Text(_goal == null ? '自动目标（自己接着做）…' : '自动目标…')),
+              const PopupMenuItem(value: 'compact', child: Text('上下文与压缩…')),
               const PopupMenuItem(value: 'perm', child: Text('权限')),
               const PopupMenuItem(value: 'export', child: Text('导出聊天记录')),
               const PopupMenuItem(value: 'refresh', child: Text('刷新')),

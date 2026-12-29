@@ -1671,6 +1671,31 @@ async function handlePlan(plugin, req, res, url) {
 }
 
 
+
+/* --------------------------------------------------------------- context */
+async function handleCompact(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const sessionId = await boundSessionId(plugin)
+  const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
+  const compaction = plugin.ctx.get?.('compaction')
+  if (!agent || !compaction || typeof compaction.compactNow !== 'function') {
+    throw new HttpError(503, '这台引擎还不支持压缩上下文（更新引擎环境后再试）')
+  }
+  try {
+    const result = await compaction.compactNow(agent, noSignal(), `xi-chat-${randomUUID()}`)
+    if (!result) {
+      sendJson(res, 200, { ok: true, compacted: false, message: '现在内容还不多，不用压缩' })
+      return
+    }
+    sendJson(res, 200, { ok: true, compacted: true, message: '压缩好了：旧对话收成了摘要，长期记忆不会丢' })
+  } catch (e) {
+    const msg = String(e?.message || '')
+    if (msg.toLowerCase().includes('busy')) throw new HttpError(409, '她这会儿正忙，等这一轮说完再压缩')
+    if (msg.includes('no safe') || msg.includes('not smaller')) throw new HttpError(400, '现在没有能压缩的旧内容')
+    throw new HttpError(503, '压缩没成：' + msg.slice(0, 120))
+  }
+}
+
 /* ------------------------------------------------------------------ goal */
 async function handleGoal(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
@@ -2836,6 +2861,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),
     route('exact', '/api/goal', byMethod({ GET: (req, res, url) => handleGoal(plugin, req, res, url), POST: (req, res, url) => handleGoal(plugin, req, res, url) })),
+    route('exact', '/api/compact', byMethod({ POST: (req, res) => handleCompact(plugin, req, res) })),
     route('exact', '/api/mood', byMethod({ GET: (req, res, url) => handleMood(plugin, req, res, url) })),
     route('exact', '/api/approvals', byMethod({ GET: (req, res, url) => handleApprovals(plugin, req, res, url) })),
     route('exact', '/api/approval', byMethod({ POST: (req, res) => handleApprovalAnswer(plugin, req, res) })),
