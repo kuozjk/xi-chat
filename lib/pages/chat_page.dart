@@ -166,7 +166,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     try {
       await XiApi.I.send(t.trim());
       _failedUserText = null;
-      if (mounted) setState(() => _status = 'thinking');
+      if (mounted) {
+        setState(() {
+          _status = 'thinking';
+          _steps.clear();
+        });
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -506,12 +511,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               time: DateTime.now().millisecondsSinceEpoch));
         });
         _maybeFollow();
-        if (lastUser != null && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: const Text('这一步没成，要不要再试一次？'),
-            action: SnackBarAction(label: '重试', onPressed: _retryLast),
-          ));
-        }
       }
       return;
     }
@@ -614,6 +613,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     setState(() {
       _busy = true;
       _quote = null;
+      _steps.clear();
+      _failedUserText = null;
       _msgs.add(_Msg(
           id: localId,
           role: 'user',
@@ -787,8 +788,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  String _stepLabel(Map<String, dynamic> s) {
+    final arg = (s['arg'] ?? '').toString();
+    final m = RegExp(r'description=([^=]+?)(?=\s[a-zA-Z]+=|$)').firstMatch(arg);
+    if (m != null) {
+      final d = m.group(1)!.trim();
+      if (d.isNotEmpty) {
+        return d.length > 30 ? '${d.substring(0, 30)}…' : d;
+      }
+    }
+    return _toolLabel((s['name'] ?? '').toString());
+  }
+
   Widget _stepsCard() {
     final xi = context.xi;
+    final active = _status == 'thinking';
     final done = _steps.where((s) => s['done'] == true).length;
     final total = _steps.length;
     return Padding(
@@ -800,13 +814,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           children: [
             Row(
               children: [
-                SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: xi.primary),
-                ),
+                if (active)
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: xi.primary),
+                  )
+                else
+                  Icon(Icons.check_circle_rounded, size: 18, color: xi.primary),
                 const SizedBox(width: 8),
-                Text('正在帮你处理…',
+                Text(active ? '正在帮你处理…' : '这一步做完了',
                     style: TextStyle(
                         fontSize: 14, fontWeight: FontWeight.w600, color: xi.text)),
                 const Spacer(),
@@ -833,9 +850,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        ((s['arg'] ?? '').toString().trim().isEmpty)
-                            ? (s['name'] ?? '').toString()
-                            : '${s['name']} · ${s['arg']}',
+                        _stepLabel(s),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: xi.muted),
@@ -851,6 +866,32 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 child: Text('看过程 ›',
                     style: TextStyle(fontSize: 11, color: xi.primary)),
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _retryCard() {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: TideCard(
+        padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+        child: Row(
+          children: [
+            Icon(Icons.error_outline_rounded, size: 18, color: xi.danger),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('这一步没成，要不要再试一次？',
+                  style: TextStyle(fontSize: 13, color: xi.text)),
+            ),
+            TidePillButton(label: '重试', small: true, onTap: _retryLast),
+            IconButton(
+              tooltip: '知道了',
+              onPressed: () => setState(() => _failedUserText = null),
+              icon: Icon(Icons.close_rounded, size: 16, color: xi.muted),
             ),
           ],
         ),
@@ -1171,6 +1212,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final extras = <Widget>[
       for (final a in _approvals) _approvalCard(a),
       if (_steps.isNotEmpty) _stepsCard(),
+      if (_failedUserText != null && _status != 'thinking') _retryCard(),
       if (thinking && (_msgs.isEmpty || _msgs.last.role == 'user') && _revealActive == 0)
         _typing(),
     ];
@@ -1182,28 +1224,53 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         title: GestureDetector(
           onDoubleTap: _patPat,
           child: Row(
-          children: [
-            CircleAvatar(
-                radius: 16,
-                backgroundColor: context.xi.mine,
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                      colors: [context.xi.primary, context.xi.accent]),
+                ),
                 child: Text(CharacterStore.I.profile.initial,
-                    style: TextStyle(fontSize: 14, color: context.xi.onMine))),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(CharacterStore.I.profile.name,
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 17)),
-                Text(_recording ? '正在听…' : (typing ? '对方正在输入…' : '在线'),
-                    style: TextStyle(fontSize: 11, color: context.xi.muted)),
-              ],
-            ),
-          ],
+                    style: const TextStyle(
+                        fontSize: 14,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(CharacterStore.I.profile.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 17)),
+                    Text(
+                        _recording
+                            ? '正在听…'
+                            : (typing ? '对方正在输入…' : '在线'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: context.xi.muted)),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
           if (thinking)
-            TextButton(onPressed: _stop, child: const Text('停下')),
+            IconButton(
+              tooltip: '停下',
+              onPressed: _stop,
+              icon: Icon(Icons.stop_circle_outlined, color: context.xi.danger),
+            ),
           IconButton(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const VoiceCallPage()),
@@ -1219,6 +1286,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     .then((_) => _loadPerm());
               }
               if (v == 'export') _exportChat();
+              if (v == 'refresh') _reload();
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -1227,9 +1295,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ),
               const PopupMenuItem(value: 'perm', child: Text('权限')),
               const PopupMenuItem(value: 'export', child: Text('导出聊天记录')),
+              const PopupMenuItem(value: 'refresh', child: Text('刷新')),
             ],
           ),
-          IconButton(onPressed: _reload, icon: const Icon(Icons.refresh)),
         ],
       ),
       body: Stack(
