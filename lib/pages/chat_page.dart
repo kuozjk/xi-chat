@@ -56,6 +56,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _planActive = false;
   String? _failedUserText;
   String _failedHint = '';
+  bool _turnFailed = false;
   bool _hasMore = false;
   bool _loadingOlder = false;
   int? _olderBefore;
@@ -704,6 +705,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
         final friendly = _friendlyError(msg);
         setState(() {
+          _turnFailed = true;
           _failedUserText = lastUser;
           _failedHint = friendly.$2;
           _msgs.add(_Msg(
@@ -721,7 +723,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final s = (ev['status'] ?? 'idle').toString();
       setState(() {
         _status = s;
-        if (s == 'thinking' && prev != 'thinking') _steps.clear();
+        if (s == 'thinking' && prev != 'thinking') {
+          _steps.clear();
+          _turnFailed = false;
+        }
+        if (prev != 'idle' && s == 'idle' && !_turnFailed) {
+          _failedUserText = null;
+          _failedHint = '';
+        }
       });
       _maybeFollow();
       if (prev != 'idle' && s == 'idle') {
@@ -752,6 +761,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         if (role == 'user') {
           _msgs.removeWhere((x) =>
               x.pending && x.id != id && x.text == text && (x.time - time).abs() < 120000);
+        }
+        if (role == 'assistant' && text.trim().isNotEmpty) {
+          _failedUserText = null;
+          _failedHint = '';
+          _turnFailed = false;
         }
         final parts = role == 'assistant' ? _split(text) : <String>[text];
         final known = _parts.containsKey(id);
@@ -812,6 +826,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if ((text.isEmpty && atts.isEmpty) || _busy) return;
     final quote = _quoteJson();
     final queueOnly = steer == false;
+    if (!queueOnly) _turnFailed = false;
     final keepProgress = _status == 'thinking' || _approvals.isNotEmpty;
     _controller.clear();
     try { XiPaths.file(_draftName).writeAsString(''); } catch (_) {}
@@ -1211,36 +1226,56 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: TideCard(
-        padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
-        child: Row(
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.error_outline_rounded, size: 18, color: xi.danger),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('这一步没成，要不要再试一次？',
-                      style: TextStyle(fontSize: 13, color: xi.text)),
-                  if (_failedHint.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(_failedHint,
-                          style: TextStyle(fontSize: 11, color: xi.muted)),
-                    ),
-                ],
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Icon(Icons.error_outline_rounded, size: 18, color: xi.danger),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('这一步没成，要不要再试一次？',
+                          style: TextStyle(fontSize: 13, color: xi.text)),
+                      if (_failedHint.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(_failedHint,
+                              style: TextStyle(fontSize: 11, height: 1.35, color: xi.muted)),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: '知道了',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() {
+                    _failedUserText = null;
+                    _failedHint = '';
+                  }),
+                  icon: Icon(Icons.close_rounded, size: 16, color: xi.muted),
+                ),
+              ],
             ),
-            TextButton(
-              onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const ModelPage())),
-              child: const Text('换模型', style: TextStyle(fontSize: 11)),
-            ),
-            TidePillButton(label: '重试', small: true, onTap: _retryLast),
-            IconButton(
-              tooltip: '知道了',
-              onPressed: () => setState(() => _failedUserText = null),
-              icon: Icon(Icons.close_rounded, size: 16, color: xi.muted),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const ModelPage())),
+                  child: const Text('换模型', style: TextStyle(fontSize: 12)),
+                ),
+                const SizedBox(width: 4),
+                TidePillButton(label: '重试', small: true, onTap: _retryLast),
+              ],
             ),
           ],
         ),
