@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../audio/xi_audio.dart';
+import '../character/character.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 
@@ -139,6 +140,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final ch = CharacterStore.I.profile;
     return Scaffold(
       backgroundColor: xi.bg,
       body: SafeArea(
@@ -167,17 +169,31 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                 ],
               ),
               const Spacer(),
-              CircleAvatar(
-                radius: 58,
-                backgroundColor: xi.mine,
-                child: Text('汐', style: TextStyle(fontSize: 48, color: xi.onMine)),
+              Container(
+                width: 116,
+                height: 116,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+                ),
+                child: Text(ch.initial,
+                    style: const TextStyle(
+                        fontSize: 44, color: Colors.white, fontWeight: FontWeight.w700)),
               ),
               const SizedBox(height: 18),
-              const Text('汐', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+              Text(ch.name, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
               const SizedBox(height: 8),
-              Text(
-                _recording ? '正在听…' : (_thinking ? '对方正在回你…' : '通话中 ${_mmss(_seconds)}'),
-                style: TextStyle(fontSize: 14, color: xi.muted),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: xi.soft,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Text(
+                  _recording ? '正在听…' : (_thinking ? '对方正在回你…' : '通话中 ${_mmss(_seconds)}'),
+                  style: TextStyle(fontSize: 12, color: xi.primary),
+                ),
               ),
               const SizedBox(height: 20),
               if (_lastText.isNotEmpty)
@@ -218,17 +234,18 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                       height: 76,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: _recording ? xi.accent : xi.primary,
+                        gradient: _recording
+                            ? LinearGradient(colors: [xi.accent, xi.primary])
+                            : LinearGradient(colors: [xi.primary, xi.accent]),
                       ),
-                      child: Icon(Icons.mic,
-                          color: _recording ? xi.onMine : Colors.white, size: 34),
+                      child: Icon(Icons.mic, color: Colors.white, size: 34),
                     ),
                   ),
                   const SizedBox(width: 28),
                   _roundBtn(
                     context,
                     icon: Icons.call_end_rounded,
-                    color: const Color(0xFFD9534F),
+                    color: xi.danger,
                     onTap: () => Navigator.of(context).pop(),
                   ),
                 ],
@@ -241,13 +258,19 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   }
 
   Widget _roundBtn(BuildContext context, {required IconData icon, required Color color, required VoidCallback onTap}) {
+    final xi = context.xi;
+    final danger = color == const Color(0xFFD9534F) || color == xi.danger;
     return GestureDetector(
       onTap: onTap,
       child: Container(
         width: 56,
         height: 56,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: color),
-        child: Icon(icon, color: Colors.white, size: 26),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: danger ? xi.danger : xi.surface,
+          border: danger ? null : Border.all(color: xi.line, width: 0.8),
+        ),
+        child: Icon(icon, color: danger ? Colors.white : color, size: 26),
       ),
     );
   }

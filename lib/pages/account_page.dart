@@ -4,6 +4,7 @@ import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
+import '../widgets/tide.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({super.key});
@@ -169,83 +170,116 @@ class _AccountPageState extends State<AccountPage> {
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Text('读不到：$_err', textAlign: TextAlign.center, style: TextStyle(color: xi.muted)),
+                    child: Text('读不到：$_err',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: xi.muted)),
                   ),
                 )
               : ListView(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                   children: [
-                    Card(
-                      elevation: 0,
-                      color: xi.surface,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: xi.line, width: 0.6)),
+                    TideSectionTitle('账号',
+                        padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+                    TideCard(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
                       child: Column(
                         children: [
-                          ListTile(
-                            leading: Icon(Icons.account_circle_outlined, color: xi.primary),
-                            title: const Text('DeepSeek 账号'),
-                            subtitle: Text(_signedIn ? '已登录' : '没登录',
-                                style: TextStyle(fontSize: 12, color: xi.muted)),
+                          TideListTile(
+                            leading: TideIconCircle(
+                                child: Icon(Icons.account_circle_outlined,
+                                    size: 18, color: xi.primary)),
+                            title: 'DeepSeek 账号',
+                            subtitle: _signedIn ? '已登录' : '没登录',
                           ),
                           if (_signedIn && _name.isNotEmpty) ...[
                             Divider(height: 1, color: xi.line),
-                            ListTile(title: const Text('名字'), trailing: Text(_name)),
+                            TideListTile(
+                              leading: TideIconCircle(
+                                  child: Icon(Icons.person_outline,
+                                      size: 18, color: xi.primary)),
+                              title: '名字',
+                              trailingText: _name,
+                            ),
                           ],
                           if (_signedIn && _contact.isNotEmpty) ...[
                             Divider(height: 1, color: xi.line),
-                            ListTile(title: const Text('手机'), trailing: Text(_contact)),
+                            TideListTile(
+                              leading: TideIconCircle(
+                                  child: Icon(Icons.phone_android_outlined,
+                                      size: 18, color: xi.primary)),
+                              title: '手机',
+                              trailingText: _contact,
+                            ),
                           ],
                           if (_signedIn && _balance.isNotEmpty) ...[
                             Divider(height: 1, color: xi.line),
-                            ListTile(title: const Text('余额'), trailing: Text(_balance)),
+                            TideListTile(
+                              leading: TideIconCircle(
+                                  child: Icon(
+                                      Icons.account_balance_wallet_outlined,
+                                      size: 18, color: xi.primary)),
+                              title: '余额',
+                              trailingText: _balance,
+                            ),
                           ],
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    if (_signedIn)
-                      Row(
-                        children: [
-                          if (usage.isNotEmpty)
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () => _open(usage),
-                                child: const Text('查看用量'),
+                    const SizedBox(height: 14),
+                    if (_signedIn) ...[
+                      if (usage.isNotEmpty || topup.isNotEmpty)
+                        Row(
+                          children: [
+                            if (usage.isNotEmpty)
+                              Expanded(
+                                child: TidePillButton(
+                                    label: '查看用量',
+                                    primary: false,
+                                    onTap: () => _open(usage)),
                               ),
-                            ),
-                          if (usage.isNotEmpty && topup.isNotEmpty) const SizedBox(width: 10),
-                          if (topup.isNotEmpty)
-                            Expanded(
-                              child: OutlinedButton(
-                                onPressed: () => _open(topup),
-                                child: const Text('去充值'),
+                            if (usage.isNotEmpty && topup.isNotEmpty)
+                              const SizedBox(width: 10),
+                            if (topup.isNotEmpty)
+                              Expanded(
+                                child: TidePillButton(
+                                    label: '去充值',
+                                    primary: false,
+                                    onTap: () => _open(topup)),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
+                      const SizedBox(height: 14),
+                      Center(
+                        child: TidePillButton(
+                            label: '退出登录',
+                            primary: false,
+                            danger: true,
+                            onTap: _logout),
                       ),
-                    const SizedBox(height: 20),
-                    if (_signedIn)
-                      OutlinedButton(
-                        onPressed: _logout,
-                        style: OutlinedButton.styleFrom(foregroundColor: xi.danger),
-                        child: const Text('退出登录'),
-                      )
-                    else
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const Text('还没登录？点下面这个按钮，会在浏览器里打开 DeepSeek 登录页。'),
-                          const SizedBox(height: 10),
-                          FilledButton(
-                            onPressed: _waiting ? null : _startLogin,
-                            child: Text(_waiting ? '等你在浏览器里登录…' : '登录 DeepSeek 账号'),
-                          ),
-                        ],
+                    ] else ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Text(
+                          '还没登录？点下面这个按钮，会在浏览器里打开 DeepSeek 登录页。',
+                          style: TextStyle(
+                              fontSize: 12, height: 1.5, color: xi.muted),
+                        ),
                       ),
-                    const SizedBox(height: 10),
-                    TextButton(onPressed: _load, child: const Text('刷新')),
+                      const SizedBox(height: 10),
+                      Center(
+                        child: TidePillButton(
+                          label: _waiting ? '等你在浏览器里登录…' : '登录 DeepSeek 账号',
+                          onTap: _waiting ? null : _startLogin,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Center(
+                      child: TextButton(
+                        onPressed: _load,
+                        child: Text('刷新', style: TextStyle(color: xi.primary)),
+                      ),
+                    ),
                   ],
                 ),
     );
