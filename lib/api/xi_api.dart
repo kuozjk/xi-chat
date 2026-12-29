@@ -229,6 +229,33 @@ class XiApi {
   Future<Map<String, dynamic>> persona() => _get('/api/persona');
 
   Future<Map<String, dynamic>> mood() => _get('/api/mood');
+  Future<Map<String, dynamic>> channels() => _get('/api/channels');
+  Future<Map<String, dynamic>> channelModels(
+          {String api = '', String baseURL = '', String apiKey = '', String providerId = '', String keyRef = ''}) =>
+      _post('/api/channels/models', {
+        'api': api,
+        'baseURL': baseURL,
+        'apiKey': apiKey,
+        'providerId': providerId,
+        'keyRef': keyRef,
+      });
+  Future<Map<String, dynamic>> channelAdd(Map<String, dynamic> body) =>
+      _post('/api/channels', body);
+  Future<Map<String, dynamic>> channelDelete(String id) =>
+      _post('/api/channels/delete', {'id': id});
+  Future<Map<String, dynamic>> channelDefault(Map<String, dynamic> body) =>
+      _post('/api/channels/default', body);
+  Future<Map<String, dynamic>> channelAuthFlows() =>
+      _get('/api/channels/auth/flows');
+  Future<Map<String, dynamic>> channelAuthState(String key) =>
+      _get('/api/channels/auth/state?key=${Uri.encodeQueryComponent(key)}');
+  Future<Map<String, dynamic>> channelAuthStart(String key, String method) =>
+      _post('/api/channels/auth/start', {'key': key, 'method': method});
+  Future<Map<String, dynamic>> channelAuthAnswer(String key, String text) =>
+      _post('/api/channels/auth/answer', {'key': key, 'text': text});
+  Future<Map<String, dynamic>> channelAuthCancel(String key) =>
+      _post('/api/channels/auth/cancel', {'key': key});
+
 
   Future<Map<String, dynamic>> clearMemory() => _post('/api/memory/clear', {});
 

@@ -1942,6 +1942,390 @@ async function handlePermissionSet(plugin, req, res) {
   sendJson(res, 200, { ...payload, current: selection?.currentValue ?? payload.current })
 }
 
+
+
+/* -------------------------------------------------- channel auth flows */
+function chAuth(plugin) {
+  const svc = plugin.ctx.get?.('authorization')
+  if (!svc || typeof svc.list !== 'function' || typeof svc.begin !== 'function') {
+    throw new HttpError(503, '订阅登录服务还没准备好')
+  }
+  return svc
+}
+function chAuthBucket(plugin) {
+  if (!plugin.authAttempts) plugin.authAttempts = new Map()
+  return plugin.authAttempts
+}
+async function handleChannelAuthFlows(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  let flows = []
+  try {
+    flows = chAuth(plugin).list().filter((f) => String(f.key || '').startsWith('llm-pi-ai/'))
+  } catch { flows = [] }
+  sendJson(res, 200, {
+    ok: true,
+    flows: flows.map((f) => ({
+      key: String(f.key || ''),
+      label: String(f.label || ''),
+      methods: (f.methods || []).map((m) => ({ id: m.id, label: m.label || m.id })),
+    })),
+  })
+}
+async function handleChannelAuthState(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const key = String(url.searchParams.get('key') || '').trim()
+  if (!key) throw new HttpError(400, '缺少 key')
+  const b = chAuthBucket(plugin).get(key)
+  if (!b) {
+    sendJson(res, 200, { ok: true, key, running: false, notifications: [], prompt: null, status: '' })
+    return
+  }
+  sendJson(res, 200, {
+    ok: true,
+    key,
+    running: b.running === true,
+    notifications: b.notices.slice(-20),
+    prompt: b.prompt ? { kind: b.prompt.kind, message: b.prompt.message, options: b.prompt.options || [] } : null,
+    status: b.status || '',
+  })
+}
+async function handleChannelAuthStart(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 8 * 1024)
+  const key = String(body.key || '').trim()
+  const method = String(body.method || 'oauth').trim()
+  if (!key) throw new HttpError(400, '缺少 key')
+  const auth = chAuth(plugin)
+  const flow = auth.describe ? auth.describe(key) : null
+  if (!flow) throw new HttpError(404, '这个订阅登录方式还没准备好')
+  const bucket = chAuthBucket(plugin)
+  const existing = bucket.get(key)
+  if (existing?.running) throw new HttpError(409, '已经在登录了')
+  const b = {
+    running: true,
+    notices: [],
+    prompt: null,
+    resolver: null,
+    status: '',
+  }
+  bucket.set(key, b)
+  const controller = new AbortController()
+  b.controller = controller
+  ;(async () => {
+    try {
+      const out = await auth.begin({
+        key,
+        method,
+        signal: controller.signal,
+        interaction: {
+          notify(n) {
+            b.notices.push({
+              message: String(n?.message || ''),
+              url: n?.url ? String(n.url) : '',
+              code: n?.code ? String(n.code) : '',
+            })
+            if (b.notices.length > 40) b.notices = b.notices.slice(-40)
+          },
+          prompt(p) {
+            return new Promise((resolve, reject) => {
+              b.prompt = { kind: p?.kind || 'text', message: String(p?.message || ''), options: Array.isArray(p?.options) ? p.options : [] }
+              b.resolver = { resolve, reject }
+            })
+          },
+        },
+      })
+      b.running = false
+      b.status = out?.status === 'authorized' || out?.status === 'committed' ? 'ok' : (out?.status || 'done')
+      b.notices.push({ message: b.status === 'ok' ? '登录好了' : '登录结束了', url: '', code: '' })
+    } catch (e) {
+      b.running = false
+      b.status = 'failed'
+      b.notices.push({ message: '登录没成：' + (e?.message || String(e)), url: '', code: '' })
+    } finally {
+      b.prompt = null
+      b.resolver = null
+    }
+  })()
+  sendJson(res, 200, { ok: true, key, running: true })
+}
+async function handleChannelAuthAnswer(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 8 * 1024)
+  const key = String(body.key || '').trim()
+  const b = chAuthBucket(plugin).get(key)
+  if (!b || !b.resolver) throw new HttpError(404, '现在没有要回答的问题')
+  const r = b.resolver
+  b.resolver = null
+  b.prompt = null
+  r.resolve(String(body.text || ''))
+  sendJson(res, 200, { ok: true })
+}
+async function handleChannelAuthCancel(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 8 * 1024)
+  const key = String(body.key || '').trim()
+  const b = chAuthBucket(plugin).get(key)
+  if (b?.controller) { try { b.controller.abort() } catch { /* ignore */ } }
+  try { chAuth(plugin).cancel(key) } catch { /* ignore */ }
+  sendJson(res, 200, { ok: true })
+}
+
+/* ------------------------------------------------------------ channels */
+function chSettings(plugin) {
+  const svc = plugin.ctx.get?.('settings')
+  if (!svc || typeof svc.describe !== 'function' || typeof svc.update !== 'function') {
+    throw new HttpError(503, '引擎设置服务还没准备好')
+  }
+  return svc
+}
+function chDescs(svc) {
+  try { return svc.describe({ redactSecrets: true }) || [] } catch { return [] }
+}
+function chFind(descs, ns) { return descs.find((d) => d.ns === ns) }
+function chDefaultCategory(id, meta) {
+  if (meta && meta.category) return meta.category
+  if (id === 'deepseek-official' || id === 'deepseek-account') return 'official'
+  if (id.startsWith('local-')) return 'local'
+  if (id.startsWith('sub-')) return 'subscription'
+  return 'custom'
+}
+async function chKeyState(plugin, ref) {
+  if (!ref) return { configured: false, masked: '' }
+  try {
+    const creds = plugin.ctx.get?.('credentials')
+    if (!creds?.describe) return { configured: false, masked: '' }
+    const d = await creds.describe(ref)
+    return { configured: d?.configured === true, masked: d?.masked || '' }
+  } catch { return { configured: false, masked: '' } }
+}
+function chBase(url) {
+  return String(url || '').trim().replace(/\/+$/, '')
+}
+async function chFetchModels({ api, baseURL, key }) {
+  const base = chBase(baseURL)
+  if (!base || !/^https?:\/\//i.test(base)) throw new HttpError(400, '地址要以 http:// 或 https:// 开头')
+  const isAnthropic = api === 'anthropic-messages'
+  const url = isAnthropic
+    ? (/\/v1$/i.test(base) ? base + '/models' : base + '/v1/models')
+    : base + '/models'
+  const headers = { Accept: 'application/json' }
+  if (isAnthropic) {
+    if (key) headers['x-api-key'] = key
+    headers['anthropic-version'] = '2023-06-01'
+  } else if (key) {
+    headers.Authorization = 'Bearer ' + key
+  }
+  let r
+  try {
+    r = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(12000) })
+  } catch (e) {
+    throw new HttpError(400, '连不上：' + (e?.message || '网络超时'))
+  }
+  const text = await r.text()
+  let j = null
+  try { j = JSON.parse(text) } catch { /* not json */ }
+  if (!r.ok) {
+    const msg = j?.error?.message || j?.message || text.slice(0, 120) || ('HTTP ' + r.status)
+    throw new HttpError(400, '服务返回错误：' + msg)
+  }
+  const list = Array.isArray(j?.data) ? j.data : (Array.isArray(j?.models) ? j.models : [])
+  const ids = list
+    .map((m) => (typeof m === 'string' ? m : (m?.id || m?.name || '')))
+    .filter(Boolean)
+  if (!ids.length) throw new HttpError(400, '没拿到模型列表，可以手动填模型名')
+  return ids
+}
+async function chResolveKey(plugin, body) {
+  if (typeof body.apiKey === 'string' && body.apiKey.trim()) return body.apiKey.trim()
+  if (body.providerId) {
+    const svc = chSettings(plugin)
+    const pi = chFind(chDescs(svc), 'llm-pi-ai')
+    const cfg = (pi?.value?.providers || {})[String(body.providerId)] || {}
+    const ref = cfg.apiKeyEnv
+    if (ref) {
+      try {
+        const creds = plugin.ctx.get?.('credentials')
+        const got = creds?.resolve ? await creds.resolve(ref) : null
+        if (got?.value) return got.value
+      } catch { /* ignore */ }
+    }
+  }
+  if (body.keyRef) {
+    try {
+      const creds = plugin.ctx.get?.('credentials')
+      const got = creds?.resolve ? await creds.resolve(String(body.keyRef)) : null
+      if (got?.value) return got.value
+    } catch { /* ignore */ }
+  }
+  return ''
+}
+async function handleChannels(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const svc = chSettings(plugin)
+  const descs = chDescs(svc)
+  const pi = chFind(descs, 'llm-pi-ai')
+  const def = chFind(descs, 'agent-default-model')
+  const providers = pi?.value?.providers || {}
+  const meta = plugin.store.state.channelMeta || {}
+  const llm = plugin.ctx.get?.('llm')
+  let llmProviders = []
+  try { llmProviders = (llm && typeof llm.listProviders === 'function') ? await llm.listProviders() : [] } catch { llmProviders = [] }
+  const channels = []
+  const seen = new Set()
+  async function push(id, name, cfg) {
+    if (!id || seen.has(id)) return
+    seen.add(id)
+    const cat = chDefaultCategory(id, meta[id])
+    const ref = cfg.apiKeyEnv || (id === 'deepseek-official' ? 'DEEPSEEK_API_KEY' : '')
+    let keyState = { configured: true, masked: '' }
+    if (cat !== 'account') keyState = await chKeyState(plugin, ref)
+    channels.push({
+      id,
+      name: cfg.displayName || name || id,
+      category: cat,
+      api: cfg.api || (id === 'deepseek-official' ? 'deepseek' : ''),
+      baseURL: cfg.baseURL || '',
+      keyRef: ref,
+      keyConfigured: keyState.configured,
+      keyMasked: keyState.masked || '',
+      builtin: cat === 'official' && (id === 'deepseek-official' || id === 'deepseek-account'),
+      models: (cfg.models || []).map((m) => (typeof m === 'string' ? m : (m?.id || m?.name || ''))).filter(Boolean),
+    })
+  }
+  for (const id of Object.keys(providers)) await push(id, providers[id]?.displayName, providers[id] || {})
+  for (const p of llmProviders) {
+    const id = String(p?.id || '')
+    if (id === 'deepseek-account') await push(id, p?.name || 'DeepSeek 账号', { displayName: p?.name || 'DeepSeek 账号' })
+    else if (id && !seen.has(id)) await push(id, p?.name, providers[id] || {})
+  }
+  const d = def?.value || {}
+  sendJson(res, 200, {
+    ok: true,
+    channels,
+    default: {
+      provider: d.provider || '',
+      model: d.model || '',
+      reasoningEffort: d.reasoningEffort || '',
+      rememberLastSelection: d.rememberLastSelection === true,
+    },
+    revision: { pi: pi?.revision ?? 0, def: def?.revision ?? 0 },
+  })
+}
+async function handleChannelModels(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 16 * 1024)
+  const key = await chResolveKey(plugin, body)
+  const models = await chFetchModels({ api: String(body.api || ''), baseURL: String(body.baseURL || ''), key })
+  sendJson(res, 200, { ok: true, models })
+}
+async function handleChannelAdd(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 32 * 1024)
+  const category = ['custom', 'local', 'subscription', 'official'].includes(String(body.category)) ? String(body.category) : 'custom'
+  const svc = chSettings(plugin)
+  const descs = chDescs(svc)
+  const pi = chFind(descs, 'llm-pi-ai')
+  const piRev = pi?.revision ?? 0
+  const providers = pi?.value?.providers || {}
+  const creds = plugin.ctx.get?.('credentials')
+  const apiKey = String(body.apiKey || '').trim()
+  // 官方 DeepSeek：只存 Key（或账号登录走账号页）
+  if (category === 'official' && String(body.providerId || '') === 'deepseek-official') {
+    if (!apiKey) throw new HttpError(400, '请填写 DeepSeek API Key')
+    if (!creds?.set) throw new HttpError(503, '凭据服务还没准备好')
+    await creds.set('DEEPSEEK_API_KEY', apiKey)
+    sendJson(res, 200, { ok: true, id: 'deepseek-official' })
+    return
+  }
+  if (category === 'official') throw new HttpError(400, 'DeepSeek 账号登录请在「账号」页里登')
+  const name = String(body.name || '').trim().slice(0, 40)
+  if (!name) throw new HttpError(400, '给渠道起个名字')
+  const baseURL = chBase(body.baseURL)
+  if (!baseURL) throw new HttpError(400, '填上地址（Base URL）')
+  const apiIn = String(body.api || '').trim()
+  const api = apiIn || 'openai-completions'
+  let id = String(body.id || '').trim()
+  if (id && !providers[id]) throw new HttpError(404, '没有这个渠道')
+  if (id && (id === 'deepseek-official' || id === 'deepseek-account')) throw new HttpError(400, '这个渠道不能改')
+  if (!id) {
+    const prefix = category === 'local' ? 'local-' : 'custom-'
+    id = prefix + Math.random().toString(36).slice(2, 8)
+  }
+  let models = []
+  if (Array.isArray(body.models)) models = body.models.map((x) => String(x || '').trim()).filter(Boolean)
+  if (!models.length && typeof body.modelIds === 'string') {
+    models = body.modelIds.split(/[\n,，、]+/).map((x) => x.trim()).filter(Boolean)
+  }
+  if (!models.length) {
+    models = await chFetchModels({ api, baseURL, key: apiKey || await chResolveKey(plugin, { providerId: id }) })
+  }
+  models = [...new Set(models)].slice(0, 60)
+  const oldCfg = providers[id] || {}
+  const keyRef = oldCfg.apiKeyEnv || ('XIAOXI_' + id.toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_KEY')
+  let usedRef = oldCfg.apiKeyEnv || ''
+  if (apiKey) {
+    if (!creds?.set) throw new HttpError(503, '凭据服务还没准备好')
+    await creds.set(keyRef, apiKey)
+    usedRef = keyRef
+  } else if (category === 'local' && !oldCfg.apiKeyEnv) {
+    usedRef = ''
+  }
+  const cfg = {
+    displayName: name,
+    api,
+    baseURL,
+    models: models.map((m) => ({ id: m, name: m })),
+    ...(usedRef ? { apiKeyEnv: usedRef } : {}),
+  }
+  await svc.update('llm-pi-ai', { providers: { [id]: cfg } }, piRev)
+  const meta = { ...(plugin.store.state.channelMeta || {}) }
+  meta[id] = { category, name }
+  plugin.store.state.channelMeta = meta
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, id, models })
+}
+async function handleChannelDelete(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 8 * 1024)
+  const id = String(body.id || '').trim()
+  if (!id) throw new HttpError(400, '缺少渠道 id')
+  if (id === 'deepseek-official' || id === 'deepseek-account') throw new HttpError(400, '内置渠道不能删')
+  const svc = chSettings(plugin)
+  const descs = chDescs(svc)
+  const pi = chFind(descs, 'llm-pi-ai')
+  const providers = pi?.value?.providers || {}
+  if (!providers[id]) throw new HttpError(404, '没有这个渠道')
+  const ref = providers[id].apiKeyEnv
+  await svc.mutate('llm-pi-ai', [{ op: 'unset', path: ['providers', id] }], pi?.revision ?? 0)
+  if (ref) {
+    try {
+      const creds = plugin.ctx.get?.('credentials')
+      if (creds?.unset) await creds.unset(ref)
+    } catch { /* ignore */ }
+  }
+  const meta = { ...(plugin.store.state.channelMeta || {}) }
+  delete meta[id]
+  plugin.store.state.channelMeta = meta
+  plugin.store.save()
+  sendJson(res, 200, { ok: true })
+}
+async function handleChannelDefault(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 16 * 1024)
+  const svc = chSettings(plugin)
+  const descs = chDescs(svc)
+  const def = chFind(descs, 'agent-default-model')
+  const cur = def?.value || {}
+  const patch = {}
+  if (typeof body.rememberLastSelection === 'boolean') patch.rememberLastSelection = body.rememberLastSelection
+  if (typeof body.provider === 'string' && body.provider.trim()) patch.provider = body.provider.trim()
+  if (typeof body.model === 'string' && body.model.trim()) patch.model = body.model.trim()
+  if (typeof body.reasoningEffort === 'string') patch.reasoningEffort = body.reasoningEffort
+  if (!Object.keys(patch).length) throw new HttpError(400, '没有要改的')
+  await svc.update('agent-default-model', patch, def?.revision ?? 0)
+  sendJson(res, 200, { ok: true, ...cur, ...patch })
+}
+
 /* ------------------------------------------------------------------ routing */
 
 function byMethod(table) {
@@ -2023,6 +2407,15 @@ export function createRoutes(plugin) {
     route('exact', '/api/file', byMethod({ GET: (req, res, url) => handleFile(plugin, req, res, url), POST: (req, res) => handleFileSave(plugin, req, res) })),
     route('exact', '/api/raw', byMethod({ GET: (req, res, url) => handleRawFile(plugin, req, res, url) })),
     route('exact', '/api/model', byMethod({ GET: (req, res, url) => handleModel(plugin, req, res, url), POST: (req, res, url) => handleModel(plugin, req, res, url) })),
+    route('exact', '/api/channels', byMethod({ GET: (req, res, url) => handleChannels(plugin, req, res, url), POST: (req, res) => handleChannelAdd(plugin, req, res) })),
+    route('exact', '/api/channels/models', byMethod({ POST: (req, res) => handleChannelModels(plugin, req, res) })),
+    route('exact', '/api/channels/delete', byMethod({ POST: (req, res) => handleChannelDelete(plugin, req, res) })),
+    route('exact', '/api/channels/default', byMethod({ POST: (req, res) => handleChannelDefault(plugin, req, res) })),
+    route('exact', '/api/channels/auth/flows', byMethod({ GET: (req, res, url) => handleChannelAuthFlows(plugin, req, res, url) })),
+    route('exact', '/api/channels/auth/state', byMethod({ GET: (req, res, url) => handleChannelAuthState(plugin, req, res, url) })),
+    route('exact', '/api/channels/auth/start', byMethod({ POST: (req, res) => handleChannelAuthStart(plugin, req, res) })),
+    route('exact', '/api/channels/auth/answer', byMethod({ POST: (req, res) => handleChannelAuthAnswer(plugin, req, res) })),
+    route('exact', '/api/channels/auth/cancel', byMethod({ POST: (req, res) => handleChannelAuthCancel(plugin, req, res) })),
     route('exact', '/api/permission', byMethod({ GET: (req, res, url) => handlePermission(plugin, req, res, url), POST: (req, res) => handlePermissionSet(plugin, req, res) })),
     route('exact', '/api/memory', byMethod({ GET: (req, res, url) => handleMemory(plugin, req, res, url) })),
     route('exact', '/api/memory/delete', byMethod({ POST: (req, res) => handleMemoryDelete(plugin, req, res) })),

@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
+import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
-import '../character/character.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import 'account_page.dart';
 
+/// 模型与渠道（潮汐玻璃定稿 g04b/g04c）。
 class ModelPage extends StatefulWidget {
   const ModelPage({super.key});
 
@@ -17,6 +20,9 @@ class _ModelPageState extends State<ModelPage> {
   bool _loading = true;
   String _error = '';
   List<Map<String, dynamic>> _groups = const [];
+  List<Map<String, dynamic>> _channels = const [];
+  List<Map<String, dynamic>> _flows = const [];
+  Map<String, dynamic> _default = const {};
   Map<String, dynamic>? _current;
 
   @override
@@ -42,6 +48,14 @@ class _ModelPageState extends State<ModelPage> {
     try {
       final j = await XiApi.I.models();
       final cur = await XiApi.I.currentModel();
+      Map<String, dynamic> ch = const {};
+      Map<String, dynamic> fl = const {};
+      try {
+        ch = await XiApi.I.channels();
+      } catch (_) {}
+      try {
+        fl = await XiApi.I.channelAuthFlows();
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _groups = (j['groups'] as List? ?? const [])
@@ -50,6 +64,17 @@ class _ModelPageState extends State<ModelPage> {
             .toList();
         final sel = cur['selected'];
         _current = sel is Map ? Map<String, dynamic>.from(sel) : null;
+        _channels = (ch['channels'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _default = ch['default'] is Map
+            ? Map<String, dynamic>.from(ch['default'] as Map)
+            : const {};
+        _flows = (fl['flows'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
         _loading = false;
       });
     } catch (e) {
@@ -62,64 +87,9 @@ class _ModelPageState extends State<ModelPage> {
     }
   }
 
-  bool _isCurrent(String groupId, String modelId) {
-    final c = _current;
-    if (c == null) return false;
-    final p = (c['provider'] ?? c['providerId'] ?? '').toString();
-    final m = (c['model'] ?? c['modelId'] ?? c['id'] ?? '').toString();
-    return p == groupId && m == modelId;
-  }
-
-  Future<void> _pick(String groupId, Map<String, dynamic> model) async {
-    final id = (model['id'] ?? '').toString();
-    String? effort;
-    final reasoning = model['reasoning'];
-    if (reasoning is Map) {
-      final raw = reasoning['efforts'];
-      final efforts = raw is List
-          ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-          : <Map<String, dynamic>>[];
-      if (efforts.isNotEmpty) {
-        final picked = await showGlassDialog<String>(
-          context: context,
-          builder: (ctx) => SimpleDialog(
-            title: const Text('想多久'),
-            children: [
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, ''),
-                child: const Text('跟随模型默认'),
-              ),
-              for (final e in efforts)
-                SimpleDialogOption(
-                  onPressed: () =>
-                      Navigator.pop(ctx, (e['id'] ?? '').toString()),
-                  child: Text(_effortLabel(
-                      (e['id'] ?? e['name'] ?? '').toString(),
-                      (e['name'] ?? '').toString())),
-                ),
-            ],
-          ),
-        );
-        if (picked == null) return;
-        if (picked.isNotEmpty) effort = picked;
-      }
-    }
-    try {
-      await XiApi.I.setModel(groupId, id, reasoningEffort: effort);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('换好了')));
-      _load();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('没换成：$e')));
-    }
-  }
-
-  String _effortLabel(String id, String name) {
-    final k = (id.isNotEmpty ? id : name).toLowerCase();
-    final map = {
+  String _effortLabel(String id) {
+    final k = id.toLowerCase();
+    const map = {
       'off': '不想（关）',
       'none': '不想（关）',
       'minimal': '最低',
@@ -129,73 +99,983 @@ class _ModelPageState extends State<ModelPage> {
       'max': '最高',
       'xhigh': '超高',
     };
-    if (map.containsKey(k)) return map[k]!;
-    return name.isNotEmpty ? name : id;
+    return map[k] ?? id;
+  }
+
+  String _providerLabel(String id) {
+    if (id == 'deepseek-official') return 'DeepSeek 官方';
+    if (id == 'deepseek-account') return 'DeepSeek 账号';
+    for (final g in _groups) {
+      if ((g['id'] ?? '').toString() == id) return (g['name'] ?? id).toString();
+    }
+    for (final c in _channels) {
+      if ((c['id'] ?? '').toString() == id) return (c['name'] ?? id).toString();
+    }
+    return id;
+  }
+
+  String _modelLabel(String provider, String model) {
+    for (final g in _groups) {
+      if ((g['id'] ?? '').toString() == provider) {
+        for (final m in (g['models'] as List? ?? const [])) {
+          if (m is Map && (m['id'] ?? '').toString() == model) {
+            return (m['name'] ?? model).toString();
+          }
+        }
+      }
+    }
+    return model;
+  }
+
+  String? _findEffortDefault(String provider, String model) {
+    for (final g in _groups) {
+      if ((g['id'] ?? '').toString() != provider) continue;
+      for (final m in (g['models'] as List? ?? const [])) {
+        if (m is Map && (m['id'] ?? '').toString() == model) {
+          final r = m['reasoning'];
+          if (r is Map) return (r['defaultEffort'] ?? '').toString();
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<String?> _chooseEffort(String provider, String model) async {
+    List<Map<String, dynamic>> efforts = const [];
+    for (final g in _groups) {
+      if ((g['id'] ?? '').toString() != provider) continue;
+      for (final m in (g['models'] as List? ?? const [])) {
+        if (m is Map && (m['id'] ?? '').toString() == model) {
+          final r = m['reasoning'];
+          if (r is Map && r['efforts'] is List) {
+            efforts = (r['efforts'] as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
+          }
+        }
+      }
+    }
+    if (efforts.isEmpty) return '';
+    final picked = await showGlassDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('想多久'),
+        contentPadding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final e in [
+              <String, dynamic>{'id': '', 'name': '跟随模型默认'},
+              ...efforts,
+            ])
+              ListTile(
+                dense: true,
+                title: Text((e['name'] ?? e['id'] ?? '').toString()),
+                onTap: () => Navigator.pop(ctx, (e['id'] ?? '').toString()),
+              ),
+          ],
+        ),
+      ),
+    );
+    return picked;
+  }
+
+  bool _isCurrent(String provider, String model) {
+    final c = _current;
+    if (c == null) return false;
+    return (c['provider'] ?? c['providerId'] ?? '').toString() == provider &&
+        (c['model'] ?? c['modelId'] ?? c['id'] ?? '').toString() == model;
+  }
+
+  Future<void> _pickModel(String provider, String model,
+      {bool alsoDefault = false}) async {
+    final effort = await _chooseEffort(provider, model);
+    if (effort == null) return;
+    try {
+      await XiApi.I.setModel(provider, model,
+          reasoningEffort: effort.isEmpty ? null : effort);
+      if (alsoDefault || _default['rememberLastSelection'] != true) {
+        try {
+          await XiApi.I.channelDefault({
+            'provider': provider,
+            'model': model,
+            'reasoningEffort': effort,
+          });
+        } catch (_) {}
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('换好了')));
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没换成：$e')));
+      }
+    }
+  }
+
+  Future<void> _pickAnyModel() async {
+    if (_groups.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('还没有可用模型，先添加渠道')));
+      return;
+    }
+    final picked = await showGlassSheet<Map<String, String>>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text('选模型',
+                  style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: ctx.xi.text)),
+            ),
+            for (final g in _groups)
+              for (final m in (g['models'] as List? ?? const []).whereType<Map>())
+                TideCard(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.diamond_outlined,
+                            size: 16, color: ctx.xi.primary)),
+                    title: (m['name'] ?? m['id'] ?? '').toString(),
+                    subtitle: (g['name'] ?? g['id'] ?? '').toString(),
+                    trailing: _isCurrent(g['id'].toString(), (m['id'] ?? '').toString())
+                        ? Icon(Icons.check_circle_rounded,
+                            color: ctx.xi.primary, size: 18)
+                        : null,
+                    onTap: () => Navigator.pop(ctx, {
+                      'provider': g['id'].toString(),
+                      'model': (m['id'] ?? '').toString(),
+                    }),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null) return;
+    await _pickModel(picked['provider']!, picked['model']!);
+  }
+
+  Future<void> _setRemember(bool remember) async {
+    setState(() => _default = {..._default, 'rememberLastSelection': remember});
+    try {
+      await XiApi.I.channelDefault({'rememberLastSelection': remember});
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没改成：$e')));
+      }
+    }
+  }
+
+  Future<void> _editDeepSeekKey() async {
+    final ctl = TextEditingController();
+    bool busy = false;
+    await showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('DeepSeek API Key'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Key 只保存在本机凭据里，不进聊天、记忆和备份。',
+                  style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctl,
+                obscureText: true,
+                autofocus: true,
+                decoration: const InputDecoration(hintText: 'sk-...'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: busy ? null : () => Navigator.pop(ctx),
+                child: const Text('算了')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      final key = ctl.text.trim();
+                      if (key.isEmpty) return;
+                      setS(() => busy = true);
+                      try {
+                        await XiApi.I.channelAdd({
+                          'category': 'official',
+                          'providerId': 'deepseek-official',
+                          'apiKey': key,
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Key 存好了')));
+                        }
+                        await _load();
+                      } catch (e) {
+                        setS(() => busy = false);
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(content: Text('没存成：$e')));
+                        }
+                      }
+                    },
+              child: Text(busy ? '保存中…' : '保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _addChannelDialog({required String category, Map<String, dynamic>? channel}) async {
+    final nameCtl = TextEditingController(text: (channel?['name'] ?? '').toString());
+    var api = (channel?['api'] ?? '').toString();
+    if (api.isEmpty) api = 'openai-completions';
+    final baseCtl = TextEditingController(text: (channel?['baseURL'] ?? '').toString());
+    final keyCtl = TextEditingController();
+    final modelsCtl = TextEditingController(
+        text: ((channel?['models'] as List?) ?? const [])
+            .map((e) => e.toString())
+            .join('\n'));
+    bool busy = false;
+    await showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          Future<void> fetchModels() async {
+            if (baseCtl.text.trim().isEmpty) return;
+            setS(() => busy = true);
+            try {
+              final j = await XiApi.I.channelModels(
+                api: api,
+                baseURL: baseCtl.text.trim(),
+                apiKey: keyCtl.text.trim(),
+                providerId: channel?['id']?.toString() ?? '',
+              );
+              final list = (j['models'] as List? ?? const []).map((e) => e.toString()).toList();
+              modelsCtl.text = list.join('\n');
+              if (mounted) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                    SnackBar(content: Text('拉到 ${list.length} 个模型')));
+              }
+            } catch (e) {
+              if (mounted) {
+                ScaffoldMessenger.of(ctx)
+                    .showSnackBar(SnackBar(content: Text('拉不到模型：$e')));
+              }
+            } finally {
+              setS(() => busy = false);
+            }
+          }
+
+          Future<void> save() async {
+            if (nameCtl.text.trim().isEmpty || baseCtl.text.trim().isEmpty) {
+              ScaffoldMessenger.of(ctx)
+                  .showSnackBar(const SnackBar(content: Text('名字和地址都要填')));
+              return;
+            }
+            setS(() => busy = true);
+            try {
+              await XiApi.I.channelAdd({
+                'id': channel?['id']?.toString() ?? '',
+                'category': category,
+                'name': nameCtl.text.trim(),
+                'api': api,
+                'baseURL': baseCtl.text.trim(),
+                'apiKey': keyCtl.text.trim(),
+                'modelIds': modelsCtl.text.trim(),
+              });
+              if (ctx.mounted) Navigator.pop(ctx);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('渠道加好了')));
+              }
+              await _load();
+            } catch (e) {
+              setS(() => busy = false);
+              if (mounted) {
+                ScaffoldMessenger.of(ctx)
+                    .showSnackBar(SnackBar(content: Text('没加成：$e')));
+              }
+            }
+          }
+
+          return AlertDialog(
+            title: Text(category == 'local' ? '添加本地模型' : '添加自定义渠道'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (category == 'local') ...[
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final p in [
+                            ('Ollama', 'http://127.0.0.1:11434/v1', 'ollama'),
+                            ('LM Studio', 'http://127.0.0.1:1234/v1', 'lmstudio'),
+                            ('vLLM', 'http://127.0.0.1:8000/v1', 'vllm'),
+                          ])
+                            ActionChip(
+                              label: Text(p.$1),
+                              onPressed: () {
+                                nameCtl.text = p.$1;
+                                baseCtl.text = p.$2;
+                                api = 'openai-completions';
+                                setS(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    TextField(controller: nameCtl, decoration: const InputDecoration(hintText: '名字')),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      value: api,
+                      decoration: const InputDecoration(hintText: '接口类型'),
+                      items: const [
+                        DropdownMenuItem(value: 'openai-completions', child: Text('OpenAI 兼容（常用）')),
+                        DropdownMenuItem(value: 'anthropic-messages', child: Text('Anthropic 兼容')),
+                      ],
+                      onChanged: (v) => setS(() => api = v ?? api),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: baseCtl,
+                      decoration: const InputDecoration(hintText: 'Base URL（如 https://api.openai.com/v1）'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: keyCtl,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                          hintText: category == 'local' ? 'API Key（本地一般不用填）' : 'API Key'),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Text('模型', style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+                        const Spacer(),
+                        TextButton(
+                            onPressed: busy ? null : fetchModels,
+                            child: Text(busy ? '拉取中…' : '从服务拉取模型')),
+                      ],
+                    ),
+                    TextField(
+                      controller: modelsCtl,
+                      minLines: 2,
+                      maxLines: 4,
+                      decoration: const InputDecoration(hintText: '每行一个模型名（也可以点上面拉取）'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: busy ? null : () => Navigator.pop(ctx),
+                  child: const Text('算了')),
+              FilledButton(onPressed: busy ? null : save, child: Text(busy ? '保存中…' : '保存')),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _deleteChannel(Map<String, dynamic> c) async {
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('删掉「${c['name'] ?? c['id']}」？'),
+        content: Text('渠道和它的 Key 会一起删掉，不影响别的渠道。',
+            style: TextStyle(fontSize: 13, color: ctx.xi.muted)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(backgroundColor: ctx.xi.danger),
+              child: const Text('删掉')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await XiApi.I.channelDelete((c['id'] ?? '').toString());
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没删成：$e')));
+      }
+    }
+  }
+
+  Future<void> _channelSheet(Map<String, dynamic> c) async {
+    final isLocal = c['category'] == 'local';
+    await showGlassSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text((c['name'] ?? '').toString(),
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: ctx.xi.text)),
+              const SizedBox(height: 2),
+              Text('${c['api'] ?? ''} · ${c['baseURL'] ?? ''}',
+                  style: TextStyle(fontSize: 11, color: ctx.xi.muted)),
+              const SizedBox(height: 10),
+              for (final m in (c['models'] as List? ?? const []).whereType<String>())
+                TideCard(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.diamond_outlined,
+                            size: 16, color: ctx.xi.primary)),
+                    title: m,
+                    subtitle: _isCurrent((c['id'] ?? '').toString(), m)
+                        ? '当前聊天在用'
+                        : null,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _pickModel((c['id'] ?? '').toString(), m);
+                    },
+                  ),
+                ),
+              if (isLocal) const SizedBox(height: 2),
+              Row(
+                children: [
+                  TidePillButton(
+                      label: '改渠道',
+                      primary: false,
+                      small: true,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _addChannelDialog(
+                            category: isLocal ? 'local' : 'custom', channel: c);
+                      }),
+                  const SizedBox(width: 8),
+                  TidePillButton(
+                      label: '删掉',
+                      primary: false,
+                      danger: true,
+                      small: true,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _deleteChannel(c);
+                      }),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _startAuth(Map<String, dynamic> flow) async {
+    final key = (flow['key'] ?? '').toString();
+    final methods = (flow['methods'] as List? ?? const []).whereType<Map>().toList();
+    final method = methods.isNotEmpty ? (methods.first['id'] ?? 'oauth').toString() : 'oauth';
+    try {
+      await XiApi.I.channelAuthStart(key, method);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('登录没起来：$e')));
+      }
+      return;
+    }
+    final ctl = TextEditingController();
+    Timer? timer;
+    bool running = true;
+    String status = '';
+    List<Map<String, dynamic>> notices = [];
+    Map<String, dynamic>? prompt;
+    await showGlassDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          Future<void> poll() async {
+            try {
+              final st = await XiApi.I.channelAuthState(key);
+              if (!ctx.mounted) return;
+              setS(() {
+                running = st['running'] == true;
+                status = (st['status'] ?? '').toString();
+                notices = ((st['notifications'] as List?) ?? const [])
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList();
+                final p = st['prompt'];
+                prompt = p is Map ? Map<String, dynamic>.from(p) : null;
+              });
+              if (!running) {
+                timer?.cancel();
+                if (status == 'ok') {
+                  Navigator.pop(ctx);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('登录好了')));
+                  }
+                  await _load();
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (timer == null) {
+            timer = Timer.periodic(const Duration(milliseconds: 1500), (_) => poll());
+            Future<void>.delayed(const Duration(milliseconds: 200), poll);
+          }
+          return AlertDialog(
+            title: Text('${flow['label'] ?? '登录'}'),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ...notices.map((n) => Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text((n['message'] ?? '').toString(),
+                                  style: TextStyle(fontSize: 13, color: ctx.xi.text)),
+                              if ((n['code'] ?? '').toString().isNotEmpty)
+                                SelectableText((n['code']).toString(),
+                                    style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: ctx.xi.primary)),
+                              if ((n['url'] ?? '').toString().isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: TidePillButton(
+                                      label: '打开登录页',
+                                      small: true,
+                                      onTap: () => XiAudio.openUrl((n['url']).toString())),
+                                ),
+                            ],
+                          ),
+                        )),
+                    if (prompt != null) ...[
+                      const SizedBox(height: 4),
+                      Text((prompt!['message'] ?? '').toString(),
+                          style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: ctl,
+                        obscureText: (prompt!['kind'] ?? '') == 'secret',
+                        decoration: const InputDecoration(hintText: '填这里'),
+                      ),
+                      const SizedBox(height: 6),
+                      TidePillButton(
+                          label: '确定',
+                          small: true,
+                          onTap: () async {
+                            try {
+                              await XiApi.I.channelAuthAnswer(key, ctl.text.trim());
+                              ctl.clear();
+                            } catch (_) {}
+                          }),
+                    ],
+                    if (!running && status == 'failed')
+                      Text('这个登录方式暂时没走通，可以改用 API Key 添加自定义渠道。',
+                          style: TextStyle(fontSize: 12, color: ctx.xi.danger)),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () async {
+                    timer?.cancel();
+                    try {
+                      await XiApi.I.channelAuthCancel(key);
+                    } catch (_) {}
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: const Text('关')),
+            ],
+          );
+        },
+      ),
+    );
+    timer?.cancel();
+  }
+
+  Widget _div(BuildContext context) => Divider(
+      height: 1, color: context.xi.line, indent: 58, endIndent: 14);
+
+  Widget _addTile(BuildContext context, String label, VoidCallback onTap) {
+    return TideCard(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              Icon(Icons.add, size: 18, color: context.xi.primary),
+              const SizedBox(width: 8),
+              Text(label,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: context.xi.primary)),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final channels = _channels;
+    List<Map<String, dynamic>> byCat(String cat) =>
+        channels.where((c) => c['category'] == cat).toList();
+    final official = byCat('official');
+    final custom = byCat('custom');
+    final local = byCat('local');
+    final avail = channels
+        .where((c) => c['keyConfigured'] == true || c['id'] == 'deepseek-account')
+        .length;
+    final fixed = _default['rememberLastSelection'] != true;
+    final dProvider = (_default['provider'] ?? '').toString();
+    final dModel = (_default['model'] ?? '').toString();
     final cur = _current;
-    final curLabel = cur == null
-        ? '还没选'
-        : '${cur['provider'] ?? cur['providerId'] ?? ''} · ${cur['model'] ?? cur['modelId'] ?? cur['id'] ?? ''}';
-    return GlassRoot(child: Scaffold(
-      appBar: AppBar(title: const Text('模型')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error.isNotEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(_error,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: xi.muted)),
-                        const SizedBox(height: 12),
-                        TidePillButton(label: '重试', small: true, onTap: _load),
-                      ],
+    final curProvider = (cur?['provider'] ?? cur?['providerId'] ?? '').toString();
+    final curModel = (cur?['model'] ?? cur?['modelId'] ?? cur?['id'] ?? '').toString();
+    final showProvider = dProvider.isNotEmpty ? dProvider : curProvider;
+    final showModel = dModel.isNotEmpty ? dModel : curModel;
+    final subRows = _flows.isEmpty
+        ? const <(String, String, String)>[
+            ('ChatGPT（订阅）', 'llm-pi-ai/openai-codex', ''),
+            ('Claude（订阅）', 'llm-pi-ai/anthropic', ''),
+          ]
+        : _flows.map((f) {
+            final label = (f['label'] ?? '').toString();
+            final key = (f['key'] ?? '').toString();
+            final nm = key.contains('openai-codex')
+                ? 'ChatGPT（订阅）'
+                : (key.contains('anthropic') ? 'Claude（订阅）' : label);
+            return (nm, key, '');
+          }).toList();
+
+    return GlassRoot(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('模型')),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error.isNotEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_error,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: xi.muted)),
+                          const SizedBox(height: 12),
+                          TidePillButton(label: '重试', small: true, onTap: _load),
+                        ],
+                      ),
                     ),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  children: [
-                    Text('模型',
-                        style: TextStyle(
-                            fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
-                    const SizedBox(height: 6),
-                    Text('当前这个聊天：$curLabel',
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
-                    for (final g in _groups) ...[
-                      TideSectionTitle((g['name'] ?? g['id'] ?? '').toString()),
-                      TideCard(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Column(
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    children: [
+                      Text('模型',
+                          style: TextStyle(
+                              fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+                      const SizedBox(height: 4),
+                      Text(
+                          '新对话默认 · ${channels.length} 个渠道 · $avail 个可用',
+                          style: TextStyle(fontSize: 12, color: xi.muted)),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: xi.soft,
+                          borderRadius: BorderRadius.circular(23),
+                          border: Border.all(
+                              color: Theme.of(context).brightness == Brightness.dark
+                                  ? const Color(0x33FFFFFF)
+                                  : const Color(0xE6FFFFFF)),
+                        ),
+                        child: Row(
                           children: [
-                            for (final m in (g['models'] as List? ?? const []).whereType<Map>())
-                              TideListTile(
-                                leading: TideIconCircle(
-                                  child: Text(initialOf((g['name'] ?? g['id'] ?? '?').toString())),
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => _setRemember(true),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: !fixed ? null : Colors.transparent,
+                                    gradient: !fixed
+                                        ? null
+                                        : null,
+                                    borderRadius: BorderRadius.circular(19),
+                                  ),
+                                  child: Text('沿用上次',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: !fixed ? xi.text : xi.muted)),
                                 ),
-                                title: (m['name'] ?? m['id'] ?? '').toString(),
-                                subtitle: m['reasoning'] is Map ? '可选思考档位' : '不支持思考档位',
-                                trailing: _isCurrent(
-                                        g['id'].toString(), (m['id'] ?? '').toString())
-                                    ? Icon(Icons.check_circle_rounded,
-                                        color: xi.primary, size: 18)
-                                    : null,
-                                onTap: () => _pick(
-                                    g['id'].toString(), Map<String, dynamic>.from(m)),
                               ),
+                            ),
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => _setRemember(false),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    gradient: fixed
+                                        ? LinearGradient(colors: [xi.primary, xi.accent])
+                                        : null,
+                                    color: fixed ? null : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(19),
+                                  ),
+                                  child: Text('固定默认',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: fixed ? FontWeight.w600 : FontWeight.w400,
+                                          color: fixed ? Colors.white : xi.text)),
+                                ),
+                              ),
+                            ),
                           ],
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      TideCard(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        onTap: _pickAnyModel,
+                        child: TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.diamond_outlined,
+                                  size: 16, color: xi.primary)),
+                          title: showModel.isEmpty
+                              ? '还没选模型'
+                              : _modelLabel(showProvider, showModel),
+                          subtitle: showProvider.isEmpty
+                              ? '点一下选'
+                              : (fixed ? '固定默认' : '当前聊天在用'),
+                          trailing: const Icon(Icons.chevron_right, size: 18),
+                          onTap: _pickAnyModel,
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+                        child: Text('保存在当前主机，只影响新对话的模型与思考深度',
+                            style: TextStyle(fontSize: 11, color: xi.muted)),
+                      ),
+                      TideSectionTitle('官方', padding: const EdgeInsets.fromLTRB(8, 8, 8, 6)),
+                      TideCard(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Column(
+                          children: [
+                            if (official.where((c) => c['id'] == 'deepseek-official').isNotEmpty)
+                              for (final c in official.where((c) => c['id'] == 'deepseek-official'))
+                                TideListTile(
+                                  leading: TideIconCircle(
+                                      child: Text('D',
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: xi.primary))),
+                                  title: 'DeepSeek',
+                                  subtitle: c['keyConfigured'] == true ? '已配置' : '还没填 API Key',
+                                  trailing: Container(
+                                    width: 10,
+                                    height: 10,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: c['keyConfigured'] == true
+                                          ? const Color(0xFF3DCD92)
+                                          : xi.muted,
+                                    ),
+                                  ),
+                                  onTap: _editDeepSeekKey,
+                                ),
+                            _div(context),
+                            TideListTile(
+                              leading: TideIconCircle(
+                                  child: Text('D',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: xi.primary))),
+                              title: 'DeepSeek 账号',
+                              subtitle: '用账号登录（网页授权）',
+                              trailing: TidePillButton(
+                                  label: '登录',
+                                  small: true,
+                                  primary: false,
+                                  onTap: () => Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                          builder: (_) => const AccountPage()))),
+                              onTap: () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) => const AccountPage())),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TideSectionTitle('订阅', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                      TideCard(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Column(
+                          children: [
+                            for (var i = 0; i < subRows.length; i++) ...[
+                              if (i > 0) _div(context),
+                              TideListTile(
+                                leading: TideIconCircle(
+                                    child: Text(
+                                        subRows[i].$1.startsWith('C') ? 'C' : 'G',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: xi.primary))),
+                                title: subRows[i].$1,
+                                trailing: TidePillButton(
+                                    label: '登录',
+                                    small: true,
+                                    primary: false,
+                                    onTap: () {
+                                      Map<String, dynamic>? f;
+                                      for (final x in _flows) {
+                                        if ((x['key'] ?? '').toString() == subRows[i].$2) {
+                                          f = x;
+                                          break;
+                                        }
+                                      }
+                                      if (f != null) {
+                                        _startAuth(f);
+                                      } else {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('这个订阅登录还没准备好')));
+                                      }
+                                    }),
+                                onTap: () {
+                                  Map<String, dynamic>? f;
+                                  for (final x in _flows) {
+                                    if ((x['key'] ?? '').toString() == subRows[i].$2) {
+                                      f = x;
+                                      break;
+                                    }
+                                  }
+                                  if (f != null) {
+                                    _startAuth(f);
+                                  } else {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('这个订阅登录还没准备好')));
+                                  }
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      TideSectionTitle('自定义', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                      if (custom.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                          child: Text('还没有自定义渠道',
+                              style: TextStyle(fontSize: 12, color: xi.muted)),
+                        )
+                      else
+                        TideCard(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < custom.length; i++) ...[
+                                if (i > 0) _div(context),
+                                TideListTile(
+                                  leading: TideIconCircle(
+                                      child: Text(
+                                          ((custom[i]['name'] ?? '?').toString()).substring(0, 1),
+                                          style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w700,
+                                              color: xi.primary))),
+                                  title: (custom[i]['name'] ?? '').toString(),
+                                  subtitle:
+                                      '${custom[i]['api'] ?? ''} · ${custom[i]['baseURL'] ?? ''}',
+                                  onTap: () => _channelSheet(custom[i]),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 8),
+                      _addTile(context, '添加渠道',
+                          () => _addChannelDialog(category: 'custom')),
+                      TideSectionTitle('本地', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                      if (local.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                          child: Text('还没有本地渠道（Ollama / LM Studio / vLLM）',
+                              style: TextStyle(fontSize: 12, color: xi.muted)),
+                        )
+                      else
+                        TideCard(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < local.length; i++) ...[
+                                if (i > 0) _div(context),
+                                TideListTile(
+                                  leading: TideIconCircle(
+                                      child: Icon(Icons.computer_rounded,
+                                          size: 16, color: xi.primary)),
+                                  title: (local[i]['name'] ?? '').toString(),
+                                  subtitle:
+                                      '${local[i]['api'] ?? ''} · ${local[i]['baseURL'] ?? ''}',
+                                  onTap: () => _channelSheet(local[i]),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 8),
+                      _addTile(context, '添加本地模型',
+                          () => _addChannelDialog(category: 'local')),
                     ],
-                  ],
-                ),
-    ));
+                  ),
+      ),
+    );
   }
 }
