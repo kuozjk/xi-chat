@@ -755,7 +755,7 @@ async function handleProactive(plugin, req, res, url) {
     for (const slot of PROACTIVE_SLOTS) {
       const task = await schedule.create({
         title: `${PROACTIVE_PREFIX}${slot.label}`,
-        prompt: PROACTIVE_PROMPT,
+        prompt: PROACTIVE_PROMPT + (cfg.selfLife ? ' 可以自然提一句你自己今天正在做的事或小发现（像真的在过日子），不要编造具体事实。' : ''),
         timing: { kind: 'daily', daily: { time: slot.time, time_zone: 'Asia/Shanghai' } },
         target: { kind: 'session', sessionId },
       }, sessionId)

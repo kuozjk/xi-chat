@@ -396,6 +396,20 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                   ),
                 ],
               ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('她有自己的生活（主动找你时提一句她自己在做的事）',
+                        style: TextStyle(fontSize: 12, color: xi.text)),
+                  ),
+                  Switch(
+                    value: cfg['selfLife'] == true,
+                    onChanged: on
+                        ? (v) => _saveProactive({'selfLife': v})
+                        : null,
+                  ),
+                ],
+              ),
               if (!on)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
