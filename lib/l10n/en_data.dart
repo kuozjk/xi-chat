@@ -28,7 +28,6 @@ const Map<String, String> kEn = {
   '自定义': 'Custom', '本地': 'Local', '常用服务': 'Popular services', '添加渠道': 'Add provider',
   '添加本地模型': 'Add local model', '选择模型': 'Select model', '思考深度': 'Thinking depth',
   '管理模型': 'Manage models', '沿用上次': 'Remember last', '固定默认': 'Fixed default',
-  '保存': 'Save', '新对话默认': 'New chat default', '已配置': 'Configured', '未配置': 'Not configured',
   '登录': 'Sign in', '退出登录': 'Sign out', '已暂停': 'Paused', '已完成': 'Done',
   '进行中（自己接着做）': 'Active (auto-continuing)', '这一轮没成': 'This round failed',
   '排队发送': 'Queue', '直接发送': 'Send now', '撤回': 'Withdraw', '正在收尾…': 'Wrapping up…',
