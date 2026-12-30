@@ -1767,7 +1767,7 @@ async function handleCompact(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const sessionId = await boundSessionId(plugin)
   const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
-  const compaction = plugin.ctx.get?.('compaction')
+  const compaction = agent?.ctx?.get?.('compaction') ?? agent?.ctx?.compaction ?? plugin.ctx.get?.('compaction')
   const available = !!(agent && compaction && typeof compaction.compactNow === 'function')
   if (String(req.method || 'GET').toUpperCase() === 'GET') {
     sendJson(res, 200, { ok: true, available })
