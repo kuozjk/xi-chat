@@ -329,6 +329,9 @@ async function handleHistory(plugin, req, res, url) {
     onRef: (kind, ref) => rememberAttachment(plugin, kind, ref),
   })
   const tools = mapToolRecords(page?.records || [])
+  for (const m of messages) {
+    if (m && typeof m.text === 'string') m.text = m.text.replace(/^\[\[time:[^\]]*\]\]\s*/, '')
+  }
   attachVoiceToHistory(plugin, messages)
   const [title, state] = await Promise.all([sessionTitle(plugin, sessionId), sessionState(plugin, sessionId)])
   sendJson(res, 200, {
@@ -415,6 +418,18 @@ async function handleSend(plugin, req, res) {
   }
 
   if (notes.length) textOut = (textOut ? `${textOut}\n\n` : '') + notes.join('\n')
+  if (textOut.trim()) {
+    let stamp = new Date().toISOString()
+    try {
+      const parts = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+        weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false,
+      }).formatToParts(new Date())
+      const get = (t) => (parts.find((x) => x.type === t)?.value || '')
+      stamp = `${get('year')}-${get('month')}-${get('day')} ${get('weekday')} ${get('hour')}:${get('minute')}（北京时间）`
+    } catch { /* keep iso */ }
+    textOut = `[[time:${stamp}]]\n${textOut}`
+  }
   if (textOut.trim()) content.unshift({ type: 'text', text: textOut })
   if (content.length === 0) throw new HttpError(400, '消息内容为空')
 
