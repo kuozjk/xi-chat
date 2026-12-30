@@ -419,6 +419,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Future<void> _compactDialog() async {
     bool busy = false;
     String status = '';
+    bool available = true;
+    try {
+      final st = await XiApi.I.compactStatus();
+      available = st['available'] == true;
+    } catch (_) {
+      available = false;
+    }
     await showGlassDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -428,7 +435,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('自动压缩：上下文用到约 80% 时，引擎会自动把旧对话收成摘要，保留最近约 16% 的内容。',
+              Text(
+                  available
+                      ? '自动压缩：上下文用到约 80% 时，引擎会自动把旧对话收成摘要，保留最近约 16% 的内容。'
+                      : '当前这台引擎版本还没启用上下文压缩（自动和手动都暂时不可用）；升级自带运行环境后就能用。现在不影响聊天，长期记忆也照样单独保存。',
                   style: TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.text)),
               const SizedBox(height: 6),
               Text('压缩只改“聊天上下文”，不会删长期记忆：人设、记忆、我们的日子、朋友圈都单独保存；开新聊天也共用同一份记忆。',
@@ -448,7 +458,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             TextButton(
                 onPressed: busy ? null : () => Navigator.pop(ctx),
                 child: const Text('关')),
-            FilledButton(
+            if (available)
+              FilledButton(
               onPressed: busy
                   ? null
                   : () async {
