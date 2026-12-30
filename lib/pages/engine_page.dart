@@ -28,7 +28,7 @@ class _EnginePageState extends State<EnginePage> {
     final s = _engineState;
     return s.isEmpty ||
         (!s.contains('失败') &&
-            !s.contains('已启动') &&
+            !(s.contains('已就绪') || s.contains('已启动')) &&
             !s.contains('已停止') &&
             !s.contains('退出'));
   }
@@ -39,7 +39,7 @@ class _EnginePageState extends State<EnginePage> {
     _refreshEngineStatus();
     _enginePoll = Timer.periodic(const Duration(seconds: 2), (_) {
       final s = _engineState;
-      if (s.contains('失败') || s.contains('退出') || s.contains('已启动')) return;
+      if (s.contains('失败') || s.contains('退出') || (s.contains('已就绪') || s.contains('已启动'))) return;
       if (s.isEmpty ||
           s.contains('启动') ||
           s.contains('准备') ||

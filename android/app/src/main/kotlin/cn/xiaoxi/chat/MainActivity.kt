@@ -25,6 +25,7 @@ class MainActivity : FlutterActivity() {
     private var ttsReady = false
     private var pendingTtsText: String? = null
     private var pendingPickResult: MethodChannel.Result? = null
+    private var pendingVerifyResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveContent: String? = null
     private var pendingBytesResult: MethodChannel.Result? = null
@@ -81,9 +82,9 @@ class MainActivity : FlutterActivity() {
             }
             return
         }
-        if (requestCode == 7007) {
-            val r = pendingPickResult
-            pendingPickResult = null
+        if (requestCode == 7010) {
+            val r = pendingVerifyResult
+            pendingVerifyResult = null
             r?.success(resultCode == RESULT_OK)
             return
         }
@@ -673,11 +674,11 @@ class MainActivity : FlutterActivity() {
                                 val intent = km.createConfirmDeviceCredentialIntent("验证是你", "验证后才能打开密码本")
                                 if (intent == null) {
                                     result.success(true)
-                                } else if (pendingPickResult != null) {
+                                } else if (pendingVerifyResult != null) {
                                     result.error("busy", "正在验证", null)
                                 } else {
-                                    pendingPickResult = result
-                                    startActivityForResult(intent, 7007)
+                                    pendingVerifyResult = result
+                                    startActivityForResult(intent, 7010)
                                 }
                             }
                         } catch (e: Exception) {

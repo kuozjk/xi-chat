@@ -188,7 +188,8 @@ class EngineService : Service() {
                     }
                 }
                 if (tar == null) {
-                    setText("还没选运行环境包：设置 → 引擎 → 选择运行环境包")
+                    try { if (cached.exists() && cached.length() == 0L) cached.delete() } catch (_: Exception) {}
+                    setText("运行环境还没准备好：设置 → 引擎 → 选择运行环境包，或安装带完整运行环境的版本")
                     log("missing rootfs tar")
                     return
                 }
@@ -201,7 +202,13 @@ class EngineService : Service() {
                 BufferedReader(InputStreamReader(ep.inputStream)).useLines { it.forEach { l -> log(l) } }
                 val code = ep.waitFor()
                 if (code != 0) {
-                    setText("解包失败（$code）")
+                    // 坏包/半截包清掉并清掉所选包记录，避免反复解同一个坏包
+                    try { tar.delete() } catch (_: Exception) {}
+                    try {
+                        getSharedPreferences("xi-engine", MODE_PRIVATE).edit()
+                            .remove("rootfs_uri").apply()
+                    } catch (_: Exception) {}
+                    setText("解包失败（$code），坏包已清理：设置 → 引擎 → 重新选择运行环境包")
                     return
                 }
                 marker.createNewFile()
@@ -214,9 +221,15 @@ class EngineService : Service() {
                 val busybox = busyboxPath()
                 val seedFile = File(filesDir, "xi-seed.tar.xz")
                 if (!seedFile.exists()) {
-                    val seedAsset = if (BuildConfig.DEBUG) "seed/xi-seed.tar.xz" else "seed/xi-seed-clean.tar.xz"
-                    assets.open(seedAsset).use { inp ->
-                        FileOutputStream(seedFile).use { inp.copyTo(it) }
+                    // 通用版默认只铺干净种子：任何人的个人数据/secrets 都不进包。
+                    try {
+                        assets.open("seed/xi-seed-clean.tar.xz").use { inp ->
+                            FileOutputStream(seedFile).use { inp.copyTo(it) }
+                        }
+                    } catch (e: Exception) {
+                        log("clean seed missing: " + e.message)
+                        setText("缺少干净的初始环境包，请安装完整版本或重新选择运行环境包")
+                        return
                     }
                 }
                 val sp = ProcessBuilder(
@@ -227,7 +240,9 @@ class EngineService : Service() {
                 BufferedReader(InputStreamReader(sep.inputStream)).useLines { it.forEach { l -> log(l) } }
                 val scode = sep.waitFor()
                 if (scode != 0) {
-                    setText("环境铺设失败（$scode）")
+                    // 坏种子包清掉，避免每次启动都卡在同一个坏包上
+                    try { seedFile.delete() } catch (_: Exception) {}
+                    setText("环境铺设失败（$scode），坏包已清理，可重新打开应用再试")
                     return
                 }
                 seedMarker.createNewFile()
@@ -236,7 +251,7 @@ class EngineService : Service() {
             val pinFile = File(pinDir, "pin.txt")
             if (!pinFile.exists()) {
                 pinDir.mkdirs()
-                pinFile.writeText((100000 + java.util.Random().nextInt(900000)).toString())
+                pinFile.writeText((100000 + java.security.SecureRandom().nextInt(900000)).toString())
             }
             try {
                 File(filesDir, "engine-pin.txt").writeText(pinFile.readText().trim())
@@ -295,6 +310,7 @@ class EngineService : Service() {
                 "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash",
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 "LANG=C.UTF-8", "TERM=xterm", "TMPDIR=/tmp", "DSH_HOME=/root/.dsh",
+                // 通用版不内置任何模型密钥：用户在应用内配置自己的账号/密钥
                 "DEEPSEEK_API_KEY=", "XIAOXI_LLM_API_KEY=",
                 "XIAOXI_WEB_TOKEN=" + webToken(),
                 "/bin/sh", "-c", cmd
@@ -304,21 +320,35 @@ class EngineService : Service() {
             pb.environment()["PROOT_NO_SECCOMP"] = "1"
             val p = pb.start()
             engine = p
+            setText("正在启动引擎，等待就绪…")
             Thread {
                 var healthy = false
                 val deadline = System.currentTimeMillis() + 120000
-                while (System.currentTimeMillis() < deadline) {
-                    if (p.isAlive) {
-                        try {
-                            java.net.Socket("127.0.0.1", port).use { healthy = true }
-                        } catch (_: Exception) {}
-                    }
+                while (System.currentTimeMillis() < deadline && !stopping) {
+                    if (!p.isAlive) break
+                    try {
+                        // HTTP 探活：能回 HTTP（任何状态码）才算就绪，只探 TCP 不算
+                        val conn = java.net.URL("http://127.0.0.1:$port/")
+                            .openConnection() as java.net.HttpURLConnection
+                        conn.connectTimeout = 2000
+                        conn.readTimeout = 2000
+                        conn.requestMethod = "GET"
+                        conn.responseCode
+                        conn.disconnect()
+                        healthy = true
+                    } catch (_: Exception) {}
                     if (healthy) break
                     try { Thread.sleep(2000) } catch (_: InterruptedException) { break }
                 }
-                if (healthy) writeFails(0)
+                if (healthy) {
+                    writeFails(0)
+                    engineRestarts = 0
+                    setText(if (safeMode) "引擎已就绪（安全模式，端口 $port）" else "引擎已就绪（端口 $port）")
+                } else if (!stopping && p.isAlive) {
+                    writeFails(readFails() + 1)
+                    setText("引擎启动超时：两分钟还没响应，可在 设置 → 引擎 里重启")
+                }
             }.start()
-            setText(if (safeMode) "汐已启动（安全模式，端口 $port）" else "汐已启动（端口 $port）")
             BufferedReader(InputStreamReader(p.inputStream)).useLines { it.forEach { l -> log(l) } }
             val code = p.waitFor()
             if (!stopping) {

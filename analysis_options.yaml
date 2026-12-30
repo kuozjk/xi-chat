@@ -1,0 +1,8 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  errors:
+    # 既有代码量大：先把风格类问题降为 info，error 必须为零，逐步收紧
+    prefer_const_constructors: info
+    prefer_const_literals_to_create_immutables: info
+    avoid_print: info

@@ -10,7 +10,7 @@
         android:name="${applicationName}"
         android:extractNativeLibs="true"
         android:icon="@drawable/ic_launcher"
-        android:label="DSH Chat"
+        android:label="XiCore 汐核"
         android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"

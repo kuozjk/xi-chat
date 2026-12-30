@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
@@ -22,6 +23,8 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   late final AnimationController _wave;
   late final Animation<double> _ease;
   bool _leaving = false;
+  String _status = '正在准备…';
+  Timer? _statusTimer;
 
   @override
   void initState() {
@@ -39,11 +42,23 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
         vsync: this, duration: const Duration(milliseconds: 2200))
       ..repeat();
     _ease = CurvedAnimation(parent: _intro, curve: Curves.easeOutCubic);
+    _pollStatus();
+    _statusTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollStatus());
     if (AppPrefs.I.reduceMotion) {
       Future<void>.delayed(Duration.zero, _go);
     } else {
       Future<void>.delayed(const Duration(milliseconds: 1500), _go);
     }
+  }
+
+  Future<void> _pollStatus() async {
+    try {
+      final t = await XiPaths.file('engine-status.txt').readAsString();
+      final first = t.split('\n').first.trim();
+      if (first.isNotEmpty && mounted && first != _status) {
+        setState(() => _status = first);
+      }
+    } catch (_) {}
   }
 
   Future<void> _go() async {
@@ -64,6 +79,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    _statusTimer?.cancel();
     _intro.dispose();
     _wave.dispose();
     super.dispose();
@@ -160,7 +176,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      '正在准备…',
+                      _status,
                       style: TextStyle(color: xi.muted, fontSize: 11),
                     ),
                     const Spacer(flex: 2),

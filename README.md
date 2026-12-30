@@ -22,13 +22,13 @@
 - `docs/` 设计定稿、进度、真机自测清单、开源前清理清单
 
 ## 构建
-云端（推荐）：GitHub Actions 的 `Build APK` 每次推送自动编译并测试：
+云端：GitHub Actions 的 `Build APK` 手动触发编译并测试（省额度）：
 - 开发包 `xi-chat-debug-apk`（`cn.xiaoxi.chat.dev`，默认连旧引擎 3082）
 - 正式包 `xi-chat-release-apk`（`cn.xiaoxi.chat`，使用旧 App 同签名 `xiaoxi.keystore`，默认自带引擎）
 - 构建时会从私有 Release 资产下载基础运行环境包（`env-base-v1`）与开发种子；签名口令从仓库 secrets 读取，均不进仓库
 本地需要 Flutter SDK、Android SDK、JDK 17：`flutter pub get && flutter test && flutter build apk --debug`
 
-等构建并下载：`GITHUB_TOKEN=xxx python3 tools/watch_build.py [提交前缀] [输出路径]`
+等构建并下载：`GITHUB_TOKEN=<你的令牌> python3 tools/watch_build.py`（令牌只放环境变量，不要写进仓库）
 
 ## 已知限制
 - 自带引擎首次准备较慢（解包基础环境 + 种子）；部分功能依赖较新插件，旧 3082 引擎需重启加载

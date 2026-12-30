@@ -90,10 +90,10 @@ class _AboutPageState extends State<AboutPage> {
     try {
       final tmp = XiPaths.file('xi-update.apk.part');
       final out = XiPaths.file('xi-update.apk');
-      final client = HttpClient();
+      final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
       try {
-        final req = await client.getUrl(Uri.parse(url));
-        final res = await req.close();
+        final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 30));
+        final res = await req.close().timeout(const Duration(seconds: 30));
         if (res.statusCode != 200) throw HttpException('下载失败（${res.statusCode}）');
         final total = res.contentLength;
         final sink = tmp.openWrite();

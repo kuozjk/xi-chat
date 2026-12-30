@@ -4,10 +4,73 @@ import 'dart:io';
 import '../xi_paths.dart';
 import 'dart:typed_data';
 
+/// API 错误分类：界面据此给人话提示和下一步，而不是无限转圈或甩原始异常。
+enum XiErrorKind { notReady, unauthorized, timeout, server, network, unknown }
+
+class XiApiException implements Exception {
+  final XiErrorKind kind;
+  final String message;
+  final int? statusCode;
+  const XiApiException(this.kind, this.message, [this.statusCode]);
+
+  factory XiApiException.fromStatus(int code, String? serverMessage) {
+    final detail = (serverMessage ?? '').trim();
+    if (code == 401 || code == 403) {
+      return XiApiException(
+          XiErrorKind.unauthorized, detail.isNotEmpty ? detail : '还没登录，或暗号不对', code);
+    }
+    if (code == 402) {
+      // BYOK：模型费用由用户自己的账号承担，余额问题说人话并给下一步
+      return XiApiException(XiErrorKind.server,
+          detail.isNotEmpty ? detail : '模型账号余额不足，请充值或换一把自己的钥匙', code);
+    }
+    if (code == 429) {
+      return XiApiException(
+          XiErrorKind.server, detail.isNotEmpty ? detail : '请求太频繁了，稍等一下再试', code);
+    }
+    if (code == 404 || code == 502 || code == 503 || code == 504) {
+      return XiApiException(XiErrorKind.notReady,
+          detail.isNotEmpty ? detail : '引擎还没准备好，稍等一下再试', code);
+    }
+    return XiApiException(
+        XiErrorKind.server, detail.isNotEmpty ? detail : '引擎那边出错了（$code）', code);
+  }
+
+  factory XiApiException.fromError(Object e) {
+    if (e is XiApiException) return e;
+    if (e is TimeoutException) {
+      return const XiApiException(XiErrorKind.timeout, '等太久了，引擎可能还没起来或卡住了');
+    }
+    if (e is SocketException) {
+      return const XiApiException(XiErrorKind.notReady, '连不上引擎，它可能还在启动');
+    }
+    if (e is HttpException) {
+      return XiApiException(XiErrorKind.network, e.message);
+    }
+    if (e is FormatException) {
+      return const XiApiException(XiErrorKind.server, '引擎返回的数据看不懂，可能还没准备好');
+    }
+    return XiApiException(XiErrorKind.unknown, '出了点问题：$e');
+  }
+
+  @override
+  String toString() => message;
+}
+
+
 /// 汐网关（xiaoxi-unify）的 /api 客户端：登录、历史、发送、事件流。
 class XiApi {
   static final XiApi I = XiApi._();
-  XiApi._();
+  XiApi._() {
+    _http.connectionTimeout = const Duration(seconds: 3);
+    _http.idleTimeout = const Duration(seconds: 30);
+  }
+
+  static const Duration defaultTimeout = Duration(seconds: 15);
+  static const Duration longTimeout = Duration(seconds: 120);
+
+  /// 最近一次失败的人话原因（登录/连接），界面可直接展示。
+  String? lastError;
 
   /// release 包默认连自带引擎（3083）；debug 开发包默认连旧引擎（3082）。
   static const bool isRelease = bool.fromEnvironment('dart.vm.product');
@@ -33,19 +96,48 @@ class XiApi {
   }
 
   Future<bool> login(String pin) async {
-    final req = await _http.postUrl(Uri.parse('$_base/api/login'));
-    req.headers.contentType = ContentType.json;
-    req.write(jsonEncode({'pin': pin.trim()}));
-    final res = await req.close();
-    final body = await res.transform(utf8.decoder).join();
-    if (res.statusCode != 200) return false;
-    final sc = res.headers['set-cookie'];
-    if (sc == null || sc.isEmpty) return false;
-    _cookie = sc.first.split(';').first;
     try {
-      await _store.writeAsString(jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
-    } catch (_) {}
-    return true;
+      final req = await _http
+          .postUrl(Uri.parse('$_base/api/login'))
+          .timeout(defaultTimeout);
+      req.headers.contentType = ContentType.json;
+      req.write(jsonEncode({'pin': pin.trim()}));
+      final res = await req.close().timeout(defaultTimeout);
+      await res.transform(utf8.decoder).join().timeout(defaultTimeout);
+      if (res.statusCode != 200) {
+        lastError = XiApiException.fromStatus(res.statusCode, null).message;
+        return false;
+      }
+      final sc = res.headers['set-cookie'];
+      if (sc == null || sc.isEmpty) {
+        lastError = '引擎没给登录凭据，可能还没准备好';
+        return false;
+      }
+      _cookie = sc.first.split(';').first;
+      lastError = null;
+      try {
+        await _store.writeAsString(jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
+      } catch (_) {}
+      return true;
+    } catch (e) {
+      lastError = XiApiException.fromError(e).message;
+      return false;
+    }
+  }
+
+  /// HTTP 探活：引擎进程在且能回 HTTP（任何状态码）才算起来了。
+  Future<bool> probeEngine() async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    try {
+      final req = await c.getUrl(Uri.parse('$_base/')).timeout(const Duration(seconds: 3));
+      final res = await req.close().timeout(const Duration(seconds: 3));
+      await res.drain<void>();
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      c.close(force: true);
+    }
   }
 
   Future<void> restore() async {
@@ -67,16 +159,34 @@ class XiApi {
     } catch (_) {}
   }
 
-  Future<Map<String, dynamic>> _get(String path) async {
-    final req = await _http.getUrl(Uri.parse('$_base$path'));
-    if (_cookie != null) req.headers.set('cookie', _cookie!);
-    final res = await req.close();
-    final body = await res.transform(utf8.decoder).join();
-    final j = jsonDecode(body) as Map<String, dynamic>;
-    if (res.statusCode != 200) {
-      throw HttpException((j['error'] ?? '请求失败').toString());
+  Future<T> _guard<T>(Future<T> future, Duration timeout) async {
+    try {
+      return await future.timeout(timeout);
+    } catch (e) {
+      final err = XiApiException.fromError(e);
+      lastError = err.message;
+      throw err;
     }
-    return j;
+  }
+
+  Future<Map<String, dynamic>> _get(String path, {Duration timeout = defaultTimeout}) {
+    return _guard(() async {
+      final req = await _http.getUrl(Uri.parse('$_base$path'));
+      if (_cookie != null) req.headers.set('cookie', _cookie!);
+      final res = await req.close();
+      final body = await res.transform(utf8.decoder).join();
+      Map<String, dynamic> j;
+      try {
+        j = jsonDecode(body) as Map<String, dynamic>;
+      } catch (_) {
+        throw XiApiException.fromStatus(res.statusCode, null);
+      }
+      if (res.statusCode != 200) {
+        throw XiApiException.fromStatus(res.statusCode, j['error']?.toString());
+      }
+      lastError = null;
+      return j;
+    }(), timeout);
   }
 
   Future<Map<String, dynamic>> historyPage({int limit = 200, int? before}) {
@@ -101,8 +211,8 @@ class XiApi {
     if (quote != null && quote['id'] != null && quote['text'] != null) {
       body['quote'] = {'id': quote['id'], 'text': quote['text'], 'role': quote['role'] ?? 'assistant'};
     }
-    final j = await _post('/api/send', body);
-    if (j['ok'] == false) throw HttpException((j['error'] ?? '没发出去').toString());
+    final j = await _post('/api/send', body, timeout: const Duration(seconds: 45));
+    if (j['ok'] == false) throw XiApiException(XiErrorKind.server, (j['error'] ?? '没发出去').toString());
     return j;
   }
 
@@ -111,30 +221,42 @@ class XiApi {
       'name': name,
       'mime': mime,
       'data': 'data:$mime;base64,$base64Data',
-    });
+    }, timeout: const Duration(seconds: 180));
     return Map<String, dynamic>.from(j['attachment'] as Map);
   }
 
   Future<void> cancel() async {
-    final req = await _http.postUrl(Uri.parse('$_base/api/cancel'));
-    req.headers.contentType = ContentType.json;
-    if (_cookie != null) req.headers.set('cookie', _cookie!);
-    req.write('{}');
-    await (await req.close()).drain<void>();
+    await _guard(() async {
+      final req = await _http.postUrl(Uri.parse('$_base/api/cancel'));
+      req.headers.contentType = ContentType.json;
+      if (_cookie != null) req.headers.set('cookie', _cookie!);
+      req.write('{}');
+      await (await req.close()).drain<void>();
+    }(), const Duration(seconds: 10));
   }
 
-  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body) async {
-    final req = await _http.postUrl(Uri.parse('$_base$path'));
-    req.headers.contentType = ContentType.json;
-    if (_cookie != null) req.headers.set('cookie', _cookie!);
-    req.write(jsonEncode(body));
-    final res = await req.close();
-    final text = await res.transform(utf8.decoder).join();
-    final j = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
-    if (res.statusCode != 200 || j is! Map) {
-      throw HttpException(j is Map ? (j['error'] ?? '请求失败').toString() : '请求失败');
-    }
-    return Map<String, dynamic>.from(j);
+  Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body,
+      {Duration timeout = defaultTimeout}) {
+    return _guard(() async {
+      final req = await _http.postUrl(Uri.parse('$_base$path'));
+      req.headers.contentType = ContentType.json;
+      if (_cookie != null) req.headers.set('cookie', _cookie!);
+      req.write(jsonEncode(body));
+      final res = await req.close();
+      final text = await res.transform(utf8.decoder).join();
+      Object? j;
+      try {
+        j = text.isEmpty ? <String, dynamic>{} : jsonDecode(text);
+      } catch (_) {
+        throw XiApiException.fromStatus(res.statusCode, null);
+      }
+      if (res.statusCode != 200 || j is! Map) {
+        throw XiApiException.fromStatus(
+            res.statusCode, j is Map ? j['error']?.toString() : null);
+      }
+      lastError = null;
+      return Map<String, dynamic>.from(j);
+    }(), timeout);
   }
 
   Future<String> asr(String dataUrl, {String? mode, String? lang}) async {
@@ -142,12 +264,12 @@ class XiApi {
       'data': dataUrl,
       if (mode != null && mode.isNotEmpty) 'mode': mode,
       if (lang != null && lang.isNotEmpty) 'lang': lang,
-    });
+    }, timeout: longTimeout);
     return (j['text'] ?? '').toString();
   }
 
   Future<Map<String, dynamic>> tts(String messageId, {String? mode}) async {
-    return _post('/api/tts', {'id': messageId, if (mode != null) 'mode': mode});
+    return _post('/api/tts', {'id': messageId, if (mode != null) 'mode': mode}, timeout: longTimeout);
   }
 
   Future<Map<String, dynamic>> ttsText(String text, {String? mode, double? speed}) async {
@@ -155,25 +277,25 @@ class XiApi {
       'text': text,
       if (mode != null) 'mode': mode,
       if (speed != null) 'speed': speed,
-    });
+    }, timeout: longTimeout);
   }
 
   Future<Map<String, dynamic>> compactStatus() => _get('/api/compact');
-  Future<Map<String, dynamic>> compact() => _post('/api/compact', {});
+  Future<Map<String, dynamic>> compact() => _post('/api/compact', {}, timeout: longTimeout);
 
   Future<Map<String, dynamic>> goalGet() => _get('/api/goal');
   Future<Map<String, dynamic>> goalAction(Map<String, dynamic> body) =>
       _post('/api/goal', body);
 
-  Future<Map<String, dynamic>> backupAll() => _get('/api/backup');
+  Future<Map<String, dynamic>> backupAll() => _get('/api/backup', timeout: longTimeout);
   Future<Map<String, dynamic>> restoreAll(Map<String, dynamic> data) =>
-      _post('/api/restore', data);
+      _post('/api/restore', data, timeout: longTimeout);
 
   Future<Map<String, dynamic>> voice() => _get('/api/voice');
   Future<Map<String, dynamic>> voiceSave(Map<String, dynamic> body) =>
       _post('/api/voice/save', body);
   Future<Map<String, dynamic>> voiceTest(Map<String, dynamic> body) =>
-      _post('/api/voice/test', body);
+      _post('/api/voice/test', body, timeout: longTimeout);
 
   Future<Map<String, dynamic>> models() => _get('/api/models');
 
@@ -189,7 +311,8 @@ class XiApi {
 
   Future<Map<String, dynamic>> account() => _get('/api/account');
 
-  Future<Map<String, dynamic>> accountLogin() => _post('/api/account/login', {});
+  Future<Map<String, dynamic>> accountLogin() =>
+      _post('/api/account/login', {}, timeout: const Duration(seconds: 60));
 
   Future<Map<String, dynamic>> accountLogout() => _post('/api/account/logout', {});
 
@@ -215,34 +338,39 @@ class XiApi {
   Future<Map<String, dynamic>> setProactiveCfg(Map<String, dynamic> body) =>
       _post('/api/proactive', body);
 
-  Future<Map<String, dynamic>> exportChat() => _get('/api/export');
+  Future<Map<String, dynamic>> exportChat() => _get('/api/export', timeout: longTimeout);
 
   Future<String> exportHtml() => _getText('/api/export?format=html');
 
-  Future<String> _getText(String path) async {
-    final req = await _http.getUrl(Uri.parse('$_base$path'));
-    if (_cookie != null) req.headers.set('cookie', _cookie!);
-    final res = await req.close();
-    final body = await res.transform(utf8.decoder).join();
-    if (res.statusCode != 200) {
-      throw HttpException(body.length > 120 ? body.substring(0, 120) : body);
-    }
-    return body;
+  Future<String> _getText(String path) {
+    return _guard(() async {
+      final req = await _http.getUrl(Uri.parse('$_base$path'));
+      if (_cookie != null) req.headers.set('cookie', _cookie!);
+      final res = await req.close();
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode != 200) {
+        throw XiApiException.fromStatus(
+            res.statusCode, body.length > 120 ? body.substring(0, 120) : body);
+      }
+      return body;
+    }(), longTimeout);
   }
 
-  Future<List<int>> attachmentBytes(String id) async {
-    final req = await _http.getUrl(Uri.parse('$_base/api/att?id=$id'));
-    if (_cookie != null) req.headers.set('cookie', _cookie!);
-    final res = await req.close();
-    if (res.statusCode != 200) {
-      await res.drain<void>();
-      throw HttpException('下载失败（${res.statusCode}）');
-    }
-    final builder = BytesBuilder(copy: false);
-    await for (final chunk in res) {
-      builder.add(chunk);
-    }
-    return builder.takeBytes();
+  Future<List<int>> attachmentBytes(String id) {
+    return _guard(() async {
+      final req = await _http.getUrl(Uri.parse('$_base/api/att?id=$id'));
+      if (_cookie != null) req.headers.set('cookie', _cookie!);
+      final res = await req.close();
+      if (res.statusCode != 200) {
+        await res.drain<void>();
+        throw XiApiException.fromStatus(res.statusCode, '附件下载失败');
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in res) {
+        builder.add(chunk);
+      }
+      return builder.takeBytes();
+    }(), const Duration(seconds: 60));
   }
 
   Future<Map<String, dynamic>> approvals() => _get('/api/approvals');
@@ -254,7 +382,8 @@ class XiApi {
       '/api/files${path == null || path.isEmpty ? '' : '?path=${Uri.encodeQueryComponent(path)}'}');
 
   Future<Map<String, dynamic>> filesUpload(String path, String name, String base64) =>
-      _post('/api/files/upload', {'path': path, 'name': name, 'data': base64});
+      _post('/api/files/upload', {'path': path, 'name': name, 'data': base64},
+          timeout: const Duration(seconds: 180));
 
   Future<Map<String, dynamic>> file(String path) =>
       _get('/api/file?path=${Uri.encodeQueryComponent(path)}');
@@ -275,7 +404,7 @@ class XiApi {
         'apiKey': apiKey,
         'providerId': providerId,
         'keyRef': keyRef,
-      });
+      }, timeout: const Duration(seconds: 60));
   Future<Map<String, dynamic>> channelAdd(Map<String, dynamic> body) =>
       _post('/api/channels', body);
   Future<Map<String, dynamic>> channelDelete(String id) =>
@@ -350,21 +479,26 @@ class XiApi {
     await _post('/api/session/rename', {'sessionId': sessionId, 'title': title});
   }
 
-  /// SSE 事件流，自动重连。
+  /// SSE 事件流，自动重连（指数退避，上限 30 秒；连接阶段有超时）。
   Stream<Map<String, dynamic>> events() async* {
+    var backoff = const Duration(seconds: 2);
     while (true) {
+      HttpClient? c;
       try {
-        final c = HttpClient();
+        c = HttpClient()..connectionTimeout = const Duration(seconds: 3);
         _sse = c;
-        final req = await c.getUrl(Uri.parse('$_base/api/events'));
+        final req = await c
+            .getUrl(Uri.parse('$_base/api/events'))
+            .timeout(const Duration(seconds: 10));
         req.headers.set('accept', 'text/event-stream');
         req.headers.set('cache-control', 'no-cache');
         if (_cookie != null) req.headers.set('cookie', _cookie!);
-        final res = await req.close();
+        final res = await req.close().timeout(const Duration(seconds: 10));
         if (res.statusCode != 200) {
           await res.drain<void>();
-          throw HttpException('事件流 ${res.statusCode}');
+          throw XiApiException.fromStatus(res.statusCode, '事件流连不上');
         }
+        backoff = const Duration(seconds: 2);
         await for (final line
             in res.transform(utf8.decoder).transform(const LineSplitter())) {
           if (!line.startsWith('data:')) continue;
@@ -378,8 +512,12 @@ class XiApi {
         yield {'type': 'offline'};
       } catch (_) {
         yield {'type': 'offline'};
+      } finally {
+        c?.close(force: true);
+        if (identical(_sse, c)) _sse = null;
       }
-      await Future<void>.delayed(const Duration(seconds: 2));
+      await Future<void>.delayed(backoff);
+      if (backoff < const Duration(seconds: 30)) backoff *= 2;
     }
   }
 }

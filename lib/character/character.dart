@@ -131,6 +131,16 @@ $_commonRules
 被问就说你是{callUser}的长辈。''',
   ),
   CharacterTemplate(
+    id: 'blank',
+    name: '新角色',
+    relation: '伙伴',
+    desc: '从零创建，名字性格都自己定',
+    selfCall: '我',
+    body: '''你是{name}，{callUser}的伙伴。
+$_commonRules
+（在这里写这个角色的性格、说话方式、喜好和称呼）''',
+  ),
+  CharacterTemplate(
     id: 'custom',
     name: '小汐',
     relation: '伙伴',
@@ -148,33 +158,56 @@ CharacterTemplate templateOf(String id) => kCharacterTemplates.firstWhere(
 
 String initialOf(String name) {
   final s = name.trim();
-  if (s.isEmpty) return '汐';
+  if (s.isEmpty) return '角';
   return String.fromCharCode(s.runes.first);
 }
 
 class CharacterProfile {
+  /// 角色独立 id：人设/记忆/头像/声音按角色隔离的键（模板复制或从零创建时生成）。
+  String id;
   String templateId;
   String name;
   String callUser;
   String selfCall;
   String personaText;
+  String avatarPath;
+  String voiceId;
+
+  /// 本地优先、以后可选云同步的预留字段：稳定 id 见上，
+  /// version/updatedAt 用于冲突处理（本批不实现云同步）。
+  int version;
+  int updatedAt;
 
   CharacterProfile({
+    this.id = '',
     required this.templateId,
     required this.name,
     required this.callUser,
     required this.selfCall,
     required this.personaText,
+    this.avatarPath = '',
+    this.voiceId = '',
+    this.version = 1,
+    this.updatedAt = 0,
   });
 
+  /// 从模板复制成用户自己的角色（改模板不影响已创建角色）。
   factory CharacterProfile.fromTemplate(CharacterTemplate t, {String callUser = '你'}) =>
       CharacterProfile(
+        id: 'char_${DateTime.now().microsecondsSinceEpoch}',
         templateId: t.id,
         name: t.name,
         callUser: callUser,
         selfCall: t.selfCall,
         personaText: t.body,
       );
+
+  /// 从零创建空白角色。
+  factory CharacterProfile.blank({String name = '新角色', String callUser = '你'}) =>
+      CharacterProfile.fromTemplate(
+          kCharacterTemplates.firstWhere((t) => t.id == 'blank'),
+          callUser: callUser)
+        ..name = name;
 
   factory CharacterProfile.initial() => CharacterProfile.fromTemplate(kCharacterTemplates.first);
 
@@ -188,19 +221,29 @@ class CharacterProfile {
       .replaceAll('{selfCall}', selfCall);
 
   Map<String, dynamic> toJson() => {
+        'id': id,
         'templateId': templateId,
         'name': name,
         'callUser': callUser,
         'selfCall': selfCall,
         'personaText': personaText,
+        'avatarPath': avatarPath,
+        'voiceId': voiceId,
+        'version': version,
+        'updatedAt': updatedAt,
       };
 
   factory CharacterProfile.fromJson(Map<String, dynamic> j) => CharacterProfile(
+        id: (j['id'] ?? '').toString(),
         templateId: (j['templateId'] ?? 'sister').toString(),
-        name: (j['name'] ?? '小汐').toString(),
+        name: (j['name'] ?? '新角色').toString(),
         callUser: (j['callUser'] ?? '你').toString(),
         selfCall: (j['selfCall'] ?? '我').toString(),
         personaText: (j['personaText'] ?? kCharacterTemplates.first.body).toString(),
+        avatarPath: (j['avatarPath'] ?? '').toString(),
+        voiceId: (j['voiceId'] ?? '').toString(),
+        version: (j['version'] as num?)?.toInt() ?? 1,
+        updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
       );
 }
 

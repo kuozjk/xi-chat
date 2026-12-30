@@ -2209,7 +2209,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     Text(
                         _recording
                             ? '正在听…'
-                            : (typing ? '对方正在输入…' : '在线'),
+                            : (typing ? '对方正在输入…' : (XiApi.I.loggedIn ? '在线' : '未连接')),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11, color: context.xi.muted)),

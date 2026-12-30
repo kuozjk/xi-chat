@@ -57,7 +57,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _refreshEngineStatus();
     _enginePoll = Timer.periodic(const Duration(seconds: 2), (_) {
       final s = _engineState;
-      if (s.contains('失败') || s.contains('退出') || s.contains('已启动')) return;
+      if (s.contains('失败') || s.contains('退出') || (s.contains('已就绪') || s.contains('已启动'))) return;
       if (s.isEmpty || s.contains('启动') || s.contains('准备') || s.contains('解包') || s.contains('铺设')) {
         _refreshEngineStatus();
       }
@@ -73,7 +73,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool get _engineBusy {
     final s = _engineState;
     if (s.isEmpty) return false;
-    if (s.contains('失败') || s.contains('退出') || s.contains('已启动') || s.contains('没')) {
+    if (s.contains('失败') || s.contains('退出') || (s.contains('已就绪') || s.contains('已启动')) || s.contains('没')) {
       return false;
     }
     return s.contains('开始') || s.contains('服务') || s.contains('启动') || s.contains('准备') || s.contains('解包') || s.contains('铺设') || s.contains('读取');
@@ -378,7 +378,7 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _ownStatus = '正在检查…');
     try {
       final r = await http
-          .get(Uri.parse('http://127.0.5.0:3083/'))
+          .get(Uri.parse('http://127.0.0.1:3083/'))
           .timeout(const Duration(seconds: 3));
       if (mounted) setState(() => _ownStatus = '有响应（HTTP ${r.statusCode}）');
     } catch (_) {
@@ -417,11 +417,11 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('引擎地址'),
         children: [
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'http://127.0.5.0:3082'),
+            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3082'),
             child: const Text('3082 · 旧版引擎'),
           ),
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'http://127.0.5.0:3083'),
+            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3083'),
             child: const Text('3083 · 自带引擎'),
           ),
         ],
@@ -590,15 +590,15 @@ class _SettingsPageState extends State<SettingsPage> {
                           builder: (_) => const EnginePage())),
                       trailing: _engineState.isEmpty
                           ? '查看'
-                          : (_engineState.contains('已启动') ? '运行中' : '查看')),
+                          : ((_engineState.contains('已就绪') || _engineState.contains('已启动')) ? '运行中' : '查看')),
                   _line(context),
                   _cardNav(context, Icons.hub_outlined, '远程主机', null, () async {
-                    await Clipboard.setData(const ClipboardData(text: 'http://127.0.5.0:3083'));
+                    await Clipboard.setData(const ClipboardData(text: 'http://127.0.0.1:3083'));
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('地址复制好了')));
                     }
-                  }, trailing: '127.0.5.0'),
+                  }, trailing: '127.0.0.1'),
                 ],
               ),
             ),

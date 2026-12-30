@@ -661,7 +661,9 @@ class _ChatsTabState extends State<_ChatsTab> {
                             width: 13,
                             height: 13,
                             decoration: BoxDecoration(
-                              color: const Color(0xFF3DDC97),
+                              color: (_loggedIn && !_loading)
+                              ? const Color(0xFF3DDC97)
+                              : const Color(0xFFB0B7C3),
                               shape: BoxShape.circle,
                               border: Border.all(color: xi.soft, width: 2),
                             ),
@@ -679,7 +681,11 @@ class _ChatsTabState extends State<_ChatsTab> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: xi.text)),
                           const SizedBox(height: 2),
-                          Text('在线 · ${ch.relation}', style: TextStyle(fontSize: 11, color: xi.muted)),
+                          Text(
+                              _loading
+                                  ? '正在连接引擎…'
+                                  : (_loggedIn ? '在线 · ${ch.relation}' : '未连接 · ${ch.relation}'),
+                              style: TextStyle(fontSize: 11, color: xi.muted)),
                         ],
                       ),
                     ),
@@ -701,7 +707,16 @@ class _ChatsTabState extends State<_ChatsTab> {
                 padding: const EdgeInsets.only(left: 8, bottom: 6),
                 child: Text('消息', style: TextStyle(fontSize: 12, color: xi.muted)),
               ),
-              if (!_loggedIn)
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Column(children: [
+                    CircularProgressIndicator(),
+                    SizedBox(height: 12),
+                    Text('正在连接引擎…', style: TextStyle(fontSize: 12)),
+                  ]),
+                )
+              else if (!_loggedIn)
                 TideCard(
                   margin: const EdgeInsets.only(bottom: 10),
                   onTap: () => _open(null),
@@ -716,18 +731,13 @@ class _ChatsTabState extends State<_ChatsTab> {
                             Text(ch.name,
                                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: xi.text)),
                             const SizedBox(height: 2),
-                            Text('点开，输入暗号连接',
+                            Text(XiApi.I.lastError ?? '点开，输入暗号连接',
                                 style: TextStyle(fontSize: 11, color: xi.muted)),
                           ],
                         ),
                       ),
                     ],
                   ),
-                )
-              else if (_loading)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
                 )
               else if (visible.isEmpty)
                 Padding(
