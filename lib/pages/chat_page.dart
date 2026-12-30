@@ -14,6 +14,7 @@ import '../picker/xi_picker.dart';
 import 'permission_page.dart';
 import 'voice_call_page.dart';
 import 'model_page.dart';
+import 'engine_page.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -71,6 +72,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String? _patNotice;
   Timer? _patTimer;
   bool _needPin = false;
+  bool _engineWaiting = false;
+  Timer? _engineRetry;
   bool _busy = false;
   Map<String, String>? _mood;
 
@@ -153,6 +156,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _patTimer?.cancel();
     _draftTimer?.cancel();
     _goalTimer?.cancel();
+    _engineRetry?.cancel();
     try { XiPaths.file(_draftName).writeAsString(_controller.text); } catch (_) {}
     _controller.removeListener(_onDraftChanged);
     XiAudio.stop();
@@ -576,7 +580,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     await XiAutoLogin.ensure();
     if (!mounted) return;
     if (!XiApi.I.loggedIn) {
-      setState(() => _needPin = true);
+      if (XiApi.isLocalEngine) {
+        setState(() { _needPin = false; _engineWaiting = true; });
+        try { await const MethodChannel('xi/audio').invokeMethod('startOwnEngine'); } catch (_) {}
+        _engineRetry?.cancel();
+        _engineRetry = Timer.periodic(const Duration(seconds: 3), (_) async {
+          await XiAutoLogin.ensure();
+          if (!mounted) return;
+          if (XiApi.I.loggedIn) {
+            _engineRetry?.cancel();
+            setState(() => _engineWaiting = false);
+            await _start();
+          }
+        });
+      } else {
+        setState(() => _needPin = true);
+      }
       return;
     }
     await _start();
@@ -1058,7 +1077,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (type == 'update' || type == 'message') {
       final m = ev['message'];
       if (m is! Map) return;
-      if (m['live'] == true) return;
+      final live = m['live'] == true;
       final id = (m['id'] ?? '').toString();
       final role = (m['role'] ?? 'assistant').toString();
       final text = (m['text'] ?? '').toString();
@@ -1081,7 +1100,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _failedHint = '';
           _turnFailed = false;
         }
-        final parts = role == 'assistant' ? _split(text) : <String>[text];
+        final wasLive = _parts[id]?.length == 1 && _shown[id] == 1;
+        final parts = (live || wasLive || role != 'assistant') ? <String>[text] : _split(text);
         final known = _parts.containsKey(id);
         _parts[id] = parts;
         if (!known) {
@@ -1090,7 +1110,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _shown[id] = (_shown[id] ?? parts.length).clamp(0, parts.length);
         }
       });
-      if (role == 'assistant') _maybeStartReveal(id);
+      if (role == 'assistant' && !live) _maybeStartReveal(id);
       if (role == 'assistant' && text.trim().isNotEmpty && AppPrefs.I.blindMode) {
         _readAloud(_Msg(
             id: id,
@@ -1230,7 +1250,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           .toIso8601String()
           .replaceAll(RegExp(r'[:T]'), '-')
           .substring(0, 16);
-      final name = 'DSH-Chat-$stamp.html';
+      final name = 'XiCore-$stamp.html';
       final ok = await XiAudio.saveBytes(
           name, 'text/html', base64Encode(utf8.encode(html)));
       if (mounted && !ok) {
@@ -2116,7 +2136,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    if (_needPin) return _pinView();
+    if (_needPin || _engineWaiting) return _pinView();
     final thinking = _status == 'thinking';
     final typing = thinking || _revealActive > 0;
     final rows = <_Row>[];
@@ -2979,20 +2999,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('连接${CharacterStore.I.profile.name}',
+              Text(_engineWaiting ? '本机引擎正在准备' : '连接${CharacterStore.I.profile.name}',
                   style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: context.xi.primary)),
               const SizedBox(height: 8),
-              Text('输入连接暗号', style: TextStyle(color: context.xi.muted)),
+              Text(_engineWaiting ? '不用输暗号。第一次解包可能要几分钟，好了会自动连上；也可以先去配模型。' : '输入连接暗号', textAlign: TextAlign.center, style: TextStyle(color: context.xi.muted)),
               const SizedBox(height: 16),
-              TextField(
-                controller: _pinController,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(hintText: '暗号'),
-                onSubmitted: (_) => _login(),
-              ),
-              const SizedBox(height: 12),
-              FilledButton(onPressed: _login, child: const Text('连接')),
+              if (_engineWaiting) ...[
+                const CircularProgressIndicator(),
+                const SizedBox(height: 16),
+                Wrap(spacing: 10, children: [
+                  FilledButton(onPressed: _boot, child: const Text('再试连接')),
+                  OutlinedButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModelPage())), child: const Text('先配模型')),
+                  OutlinedButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const EnginePage())), child: const Text('看引擎')),
+                ]),
+              ] else ...[
+                TextField(controller: _pinController, obscureText: true, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: '暗号'), onSubmitted: (_) => _login()),
+                const SizedBox(height: 12),
+                FilledButton(onPressed: _login, child: const Text('连接')),
+              ],
             ],
           ),
         ),

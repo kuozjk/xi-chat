@@ -474,7 +474,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('需要系统「使用情况访问权限」才能看时长：在系统设置里找到 DSH Chat 并允许就行。',
+                        Text('需要系统「使用情况访问权限」才能看时长：在系统设置里找到 XiCore 并允许就行。',
                             style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
                         const SizedBox(height: 8),
                         Row(
@@ -534,7 +534,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('需要系统「通知使用权」才能读通知摘要：在系统设置里找到 DSH Chat 并打开。',
+                        Text('需要系统「通知使用权」才能读通知摘要：在系统设置里找到 XiCore 并打开。',
                             style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
                         const SizedBox(height: 8),
                         Row(

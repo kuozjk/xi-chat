@@ -6,6 +6,7 @@ import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import 'model_page.dart';
 
 class AccountPage extends StatefulWidget {
   const AccountPage({super.key});
@@ -171,9 +172,12 @@ class _AccountPageState extends State<AccountPage> {
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Text('读不到：$_err',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: xi.muted)),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text('账号这会儿读不到：$_err\n不用等引擎，可以先填自己的模型钥匙。', textAlign: TextAlign.center, style: TextStyle(color: xi.muted)),
+                      const SizedBox(height: 14),
+                      FilledButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModelPage())), child: const Text('先配模型')),
+                      TextButton(onPressed: _load, child: const Text('重新连接')),
+                    ]),
                   ),
                 )
               : ListView(

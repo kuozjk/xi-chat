@@ -950,6 +950,16 @@ class MainActivity : FlutterActivity() {
                             result.success(lines.takeLast(60).joinToString("\n"))
                         }
                     }
+                    "secureConfigSet" -> {
+                        try {
+                            xiSecureConfigSet(this, call.argument<String>("key") ?: "", call.argument<String>("value") ?: "")
+                            result.success(true)
+                        } catch (e: Exception) { result.error("secure_config", e.message, null) }
+                    }
+                    "secureConfigGet" -> {
+                        try { result.success(xiSecureConfigGet(this, call.argument<String>("key") ?: "")) }
+                        catch (e: Exception) { result.error("secure_config", e.message, null) }
+                    }
                     "getOwnPin" -> {
                         val f = java.io.File(filesDir, "engine-pin.txt")
                         result.success(if (f.exists()) f.readText().trim() else "")
@@ -1058,3 +1068,30 @@ private fun xiUsageGranted(ctx: android.content.Context): Boolean {
         false
     }
 }
+
+
+private fun xiSecureConfigFile(ctx: android.content.Context) = java.io.File(ctx.filesDir, "secure-config.dat")
+private fun xiSecureConfigRead(ctx: android.content.Context): org.json.JSONObject {
+    val f = xiSecureConfigFile(ctx)
+    if (!f.exists()) return org.json.JSONObject()
+    return try {
+        val raw = android.util.Base64.decode(f.readText(), android.util.Base64.DEFAULT)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, xiVaultKey(), javax.crypto.spec.GCMParameterSpec(128, raw.copyOfRange(0, 12)))
+        org.json.JSONObject(String(c.doFinal(raw.copyOfRange(12, raw.size)), Charsets.UTF_8))
+    } catch (_: Exception) { org.json.JSONObject() }
+}
+private fun xiSecureConfigSet(ctx: android.content.Context, key: String, value: String) {
+    require(key.isNotBlank()) { "missing key" }
+    val obj = xiSecureConfigRead(ctx).put(key, value)
+    val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+    c.init(javax.crypto.Cipher.ENCRYPT_MODE, xiVaultKey())
+    val out = c.iv + c.doFinal(obj.toString().toByteArray(Charsets.UTF_8))
+    val tmp = java.io.File(ctx.filesDir, "secure-config.dat.tmp")
+    tmp.writeText(android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP))
+    if (!tmp.renameTo(xiSecureConfigFile(ctx))) {
+        xiSecureConfigFile(ctx).writeText(tmp.readText()); tmp.delete()
+    }
+}
+private fun xiSecureConfigGet(ctx: android.content.Context, key: String): String =
+    xiSecureConfigRead(ctx).optString(key, "")

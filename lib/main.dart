@@ -1,6 +1,7 @@
 import 'widgets/tr_text.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'character/character.dart';
+import 'memory/local_memory.dart';
 import 'pages/splash_page.dart';
 import 'theme/app_prefs.dart';
 import 'theme/theme_controller.dart';
@@ -14,6 +15,7 @@ Future<void> main() async {
   await ThemeController.I.load();
   await AppPrefs.I.load();
   await CharacterStore.I.load();
+  await LocalMemoryStore.load();
   runApp(const XiApp());
 }
 
@@ -25,7 +27,7 @@ class XiApp extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([ThemeController.I, AppPrefs.I]),
       builder: (_, __) => MaterialApp(
-        title: 'DSH Chat',
+        title: 'XiCore',
         debugShowCheckedModeBanner: false,
         theme: xiTheme(false),
         darkTheme: xiTheme(true),

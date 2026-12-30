@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../xi_paths.dart';
@@ -29,12 +30,15 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    if (XiApi.isRelease) {
-      // 发布版（自带引擎）：一打开就把自带引擎拉起来
-      try {
-        const MethodChannel('xi/audio').invokeMethod('startOwnEngine');
-      } catch (_) {}
-    }
+    // 所有构建类型一致：本机模式一打开就拉起自带引擎并自动登录。
+    () async {
+      await XiAutoLogin.ensure();
+      if (XiApi.isLocalEngine) {
+        try {
+          await const MethodChannel('xi/audio').invokeMethod('startOwnEngine');
+        } catch (_) {}
+      }
+    }();
     _intro = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 900))
       ..forward();
@@ -125,7 +129,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            'DSH Chat',
+                            'XiCore',
                             style: TextStyle(
                               color: xi.text,
                               fontSize: 34,

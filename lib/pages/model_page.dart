@@ -2,6 +2,8 @@ import 'dart:async';
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
+import '../api/model_provider.dart';
+import '../api/local_model_store.dart';
 import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -32,15 +34,16 @@ class _ModelPageState extends State<ModelPage> {
   }
 
   Future<void> _load() async {
-    await XiAutoLogin.ensure();
+    try { await XiAutoLogin.ensure().timeout(const Duration(seconds: 2)); } catch (_) {}
     if (!mounted) return;
     if (!XiApi.I.loggedIn) {
       setState(() {
         _loading = false;
-        _error = '先回消息页点开角色，输入暗号连接';
+        _error = XiApi.isLocalEngine ? '本机引擎还没连上，可以先在这里配模型，保存后连上会自动同步。' : '远程引擎还没连接，可以先在这里配模型。';
       });
       return;
     }
+    try { await LocalModelStore.syncToEngineIfPending(); } catch (_) {}
     setState(() {
       _loading = true;
       _error = '';
@@ -1187,21 +1190,13 @@ class _ModelPageState extends State<ModelPage> {
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error.isNotEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(_error,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: xi.muted)),
-                          const SizedBox(height: 12),
-                          TidePillButton(label: '重试', small: true, onTap: _load),
-                        ],
-                      ),
-                    ),
-                  )
+                ? ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+                    Text(_error, style: TextStyle(color: xi.muted)),
+                    const SizedBox(height: 14),
+                    _OfflineModelForm(onSaved: _load),
+                    const SizedBox(height: 12),
+                    TidePillButton(label: '重新连接引擎', small: true, onTap: _load),
+                  ])
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     children: [
@@ -1493,5 +1488,99 @@ class _ModelPageState extends State<ModelPage> {
                   ),
       ),
     );
+  }
+}
+
+
+class _OfflineModelForm extends StatefulWidget {
+  final VoidCallback onSaved;
+  const _OfflineModelForm({required this.onSaved});
+  @override
+  State<_OfflineModelForm> createState() => _OfflineModelFormState();
+}
+
+class _OfflineModelFormState extends State<_OfflineModelForm> {
+  String _providerId = kModelProviders.first.id;
+  final _base = TextEditingController(text: kModelProviders.first.baseUrl);
+  final _model = TextEditingController(text: kModelProviders.first.defaultModel);
+  final _key = TextEditingController();
+  bool _busy = false;
+  String _msg = '';
+
+  @override
+  void initState() {
+    super.initState();
+    LocalModelStore.load().then((loaded) {
+      if (!mounted || loaded == null) return;
+      final c = loaded.$1;
+      setState(() {
+        _providerId = c.providerId;
+        _base.text = c.baseUrl;
+        _model.text = c.model;
+        _key.text = c.apiKey;
+        _msg = loaded.$2 ? '已保存到本机，等引擎连上自动同步' : '已保存并同步到引擎';
+      });
+    });
+  }
+
+  @override
+  void dispose() { _base.dispose(); _model.dispose(); _key.dispose(); super.dispose(); }
+
+  ModelConfig _config() => ModelConfig(providerId: _providerId, baseUrl: _base.text.trim(), model: _model.text.trim(), apiKey: _key.text.trim());
+
+  Future<void> _test() async {
+    setState(() { _busy = true; _msg = '正在测试连接…'; });
+    final msg = await LocalModelStore.testConnection(_config());
+    if (mounted) setState(() { _busy = false; _msg = msg; });
+  }
+
+  Future<void> _save() async {
+    final c = _config();
+    final problems = c.validate();
+    if (problems.isNotEmpty) { setState(() => _msg = problems.join('；')); return; }
+    setState(() { _busy = true; _msg = '正在保存…'; });
+    try {
+      await LocalModelStore.save(c);
+      var synced = false;
+      try { synced = await LocalModelStore.syncToEngineIfPending(); } catch (_) {}
+      if (!mounted) return;
+      setState(() { _busy = false; _msg = synced ? '保存好了，也同步到引擎了' : '保存到本机了，引擎连上后自动同步'; });
+      if (synced) widget.onSaved();
+    } catch (e) {
+      if (mounted) setState(() { _busy = false; _msg = '没存成：$e'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TideCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('先配模型（不用等引擎）', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      Text('钥匙只加密存在这台手机，费用走你自己的模型账号。', style: TextStyle(fontSize: 12, color: context.xi.muted)),
+      const SizedBox(height: 14),
+      DropdownButtonFormField<String>(
+        value: _providerId,
+        decoration: const InputDecoration(labelText: '服务商'),
+        items: [for (final p in kModelProviders) DropdownMenuItem(value: p.id, child: Text(p.name))],
+        onChanged: (v) {
+          if (v == null) return;
+          final p = providerOf(v);
+          setState(() { _providerId = v; _base.text = p.baseUrl; _model.text = p.defaultModel; });
+        },
+      ),
+      const SizedBox(height: 10),
+      TextField(controller: _base, decoration: const InputDecoration(labelText: '接口地址')),
+      const SizedBox(height: 10),
+      TextField(controller: _model, decoration: const InputDecoration(labelText: '模型名')),
+      const SizedBox(height: 10),
+      TextField(controller: _key, obscureText: true, decoration: const InputDecoration(labelText: '你自己的钥匙')),
+      if (_msg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_msg, style: TextStyle(color: context.xi.muted))),
+      const SizedBox(height: 14),
+      Row(children: [
+        Expanded(child: OutlinedButton(onPressed: _busy ? null : _test, child: const Text('测试连接'))),
+        const SizedBox(width: 10),
+        Expanded(child: FilledButton(onPressed: _busy ? null : _save, child: const Text('保存'))),
+      ]),
+    ]));
   }
 }

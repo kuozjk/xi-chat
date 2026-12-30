@@ -1,0 +1,67 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xi_chat/pages/model_page.dart';
+import 'package:xi_chat/pages/welcome_page.dart';
+import 'package:xi_chat/theme/tokens.dart';
+import 'package:xi_chat/widgets/tide.dart';
+
+Widget app(Widget child) => MaterialApp(theme: xiTheme(false).copyWith(textTheme: xiTheme(false).textTheme.apply(fontFamily: 'NotoSansCJK')), home: child);
+
+void main() {
+  setUpAll(() async {
+    final loader = FontLoader('NotoSansCJK');
+    for (final path in ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc']) {
+      final bytes = await File(path).readAsBytes();
+      loader.addFont(Future.value(ByteData.sublistView(bytes)));
+    }
+    await loader.load();
+    final icons = FontLoader('MaterialIcons');
+    icons.addFont(File('/home/hatch/workspace/dev-tools/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf').readAsBytes().then((b) => ByteData.sublistView(b)));
+    await icons.load();
+  });
+  testWidgets('创建角色样板', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(const WelcomePage()));
+    await tester.pump(const Duration(milliseconds: 300));
+    await expectLater(find.byType(WelcomePage), matchesGoldenFile('goldens/create-character.png'));
+  });
+
+  testWidgets('离线模型配置样板', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(const ModelPage()));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 3)));
+    await tester.pump(const Duration(seconds: 3));
+    await expectLater(find.byType(ModelPage), matchesGoldenFile('goldens/model-offline.png'));
+  });
+
+  testWidgets('消息与聊天设计系统样板', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(Scaffold(
+      appBar: AppBar(title: const Text('XiCore')),
+      body: ListView(padding: const EdgeInsets.all(16), children: const [
+        Text('消息', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+        SizedBox(height: 12),
+        TideCard(child: ListTile(leading: CircleAvatar(child: Icon(Icons.person_outline)), title: Text('温柔陪伴'), subtitle: Text('在的，今天想聊点什么？'), trailing: Text('10:24'))),
+        SizedBox(height: 24),
+        Align(alignment: Alignment.centerLeft, child: TideCard(child: Text('早上好，今天有什么想先处理的事情吗？'))),
+        SizedBox(height: 10),
+        Align(alignment: Alignment.centerRight, child: TideCard(child: Text('先帮我梳理一下今天的安排。'))),
+      ]),
+      bottomNavigationBar: NavigationBar(destinations: const [
+        NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: '消息'),
+        NavigationDestination(icon: Icon(Icons.people_outline), label: '动态'),
+        NavigationDestination(icon: Icon(Icons.person_outline), label: '我的'),
+      ]),
+    )));
+    await tester.pump(const Duration(milliseconds: 300));
+    await expectLater(find.byType(Scaffold), matchesGoldenFile('goldens/messages-chat-sample.png'));
+  });
+}

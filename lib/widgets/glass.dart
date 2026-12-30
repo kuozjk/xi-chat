@@ -50,7 +50,7 @@ class _GlassBgPainter extends CustomPainter {
       end: Alignment.bottomCenter,
       colors: dark
           ? [const Color(0xFF0A1F28), const Color(0xFF0E2A34)]
-          : [const Color(0xFFEAF7F9), const Color(0xFFF8FCFD)],
+          : [const Color(0xFFDCEAF6), const Color(0xFFF5F8FB)],
     );
     canvas.drawRect(rect, Paint()..shader = grad.createShader(rect));
 
@@ -67,31 +67,14 @@ class _GlassBgPainter extends CustomPainter {
       blob(0.80, 0.46, w * 0.44, const Color(0x88206070));
       blob(0.15, 0.78, w * 0.46, const Color(0x772A8899));
     } else {
-      blob(0.10, 0.15, w * 0.42, const Color(0xB3A9E0EB));
-      blob(0.92, 0.08, w * 0.36, const Color(0xA6C4E8F2));
-      blob(0.85, 0.36, w * 0.40, const Color(0x8CFFE0D0));
-      blob(0.16, 0.50, w * 0.38, const Color(0x8CCCE2FF));
-      blob(0.78, 0.76, w * 0.44, const Color(0x8CB6EAE0));
-      blob(0.15, 0.90, w * 0.36, const Color(0x70FFE2E8));
+      blob(0.10, 0.15, w * 0.42, const Color(0x669FC6E8));
+      blob(0.92, 0.08, w * 0.36, const Color(0x59B9D7EE));
+      blob(0.85, 0.36, w * 0.40, const Color(0x33D8E8F5));
+      blob(0.16, 0.50, w * 0.38, const Color(0x4D9DBFE3));
+      blob(0.78, 0.76, w * 0.44, const Color(0x38A9CBE8));
+      blob(0.15, 0.90, w * 0.36, const Color(0x2EFFFFFF));
     }
 
-    final wv = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
-      ..color = dark ? const Color(0x2E57C7D8) : const Color(0x5578CDE0);
-    for (var k = 0; k < 3; k++) {
-      final path = Path();
-      for (double x = -10; x <= w + 12; x += 6) {
-        final y = h * (0.83 + k * 0.055) +
-            (10 + k * 3) * math.sin((x / w) * math.pi * 4 + k);
-        if (x == -10) {
-          path.moveTo(x, y);
-        } else {
-          path.lineTo(x, y);
-        }
-      }
-      canvas.drawPath(path, wv);
-    }
   }
 
   @override
@@ -112,7 +95,7 @@ class GlassBlur extends StatelessWidget {
     super.key,
     required this.child,
     this.borderRadius,
-    this.blur = 14,
+    this.blur = 10,
     this.decoration,
     this.padding,
     this.margin,

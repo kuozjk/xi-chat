@@ -135,15 +135,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final simple = AppPrefs.I.simpleMode;
-    final idx = simple ? (_index == 2 ? 1 : 0) : _index;
+    final idx = _index.clamp(0, 2);
     return GlassRoot(child: Scaffold(
       body: Stack(
         children: [
           IndexedStack(
             index: idx,
-            children: simple
-                ? const [_ChatsTab(), _MeTab()]
-                : const [_ChatsTab(), _DiscoverTab(), _MeTab()],
+children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
           ),
           if (_bannerText.isNotEmpty)
             Positioned(
@@ -192,7 +190,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       bottomNavigationBar: _TideNavBar(
         index: idx,
         simple: simple,
-        onChanged: (i) => setState(() => _index = simple ? (i == 1 ? 2 : 0) : i),
+        onChanged: (i) => setState(() => _index = i),
       ),
     ));
   }
@@ -208,16 +206,11 @@ class _TideNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final items = simple
-        ? const [
-            (Icons.chat_bubble_outline, Icons.chat_bubble, '消息'),
-            (Icons.person_outline, Icons.person, '我'),
-          ]
-        : const [
-            (Icons.chat_bubble_outline, Icons.chat_bubble, '消息'),
-            (Icons.explore_outlined, Icons.explore, '发现'),
-            (Icons.person_outline, Icons.person, '我'),
-          ];
+    const items = [
+      (Icons.chat_bubble_outline, Icons.chat_bubble, '消息'),
+      (Icons.people_outline, Icons.people, '动态'),
+      (Icons.person_outline, Icons.person, '我的'),
+    ];
     return SafeArea(
       top: false,
       child: Padding(
@@ -394,7 +387,7 @@ class _ChatsTabState extends State<_ChatsTab> {
   }
 
   void _scheduleRetry() {
-    if (!XiApi.base.contains('3083')) return;
+    if (!XiApi.isLocalEngine) return;
     _retry?.cancel();
     _retry = Timer(const Duration(seconds: 4), () {
       if (mounted && !_loggedIn) _load();
@@ -584,7 +577,7 @@ class _ChatsTabState extends State<_ChatsTab> {
             children: [
               Row(
                 children: [
-                  Text('DSH Chat',
+                  Text('XiCore',
                       style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
                   const Spacer(),
                   _RoundIconButton(icon: Icons.add, tip: '新建对话', onTap: _new),
@@ -731,7 +724,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                             Text(ch.name,
                                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: xi.text)),
                             const SizedBox(height: 2),
-                            Text(XiApi.I.lastError ?? '点开，输入暗号连接',
+                            Text(XiApi.I.lastError ?? (XiApi.isLocalEngine ? '本机引擎正在准备，点开看看' : '点开，输入暗号连接'),
                                 style: TextStyle(fontSize: 11, color: xi.muted)),
                           ],
                         ),
@@ -931,7 +924,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
               padding: const EdgeInsets.fromLTRB(20, 10, 16, 8),
               child: Row(
                 children: [
-                  Text('发现',
+                  Text('动态',
                       style: TextStyle(
                           fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
                   const Spacer(),
@@ -1194,7 +1187,7 @@ class _MeTabState extends State<_MeTab> {
             children: [
               Row(
                 children: [
-                  Text('我',
+                  Text('我的',
                       style: TextStyle(
                           fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
                   const Spacer(),

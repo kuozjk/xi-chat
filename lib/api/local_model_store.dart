@@ -1,0 +1,93 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'model_provider.dart';
+import 'xi_api.dart';
+
+/// 引擎未连接时也能保存的本机模型配置。
+/// 钥匙经 Android Keystore 加密后存应用私有目录；引擎连上后同步为渠道。
+class LocalModelStore {
+  static const _ch = MethodChannel('xi/audio');
+
+  static Future<void> save(ModelConfig config, {bool pendingSync = true}) async {
+    final data = jsonEncode({
+      ...config.toJson(includeKey: true),
+      'pendingSync': pendingSync,
+      'updatedAt': DateTime.now().millisecondsSinceEpoch,
+    });
+    await _ch.invokeMethod('secureConfigSet', {'key': 'model', 'value': data});
+  }
+
+  static Future<(ModelConfig, bool)?> load() async {
+    try {
+      final raw = await _ch.invokeMethod<String>('secureConfigGet', {'key': 'model'});
+      if (raw == null || raw.isEmpty) return null;
+      final j = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+      return (ModelConfig.fromJson(j), j['pendingSync'] == true);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _apiStyle(ModelConfig c) {
+    if (c.providerId == 'anthropic') return 'anthropic-messages';
+    if (c.providerId == 'gemini') return 'openai-completions';
+    return 'openai-completions';
+  }
+
+  /// 直接向服务商拉模型列表验证地址+钥匙，不依赖本机引擎。
+  static Future<String> testConnection(ModelConfig c) async {
+    final problems = c.validate();
+    if (problems.isNotEmpty) return problems.join('；');
+    final base = c.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final url = c.providerId == 'anthropic' ? '$base/v1/models' : '$base/models';
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 12));
+      req.headers.set('accept', 'application/json');
+      if (c.providerId == 'anthropic') {
+        req.headers.set('x-api-key', c.apiKey.trim());
+        req.headers.set('anthropic-version', '2023-06-01');
+      } else {
+        req.headers.set('authorization', 'Bearer ${c.apiKey.trim()}');
+      }
+      final res = await req.close().timeout(const Duration(seconds: 12));
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode == 401 || res.statusCode == 403) return '钥匙不对或没权限，检查一下再试';
+      if (res.statusCode == 402) return '模型账号余额不足，请充值或换一把自己的钥匙';
+      if (res.statusCode != 200) return '服务返回错误（${res.statusCode}），检查地址和模型名';
+      if (!body.contains(c.model.trim())) return '连上了，但模型列表里没看到这个模型名，保存前再核对一下';
+      return '连接成功，模型可用';
+    } on SocketException {
+      return '连不上服务，检查网络和接口地址';
+    } catch (e) {
+      return '测试失败：$e';
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 引擎连上后把离线配置同步成渠道并设为当前模型。
+  static Future<bool> syncToEngineIfPending() async {
+    if (!XiApi.I.loggedIn) return false;
+    final loaded = await load();
+    if (loaded == null || !loaded.$2) return false;
+    final c = loaded.$1;
+    if (c.validate().isNotEmpty) return false;
+    final preset = providerOf(c.providerId);
+    final added = await XiApi.I.channelAdd({
+      'id': '',
+      'category': 'custom',
+      'name': preset.name,
+      'api': _apiStyle(c),
+      'baseURL': c.baseUrl.trim(),
+      'apiKey': c.apiKey.trim(),
+      'modelIds': c.model.trim(),
+    });
+    final id = (added['id'] ?? '').toString();
+    if (id.isEmpty) return false;
+    await XiApi.I.setModel(id, c.model.trim());
+    await save(c, pendingSync: false);
+    return true;
+  }
+}

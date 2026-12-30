@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import '../xi_paths.dart';
+import 'engine_config.dart';
 import 'dart:typed_data';
 
 /// API 错误分类：界面据此给人话提示和下一步，而不是无限转圈或甩原始异常。
@@ -17,7 +18,7 @@ class XiApiException implements Exception {
     final detail = (serverMessage ?? '').trim();
     if (code == 401 || code == 403) {
       return XiApiException(
-          XiErrorKind.unauthorized, detail.isNotEmpty ? detail : '还没登录，或暗号不对', code);
+          XiErrorKind.unauthorized, detail.isNotEmpty ? detail : (XiApi.isLocalEngine ? '本机引擎还没准备好' : '还没登录，或暗号不对'), code);
     }
     if (code == 402) {
       // BYOK：模型费用由用户自己的账号承担，余额问题说人话并给下一步
@@ -72,9 +73,10 @@ class XiApi {
   /// 最近一次失败的人话原因（登录/连接），界面可直接展示。
   String? lastError;
 
-  /// release 包默认连自带引擎（3083）；debug 开发包默认连旧引擎（3082）。
   static const bool isRelease = bool.fromEnvironment('dart.vm.product');
-  static String _base = isRelease ? 'http://127.0.0.1:3083' : 'http://127.0.0.1:3082';
+  static String _base = EngineConfig.localBase;
+  static bool get isLocalEngine => EngineConfig.isLocalBase(_base);
+  static bool get requiresPin => EngineConfig.requiresPin(_base);
   static String get base => _base;
   final HttpClient _http = HttpClient();
   HttpClient? _sse;

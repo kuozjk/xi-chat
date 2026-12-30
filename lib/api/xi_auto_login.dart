@@ -8,7 +8,7 @@ class XiAutoLogin {
   static Future<void> ensure() async {
     await XiApi.I.restore();
     if (XiApi.I.loggedIn) return;
-    if (!XiApi.base.contains(':3083')) return;
+    if (!XiApi.isLocalEngine) return;
     try {
       final pin = await _ch.invokeMethod<String>('getOwnPin');
       if (pin != null && pin.isNotEmpty) await XiApi.I.login(pin);

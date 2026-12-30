@@ -96,7 +96,7 @@ class _WelcomePageState extends State<WelcomePage> {
     setState(() {
       _tpl = 0;
       _nameCtl.text = kCharacterTemplates.first.name;
-      _callCtl.text = '哥哥';
+      _callCtl.text = '你';
     });
     _next();
   }
@@ -191,22 +191,9 @@ class _WelcomePageState extends State<WelcomePage> {
               ],
             ),
             const Spacer(),
-            Row(
-              children: [
-                Text(t.relation,
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: xi.text)),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(t.desc,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: xi.muted)),
-                ),
-              ],
-            ),
+            Text(t.relation, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: xi.text)),
+            const SizedBox(height: 3),
+            Text(t.desc, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: xi.muted)),
           ],
         ),
       ),
@@ -249,10 +236,10 @@ class _WelcomePageState extends State<WelcomePage> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('先认识一下吧',
+          Text('创建角色',
               style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
           const SizedBox(height: 6),
-          Text('TA 对你来说是谁？之后随时能改',
+          Text('选择一个模板，开始定制你的专属伙伴',
               style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 18),
           GridView.count(
@@ -282,7 +269,7 @@ class _WelcomePageState extends State<WelcomePage> {
               controller: _callCtl,
               decoration: InputDecoration(
                 border: InputBorder.none,
-                hintText: '哥哥（可以自己填）',
+                hintText: '你（可以自己填）',
                 hintStyle: TextStyle(fontSize: 14, color: xi.muted),
                 suffixIcon: Icon(Icons.edit_outlined, size: 18, color: xi.primary),
               ),
@@ -440,7 +427,7 @@ class _WelcomePageState extends State<WelcomePage> {
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('DSH Chat', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                      const Text('XiCore', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
                       Text('潮汐陪伴', style: TextStyle(fontSize: 11, color: xi.muted)),
                     ],
                   ),
@@ -453,13 +440,13 @@ class _WelcomePageState extends State<WelcomePage> {
                 child: _stepBody(),
               ),
             ),
-            _dots(),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [_dots(), TextButton(onPressed: _busy ? null : _skip, child: const Text('跳过'))]),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
               child: SizedBox(
                 width: double.infinity,
                 child: TidePillButton(
-                  label: _step == 2 ? '开始用 DSH Chat' : '下一步',
+                  label: _step == 2 ? '开始用 XiCore' : '下一步',
                   onTap: _busy ? null : _next,
                 ),
               ),
@@ -469,7 +456,7 @@ class _WelcomePageState extends State<WelcomePage> {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: GestureDetector(
                   onTap: _busy ? null : _useDefault,
-                  child: Text('先用默认“汐·妹妹”也行',
+                  child: Text('先用温柔陪伴也行',
                       style: TextStyle(fontSize: 12, color: xi.muted)),
                 ),
               ),

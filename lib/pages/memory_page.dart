@@ -4,6 +4,8 @@ import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../character/character.dart';
+import '../memory/local_memory.dart';
 
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key});
@@ -25,23 +27,30 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   Future<void> _load() async {
+    await LocalMemoryStore.load();
+    final local = LocalMemoryStore.forCharacter(CharacterStore.I.profile.id)
+        .map((e) => {'id': e.id, 'text': e.text, 'category': '本机记忆', 'local': true})
+        .toList();
     await XiAutoLogin.ensure();
     try {
       final j = await XiApi.I.memory();
       if (!mounted) return;
       setState(() {
-        _items = (j['items'] as List? ?? const [])
+        final remote = (j['items'] as List? ?? const [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
+        final texts = local.map((e) => e['text']).toSet();
+        _items = [...local, ...remote.where((e) => !texts.contains((e['text'] ?? '').toString()))];
         _loading = false;
         _err = '';
       });
     } catch (e) {
       if (mounted) {
         setState(() {
+          _items = local;
           _loading = false;
-          _err = '$e';
+          _err = local.isEmpty ? '引擎还没连上，但可以先记在本机。' : '';
         });
       }
     }
@@ -61,7 +70,7 @@ class _MemoryPageState extends State<MemoryPage> {
     );
     if (ok != true) return;
     try {
-      await XiApi.I.memoryDelete((m['id'] ?? '').toString());
+      if (m['local'] == true) { await LocalMemoryStore.remove((m['id'] ?? '').toString()); await CharacterStore.I.applyToEngine(force: true); } else { await XiApi.I.memoryDelete((m['id'] ?? '').toString()); }
       await _load();
     } catch (e) {
       if (mounted) {
@@ -78,7 +87,7 @@ class _MemoryPageState extends State<MemoryPage> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          title: const Text('让她记住一件事'),
+          title: const Text('让角色记住一件事'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -115,7 +124,7 @@ class _MemoryPageState extends State<MemoryPage> {
     );
     if (res == null || res.$1.isEmpty) return;
     try {
-      await XiApi.I.memoryAdd(res.$1, category: res.$2);
+      await LocalMemoryStore.add(res.$1, characterId: CharacterStore.I.profile.id); await CharacterStore.I.applyToEngine(force: true); if (XiApi.I.loggedIn) { try { await XiApi.I.memoryAdd(res.$1, category: res.$2); } catch (_) {} }
       await _load();
     } catch (e) {
       if (mounted) {

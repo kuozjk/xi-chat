@@ -150,7 +150,7 @@ class _AboutPageState extends State<AboutPage> {
                   child: Text('汐', style: TextStyle(fontSize: 30, color: xi.onMine)),
                 ),
                 const SizedBox(height: 10),
-                const Text('DSH Chat', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+                const Text('XiCore', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 Text('版本 0.5.0', style: TextStyle(fontSize: 12, color: xi.muted)),
               ],
@@ -188,7 +188,7 @@ class _AboutPageState extends State<AboutPage> {
           Text('关于本应用', style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 6),
           const Text(
-            'DSH Chat 是一款本地聊天客户端，不是微信官方应用。聊天对象的回复由你配置的模型生成，不代表真实人物。',
+            'XiCore 是一款本地聊天客户端，不是微信官方应用。聊天对象的回复由你配置的模型生成，不代表真实人物。',
             style: TextStyle(fontSize: 14, height: 1.6),
           ),
           const SizedBox(height: 18),
@@ -205,7 +205,7 @@ class _AboutPageState extends State<AboutPage> {
               subtitle: '用到的开源组件及许可',
               onTap: () => showLicensePage(
                 context: context,
-                applicationName: 'DSH Chat',
+                applicationName: 'XiCore',
                 applicationVersion: '0.5.0',
               ),
             ),

@@ -81,7 +81,7 @@ class EngineService : Service() {
 
     private fun makeChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            val ch = NotificationChannel("xi-engine", "汐的运行环境", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel("xi-engine", "XiCore运行环境", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
     }
@@ -93,7 +93,7 @@ class EngineService : Service() {
         )
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "xi-engine")
         else Notification.Builder(this)
-        return b.setContentTitle("汐")
+        return b.setContentTitle("XiCore")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentIntent(pi)
@@ -189,7 +189,7 @@ class EngineService : Service() {
                 }
                 if (tar == null) {
                     try { if (cached.exists() && cached.length() == 0L) cached.delete() } catch (_: Exception) {}
-                    setText("运行环境还没准备好：设置 → 引擎 → 选择运行环境包，或安装带完整运行环境的版本")
+                    setText("启动失败：缺少运行环境包。请到 设置 → 引擎 → 选择运行环境包，或安装带完整运行环境的版本")
                     log("missing rootfs tar")
                     return
                 }
@@ -228,7 +228,7 @@ class EngineService : Service() {
                         }
                     } catch (e: Exception) {
                         log("clean seed missing: " + e.message)
-                        setText("缺少干净的初始环境包，请安装完整版本或重新选择运行环境包")
+                        setText("启动失败：缺少干净的初始环境包，请安装完整版本或重新选择运行环境包")
                         return
                     }
                 }
@@ -283,7 +283,7 @@ class EngineService : Service() {
             } catch (e: Exception) {
                 log("plugin sync failed: " + e.message)
             }
-            setText("正在启动汐…")
+            setText("正在启动本机引擎…")
             val proot = File(applicationInfo.nativeLibraryDir, "libtawcroot.so")
             val tmp = File(filesDir, "proot-tmp")
             tmp.mkdirs()
@@ -358,12 +358,12 @@ class EngineService : Service() {
             }
             if (!stopping && engineRestarts < 5) {
                 engineRestarts++
-                setText("汐退出了（$code），马上重来（第 $engineRestarts 次）…")
+                setText("引擎退出了（$code），马上重来（第 $engineRestarts 次）…")
                 try { Thread.sleep(3000) } catch (_: InterruptedException) {}
                 runEngine()
                 return
             }
-            if (!stopping) setText(if (readFails() >= 3) "汐退出了（$code），连续失败，下次会用安全模式启动" else "汐退出了（$code）")
+            if (!stopping) setText(if (readFails() >= 3) "引擎退出了（$code），连续失败，下次会用安全模式启动" else "引擎退出了（$code）")
         } catch (e: Exception) {
             log(e.stackTraceToString())
             setText("启动失败：" + e.message)

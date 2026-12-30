@@ -16,42 +16,15 @@ class ModelProviderPreset {
 }
 
 const List<ModelProviderPreset> kModelProviders = [
-  ModelProviderPreset(
-      id: 'deepseek',
-      name: 'DeepSeek',
-      baseUrl: 'https://api.deepseek.com/v1',
-      defaultModel: 'deepseek-chat'),
-  ModelProviderPreset(
-      id: 'openai',
-      name: 'OpenAI',
-      baseUrl: 'https://api.openai.com/v1',
-      defaultModel: 'gpt-4o-mini'),
-  ModelProviderPreset(
-      id: 'qwen',
-      name: '通义千问',
-      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      defaultModel: 'qwen-plus'),
-  ModelProviderPreset(
-      id: 'kimi',
-      name: 'Kimi',
-      baseUrl: 'https://api.moonshot.cn/v1',
-      defaultModel: 'moonshot-v1-8k'),
-  ModelProviderPreset(
-      id: 'glm',
-      name: '智谱 GLM',
-      baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-      defaultModel: 'glm-4-flash'),
-  ModelProviderPreset(
-      id: 'anthropic',
-      name: 'Anthropic Claude',
-      baseUrl: 'https://api.anthropic.com',
-      defaultModel: 'claude-sonnet-4-5',
-      apiStyle: 'anthropic'),
-  ModelProviderPreset(
-      id: 'custom',
-      name: '自定义（OpenAI 兼容）',
-      baseUrl: '',
-      defaultModel: ''),
+  ModelProviderPreset(id:'deepseek',name:'DeepSeek',baseUrl:'https://api.deepseek.com',defaultModel:'deepseek-flash'),
+  ModelProviderPreset(id:'qwen',name:'通义千问',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',defaultModel:'qwen4-max'),
+  ModelProviderPreset(id:'doubao',name:'豆包',baseUrl:'https://ark.cn-beijing.volces.com/api/v3',defaultModel:'doubao-seed-2-2-turbo-261215'),
+  ModelProviderPreset(id:'kimi',name:'Kimi',baseUrl:'https://api.moonshot.cn/v1',defaultModel:'kimi-k3.2-flash'),
+  ModelProviderPreset(id:'glm',name:'智谱 GLM',baseUrl:'https://open.bigmodel.cn/api/paas/v4',defaultModel:'glm-5.4'),
+  ModelProviderPreset(id:'openai',name:'OpenAI',baseUrl:'https://api.openai.com/v1',defaultModel:'gpt-6.3-astra'),
+  ModelProviderPreset(id:'anthropic',name:'Anthropic Claude',baseUrl:'https://api.anthropic.com',defaultModel:'claude-sonnet-5-6',apiStyle:'anthropic'),
+  ModelProviderPreset(id:'gemini',name:'Google Gemini',baseUrl:'https://generativelanguage.googleapis.com/v1beta/openai/',defaultModel:'gemini-helium'),
+  ModelProviderPreset(id:'custom',name:'自定义（OpenAI 兼容）',baseUrl:'',defaultModel:''),
 ];
 
 ModelProviderPreset providerOf(String id) => kModelProviders.firstWhere(
@@ -90,6 +63,7 @@ class ModelConfig {
     return problems;
   }
 
+  factory ModelConfig.fromJson(Map<String,dynamic> j)=>ModelConfig(providerId:(j['providerId']??'custom').toString(),baseUrl:(j['baseUrl']??'').toString(),model:(j['model']??'').toString(),apiKey:(j['apiKey']??'').toString());
   Map<String, dynamic> toJson({bool includeKey = false}) => {
         'providerId': providerId,
         'baseUrl': baseUrl,

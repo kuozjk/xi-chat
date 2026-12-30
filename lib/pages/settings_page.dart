@@ -164,7 +164,7 @@ class _SettingsPageState extends State<SettingsPage> {
       await _refreshEngineStatus();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('正在准备自带引擎（第一次解包要几分钟）。好了之后把引擎地址切到 3083 试试')));
+            content: Text('正在准备本机引擎（第一次解包要几分钟），好了会自动连上')));
       }
     } catch (e) {
       if (mounted) {
@@ -341,7 +341,7 @@ class _SettingsPageState extends State<SettingsPage> {
       log = lines.sublist(lines.length - 300).join('\n');
     }
     final sb = StringBuffer()
-      ..writeln('DSH Chat 诊断（已做基础脱敏，发之前自己再看一眼）')
+      ..writeln('XiCore 诊断（已做基础脱敏，发之前自己再看一眼）')
       ..writeln('时间: ${DateTime.now().toIso8601String()}')
       ..writeln('App 版本: 0.5.0 (197)')
       ..writeln('引擎状态: ${status.split('\n').first}')
@@ -349,7 +349,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ..writeln(log);
     final clean = sb.toString().replaceAll(RegExp(r'[A-Za-z0-9_\-]{24,}'), '***');
     final b64 = base64Encode(utf8.encode(clean));
-    final ok = await XiAudio.saveBytes('DSH-Chat-diagnostics.txt', 'text/plain', b64);
+    final ok = await XiAudio.saveBytes('XiCore-diagnostics.txt', 'text/plain', b64);
     if (mounted && !ok) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('没存下来')));
@@ -418,11 +418,11 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3082'),
-            child: const Text('3082 · 旧版引擎'),
+            child: const Text('旧版引擎（远程/兼容）'),
           ),
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3083'),
-            child: const Text('3083 · 自带引擎'),
+            child: const Text('本机引擎（推荐）'),
           ),
         ],
       ),
@@ -435,11 +435,9 @@ class _SettingsPageState extends State<SettingsPage> {
         final pin = await _ch.invokeMethod<String>('getOwnPin');
         if (pin != null && pin.isNotEmpty) {
           final ok = await XiApi.I.login(pin);
-          msg = ok
-              ? '切到自带引擎了，暗号也自动登上了。'
-              : '切到自带引擎了，暗号 $pin 没登上，回聊天重输一下。';
+          msg = ok ? '切到本机引擎了，已经自动连上。' : '切到本机引擎了，它还在准备，好了会自动连上。';
         } else {
-          msg = '切到自带引擎了，但引擎还没准备好暗号——等它起来（看通知栏）再切一次。';
+          msg = '切到本机引擎了，它还在准备，好了会自动连上。';
         }
       } catch (_) {}
     }
@@ -716,7 +714,7 @@ class _SettingsPageState extends State<SettingsPage> {
             TideSectionTitle('关于', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
             TideCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: _cardNav(context, Icons.info_outline_rounded, '关于 DSH Chat', null,
+              child: _cardNav(context, Icons.info_outline_rounded, '关于 XiCore', null,
                   () => Navigator.of(context).push(MaterialPageRoute(
                       builder: (_) => const AboutPage())),
                   trailing: '0.5.0'),

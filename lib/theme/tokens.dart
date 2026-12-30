@@ -30,17 +30,17 @@ class XiPalette extends ThemeExtension<XiPalette> {
   });
 
   static const light = XiPalette(
-    bg: Color(0xFFEFF8FA),
+    bg: Color(0xFFF4F7F9),
     surface: Color(0xD9FFFFFF),
-    primary: Color(0xFF1B7D8F),
-    accent: Color(0xFF2E9FB5),
-    text: Color(0xFF0F2E38),
-    muted: Color(0xFF4F6B75),
-    line: Color(0xFFCFE3E8),
+    primary: Color(0xFF17365D),
+    accent: Color(0xFF5B8DB8),
+    text: Color(0xFF14243A),
+    muted: Color(0xFF718096),
+    line: Color(0xFFDCE5EC),
     danger: Color(0xFFD35B52),
-    mine: Color(0xFF1B7D8F),
+    mine: Color(0xFF6E97B8),
     onMine: Colors.white,
-    soft: Color(0xC4E2F3F6),
+    soft: Color(0xFFEAF1F7),
   );
 
   static const dark = XiPalette(
