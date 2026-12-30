@@ -59,6 +59,8 @@ jobs:
           EOF
       - name: pub get
         run: flutter pub get
+      - name: install CJK fonts
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
       - name: test
         run: flutter test
       - name: gateway tests
