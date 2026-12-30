@@ -1,5 +1,6 @@
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
+import '../picker/xi_picker.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -45,6 +46,95 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   void dispose() {
     try { _ch.invokeMethod('setSecureScreen', {'on': false}); } catch (_) {}
     super.dispose();
+  }
+
+  Future<String?> _askPass(String title, {bool confirm = false}) async {
+    final a = TextEditingController();
+    final b = TextEditingController();
+    return showGlassDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('这个口令就给备份文件加密用，忘了就打不开，别用太简单的。',
+                style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+            const SizedBox(height: 8),
+            TextField(
+              controller: a,
+              obscureText: true,
+              decoration: const InputDecoration(hintText: '口令（至少 4 位）'),
+            ),
+            if (confirm) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: b,
+                obscureText: true,
+                decoration: const InputDecoration(hintText: '再输一次'),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          FilledButton(
+            onPressed: () {
+              final t = a.text;
+              if (t.length < 4) return;
+              if (confirm && t != b.text) return;
+              Navigator.pop(ctx, t);
+            },
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _exportVault() async {
+    final pass = await _askPass('导出加密备份', confirm: true);
+    if (pass == null || pass.isEmpty) return;
+    try {
+      final data = await _ch.invokeMethod<String>('vaultExport', {'pass': pass});
+      final ok = await _ch.invokeMethod<bool>('saveText', {
+        'name': 'xi-vault-backup.txt',
+        'content': data ?? '',
+        'mime': 'text/plain',
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(ok == true ? '加密备份存好了（换手机用它+口令就能恢复）' : '没保存成')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导出没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _importVault() async {
+    final r = await XiPicker.pick('file');
+    if (r == null || !mounted) return;
+    try {
+      final text = utf8.decode(base64Decode((r['base64'] ?? '').toString())).trim();
+      if (text.isEmpty) return;
+      final pass = await _askPass('导入加密备份');
+      if (pass == null || pass.isEmpty) return;
+      final added = await _ch.invokeMethod<int>('vaultImport', {'pass': pass, 'data': text});
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('恢复好了：新加了 ${added ?? 0} 条密码')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('导入没成：口令不对或文件坏了')));
+      }
+    }
   }
 
   Future<void> _load() async {
@@ -149,7 +239,22 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     return GlassRoot(child: Scaffold(
-      appBar: AppBar(title: const Text('密码本')),
+      appBar: AppBar(
+        title: const Text('密码本'),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: '备份密码本',
+            onSelected: (v) {
+              if (v == 'export') _exportVault();
+              if (v == 'import') _importVault();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'export', child: Text('导出加密备份')),
+              PopupMenuItem(value: 'import', child: Text('导入加密备份')),
+            ],
+          ),
+        ],
+      ),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
         builder: (context, _) {

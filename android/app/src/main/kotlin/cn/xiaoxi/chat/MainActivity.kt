@@ -720,6 +720,44 @@ class MainActivity : FlutterActivity() {
                             result.error("play_failed", e.message, null)
                         }
                     }
+                    "vaultExport" -> {
+                        try {
+                            val pass = call.argument<String>("pass") ?: ""
+                            if (pass.length < 4) {
+                                result.error("weak_pass", "口令太短", null)
+                                return@setMethodCallHandler
+                            }
+                            val arr = xiVaultRead(this)
+                            val plain = org.json.JSONObject().put("version", 1).put("items", arr).toString()
+                            result.success(xiVaultSeal(pass, plain))
+                        } catch (e: Exception) {
+                            result.error("vault_export", e.message, null)
+                        }
+                    }
+                    "vaultImport" -> {
+                        try {
+                            val pass = call.argument<String>("pass") ?: ""
+                            val data = call.argument<String>("data") ?: ""
+                            val plain = xiVaultOpen(pass, data)
+                            val obj = org.json.JSONObject(plain)
+                            val inc = obj.optJSONArray("items") ?: org.json.JSONArray()
+                            val cur = xiVaultRead(this)
+                            val seen = HashSet<String>()
+                            for (i in 0 until cur.length()) cur.optJSONObject(i)?.optString("id")?.let { seen.add(it) }
+                            var added = 0
+                            for (i in 0 until inc.length()) {
+                                val o = inc.optJSONObject(i) ?: continue
+                                val id = o.optString("id")
+                                if (id.isNotEmpty() && seen.contains(id)) continue
+                                cur.put(o)
+                                added++
+                            }
+                            xiVaultWrite(this, cur)
+                            result.success(added)
+                        } catch (e: Exception) {
+                            result.error("vault_import", "口令不对或文件损坏", null)
+                        }
+                    }
                     "vaultList" -> {
                         val arr = xiVaultRead(this)
                         val out = ArrayList<Map<String, Any>>()
@@ -949,6 +987,37 @@ private fun xiVaultWrite(ctx: android.content.Context, arr: org.json.JSONArray) 
     val ct = c.doFinal(arr.toString().toByteArray(Charsets.UTF_8))
     val out = c.iv + ct
     xiVaultFile(ctx).writeText(android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP))
+}
+
+
+private fun xiVaultSeal(pass: String, plain: String): String {
+    val salt = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+    val key = xiVaultPassKey(pass, salt)
+    val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+    c.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+    val ct = c.doFinal(plain.toByteArray(Charsets.UTF_8))
+    val out = salt + c.iv + ct
+    return "xi-vault:" + android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP)
+}
+
+private fun xiVaultOpen(pass: String, data: String): String {
+    val s = data.removePrefix("xi-vault:").trim()
+    val raw = android.util.Base64.decode(s, android.util.Base64.DEFAULT)
+    if (raw.size < 32) throw Exception("bad")
+    val salt = raw.copyOfRange(0, 16)
+    val iv = raw.copyOfRange(16, 28)
+    val ct = raw.copyOfRange(28, raw.size)
+    val key = xiVaultPassKey(pass, salt)
+    val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+    c.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+    return String(c.doFinal(ct), Charsets.UTF_8)
+}
+
+private fun xiVaultPassKey(pass: String, salt: ByteArray): javax.crypto.SecretKey {
+    val spec = javax.crypto.spec.PBEKeySpec(pass.toCharArray(), salt, 100000, 256)
+    val f = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+    val bits = f.generateSecret(spec).encoded
+    return javax.crypto.spec.SecretKeySpec(bits, "AES")
 }
 
 private fun xiUsageGranted(ctx: android.content.Context): Boolean {
