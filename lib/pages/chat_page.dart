@@ -846,7 +846,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   _Msg _toMsg(Map<String, dynamic> m) => _Msg(
         id: (m['id'] ?? '').toString(),
         role: (m['role'] ?? 'assistant').toString(),
-        text: (m['text'] ?? '').toString(),
+        text: (m['text'] ?? '').toString().replaceFirst(RegExp(r'^\[\[time:[^\]]*\]\]\n?'), ''),
         time: (m['time'] as num?)?.toInt() ?? 0,
         attachments: _atts(m['attachments']),
       );
@@ -1038,6 +1038,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
         final friendly = _friendlyError(msg);
         setState(() {
+          _status = 'idle';
           _turnFailed = true;
           _failedUserText = lastUser;
           _failedHint = friendly.$2;
@@ -1080,7 +1081,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final live = m['live'] == true;
       final id = (m['id'] ?? '').toString();
       final role = (m['role'] ?? 'assistant').toString();
-      final text = (m['text'] ?? '').toString();
+      final text = (m['text'] ?? '').toString().replaceFirst(RegExp(r'^\[\[time:[^\]]*\]\]\n?'), '');
       if (id.isEmpty) return;
       setState(() {
         final i = _msgs.indexWhere((x) => x.id == id);
@@ -1216,6 +1217,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     });
     _maybeFollow();
     try {
+      await CharacterStore.I.applyToEngine(force: true);
       await XiApi.I.send(text, attachments: atts, quote: quote, steer: steer);
       await _loadQueue();
     } catch (e) {

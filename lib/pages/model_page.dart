@@ -1208,6 +1208,8 @@ class _ModelPageState extends State<ModelPage> {
                           '新对话默认 · ${channels.length} 个渠道 · $avail 个可用',
                           style: TextStyle(fontSize: 12, color: xi.muted)),
                       const SizedBox(height: 12),
+                      _OfflineModelForm(onSaved: _load),
+                      const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
@@ -1401,6 +1403,8 @@ class _ModelPageState extends State<ModelPage> {
                             style: TextStyle(fontSize: 11, color: xi.muted)),
                       ),
                       _presetGrid(context, 'custom', const [
+                        ('DeepSeek', 'openai-completions', 'https://api.deepseek.com'),
+                        ('豆包', 'openai-completions', 'https://ark.cn-beijing.volces.com/api/v3'),
                         ('OpenAI', 'openai-completions', 'https://api.openai.com/v1'),
                         ('Gemini', 'google-generative-ai', 'https://generativelanguage.googleapis.com/v1beta'),
                         ('Anthropic', 'anthropic-messages', 'https://api.anthropic.com'),

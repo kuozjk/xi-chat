@@ -428,7 +428,7 @@ async function handleSend(plugin, req, res) {
       const get = (t) => (parts.find((x) => x.type === t)?.value || '')
       stamp = `${get('year')}-${get('month')}-${get('day')} ${get('weekday')} ${get('hour')}:${get('minute')}（北京时间）`
     } catch { /* keep iso */ }
-    textOut = `[[time:${stamp}]]\n${textOut}`
+    textOut = `[[time:${stamp}]]\n${textOut}` // 隐藏标记，客户端显示时剥离
   }
   if (textOut.trim()) content.unshift({ type: 'text', text: textOut })
   if (content.length === 0) throw new HttpError(400, '消息内容为空')

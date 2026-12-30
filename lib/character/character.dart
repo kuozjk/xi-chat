@@ -161,7 +161,7 @@ class CharacterStore extends ChangeNotifier {
       final f = XiPaths.file('character.json');
       if (await f.exists()) {
         final j = jsonDecode(await f.readAsString());
-        if (j is Map) profile = CharacterProfile.fromJson(Map<String, dynamic>.from(j));
+        if (j is Map) { profile = CharacterProfile.fromJson(Map<String, dynamic>.from(j)); if (profile.id.isEmpty) profile.id = 'char_legacy'; }
       }
     } catch (_) {}
   }

@@ -70,7 +70,7 @@ class _MemoryPageState extends State<MemoryPage> {
     );
     if (ok != true) return;
     try {
-      if (m['local'] == true) { await LocalMemoryStore.remove((m['id'] ?? '').toString()); await CharacterStore.I.applyToEngine(force: true); } else { await XiApi.I.memoryDelete((m['id'] ?? '').toString()); }
+      if (m['local'] == true) { await LocalMemoryStore.remove((m['id'] ?? '').toString()); await CharacterStore.I.applyToEngine(force: true); try { final j=await XiApi.I.memory(); for (final e in (j['items'] as List? ?? const [])) { if (e is Map && (e['text']??'').toString()==(m['text']??'').toString()) await XiApi.I.memoryDelete((e['id']??'').toString()); } } catch (_) {} } else { await XiApi.I.memoryDelete((m['id'] ?? '').toString()); }
       await _load();
     } catch (e) {
       if (mounted) {
@@ -124,7 +124,7 @@ class _MemoryPageState extends State<MemoryPage> {
     );
     if (res == null || res.$1.isEmpty) return;
     try {
-      await LocalMemoryStore.add(res.$1, characterId: CharacterStore.I.profile.id); await CharacterStore.I.applyToEngine(force: true); if (XiApi.I.loggedIn) { try { await XiApi.I.memoryAdd(res.$1, category: res.$2); } catch (_) {} }
+      await LocalMemoryStore.add(res.$1, characterId: CharacterStore.I.profile.id); await CharacterStore.I.applyToEngine(force: true);
       await _load();
     } catch (e) {
       if (mounted) {

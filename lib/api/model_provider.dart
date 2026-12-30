@@ -17,13 +17,13 @@ class ModelProviderPreset {
 
 const List<ModelProviderPreset> kModelProviders = [
   ModelProviderPreset(id:'deepseek',name:'DeepSeek',baseUrl:'https://api.deepseek.com',defaultModel:'deepseek-flash'),
-  ModelProviderPreset(id:'qwen',name:'通义千问',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',defaultModel:'qwen4-max'),
-  ModelProviderPreset(id:'doubao',name:'豆包',baseUrl:'https://ark.cn-beijing.volces.com/api/v3',defaultModel:'doubao-seed-2-2-turbo-261215'),
-  ModelProviderPreset(id:'kimi',name:'Kimi',baseUrl:'https://api.moonshot.cn/v1',defaultModel:'kimi-k3.2-flash'),
-  ModelProviderPreset(id:'glm',name:'智谱 GLM',baseUrl:'https://open.bigmodel.cn/api/paas/v4',defaultModel:'glm-5.4'),
-  ModelProviderPreset(id:'openai',name:'OpenAI',baseUrl:'https://api.openai.com/v1',defaultModel:'gpt-6.3-astra'),
+  ModelProviderPreset(id:'qwen',name:'通义千问',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',defaultModel:'qwen3.8-max'),
+  ModelProviderPreset(id:'doubao',name:'豆包',baseUrl:'https://ark.cn-beijing.volces.com/api/v3',defaultModel:'doubao-seed-2-1-turbo-260628'),
+  ModelProviderPreset(id:'kimi',name:'Kimi',baseUrl:'https://api.moonshot.cn/v1',defaultModel:'kimi-k3'),
+  ModelProviderPreset(id:'glm',name:'智谱 GLM',baseUrl:'https://open.bigmodel.cn/api/paas/v4',defaultModel:'glm-4.7-flash'),
+  ModelProviderPreset(id:'openai',name:'OpenAI',baseUrl:'https://api.openai.com/v1',defaultModel:'gpt-6.2-sol'),
   ModelProviderPreset(id:'anthropic',name:'Anthropic Claude',baseUrl:'https://api.anthropic.com',defaultModel:'claude-sonnet-5-6',apiStyle:'anthropic'),
-  ModelProviderPreset(id:'gemini',name:'Google Gemini',baseUrl:'https://generativelanguage.googleapis.com/v1beta/openai/',defaultModel:'gemini-helium'),
+  ModelProviderPreset(id:'gemini',name:'Google Gemini',baseUrl:'https://generativelanguage.googleapis.com/v1beta/openai/',defaultModel:'gemini-3.8-flash'),
   ModelProviderPreset(id:'custom',name:'自定义（OpenAI 兼容）',baseUrl:'',defaultModel:''),
 ];
 
