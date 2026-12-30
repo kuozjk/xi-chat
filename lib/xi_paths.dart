@@ -23,7 +23,6 @@ class XiPaths {
     'xi_welcome_seen',
     'xi_theme.json',
     'xi_prefs.json',
-    'xi_auth_3082.json',
     'xi_auth_3083.json',
     'xi_base.txt',
   ];

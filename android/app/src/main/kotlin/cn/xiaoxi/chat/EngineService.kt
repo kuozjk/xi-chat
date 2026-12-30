@@ -17,7 +17,7 @@ import java.io.InputStreamReader
 /**
  * 自带引擎（测试版，端口 3083）：首次从
  * /sdcard/Download/DSH-Go/xiaoxi-rootfs-arm64-v8a.tar.xz 解包到应用私有目录，
- * 之后用 proot 在应用里跑 DSH web。和旧汐 App 的 3082 共存。
+ * 之后用 proot 在应用里跑 DSH web。
  */
 class EngineService : Service() {
     private var engine: Process? = null
@@ -153,7 +153,7 @@ class EngineService : Service() {
     private fun runEngine() {
         try {
             val rootfs = File(filesDir, "rootfs")
-            // 覆盖安装旧汐 App 时，filesDir 里已是旧引擎的 rootfs（有完整数据）：
+            // filesDir 里已有 rootfs（有完整数据）时：
             // 不再解包基础包/铺种子，直接复用，保住会话、记忆、人设和密钥。
             val oldData = File(rootfs, "root/.dsh/profiles/web").exists()
             val marker = File(rootfs, ".xi-rootfs-ok")

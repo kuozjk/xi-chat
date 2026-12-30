@@ -5,10 +5,9 @@ import 'package:xi_chat/character/character.dart';
 import 'package:xi_chat/memory/local_memory.dart';
 
 void main() {
-  test('本机引擎统一 3083 且免暗号，旧版/远程要暗号', () {
+  test('本机引擎统一 3083 且免暗号，远程要暗号', () {
     expect(EngineConfig.localBase, 'http://127.0.0.1:3083');
     expect(EngineConfig.requiresPin(EngineConfig.localBase), isFalse);
-    expect(EngineConfig.requiresPin(EngineConfig.legacyBase), isTrue);
     expect(EngineConfig.requiresPin('https://example.com'), isTrue);
   });
 

@@ -145,7 +145,9 @@ class XiApi {
   Future<void> restore() async {
     try {
       final s = (await _baseFile.readAsString()).trim();
-      if (s.startsWith('http')) _base = s;
+      final uri = Uri.tryParse(s);
+      final isLocal = uri != null && (uri.host == '127.0.0.1' || uri.host == 'localhost');
+      if (s.startsWith('http') && !(isLocal && uri.port != EngineConfig.localPort)) _base = s;
     } catch (_) {}
     await _load();
   }

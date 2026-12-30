@@ -1069,7 +1069,7 @@ async function handleAccountLogin(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
   const svc = await dsAccount(plugin)
   const client = dsAccountClient()
-  const host = (req.headers && req.headers.host) || '127.0.0.1:3082'
+  const host = (req.headers && req.headers.host) || '127.0.0.1:3083'
   const origin = 'http://' + host
   const state = await svc.startSignIn(client, origin, 'web')
   sendJson(res, 200, { ok: true, state })

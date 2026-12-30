@@ -248,10 +248,6 @@ class _EnginePageState extends State<EnginePage> {
         title: const Text('引擎地址'),
         children: [
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3082'),
-            child: const Text('旧版引擎（远程/兼容）'),
-          ),
-          SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3083'),
             child: const Text('本机引擎（推荐）'),
           ),
