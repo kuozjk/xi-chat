@@ -74,6 +74,10 @@ class CharacterProfile {
   String personaText;
   String avatarPath;
   String voiceId;
+  /// 该角色拥有的聊天会话 id（会话隔离：列表只显示当前角色的）。
+  List<String> sessionIds;
+  /// 该角色最近用的会话 id（切换角色时切回它）。
+  String activeSessionId;
 
   /// 本地优先、以后可选云同步的预留字段：稳定 id 见上，
   /// version/updatedAt 用于冲突处理（本批不实现云同步）。
@@ -89,9 +93,11 @@ class CharacterProfile {
     required this.personaText,
     this.avatarPath = '',
     this.voiceId = '',
+    List<String>? sessionIds,
+    this.activeSessionId = '',
     this.version = 1,
     this.updatedAt = 0,
-  });
+  }) : sessionIds = sessionIds ?? <String>[];
 
   /// 从模板复制成用户自己的角色（改模板不影响已创建角色）。
   factory CharacterProfile.fromTemplate(CharacterTemplate t, {String callUser = '你'}) =>
@@ -117,6 +123,15 @@ class CharacterProfile {
   String get relation => template.relation;
   String get initial => initialOf(name);
 
+  CharacterProfile clone({String? id, String? name, bool keepSessions = false}) =>
+      CharacterProfile(
+        id: id ?? this.id, templateId: templateId, name: name ?? this.name,
+        callUser: callUser, selfCall: selfCall, personaText: personaText,
+        avatarPath: avatarPath, voiceId: voiceId,
+        sessionIds: keepSessions ? List.of(sessionIds) : <String>[],
+        activeSessionId: keepSessions ? activeSessionId : '',
+        version: version, updatedAt: updatedAt);
+
   String composedPersona() => personaText
       .replaceAll('{name}', name)
       .replaceAll('{callUser}', callUser)
@@ -131,6 +146,8 @@ class CharacterProfile {
         'personaText': personaText,
         'avatarPath': avatarPath,
         'voiceId': voiceId,
+        'sessionIds': sessionIds,
+        'activeSessionId': activeSessionId,
         'version': version,
         'updatedAt': updatedAt,
       };
@@ -144,6 +161,8 @@ class CharacterProfile {
         personaText: (j['personaText'] ?? kCharacterTemplates.first.body).toString(),
         avatarPath: (j['avatarPath'] ?? '').toString(),
         voiceId: (j['voiceId'] ?? '').toString(),
+        sessionIds: (j['sessionIds'] as List? ?? const []).map((e) => e.toString()).where((e) => e.isNotEmpty).toList(),
+        activeSessionId: (j['activeSessionId'] ?? '').toString(),
         version: (j['version'] as num?)?.toInt() ?? 1,
         updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
       );
@@ -153,48 +172,250 @@ class CharacterStore extends ChangeNotifier {
   static final CharacterStore I = CharacterStore._();
   CharacterStore._();
 
-  CharacterProfile profile = CharacterProfile.initial();
+  List<CharacterProfile> _characters = [CharacterProfile.initial()];
+  String _activeId = '';
   bool _applied = false;
+
+  List<CharacterProfile> get characters => List.unmodifiable(_characters);
+  String get activeId => profile.id;
+  bool get isFirstCharacter => _characters.isNotEmpty && _characters.first.id == profile.id;
+
+  /// 兼容旧代码：永远指向当前角色。
+  CharacterProfile get profile {
+    for (final c in _characters) {
+      if (c.id == _activeId) return c;
+    }
+    return _characters.first;
+  }
+
+  set profile(CharacterProfile p) {
+    if (p.id.isEmpty) p.id = _newId();
+    final i = _characters.indexWhere((c) => c.id == p.id);
+    if (i >= 0) {
+      _characters[i] = p;
+    } else if (_characters.length == 1 && _characters.first.id == _activeId) {
+      // 首次引导等旧路径：替换当前角色而不是新增
+      _characters[0] = p;
+    } else {
+      _characters.add(p);
+    }
+    _activeId = p.id;
+    _applied = false;
+    notifyListeners();
+  }
+
+  static String _newId() =>
+      'char_${DateTime.now().microsecondsSinceEpoch}_${Object().hashCode & 0xffff}';
+
+  void _normalize() {
+    final seen = <String>{};
+    for (final c in _characters) {
+      if (c.id.isEmpty || !seen.add(c.id)) {
+        c.id = _newId();
+        seen.add(c.id);
+      }
+      if (c.name.trim().isEmpty) c.name = c.template.name;
+    }
+    if (_characters.isEmpty) _characters = [CharacterProfile.initial()];
+    if (!_characters.any((c) => c.id == _activeId)) {
+      _activeId = _characters.first.id;
+    }
+  }
 
   Future<void> load() async {
     try {
-      final f = XiPaths.file('character.json');
+      final f = XiPaths.file('characters.json');
       if (await f.exists()) {
         final j = jsonDecode(await f.readAsString());
-        if (j is Map) { profile = CharacterProfile.fromJson(Map<String, dynamic>.from(j)); if (profile.id.isEmpty) profile.id = 'char_legacy'; }
+        final list = j is Map ? j['characters'] : j;
+        if (list is List && list.isNotEmpty) {
+          _characters = list
+              .whereType<Map>()
+              .map((e) => CharacterProfile.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+          _activeId = j is Map ? (j['activeId'] ?? '').toString() : '';
+          _normalize();
+          return;
+        }
       }
+      // 迁移旧单角色 character.json（不删旧文件，数据不丢）
+      final old = XiPaths.file('character.json');
+      if (await old.exists()) {
+        final j = jsonDecode(await old.readAsString());
+        if (j is Map) {
+          final p = CharacterProfile.fromJson(Map<String, dynamic>.from(j));
+          if (p.id.isEmpty) p.id = 'char_legacy';
+          _characters = [p];
+          _activeId = p.id;
+          _normalize();
+          await _persist();
+          return;
+        }
+      }
+    } catch (_) {}
+    _normalize();
+  }
+
+  Future<void> _persist() async {
+    try {
+      final f = XiPaths.file('characters.json');
+      await f.parent.create(recursive: true);
+      final tmp = XiPaths.file('characters.json.tmp');
+      await tmp.writeAsString(
+          jsonEncode({
+            'activeId': _activeId,
+            'characters': _characters.map((c) => c.toJson()).toList(),
+          }),
+          flush: true);
+      if (await f.exists()) {
+        try { await f.copy(XiPaths.file('characters.json.bak').path); } catch (_) {}
+      }
+      await tmp.rename(f.path);
     } catch (_) {}
   }
 
   Future<void> save() async {
     profile.updatedAt = DateTime.now().millisecondsSinceEpoch;
     profile.version++;
-    try {
-      final f = XiPaths.file('character.json');
-      final tmp = XiPaths.file('character.json.tmp');
-      await tmp.writeAsString(jsonEncode(profile.toJson()), flush: true);
-      if (await f.exists()) {
-        try { await f.copy(XiPaths.file('character.json.bak').path); } catch (_) {}
-      }
-      await tmp.rename(f.path);
-    } catch (_) {}
+    await _persist();
     _applied = false;
     notifyListeners();
     await applyToEngine();
   }
 
+  /// 只落盘不推引擎（会话登记等高频小改动）。
+  Future<void> persistOnly() async {
+    await _persist();
+    notifyListeners();
+  }
+
+  Future<CharacterProfile> createFromTemplate(CharacterTemplate t,
+      {String? name, String? callUser, bool switchToIt = true}) async {
+    final p = CharacterProfile.fromTemplate(t,
+        callUser: callUser ?? profile.callUser);
+    if (name != null && name.trim().isNotEmpty) p.name = name.trim();
+    _characters.add(p);
+    if (switchToIt) _activeId = p.id;
+    _applied = false;
+    await _persist();
+    notifyListeners();
+    if (switchToIt) await applyToEngine(force: true);
+    return p;
+  }
+
+  Future<CharacterProfile> createBlank(
+          {String name = '新角色', bool switchToIt = true}) =>
+      createFromTemplate(
+          kCharacterTemplates.firstWhere((t) => t.id == 'blank'),
+          name: name, switchToIt: switchToIt);
+
+  /// 切换角色：旧角色完整保留；人设按新角色重新推引擎。
+  Future<bool> switchTo(String id) async {
+    if (!_characters.any((c) => c.id == id)) return false;
+    if (id == _activeId) return true;
+    _activeId = id;
+    _applied = false;
+    await _persist();
+    notifyListeners();
+    await applyToEngine(force: true);
+    return true;
+  }
+
+  /// 删除角色：至少保留一个；删当前自动切到第一个剩余角色。
+  /// 只删角色档案，不删其记忆/会话数据（防误删，用户数据不丢）。
+  Future<bool> delete(String id) async {
+    if (_characters.length <= 1) return false;
+    final i = _characters.indexWhere((c) => c.id == id);
+    if (i < 0) return false;
+    final wasActive = id == _activeId;
+    _characters.removeAt(i);
+    if (wasActive) _activeId = _characters.first.id;
+    _applied = false;
+    await _persist();
+    notifyListeners();
+    if (wasActive) await applyToEngine(force: true);
+    return true;
+  }
+
+  Future<CharacterProfile?> duplicate(String id) async {
+    final src = _characters.where((c) => c.id == id).firstOrNull;
+    if (src == null) return null;
+    final copy = src.clone(id: _newId(), name: '${src.name} 副本');
+    _characters.add(copy);
+    await _persist();
+    notifyListeners();
+    return copy;
+  }
+
+  Future<void> rename(String id, String name) async {
+    final c = _characters.where((e) => e.id == id).firstOrNull;
+    if (c == null || name.trim().isEmpty) return;
+    c.name = name.trim();
+    await save();
+  }
+
+  /// 登记会话归属（当前角色），并记为最近会话。
+  Future<void> registerSession(String sessionId) async {
+    if (sessionId.isEmpty) return;
+    var changed = false;
+    for (final c in _characters) {
+      if (c.id != profile.id && c.sessionIds.remove(sessionId)) changed = true;
+    }
+    if (!profile.sessionIds.contains(sessionId)) {
+      profile.sessionIds.add(sessionId);
+      changed = true;
+    }
+    if (profile.activeSessionId != sessionId) {
+      profile.activeSessionId = sessionId;
+      changed = true;
+    }
+    if (changed) await persistOnly();
+  }
+
+  bool ownsSession(String sessionId) => profile.sessionIds.contains(sessionId);
+  bool sessionClaimed(String sessionId) =>
+      _characters.any((c) => c.sessionIds.contains(sessionId));
+
+  /// 旧数据迁移：还没有任何归属记录时，把现有会话归给当前角色。
+  Future<void> claimLegacySessions(List<String> sessionIds) async {
+    if (_characters.any((c) => c.sessionIds.isNotEmpty)) return;
+    profile.sessionIds = List.of(sessionIds);
+    if (sessionIds.isNotEmpty && profile.activeSessionId.isEmpty) {
+      profile.activeSessionId = sessionIds.first;
+    }
+    await persistOnly();
+  }
+
   void setTemplate(CharacterTemplate t, {String? callUser}) {
-    profile = CharacterProfile.fromTemplate(t, callUser: callUser ?? profile.callUser);
+    // 兼容旧调用：只换当前角色的人设起点，不销毁其他角色/会话/头像/声音
+    final cur = profile;
+    final p = CharacterProfile.fromTemplate(t, callUser: callUser ?? cur.callUser)
+      ..id = cur.id
+      ..avatarPath = cur.avatarPath
+      ..voiceId = cur.voiceId
+      ..sessionIds = List.of(cur.sessionIds)
+      ..activeSessionId = cur.activeSessionId;
+    final i = _characters.indexWhere((c) => c.id == cur.id);
+    _characters[i] = p;
     _applied = false;
     notifyListeners();
   }
 
-  /// 把人设推给引擎（personaOverride）。没登录时等下次登录后调用。
+  /// 测试重置（不碰文件）。
+  void resetForTest(List<CharacterProfile> chars, String activeId) {
+    _characters = List.of(chars);
+    _activeId = activeId;
+    _applied = false;
+    _normalize();
+  }
+
+  /// 把当前角色人设推给引擎（personaOverride）。没登录时等下次登录后调用。
   Future<void> applyToEngine({bool force = false}) async {
     if (_applied && !force) return;
     if (!XiApi.I.loggedIn) return;
     try {
-      await XiApi.I.savePersona(profile.name, profile.composedPersona() + LocalMemoryStore.promptText(characterId: profile.id));
+      await XiApi.I.savePersona(profile.name,
+          profile.composedPersona() + LocalMemoryStore.promptText(characterId: profile.id));
       _applied = true;
     } catch (_) {}
   }

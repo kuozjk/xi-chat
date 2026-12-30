@@ -49,7 +49,7 @@ class LocalMemoryStore {
   static Future<LocalMemoryItem> add(String text, {String? characterId}) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final item = LocalMemoryItem(
-      id: 'mem-$now', characterId: characterId ?? 'default',
+      id: 'mem-$now-${_items.length}', characterId: characterId ?? 'default',
       text: text.trim(), createdAt: now, updatedAt: now);
     _items = [item, ..._items];
     await _save();
@@ -75,7 +75,8 @@ class LocalMemoryStore {
         final d = score(b).compareTo(score(a));
         return d != 0 ? d : b.updatedAt.compareTo(a.updatedAt);
       });
-    return ranked.take(limit).toList();
+    final hits = q.trim().isEmpty ? ranked : ranked.where((e) => score(e) > 0).toList();
+    return hits.take(limit).toList();
   }
 
   static String promptText({String? characterId}) {

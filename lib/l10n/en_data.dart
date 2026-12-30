@@ -96,7 +96,6 @@ const Map<String, String> kEn = {
   '添加本地模型': 'Add local model',
   '选择模型': 'Select model',
   '思考深度': 'Thinking depth',
-  '管理模型': 'Manage models',
   '沿用上次': 'Remember last',
   '固定默认': 'Fixed default',
   '登录': 'Sign in',

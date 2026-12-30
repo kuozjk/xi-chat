@@ -4,6 +4,7 @@ import '../api/xi_auto_login.dart';
 import '../audio/xi_audio.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
+import '../character/character.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 
@@ -57,11 +58,11 @@ class _VoicePageState extends State<VoicePage> {
     setState(() => _playing = true);
     try {
       if (p.ttsMode == 'system') {
-        await XiAudio.speakSystem('你好呀，我是小汐～');
+        await XiAudio.speakSystem('你好呀，我是${CharacterStore.I.profile.name}～');
         if (mounted) setState(() => _playing = false);
         return;
       }
-      final j = await XiApi.I.ttsText('你好呀，我是小汐～',
+      final j = await XiApi.I.ttsText('你好呀，我是${CharacterStore.I.profile.name}～',
           mode: p.ttsMode, speed: p.ttsSpeed);
       final att = j['attachment'];
       final id = att is Map ? (att['id'] ?? '').toString() : '';
@@ -428,15 +429,15 @@ class _VoicePageState extends State<VoicePage> {
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
-                  _switchTile('自动朗读回复', '她用声音回你的话', p.callAutoRead, p.setCallAutoRead),
+                  _switchTile('自动朗读回复', '角色用声音回你的话', p.callAutoRead, p.setCallAutoRead),
                   _div(),
-                  _switchTile('插话打断', '她说话时你一开口她就停下来听', p.callBargeIn, p.setCallBargeIn),
+                  _switchTile('插话打断', '角色说话时你一开口就停下来听', p.callBargeIn, p.setCallBargeIn),
                   _div(),
                   _switchTile('口语回答', '通话里回得短一点、像在聊天', p.callSpeakShort, p.setCallSpeakShort),
                   _div(),
                   _switchTile('默认免提', '打开通话默认外放', p.callHandsFree, p.setCallHandsFree),
                   _div(),
-                  _switchTile('思考提示音', '她正在想的时候轻轻响一下', p.callThinkTone, p.setCallThinkTone),
+                  _switchTile('思考提示音', '角色正在想的时候轻轻响一下', p.callThinkTone, p.setCallThinkTone),
                 ]),
               ),
               const SizedBox(height: 10),

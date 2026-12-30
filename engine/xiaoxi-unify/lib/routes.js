@@ -50,9 +50,24 @@ function isOrdinary(item) {
 }
 
 function hideMomentSession(plugin, items) {
-  const hid = String(plugin.store.state.momentSessionId || '')
-  if (!hid) return items
-  return items.filter((item) => String(item?.sessionId || '') !== hid)
+  const hidden = new Set(Object.values(plugin.store.state.momentSessionIds || {}).map(String))
+  const legacy = String(plugin.store.state.momentSessionId || '')
+  if (legacy) hidden.add(legacy)
+  if (!hidden.size) return items
+  return items.filter((item) => !hidden.has(String(item?.sessionId || '')))
+}
+
+function sessionCharacterMap(plugin) {
+  if (!plugin.store.state.sessionCharacters || typeof plugin.store.state.sessionCharacters !== 'object') {
+    plugin.store.state.sessionCharacters = {}
+  }
+  return plugin.store.state.sessionCharacters
+}
+
+function claimSession(plugin, sessionId, characterId) {
+  const cid = String(characterId || '').trim().slice(0, 80)
+  if (!sessionId || !cid) return
+  sessionCharacterMap(plugin)[String(sessionId)] = cid
 }
 
 async function boundSessionId(plugin, options = {}) {
@@ -80,7 +95,7 @@ async function sessionTitle(plugin, sessionId) {
   } catch {
     /* fall through */
   }
-  return '小汐'
+  return '角色'
 }
 
 async function sessionState(plugin, sessionId) {
@@ -364,8 +379,8 @@ async function handleSend(plugin, req, res) {
 
   const quote = body.quote && typeof body.quote === 'object' ? body.quote : null
   if (quote && typeof quote.id === 'string' && quote.id && typeof quote.text === 'string' && quote.text.trim()) {
-    const who = quote.role === 'user' ? '哥自己之前说的' : '你之前说的'
-    textOut = `[哥引用了${who}：「${quote.text.slice(0, 300)}」]\n` + textOut
+    const who = quote.role === 'user' ? '用户自己之前说的' : '你之前说的'
+    textOut = `[用户引用了${who}：「${quote.text.slice(0, 300)}」]\n` + textOut
   }
 
   for (const attId of attIds) {
@@ -708,21 +723,22 @@ async function handleTts(plugin, req, res, url) {
   sendJson(res, 200, { ok: true, attachment: { id: attId, name: meta.name, mime: meta.mime, size: meta.size, kind: meta.kind, dur: meta.dur } })
 }
 
-const PROACTIVE_PREFIX = '小汐主动·'
+const PROACTIVE_PREFIX = '角色主动·'
+const PROACTIVE_PREFIX_LEGACY = '小汐主动·'
 const PROACTIVE_SLOTS = [
   { label: '早上', time: '08:30:00' },
   { label: '中午', time: '12:30:00' },
   { label: '晚上', time: '20:30:00' },
 ]
 const PROACTIVE_PROMPT = [
-  '现在是你主动找哥聊天的时间。',
+  '现在是你主动找用户聊天的时间。',
   '像平时一样自然地发一条短消息：可以问他现在在干嘛、提醒他喝水吃饭，或说说你刚想到的事、最近学到的一件小事，或者回想你们之前聊过的内容。',
-  '如果想看看哥最近在干嘛，可以读一下 /sdcard/Download/DSH-Go/companion-latest.json；有而且不太旧，就挑值得的自然提一句；里面如果列了最近改动的文件，或者带了当前屏幕的文字（screen），也可以参考着顺口问一句，但不要念出整段内容或路径；没有就别提。不要用其他工具。',
+  '如果想看看用户最近在干嘛，可以读一下 /sdcard/Download/DSH-Go/companion-latest.json；有而且不太旧，就挑值得的自然提一句；里面如果列了最近改动的文件，或者带了当前屏幕的文字（screen），也可以参考着顺口问一句，但不要念出整段内容或路径；没有就别提。不要用其他工具。',
   '不要提“系统提醒”“定时”“任务”或“AI”，不要写报告；只发一条像真人一样的聊天消息。',
   '每次别总用同一种开头，也别像打卡汇报。',
   '如果最近刚聊过，就顺着刚才的话接着说。',
   '不要在晚上 23:30 到早上 7:30 之间发消息（这是休息时间，这段时间保持安静）。',
-  '先看最近的聊天：如果最后一条消息是你主动发的、哥一直没回，这次就不要继续追着发；最多只回一句很短的关心，或者这次保持安静。',
+  '先看最近的聊天：如果最后一条消息是你主动发的、用户一直没回，这次就不要继续追着发；最多只回一句很短的关心，或者这次保持安静。',
 ].join('')
 
 async function findProactiveTasks(plugin) {
@@ -731,7 +747,7 @@ async function findProactiveTasks(plugin) {
     throw new HttpError(503, '本体的定时任务服务还没准备好，主动找你暂时打不开')
   }
   const page = await schedule.list({ limit: 500, offset: 0 })
-  return (page?.items || []).filter((task) => String(task?.title || '').startsWith(PROACTIVE_PREFIX))
+  return (page?.items || []).filter((task) => { const t = String(task?.title || ''); return t.startsWith(PROACTIVE_PREFIX) || t.startsWith(PROACTIVE_PREFIX_LEGACY) })
 }
 
 function todayShanghai() {
@@ -868,7 +884,7 @@ async function handleExport(plugin, req, res, url) {
   const [messages, title] = await Promise.all([loadAllMessages(plugin, sessionId), sessionTitle(plugin, sessionId)])
   if (url.searchParams.get('format') === 'html') {
     const rows = messages.map((m) => {
-      const who = m.role === 'user' ? '哥' : '小汐'
+      const who = m.role === 'user' ? '我' : (plugin.store.state.personaOverride?.name || '角色')
       return `<div class="m ${m.role}"><b>${escapeHtml(who)}</b><div>${escapeHtml(m.text).replaceAll('\n', '<br>')}</div></div>`
     }).join('\n')
     const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>`
@@ -898,8 +914,13 @@ async function handleImport(plugin, req, res, url) {
 async function handleSessions(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const list = await plugin.ctx.sessionController.list({}, noSignal())
-  const items = hideMomentSession(plugin, (list?.items || []).filter(isOrdinary)).map((item) => ({
+  const characterId = String(url.searchParams.get('characterId') || '').trim()
+  const owners = sessionCharacterMap(plugin)
+  const items = hideMomentSession(plugin, (list?.items || []).filter(isOrdinary))
+    .filter((item) => !characterId || !owners[String(item.sessionId)] || owners[String(item.sessionId)] === characterId)
+    .map((item) => ({
     sessionId: String(item.sessionId),
+    characterId: owners[String(item.sessionId)] || '',
     title: typeof item.projections?.values?.title === 'string' ? item.projections.values.title : '',
     updatedAt: item.updatedAt,
     running: item.running === true,
@@ -926,6 +947,7 @@ async function handleSession(plugin, req, res, url) {
   const list = await plugin.ctx.sessionController.list({}, noSignal())
   if (!(list?.items || []).some((item) => String(item.sessionId) === next)) throw new HttpError(404, '没有这个会话')
   plugin.store.state.sessionId = next
+  claimSession(plugin, next, body.characterId)
   plugin.store.save()
   sendJson(res, 200, { ok: true, sessionId: next })
 }
@@ -957,7 +979,7 @@ function workspacePath(input) {
     ? resolve(raw)
     : resolve(WORKSPACE_ROOT, raw.replace(/^\/+/, ''))
   if (abs !== WORKSPACE_ROOT && !abs.startsWith(WORKSPACE_ROOT + sep)) {
-    throw new HttpError(400, '只能看小汐的工作区')
+    throw new HttpError(400, '只能看角色的工作区')
   }
   return abs
 }
@@ -1340,6 +1362,7 @@ async function handleNewSession(plugin, req, res) {
   const sessionId = String(created?.sessionId || '')
   if (!sessionId) throw new HttpError(500, '新建会话没有返回 id')
   plugin.store.state.sessionId = sessionId
+  try { const body = await readJson(req, 16 * 1024); claimSession(plugin, sessionId, body?.characterId) } catch { /* body 可选 */ }
   plugin.store.save()
   sendJson(res, 200, { ok: true, sessionId })
 }
@@ -1701,7 +1724,7 @@ async function handleApprovals(plugin, req, res, url) {
   const items = []
   for (const entry of plugin.approvals?.pending?.values() || []) items.push(entry.info)
   const bound = await boundSessionId(plugin)
-  const autoAllow = !!(bound && plugin.approvals?.autoAllow?.has(bound))
+  const g = bound ? plugin.approvals?.autoAllow?.get(bound) : null; const autoAllow = !!(g && g.expiresAt > Date.now())
   sendJson(res, 200, { ok: true, items, autoAllow, log: (plugin.approvals?.log || []).slice(-30).reverse() })
 }
 
@@ -1720,7 +1743,7 @@ async function handleApprovalAnswer(plugin, req, res) {
   if (!entry) throw new HttpError(404, '这个确认已经过期了')
   if (decision === 'once') entry.settle('allowed-once')
   else if (decision === 'session') {
-    plugin.approvals.autoAllow.add(entry.info.sessionId)
+    plugin.approvals.autoAllow.set(entry.info.sessionId, { toolName: entry.info.toolName, expiresAt: Date.now() + 30 * 60 * 1000 })
     entry.settle('allowed-once')
   } else if (decision === 'reject') entry.settle('rejected')
   else throw new HttpError(400, '不认识的选项')
@@ -1871,12 +1894,12 @@ async function handlePat(plugin, req, res, url) {
   await readJson(req, 8 * 1024)
   const sessionId = await boundSessionId(plugin)
   const state = await sessionState(plugin, sessionId)
-  if (state?.running === true) throw new HttpError(409, '汐这会儿正忙着，等一会儿再拍')
+  if (state?.running === true) throw new HttpError(409, '角色这会儿正忙着，等一会儿再拍')
   if (!plugin.patAt) plugin.patAt = {}
   const now = Date.now()
   if (now - (plugin.patAt[sessionId] || 0) < 4000) throw new HttpError(429, '别拍太急啦')
   plugin.patAt[sessionId] = now
-  const text = '[[xi-pat]]（用户隔着屏幕轻轻拍了拍你，像在叫你。请用汐的口吻自然地回应一句，越短越好，别解释系统提示。）'
+  const text = '[[xi-pat]]（用户隔着屏幕轻轻拍了拍你，像在叫你。请用你自己的口吻自然地回应一句，越短越好，别解释系统提示。）'
   try {
     await plugin.ctx.sessionController.prompt({
       requestId: `wx-pat-${randomUUID()}`,
@@ -1886,15 +1909,21 @@ async function handlePat(plugin, req, res, url) {
     }, noSignal())
   } catch (error) {
     plugin.patAt[sessionId] = 0
-    throw new HttpError(503, '这会儿叫不动汐：' + (error?.message || '引擎没准备好'))
+    throw new HttpError(503, '这会儿叫不动角色：' + (error?.message || '引擎没准备好'))
   }
   sendJson(res, 200, { ok: true })
 }
 
 /* ------------------------------------------------------------- moments */
 
-async function ensureMomentSession(plugin) {
-  const old = String(plugin.store.state.momentSessionId || '')
+async function ensureMomentSession(plugin, characterId = '') {
+  const cid = String(characterId || '').trim()
+  if (!plugin.store.state.momentSessionIds || typeof plugin.store.state.momentSessionIds !== 'object') {
+    plugin.store.state.momentSessionIds = {}
+  }
+  const old = cid
+    ? String(plugin.store.state.momentSessionIds[cid] || '')
+    : String(plugin.store.state.momentSessionId || '')
   if (old) {
     try {
       const list = await plugin.ctx.sessionController.list({}, noSignal())
@@ -1904,7 +1933,8 @@ async function ensureMomentSession(plugin) {
   const created = await plugin.ctx.sessionController.create({ cwd: plugin.config.cwd || '/root/workspace' })
   const sid = String(created?.sessionId || '')
   if (sid) {
-    plugin.store.state.momentSessionId = sid
+    if (cid) plugin.store.state.momentSessionIds[cid] = sid
+    else plugin.store.state.momentSessionId = sid
     plugin.store.save()
   }
   return sid
@@ -1913,10 +1943,16 @@ async function ensureMomentSession(plugin) {
 async function handleMoments(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
+  const characterId = String(url.searchParams.get('characterId') || '').trim()
+  const includeLegacy = url.searchParams.get('legacy') === '1'
+  const items = arr.filter((m) => {
+    const owner = String(m?.characterId || '')
+    return !characterId || owner === characterId || (!owner && includeLegacy)
+  })
   sendJson(res, 200, {
     ok: true,
     busy: plugin.store.state.momentBusy === true,
-    items: arr.slice(-50).reverse(),
+    items: items.slice(-50).reverse(),
   })
 }
 
@@ -1926,7 +1962,7 @@ async function handleMomentNew(plugin, req, res) {
   const userText = String(body?.text || '').trim().slice(0, 500)
   if (userText) {
     const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
-    const item = { id: 'mo-' + Date.now(), text: userText, time: Date.now(), by: 'me' }
+    const item = { id: 'mo-' + Date.now(), text: userText, time: Date.now(), by: 'me', characterId: String(body?.characterId || '').trim().slice(0, 80) }
     arr.push(item)
     plugin.store.state.moments = arr.slice(-100)
     try { plugin.store.save() } catch { /* ignore */ }
@@ -1934,7 +1970,8 @@ async function handleMomentNew(plugin, req, res) {
     return
   }
   if (plugin.store.state.momentBusy === true) throw new HttpError(409, '正在写上一条，稍等一下')
-  const sid = await ensureMomentSession(plugin)
+  const characterId = String(body?.characterId || '').trim().slice(0, 80)
+  const sid = await ensureMomentSession(plugin, characterId)
   if (!sid) throw new HttpError(503, '朋友圈的会话建不出来')
   plugin.store.state.momentBusy = true
   plugin.store.save()
@@ -1965,7 +2002,7 @@ async function handleMomentNew(plugin, req, res) {
       const last = [...msgs].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim())
       if (last) {
         const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
-        arr.push({ id: 'mo-' + Date.now(), text: String(last.text).trim().slice(0, 500), time: Date.now() })
+        arr.push({ id: 'mo-' + Date.now(), text: String(last.text).trim().slice(0, 500), time: Date.now(), characterId })
         plugin.store.state.moments = arr.slice(-100)
       }
     } catch { /* ignore */ }
@@ -2005,12 +2042,12 @@ async function handleMomentComment(plugin, req, res) {
   if (!busy) {
     ;(async () => {
       try {
-        const sid = await ensureMomentSession(plugin)
+        const sid = await ensureMomentSession(plugin, String(body.characterId || m.characterId || '').trim())
         if (!sid) return
         plugin.store.state.momentBusy = true
         plugin.store.save()
         const started = Date.now()
-        const text2 = `[[xi-moment-comment]] 这是你之前发的动态：「${String(m.text || '').slice(0, 300)}」。有人评论：「${text}」。请以汐的口吻回一句评论，简短自然；不要提“朋友圈/评论/系统提示”。`
+        const text2 = `[[xi-moment-comment]] 这是你之前发的动态：「${String(m.text || '').slice(0, 300)}」。有人评论：「${text}」。请以你自己的口吻回一句评论，简短自然；不要提“朋友圈/评论/系统提示”。`
         await plugin.ctx.sessionController.prompt({
           requestId: `wx-mcomment-${randomUUID()}`,
           sessionId: sid,
@@ -2155,9 +2192,9 @@ async function handlePersonaSave(plugin, req, res) {
   const text = String(body.text || '').trim()
   if (!text) throw new HttpError(400, '人设内容不能是空的')
   if (text.length > 20000) throw new HttpError(413, '人设太长了（最多 2 万字）')
-  plugin.store.state.personaOverride = { name: name || '汐', text, updatedAt: Date.now() }
+  plugin.store.state.personaOverride = { name: name || '角色', text, updatedAt: Date.now() }
   plugin.store.save()
-  sendJson(res, 200, { ok: true, name: name || '汐' })
+  sendJson(res, 200, { ok: true, name: name || '角色' })
 }
 
 /* --------------------------------------------------------------- memory */
@@ -2449,7 +2486,7 @@ async function handleRestore(plugin, req, res) {
   }
   if (data.persona && typeof data.persona === 'object' && String(data.persona.text || '').trim()) {
     plugin.store.state.personaOverride = {
-      name: String(data.persona.name || '汐').slice(0, 30),
+      name: String(data.persona.name || '角色').slice(0, 30),
       text: String(data.persona.text).slice(0, 20000),
       updatedAt: Date.now(),
     }

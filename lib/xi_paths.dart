@@ -15,7 +15,9 @@ class XiPaths {
     } catch (_) {}
   }
 
-  static String get dir => _dir ?? Directory.systemTemp.path;
+  /// 测试注入目录（单元测试隔离，不碰真实用户数据）。
+  static String? dirOverride;
+  static String get dir => dirOverride ?? _dir ?? Directory.systemTemp.path;
 
   static File file(String name) => File('$dir/$name');
 

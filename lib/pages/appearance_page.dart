@@ -19,7 +19,7 @@ class AppearancePage extends StatelessWidget {
         decoration: BoxDecoration(
           gradient: selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
           color: selected ? null : xi.soft,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(24),
         ),
         child: Text(label,
             style: TextStyle(

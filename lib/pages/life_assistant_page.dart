@@ -214,8 +214,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
                   Expanded(
                     child: Text(
                         _a11yOn
-                            ? '无障碍服务已开：小汐能看屏幕、按编号点、输入文字、打开应用；需要你点头的操作会弹审批卡'
-                            : '还没开无障碍服务：开了以后小汐才能帮你看屏幕、点按、输入',
+                            ? '无障碍服务已开：角色能看屏幕、按编号点、输入文字、打开应用；需要你点头的操作会弹审批卡'
+                            : '还没开无障碍服务：开了以后角色才能帮你看屏幕、点按、输入',
                         style: TextStyle(
                             fontSize: 12, height: 1.4, color: _a11yOn ? xi.text : xi.muted)),
                   ),
@@ -235,7 +235,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
               Row(
                 children: [
                   Expanded(
-                    child: Text('允许小汐看屏幕和操作手机（默认关，开了才生效）',
+                    child: Text('允许角色看屏幕和操作手机（默认关，开了才生效）',
                         style: TextStyle(fontSize: 12, color: xi.text)),
                   ),
                   Switch(
@@ -277,7 +277,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('这些包名开头/完全匹配的应用，小汐不会读屏、点按、输入或打开。每行或逗号分隔一个包名。',
+            Text('这些包名开头/完全匹配的应用，角色不会读屏、点按、输入或打开。每行或逗号分隔一个包名。',
                 style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
             const SizedBox(height: 8),
             TextField(
@@ -353,7 +353,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('开关在首页「我」页；这里调她多关心你一点（23:30–7:30 休息时间不会主动发）',
+              Text('开关在首页「我」页；这里调角色多关心你一点（23:30–7:30 休息时间不会主动发）',
                   style: TextStyle(fontSize: 11, color: xi.muted)),
               const SizedBox(height: 8),
               Text('关心程度', style: TextStyle(fontSize: 12, color: xi.muted)),
@@ -399,7 +399,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
               Row(
                 children: [
                   Expanded(
-                    child: Text('她有自己的生活（主动找你时提一句她自己在做的事）',
+                    child: Text('角色有自己的生活（主动找你时提一句它在做的事）',
                         style: TextStyle(fontSize: 12, color: xi.text)),
                   ),
                   Switch(

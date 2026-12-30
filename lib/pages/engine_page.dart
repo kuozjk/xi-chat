@@ -39,7 +39,7 @@ class _EnginePageState extends State<EnginePage> {
     _refreshEngineStatus();
     _enginePoll = Timer.periodic(const Duration(seconds: 2), (_) {
       final s = _engineState;
-      if (s.contains('失败') || s.contains('还没准备好') || s.contains('缺少') || s.contains('超时') || s.contains('退出') || (s.contains('已就绪') || s.contains('已启动'))) return;
+      if (s.contains('失败') || s.contains('还没准备好') || s.contains('缺少') || s.contains('超时') || s.contains('退出') || (s.contains('已就绪') || s.contains('已启动'))) { _enginePoll?.cancel(); return; }
       if (s.isEmpty ||
           s.contains('启动') ||
           s.contains('准备') ||
@@ -380,18 +380,11 @@ class _EnginePageState extends State<EnginePage> {
                   leading: TideIconCircle(
                       child: Icon(Icons.devices_outlined,
                           size: 16, color: xi.primary)),
-                  title: '远程主机（DSH Go 用）',
-                  subtitle: 'http://127.0.0.1:3083',
+                  title: '本机引擎令牌',
+                  subtitle: '专业模式：给本机其他工具连接用',
                   trailing: TextButton(
                       onPressed: _copyOwnToken, child: const Text('复制令牌')),
-                  onTap: () async {
-                    await Clipboard.setData(
-                        const ClipboardData(text: 'http://127.0.0.1:3083'));
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('地址复制好了')));
-                    }
-                  },
+                  onTap: _copyOwnToken,
                 ),
               ],
             ),

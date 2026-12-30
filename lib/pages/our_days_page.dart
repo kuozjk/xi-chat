@@ -117,7 +117,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
                             Container(
                               padding: const EdgeInsets.all(18),
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(22),
+                                borderRadius: BorderRadius.circular(24),
                                 gradient: const LinearGradient(colors: [
                                   Color(0xFF1B7D8F),
                                   Color(0xFF2E9FB5)

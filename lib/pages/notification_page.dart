@@ -72,7 +72,7 @@ class _NotificationPageState extends State<NotificationPage> {
                     SwitchListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                       title: const Text('新消息', style: TextStyle(fontSize: 14)),
-                      subtitle: Text('她回复你、主动找你', style: TextStyle(fontSize: 11, color: xi.muted)),
+                      subtitle: Text('角色回复你、主动找你', style: TextStyle(fontSize: 11, color: xi.muted)),
                       value: p.notifyNew,
                       onChanged: (v) => p.setNotifyNew(v),
                     ),

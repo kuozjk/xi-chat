@@ -6,7 +6,7 @@
 export function createApprovals() {
   return {
     pending: new Map(), // id -> { info, settle }
-    autoAllow: new Set(), // 本聊天里都行：sessionId
+    autoAllow: new Map(), // sessionId -> {toolName, expiresAt} 同工具30分钟
     listeners: new Set(), // (payload) => void
     seq: 0,
     log: [], // 最近审批记录（内存，最多 100 条）
@@ -36,7 +36,8 @@ export async function handleApprovalRequest(plugin, req, next) {
     if (!sessionId) return next()
     const bound = plugin.config.sessionId || plugin.store?.state?.sessionId || ''
     if (!bound || sessionId !== String(bound)) return next()
-    if (plugin.approvals.autoAllow.has(sessionId)) {
+    const grant = plugin.approvals.autoAllow.get(sessionId)
+    if (grant && grant.expiresAt > Date.now() && grant.toolName === String(req?.toolName || '')) {
       const toolName = String(req?.toolName || '')
       plugin.approvals.log.push({ id: null, sessionId, toolName, decision: 'allowed-once', at: Date.now(), auto: true })
       if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
@@ -46,6 +47,7 @@ export async function handleApprovalRequest(plugin, req, next) {
     const id = 'ap-' + (++plugin.approvals.seq) + '-' + Date.now()
     const info = approvalInfo(req, id, sessionId)
     const outcome = await new Promise((resolve) => {
+      const timer = setTimeout(() => entry.settle('rejected'), 5 * 60 * 1000)
       const onAbort = () => entry.settle('cancelled')
       const entry = {
         info,
@@ -56,7 +58,7 @@ export async function handleApprovalRequest(plugin, req, next) {
           plugin.approvals.pending.delete(id)
           plugin.approvals.log.push({ id, sessionId: info.sessionId, toolName: info.toolName, decision: out, at: Date.now(), auto: false })
           if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
-          try { req?.signal?.removeEventListener?.('abort', onAbort) } catch { /* ignore */ }
+          clearTimeout(timer); try { req?.signal?.removeEventListener?.('abort', onAbort) } catch { /* ignore */ }
           resolve(out)
         },
       }

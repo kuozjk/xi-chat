@@ -147,7 +147,7 @@ class _AboutPageState extends State<AboutPage> {
                 CircleAvatar(
                   radius: 34,
                   backgroundColor: xi.mine,
-                  child: Text('汐', style: TextStyle(fontSize: 30, color: xi.onMine)),
+                  child: Text('X', style: TextStyle(fontSize: 30, color: xi.onMine)),
                 ),
                 const SizedBox(height: 10),
                 const Text('XiCore', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),

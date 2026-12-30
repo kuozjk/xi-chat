@@ -117,9 +117,10 @@ class XiMotion {
 }
 
 class XiRadius {
-  static const bubble = 18.0;
-  static const control = 14.0;
-  static const card = 20.0;
+  static const bubble = 20.0;
+  static const control = 999.0;
+  static const card = 24.0;
+  static const capsule = 999.0;
 }
 
 ThemeData xiTheme(bool dark) {
@@ -169,8 +170,17 @@ ThemeData xiTheme(bool dark) {
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
           side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
+    ),
+    chipTheme: ChipThemeData(
+      shape: const StadiumBorder(),
+      backgroundColor: p.surface,
+      selectedColor: p.primary,
+      labelStyle: TextStyle(fontSize: 12, color: p.text),
+      secondaryLabelStyle: const TextStyle(fontSize: 12, color: Colors.white),
+      side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF)),
+      showCheckmark: false,
     ),
     dialogTheme: DialogThemeData(
       backgroundColor:
@@ -229,7 +239,7 @@ ThemeData xiTheme(bool dark) {
       style: FilledButton.styleFrom(
         backgroundColor: p.primary,
         foregroundColor: p.onMine,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(21)),
+        shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       ),
     ),

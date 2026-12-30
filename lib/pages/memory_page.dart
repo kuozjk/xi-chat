@@ -23,7 +23,18 @@ class _MemoryPageState extends State<MemoryPage> {
   @override
   void initState() {
     super.initState();
+    CharacterStore.I.addListener(_onCharacterChanged);
     _load();
+  }
+
+  void _onCharacterChanged() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    CharacterStore.I.removeListener(_onCharacterChanged);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -36,9 +47,15 @@ class _MemoryPageState extends State<MemoryPage> {
       final j = await XiApi.I.memory();
       if (!mounted) return;
       setState(() {
+        final cid = CharacterStore.I.profile.id;
         final remote = (j['items'] as List? ?? const [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
+            .where((e) {
+              final owner = (e['characterId'] ?? '').toString();
+              return owner == cid ||
+                  (owner.isEmpty && CharacterStore.I.isFirstCharacter);
+            })
             .toList();
         final texts = local.map((e) => e['text']).toSet();
         _items = [...local, ...remote.where((e) => !texts.contains((e['text'] ?? '').toString()))];
@@ -82,7 +99,7 @@ class _MemoryPageState extends State<MemoryPage> {
 
   Future<void> _add() async {
     final ctl = TextEditingController();
-    String category = '她的记忆';
+    String category = '角色记忆';
     final res = await showGlassDialog<(String, String)>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -96,7 +113,7 @@ class _MemoryPageState extends State<MemoryPage> {
                 spacing: 6,
                 runSpacing: 4,
                 children: [
-                  for (final c in ['她的记忆', '我们的日子', '她记着的事', '她自己的生活'])
+                  for (final c in ['角色记忆', '我们的日子', '记着的事', '日常'])
                     ChoiceChip(
                       label: Text(c, style: const TextStyle(fontSize: 11)),
                       selected: category == c,
@@ -147,7 +164,7 @@ class _MemoryPageState extends State<MemoryPage> {
         title: const Text('记忆'),
         actions: [
           IconButton(
-              tooltip: '让她记住一件事',
+              tooltip: '让角色记住一件事',
               onPressed: _add,
               icon: const Icon(Icons.add)),
         ],
@@ -185,8 +202,8 @@ class _MemoryPageState extends State<MemoryPage> {
                           children: [
                             for (final f in [
                               ('all', '全部'),
-                              ('auto', '她自己记的'),
-                              ('manual', '我让她记的'),
+                              ('auto', '自己记的'),
+                              ('manual', '我让记的'),
                             ])
                               Padding(
                                 padding: const EdgeInsets.only(right: 8),

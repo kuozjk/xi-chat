@@ -61,7 +61,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Map<String, dynamic>? _goal;
   bool _goalAvailable = true;
   bool _goalBusy = false;
-  Timer? _goalTimer;
   bool _hasMore = false;
   bool _loadingOlder = false;
   int? _olderBefore;
@@ -71,6 +70,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _offline = false;
   String? _patNotice;
   Timer? _patTimer;
+  Timer? _liveTimer;
+  Map<String, dynamic>? _pendingLive;
   bool _needPin = false;
   bool _engineWaiting = false;
   Timer? _engineRetry;
@@ -83,7 +84,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     _controller.addListener(_onDraftChanged);
-    _goalTimer = Timer.periodic(const Duration(seconds: 3), (_) => _loadGoal(silent: true));
+    // 目标状态走事件刷新（status/hello 时拉），不再 3 秒轮询
     XiNotify.chatOpen = true;
     XiNotify.unread.value = 0;
     _restoreDraft();
@@ -154,8 +155,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     XiNotify.chatOpen = false;
     WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
+    _liveTimer?.cancel();
     _draftTimer?.cancel();
-    _goalTimer?.cancel();
     _engineRetry?.cancel();
     try { XiPaths.file(_draftName).writeAsString(_controller.text); } catch (_) {}
     _controller.removeListener(_onDraftChanged);
@@ -223,7 +224,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: xi.soft,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(24),
         border: Border.all(
             color: Theme.of(context).brightness == Brightness.dark
                 ? const Color(0x33FFFFFF)
@@ -448,7 +449,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               Text('压缩只改“聊天上下文”，不会删长期记忆：人设、记忆、我们的日子、朋友圈都单独保存；开新聊天也共用同一份记忆。',
                   style: TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.muted)),
               const SizedBox(height: 6),
-              Text('想让她牢牢记住的事，直接说“记住：……”或去记忆页手动加一条。',
+              Text('想让角色牢牢记住的事，直接说“记住：……”或去记忆页手动加一条。',
                   style: TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.muted)),
               if (status.isNotEmpty)
                 Padding(
@@ -515,7 +516,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
       decoration: BoxDecoration(
         color: xi.soft,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(24),
         border: Border.all(
             color: Theme.of(context).brightness == Brightness.dark
                 ? const Color(0x33FFFFFF)
@@ -601,7 +602,36 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     await _start();
   }
 
+  Future<void> _ensureCharacterSession() async {
+    // 会话隔离：绑定会话必须是当前角色的，否则切回该角色的会话/新建
+    try {
+      final ch = CharacterStore.I.profile;
+      final info = await XiApi.I.sessionInfo();
+      final bound = (info['sessionId'] ?? '').toString();
+      if (bound.isNotEmpty && CharacterStore.I.ownsSession(bound)) {
+        _sessionId = bound;
+        return;
+      }
+      if (ch.activeSessionId.isNotEmpty && ch.activeSessionId != bound) {
+        await XiApi.I.setSession(ch.activeSessionId, characterId: ch.id);
+        _sessionId = ch.activeSessionId;
+        return;
+      }
+      if (bound.isNotEmpty && !CharacterStore.I.sessionClaimed(bound)) {
+        await CharacterStore.I.registerSession(bound);
+        _sessionId = bound;
+        return;
+      }
+      final sid = await XiApi.I.newSession(characterId: ch.id);
+      if (sid != null && sid.isNotEmpty) {
+        await CharacterStore.I.registerSession(sid);
+        _sessionId = sid;
+      }
+    } catch (_) {}
+  }
+
   Future<void> _start() async {
+    await _ensureCharacterSession();
     await _reload();
     await _sub?.cancel();
     _sub = XiApi.I.events().listen(_onEvent);
@@ -802,7 +832,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final page = await XiApi.I.historyPage(limit: 100);
       if (!mounted) return;
       final sid = (page['sessionId'] ?? '').toString();
-      if (sid.isNotEmpty) _sessionId = sid;
+      if (sid.isNotEmpty) {
+        _sessionId = sid;
+        if (!CharacterStore.I.sessionClaimed(sid)) {
+          CharacterStore.I.registerSession(sid);
+        }
+      }
       if (!_draftReady && _sessionId.isNotEmpty) {
         _draftReady = true;
         Future<void>.delayed(Duration.zero, _restoreDraft);
@@ -1071,6 +1106,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _reload();
         _loadMood();
         _loadQueue();
+        _loadGoal(silent: true);
       }
       if (prev == 'idle' && s == 'idle') _reload();
       return;
@@ -1079,6 +1115,32 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final m = ev['message'];
       if (m is! Map) return;
       final live = m['live'] == true;
+      if (live) {
+        // 流式合并刷新：80ms 内只刷最后一帧，避免逐 token 全页重建
+        _pendingLive = Map<String, dynamic>.from(ev);
+        _liveTimer ??= Timer(const Duration(milliseconds: 80), () {
+          _liveTimer = null;
+          final pending = _pendingLive;
+          _pendingLive = null;
+          if (pending != null && mounted) _applyMessageEvent(pending, live: true);
+        });
+        return;
+      }
+      _liveTimer?.cancel();
+      _liveTimer = null;
+      _pendingLive = null;
+      _applyMessageEvent(ev, live: false);
+      return;
+    }
+    if (type == 'hello') {
+      _reload();
+      _loadGoal(silent: true);
+    }
+  }
+
+  void _applyMessageEvent(Map<String, dynamic> ev, {required bool live}) {
+      final m = ev['message'];
+      if (m is! Map) return;
       final id = (m['id'] ?? '').toString();
       final role = (m['role'] ?? 'assistant').toString();
       final text = (m['text'] ?? '').toString().replaceFirst(RegExp(r'^\[\[time:[^\]]*\]\]\n?'), '');
@@ -1125,11 +1187,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         XiNotify.show(CharacterStore.I.profile.name, preview);
       }
       _maybeFollow();
-      return;
-    }
-    if (type == 'hello') {
-      _reload();
-    }
   }
 
   List<String> _split(String text) {
@@ -1413,7 +1470,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 color: Theme.of(context).brightness == Brightness.dark
                     ? const Color(0x33FF8A6B)
                     : const Color(0xB3FFE6D8),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(24),
                 border: Border.all(
                     color: Theme.of(context).brightness == Brightness.dark
                         ? const Color(0x3DFFFFFF)
@@ -1710,7 +1767,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
           decoration: BoxDecoration(
             color: xi.soft,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(24),
             border: Border.all(
                 color: Theme.of(context).brightness == Brightness.dark
                     ? const Color(0x33FFFFFF)
@@ -1910,7 +1967,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             children: [
               for (final e in emojis)
                 InkWell(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(24),
                   onTap: () {
                     _controller.text = _controller.text + e;
                     _controller.selection =
@@ -1942,7 +1999,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: xi.soft,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(24),
         border: Border.all(color: Colors.white.withValues(alpha: 0.6), width: 1),
       ),
       child: SingleChildScrollView(
@@ -1986,7 +2043,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           padding: const EdgeInsets.symmetric(horizontal: 8),
           decoration: BoxDecoration(
             color: xi.surface,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(24),
             border: Border.all(color: Colors.white.withValues(alpha: 0.7)),
           ),
           child: Row(
@@ -2047,7 +2104,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-          color: context.xi.soft, borderRadius: BorderRadius.circular(12)),
+          color: context.xi.soft, borderRadius: BorderRadius.circular(24)),
       child: Row(
         children: [
           Expanded(
@@ -2209,7 +2266,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       width: 11,
                       height: 11,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF3DDC97),
+                        color: XiApi.I.loggedIn ? const Color(0xFF3DDC97) : const Color(0xFFB0B7C3),
                         shape: BoxShape.circle,
                         border: Border.all(color: context.xi.bg, width: 2),
                       ),
@@ -2298,7 +2355,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                     decoration: BoxDecoration(
                       color: context.xi.surface,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: context.xi.line, width: 0.6),
                     ),
                     child: Text(_patNotice!,
@@ -2370,7 +2427,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 Padding(
               padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
               child: GlassBlur(
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(24),
                 blur: 14,
                 padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
                 child: Row(
@@ -2408,10 +2465,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         contentPadding:
                             const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(28),
+                            borderRadius: BorderRadius.circular(24),
                             borderSide: BorderSide(color: context.xi.line, width: 0.6)),
                         enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(28),
+                            borderRadius: BorderRadius.circular(24),
                             borderSide: BorderSide(color: context.xi.line, width: 0.6)),
                       ),
                     ),
@@ -2870,7 +2927,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
               color: mine ? Colors.white.withValues(alpha: 0.15) : context.xi.bg,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(24),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -2893,7 +2950,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         child: GestureDetector(
           onTap: () => _openImage(id),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(24),
             child: Image.network(
               '${XiApi.base}/api/att?id=$id',
               headers: {'cookie': XiApi.I.cookie ?? ''},
@@ -2915,7 +2972,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: mine ? Colors.white.withValues(alpha: 0.15) : context.xi.bg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(24),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

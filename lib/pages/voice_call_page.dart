@@ -10,7 +10,7 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 
-/// 简易语音通话：按住说话 → 识别发送 → 汐回复后朗读。
+/// 简易语音通话：按住说话 → 识别发送 → 角色回复后朗读。
 class VoiceCallPage extends StatefulWidget {
   const VoiceCallPage({super.key});
 
@@ -206,7 +206,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                 decoration: BoxDecoration(
                   color: xi.soft,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(24),
                 ),
                 child: Text(
                   _recording ? '正在听…' : (_thinking ? '对方正在回你…' : '通话中 ${_mmss(_seconds)}'),
@@ -219,7 +219,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   decoration: BoxDecoration(
                       color: xi.surface,
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: xi.line, width: 0.6)),
                   child: Text(_lastText,
                       maxLines: 3,

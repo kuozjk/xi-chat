@@ -3,6 +3,8 @@ import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../audio/xi_notify.dart';
 import '../character/character.dart';
+import '../character/character_switch.dart';
+import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../xi_paths.dart';
@@ -28,6 +30,7 @@ class _WelcomePageState extends State<WelcomePage> {
   int _perm = 1;
   bool _notifyOn = true;
   bool _busy = false;
+  String _voiceId = 'system';
 
   static const _perms = [
     ('read-only', '只看看', '只能看、查、说'),
@@ -113,7 +116,9 @@ class _WelcomePageState extends State<WelcomePage> {
       callUser: call,
       selfCall: t.selfCall,
       personaText: t.body,
+      voiceId: _voiceId,
     );
+    await AppPrefs.I.setTtsMode(_voiceId);
     await CharacterStore.I.save();
     if (_notifyOn) await XiNotify.request();
     try {
@@ -160,7 +165,7 @@ class _WelcomePageState extends State<WelcomePage> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: selected ? xi.soft : xi.surface,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(24),
           border: Border.all(
               color: selected ? xi.primary : xi.line,
               width: selected ? 1.2 : 0.6),
@@ -216,7 +221,7 @@ class _WelcomePageState extends State<WelcomePage> {
                     ? LinearGradient(colors: [xi.primary, xi.accent])
                     : null,
                 color: o.$1 == selected ? null : xi.surface,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(24),
                 border: Border.all(color: o.$1 == selected ? xi.primary : xi.line, width: 0.8),
               ),
               child: Text(o.$2,
@@ -242,13 +247,7 @@ class _WelcomePageState extends State<WelcomePage> {
           Text('选择一个模板，开始定制你的专属伙伴',
               style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 18),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
-            childAspectRatio: 1.5,
+          GridView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 10, crossAxisSpacing: 10, mainAxisExtent: 104 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6)),
             children: [
               for (var i = 0; i < kCharacterTemplates.length; i++)
                 _tplCard(context, i),
@@ -262,7 +261,7 @@ class _WelcomePageState extends State<WelcomePage> {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
             decoration: BoxDecoration(
               color: xi.surface,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(24),
               border: Border.all(color: xi.line, width: 0.7),
             ),
             child: TextField(
@@ -359,7 +358,7 @@ class _WelcomePageState extends State<WelcomePage> {
         const SizedBox(height: 18),
         Text('朗读', style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 8),
-        _chips<String>([('system', '手机自带声音')], 'system', (_) {}),
+        _chips<String>(kVoiceOptions, _voiceId, (v) => setState(() => _voiceId = v)),
         const SizedBox(height: 18),
         Text('默认权限', style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 8),
@@ -377,7 +376,7 @@ class _WelcomePageState extends State<WelcomePage> {
                         ? LinearGradient(colors: [xi.primary, xi.accent])
                         : null,
                     color: i == _perm ? null : xi.surface,
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(24),
                     border:
                         Border.all(color: i == _perm ? xi.primary : xi.line, width: 0.8),
                   ),
@@ -421,7 +420,7 @@ class _WelcomePageState extends State<WelcomePage> {
                 children: [
                   TideIconCircle(
                       size: 36,
-                      child: Text(initialOf(_nameCtl.text.trim().isEmpty ? '汐' : _nameCtl.text.trim()),
+                      child: Text(initialOf(_nameCtl.text.trim().isEmpty ? '角' : _nameCtl.text.trim()),
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
                   const SizedBox(width: 10),
                   Column(

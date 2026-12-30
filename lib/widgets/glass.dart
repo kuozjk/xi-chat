@@ -138,11 +138,15 @@ class GlassBlur extends StatelessWidget {
     if (disable) {
       return ClipRRect(borderRadius: r, child: body);
     }
-    return ClipRRect(
-      borderRadius: r,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-        child: body,
+    // 模糊克制：上限 14 且独立重绘层，滚动内容不跟着重绘
+    final sigma = blur.clamp(0.0, 14.0);
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: r,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: body,
+        ),
       ),
     );
   }

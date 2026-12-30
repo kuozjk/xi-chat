@@ -59,7 +59,7 @@ class XiApiException implements Exception {
 }
 
 
-/// 汐网关（xiaoxi-unify）的 /api 客户端：登录、历史、发送、事件流。
+/// XiCore 网关（xiaoxi-unify）的 /api 客户端：登录、历史、发送、事件流。
 class XiApi {
   static final XiApi I = XiApi._();
   XiApi._() {
@@ -185,8 +185,8 @@ class XiApi {
       } catch (_) {
         throw XiApiException.fromStatus(res.statusCode, null);
       }
-      if (res.statusCode != 200) {
-        throw XiApiException.fromStatus(res.statusCode, j['error']?.toString());
+      if (res.statusCode != 200 || j['ok'] == false) {
+        throw XiApiException.fromStatus(res.statusCode == 200 ? 500 : res.statusCode, j['error']?.toString());
       }
       lastError = null;
       return j;
@@ -235,7 +235,9 @@ class XiApi {
       req.headers.contentType = ContentType.json;
       if (_cookie != null) req.headers.set('cookie', _cookie!);
       req.write('{}');
-      await (await req.close()).drain<void>();
+      final res = await req.close();
+      await res.drain<void>();
+      if (res.statusCode != 200) throw XiApiException.fromStatus(res.statusCode, '没停下来');
     }(), const Duration(seconds: 10));
   }
 
@@ -254,9 +256,9 @@ class XiApi {
       } catch (_) {
         throw XiApiException.fromStatus(res.statusCode, null);
       }
-      if (res.statusCode != 200 || j is! Map) {
+      if (res.statusCode != 200 || j is! Map || j['ok'] == false) {
         throw XiApiException.fromStatus(
-            res.statusCode, j is Map ? j['error']?.toString() : null);
+            res.statusCode == 200 ? 500 : res.statusCode, j is Map ? j['error']?.toString() : null);
       }
       lastError = null;
       return Map<String, dynamic>.from(j);
@@ -429,8 +431,8 @@ class XiApi {
 
   Future<Map<String, dynamic>> clearMemory() => _post('/api/memory/clear', {});
 
-  Future<Map<String, dynamic>> momentPost(String text) =>
-      _post('/api/moment/new', {'text': text});
+  Future<Map<String, dynamic>> momentPost(String text, {String characterId = ''}) =>
+      _post('/api/moment/new', {'text': text, if (characterId.isNotEmpty) 'characterId': characterId});
 
   Future<Map<String, dynamic>> memoryAdd(String text, {String category = ''}) =>
       _post('/api/memory/add', {'text': text, if (category.isNotEmpty) 'category': category});
@@ -450,15 +452,30 @@ class XiApi {
   Future<Map<String, dynamic>> memoryDelete(String id) =>
       _post('/api/memory/delete', {'id': id});
 
-  Future<Map<String, dynamic>> moments() => _get('/api/moments');
+  Future<Map<String, dynamic>> moments({String characterId = '', bool includeLegacy = false}) {
+    final q = <String>[
+      if (characterId.isNotEmpty) 'characterId=${Uri.encodeQueryComponent(characterId)}',
+      if (includeLegacy) 'legacy=1',
+    ].join('&');
+    return _get(q.isEmpty ? '/api/moments' : '/api/moments?$q');
+  }
 
-  Future<Map<String, dynamic>> momentNew() => _post('/api/moment/new', {});
+  Future<Map<String, dynamic>> momentNew({String characterId = '', String characterName = ''}) =>
+      _post('/api/moment/new', {
+        if (characterId.isNotEmpty) 'characterId': characterId,
+        if (characterName.isNotEmpty) 'characterName': characterName,
+      });
 
-  Future<Map<String, dynamic>> momentLike(String id) =>
-      _post('/api/moment/like', {'id': id});
+  Future<Map<String, dynamic>> momentLike(String id, {String characterId = ''}) =>
+      _post('/api/moment/like', {'id': id, if (characterId.isNotEmpty) 'characterId': characterId});
 
-  Future<Map<String, dynamic>> momentComment(String id, String text) =>
-      _post('/api/moment/comment', {'id': id, 'text': text});
+  Future<Map<String, dynamic>> momentComment(String id, String text,
+          {String characterId = '', String characterName = ''}) =>
+      _post('/api/moment/comment', {
+        'id': id, 'text': text,
+        if (characterId.isNotEmpty) 'characterId': characterId,
+        if (characterName.isNotEmpty) 'characterName': characterName,
+      });
 
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
 
@@ -467,14 +484,19 @@ class XiApi {
 
   Future<Map<String, dynamic>> sessionInfo() => _get('/api/session');
 
-  Future<Map<String, dynamic>> sessionsRaw() => _get('/api/sessions');
+  Future<Map<String, dynamic>> sessionsRaw({String characterId = ''}) => _get(
+      characterId.isEmpty ? '/api/sessions' : '/api/sessions?characterId=${Uri.encodeQueryComponent(characterId)}');
 
-  Future<void> setSession(String sessionId) async {
-    await _post('/api/session', {'sessionId': sessionId});
+  Future<void> setSession(String sessionId, {String characterId = ''}) async {
+    await _post('/api/session', {
+      'sessionId': sessionId,
+      if (characterId.isNotEmpty) 'characterId': characterId,
+    });
   }
 
-  Future<String?> newSession() async {
-    final j = await _post('/api/session/new', {});
+  Future<String?> newSession({String characterId = ''}) async {
+    final j = await _post('/api/session/new',
+        {if (characterId.isNotEmpty) 'characterId': characterId});
     final id = (j['sessionId'] ?? '').toString();
     return id.isEmpty ? null : id;
   }

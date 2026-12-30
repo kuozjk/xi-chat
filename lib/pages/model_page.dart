@@ -244,7 +244,7 @@ class _ModelPageState extends State<ModelPage> {
         decoration: BoxDecoration(
           gradient: selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
           color: selected ? null : xi.soft,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(24),
           border: Border.all(
               color: selected
                   ? Colors.white.withValues(alpha: 0.5)
@@ -279,7 +279,7 @@ class _ModelPageState extends State<ModelPage> {
                       ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
                       : const [Color(0xE0FFFFFF), Color(0xB0FFFFFF)],
                 ),
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(24),
           border: Border.all(
               color: selected
                   ? xi.primary
@@ -406,13 +406,7 @@ class _ModelPageState extends State<ModelPage> {
                             style: TextStyle(fontSize: 12, color: xi.muted)),
                       )
                     else
-                      GridView.count(
-                        crossAxisCount: 2,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        mainAxisSpacing: 8,
-                        crossAxisSpacing: 8,
-                        childAspectRatio: 1.6,
+                      GridView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 8, crossAxisSpacing: 8, mainAxisExtent: 96 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6)),
                         children: [
                           for (final m in models)
                             _modelCard(ctx, m, (m['id'] ?? '').toString() == selModel,
@@ -444,19 +438,12 @@ class _ModelPageState extends State<ModelPage> {
                         height: 46,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(23),
+                          borderRadius: BorderRadius.circular(24),
                           gradient: LinearGradient(colors: [xi.primary, xi.accent]),
                         ),
                         child: const Text('保存',
                             style: TextStyle(
                                 fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white)),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Center(
-                      child: TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: Text('管理模型 ›', style: TextStyle(color: xi.primary, fontSize: 12)),
                       ),
                     ),
                   ],
@@ -979,7 +966,7 @@ class _ModelPageState extends State<ModelPage> {
                                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                                     decoration: BoxDecoration(
                                       color: ctx.xi.soft,
-                                      borderRadius: BorderRadius.circular(16),
+                                      borderRadius: BorderRadius.circular(24),
                                       border: Border.all(
                                           color: Theme.of(ctx).brightness == Brightness.dark
                                               ? const Color(0x33FFFFFF)
@@ -1050,13 +1037,7 @@ class _ModelPageState extends State<ModelPage> {
   Widget _presetGrid(BuildContext context, String category, List<(String, String, String)> presets) {
     final xi = context.xi;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 8,
-      crossAxisSpacing: 8,
-      childAspectRatio: 2.5,
+    return GridView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 8, crossAxisSpacing: 8, mainAxisExtent: 64 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6)),
       children: [
         for (final p in presets)
           GestureDetector(
@@ -1075,7 +1056,7 @@ class _ModelPageState extends State<ModelPage> {
                       ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
                       : const [Color(0xE0FFFFFF), Color(0xB0FFFFFF)],
                 ),
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(24),
                 border: Border.all(
                     color: dark ? const Color(0x33FFFFFF) : const Color(0xE6FFFFFF)),
               ),
@@ -1125,7 +1106,7 @@ class _ModelPageState extends State<ModelPage> {
     return TideCard(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: InkWell(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(24),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1165,12 +1146,8 @@ class _ModelPageState extends State<ModelPage> {
     final curModel = (cur?['model'] ?? cur?['modelId'] ?? cur?['id'] ?? '').toString();
     final showProvider = dProvider.isNotEmpty ? dProvider : curProvider;
     final showModel = dModel.isNotEmpty ? dModel : curModel;
-    final subRows = _flows.isEmpty
-        ? const <(String, String, String)>[
-            ('ChatGPT（订阅）', 'llm-pi-ai/openai-codex', ''),
-            ('Claude（订阅）', 'llm-pi-ai/anthropic', ''),
-          ]
-        : _flows
+    // 订阅入口只在引擎真的提供了登录流程时才显示，不摆伪入口
+    final subRows = _flows
             .where((f) {
               final k = (f['key'] ?? '').toString();
               return k.contains('openai-codex') || k.contains('anthropic');
@@ -1214,7 +1191,7 @@ class _ModelPageState extends State<ModelPage> {
                         padding: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
                           color: xi.soft,
-                          borderRadius: BorderRadius.circular(23),
+                          borderRadius: BorderRadius.circular(24),
                           border: Border.all(
                               color: Theme.of(context).brightness == Brightness.dark
                                   ? const Color(0x33FFFFFF)
@@ -1233,7 +1210,7 @@ class _ModelPageState extends State<ModelPage> {
                                     gradient: !fixed
                                         ? null
                                         : null,
-                                    borderRadius: BorderRadius.circular(19),
+                                    borderRadius: BorderRadius.circular(24),
                                   ),
                                   child: Text('沿用上次',
                                       style: TextStyle(
@@ -1253,7 +1230,7 @@ class _ModelPageState extends State<ModelPage> {
                                         ? LinearGradient(colors: [xi.primary, xi.accent])
                                         : null,
                                     color: fixed ? null : Colors.transparent,
-                                    borderRadius: BorderRadius.circular(19),
+                                    borderRadius: BorderRadius.circular(24),
                                   ),
                                   child: Text('固定默认',
                                       style: TextStyle(
@@ -1341,6 +1318,7 @@ class _ModelPageState extends State<ModelPage> {
                           ],
                         ),
                       ),
+                      if (subRows.isNotEmpty) ...[
                       TideSectionTitle('订阅', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                       TideCard(
                         padding: const EdgeInsets.symmetric(vertical: 2),
@@ -1369,12 +1347,7 @@ class _ModelPageState extends State<ModelPage> {
                                           break;
                                         }
                                       }
-                                      if (f != null) {
-                                        _startAuth(f);
-                                      } else {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('这个订阅登录还没准备好')));
-                                      }
+                                      if (f != null) _startAuth(f);
                                     }),
                                 onTap: () {
                                   Map<String, dynamic>? f;
@@ -1384,18 +1357,14 @@ class _ModelPageState extends State<ModelPage> {
                                       break;
                                     }
                                   }
-                                  if (f != null) {
-                                    _startAuth(f);
-                                  } else {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('这个订阅登录还没准备好')));
-                                  }
+                                  if (f != null) _startAuth(f);
                                 },
                               ),
                             ],
                           ],
                         ),
                       ),
+                      ],
                       TideSectionTitle('常用服务', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),

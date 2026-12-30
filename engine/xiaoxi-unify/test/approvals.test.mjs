@@ -52,7 +52,7 @@ test('broadcasts to listener and resolves with decision', async () => {
 
 test('autoAllow short-circuits and logs auto', async () => {
   const plugin = makePlugin('s1')
-  plugin.approvals.autoAllow.add('s1')
+  plugin.approvals.autoAllow.set('s1',{toolName:'bash',expiresAt:Date.now()+60000})
   const out = await handleApprovalRequest(plugin, makeReq('s1'), async () => 'rejected')
   assert.equal(out, 'allowed-once')
   assert.equal(plugin.approvals.log.at(-1).auto, true)
@@ -69,4 +69,12 @@ test('signal abort settles cancelled', async () => {
   ac.abort()
   assert.equal(await p, 'cancelled')
   assert.equal(plugin.approvals.pending.size, 0)
+})
+
+test('autoAllow expired or other tool does not short-circuit', async () => {
+  const plugin = makePlugin('s1')
+  plugin.approvals.autoAllow.set('s1',{toolName:'bash',expiresAt:Date.now()-1})
+  assert.equal(await handleApprovalRequest(plugin, makeReq('s1'), async () => 'rejected'), 'rejected')
+  plugin.approvals.autoAllow.set('s1',{toolName:'other',expiresAt:Date.now()+60000})
+  assert.equal(await handleApprovalRequest(plugin, makeReq('s1'), async () => 'rejected'), 'rejected')
 })

@@ -669,11 +669,11 @@ class MainActivity : FlutterActivity() {
                         try {
                             val km = getSystemService(android.app.KeyguardManager::class.java)
                             if (km == null || !km.isDeviceSecure) {
-                                result.success(true)
+                                result.success(false)
                             } else {
                                 val intent = km.createConfirmDeviceCredentialIntent("验证是你", "验证后才能打开密码本")
                                 if (intent == null) {
-                                    result.success(true)
+                                    result.success(false)
                                 } else if (pendingVerifyResult != null) {
                                     result.error("busy", "正在验证", null)
                                 } else {
@@ -961,8 +961,15 @@ class MainActivity : FlutterActivity() {
                         catch (e: Exception) { result.error("secure_config", e.message, null) }
                     }
                     "getOwnPin" -> {
-                        val f = java.io.File(filesDir, "engine-pin.txt")
-                        result.success(if (f.exists()) f.readText().trim() else "")
+                        var pin = xiSecureConfigGet(this, "engine_pin")
+                        if (pin.isEmpty()) {
+                            val f = java.io.File(filesDir, "engine-pin.txt")
+                            if (f.exists()) {
+                                pin = f.readText().trim()
+                                if (pin.isNotEmpty()) { xiSecureConfigSet(this, "engine_pin", pin); f.delete() }
+                            }
+                        }
+                        result.success(pin)
                     }
                     else -> result.notImplemented()
                 }
@@ -1011,8 +1018,9 @@ private fun xiVaultRead(ctx: android.content.Context): org.json.JSONArray {
         val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         c.init(javax.crypto.Cipher.DECRYPT_MODE, xiVaultKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
         org.json.JSONArray(String(c.doFinal(data), Charsets.UTF_8))
-    } catch (_: Exception) {
-        org.json.JSONArray()
+    } catch (e: Exception) {
+        try { f.copyTo(java.io.File(ctx.filesDir, "vault.dat.corrupt"), overwrite = false) } catch (_: Exception) {}
+        throw IllegalStateException("密码本数据损坏，已保留原文件")
     }
 }
 
@@ -1021,7 +1029,9 @@ private fun xiVaultWrite(ctx: android.content.Context, arr: org.json.JSONArray) 
     c.init(javax.crypto.Cipher.ENCRYPT_MODE, xiVaultKey())
     val ct = c.doFinal(arr.toString().toByteArray(Charsets.UTF_8))
     val out = c.iv + ct
-    xiVaultFile(ctx).writeText(android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP))
+    val tmp = java.io.File(ctx.filesDir, "vault.dat.tmp")
+    tmp.writeText(android.util.Base64.encodeToString(out, android.util.Base64.NO_WRAP))
+    if (!tmp.renameTo(xiVaultFile(ctx))) throw IllegalStateException("密码本保存失败")
 }
 
 
@@ -1081,7 +1091,7 @@ private fun xiSecureConfigRead(ctx: android.content.Context): org.json.JSONObjec
         org.json.JSONObject(String(c.doFinal(raw.copyOfRange(12, raw.size)), Charsets.UTF_8))
     } catch (_: Exception) { org.json.JSONObject() }
 }
-private fun xiSecureConfigSet(ctx: android.content.Context, key: String, value: String) {
+internal fun xiSecureConfigSet(ctx: android.content.Context, key: String, value: String) {
     require(key.isNotBlank()) { "missing key" }
     val obj = xiSecureConfigRead(ctx).put(key, value)
     val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
@@ -1093,5 +1103,5 @@ private fun xiSecureConfigSet(ctx: android.content.Context, key: String, value: 
         xiSecureConfigFile(ctx).writeText(tmp.readText()); tmp.delete()
     }
 }
-private fun xiSecureConfigGet(ctx: android.content.Context, key: String): String =
+internal fun xiSecureConfigGet(ctx: android.content.Context, key: String): String =
     xiSecureConfigRead(ctx).optString(key, "")

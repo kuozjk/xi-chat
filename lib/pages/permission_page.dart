@@ -115,7 +115,7 @@ class _PermissionPageState extends State<PermissionPage> {
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                        color: xi.soft, borderRadius: BorderRadius.circular(12)),
+                        color: xi.soft, borderRadius: BorderRadius.circular(24)),
                     child: Text(_error, style: TextStyle(fontSize: 13, color: xi.text)),
                   ),
                   const SizedBox(height: 8),

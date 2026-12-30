@@ -254,3 +254,35 @@ class TideListTile extends StatelessWidget {
     );
   }
 }
+
+/// 胶囊标签（当前角色 / 模板名 / 状态）。
+class TideCapsuleTag extends StatelessWidget {
+  final String label;
+  final bool filled;
+  final IconData? icon;
+  const TideCapsuleTag(this.label, {super.key, this.filled = false, this.icon});
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        gradient: filled ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
+        color: filled ? null : xi.soft,
+        borderRadius: BorderRadius.circular(999),
+        border: filled ? null : Border.all(color: xi.line, width: 0.7),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (icon != null) ...[
+          Icon(icon, size: 11, color: filled ? Colors.white : xi.primary),
+          const SizedBox(width: 4),
+        ],
+        Text(label,
+            style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: filled ? Colors.white : xi.primary)),
+      ]),
+    );
+  }
+}

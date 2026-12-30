@@ -254,7 +254,7 @@ class EngineService : Service() {
                 pinFile.writeText((100000 + java.security.SecureRandom().nextInt(900000)).toString())
             }
             try {
-                File(filesDir, "engine-pin.txt").writeText(pinFile.readText().trim())
+                xiSecureConfigSet(this, "engine_pin", pinFile.readText().trim()); File(filesDir, "engine-pin.txt").delete()
             } catch (_: Exception) {}
             val patch = File(rootfs, "root/.xiaoxi-custom.patch.yml")
             if (!patch.exists()) patch.writeText("[]\n")
@@ -311,7 +311,6 @@ class EngineService : Service() {
                 "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                 "LANG=C.UTF-8", "TERM=xterm", "TMPDIR=/tmp", "DSH_HOME=/root/.dsh",
                 // 通用版不内置任何模型密钥：用户在应用内配置自己的账号/密钥
-                "DEEPSEEK_API_KEY=", "XIAOXI_LLM_API_KEY=",
                 "XIAOXI_WEB_TOKEN=" + webToken(),
                 "/bin/sh", "-c", cmd
             ).redirectErrorStream(true)

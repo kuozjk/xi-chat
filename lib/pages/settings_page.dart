@@ -57,7 +57,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _refreshEngineStatus();
     _enginePoll = Timer.periodic(const Duration(seconds: 2), (_) {
       final s = _engineState;
-      if (s.contains('失败') || s.contains('退出') || (s.contains('已就绪') || s.contains('已启动'))) return;
+      if (s.contains('失败') || s.contains('退出') || (s.contains('已就绪') || s.contains('已启动'))) { _enginePoll?.cancel(); return; }
       if (s.isEmpty || s.contains('启动') || s.contains('准备') || s.contains('解包') || s.contains('铺设')) {
         _refreshEngineStatus();
       }
@@ -281,7 +281,7 @@ class _SettingsPageState extends State<SettingsPage> {
       if (b64.isEmpty) throw Exception('读不到文件内容');
       final text = utf8.decode(base64Decode(b64));
       final j = jsonDecode(text);
-      if (j is! Map<String, dynamic>) throw Exception('不是小汐的备份文件');
+      if (j is! Map<String, dynamic>) throw Exception('不是 XiCore 的备份文件');
       final res = await XiApi.I.restoreAll(j);
       final re = res['restored'];
       final m = re is Map ? re : const {};
@@ -585,14 +585,6 @@ class _SettingsPageState extends State<SettingsPage> {
                       trailing: _engineState.isEmpty
                           ? '查看'
                           : ((_engineState.contains('已就绪') || _engineState.contains('已启动')) ? '运行中' : '查看')),
-                  _line(context),
-                  _cardNav(context, Icons.hub_outlined, '远程主机', null, () async {
-                    await Clipboard.setData(const ClipboardData(text: 'http://127.0.0.1:3083'));
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('地址复制好了')));
-                    }
-                  }, trailing: '127.0.0.1'),
                 ],
               ),
             ),

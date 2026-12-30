@@ -11,7 +11,8 @@ import '../widgets/tide.dart';
 import '../theme/theme_controller.dart';
 import '../character/character.dart';
 import 'about_page.dart';
-import 'my_xi_page.dart';
+import 'characters_page.dart';
+import '../memory/local_memory.dart';
 import 'notification_page.dart';
 import 'our_days_page.dart';
 import 'chat_page.dart';
@@ -154,7 +155,7 @@ children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
                   decoration: BoxDecoration(
                     color: context.xi.surface,
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(24),
                     border: Border.all(
                         color: Theme.of(context).brightness == Brightness.dark
                             ? const Color(0x33FFFFFF)
@@ -216,7 +217,7 @@ class _TideNavBar extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
         child: GlassBlur(
-          borderRadius: BorderRadius.circular(29),
+          borderRadius: BorderRadius.circular(24),
           blur: 14,
           child: SizedBox(
             height: 58,
@@ -225,14 +226,14 @@ class _TideNavBar extends StatelessWidget {
               for (var i = 0; i < items.length; i++)
                 Expanded(
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(29),
+                    borderRadius: BorderRadius.circular(24),
                     onTap: () => onChanged(i),
                     child: Center(
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
                         decoration: BoxDecoration(
                           color: index == i ? xi.soft : Colors.transparent,
-                          borderRadius: BorderRadius.circular(21),
+                          borderRadius: BorderRadius.circular(24),
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -335,7 +336,7 @@ class _RoundIconButton extends StatelessWidget {
 class _TideAvatar extends StatelessWidget {
   final double size;
   final String text;
-  const _TideAvatar({this.size = 40, this.text = '汐'});
+  const _TideAvatar({this.size = 40, this.text = '角'});
 
   @override
   Widget build(BuildContext context) {
@@ -377,11 +378,17 @@ class _ChatsTabState extends State<_ChatsTab> {
   @override
   void initState() {
     super.initState();
+    CharacterStore.I.addListener(_onCharacterChanged);
     _load();
+  }
+
+  void _onCharacterChanged() {
+    if (mounted) _load();
   }
 
   @override
   void dispose() {
+    CharacterStore.I.removeListener(_onCharacterChanged);
     _retry?.cancel();
     super.dispose();
   }
@@ -407,32 +414,41 @@ class _ChatsTabState extends State<_ChatsTab> {
       return;
     }
     try {
-      final j = await XiApi.I.sessionsRaw();
+      final j = await XiApi.I.sessionsRaw(characterId: CharacterStore.I.profile.id);
       if (!mounted) return;
       final items = (j['items'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
+      // 会话隔离：旧会话首次归给当前角色，之后只显示当前角色的会话
+      await CharacterStore.I.claimLegacySessions(
+          items.map((e) => e['sessionId'].toString()).toList());
+      final mine = items
+          .where((e) => CharacterStore.I.ownsSession(e['sessionId'].toString()))
+          .toList();
+      if (!mounted) return;
       setState(() {
         _loggedIn = true;
         _loading = false;
-        _items = items;
+        _items = mine;
         _bound = (j['bound'] ?? '').toString();
       });
     } catch (_) {
       if (mounted) {
         setState(() {
           _loading = false;
-          _loggedIn = true;
+          _loggedIn = false;
         });
+        _scheduleRetry();
       }
     }
   }
 
   Future<void> _open(String? sessionId) async {
     if (sessionId != null) {
+      await CharacterStore.I.registerSession(sessionId);
       try {
-        await XiApi.I.setSession(sessionId);
+        await XiApi.I.setSession(sessionId, characterId: CharacterStore.I.profile.id);
       } catch (_) {}
     }
     if (!mounted) return;
@@ -446,7 +462,8 @@ class _ChatsTabState extends State<_ChatsTab> {
       return;
     }
     try {
-      final id = await XiApi.I.newSession();
+      final id = await XiApi.I.newSession(characterId: CharacterStore.I.profile.id);
+      if (id != null) await CharacterStore.I.registerSession(id);
       if (!mounted) return;
       await _open(id);
     } catch (_) {
@@ -617,7 +634,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                             ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
                             : const [Color(0xE0FFFFFF), Color(0xB0FFFFFF)],
                       ),
-                      borderRadius: BorderRadius.circular(23),
+                      borderRadius: BorderRadius.circular(24),
                       border: Border.all(
                           color: Theme.of(context).brightness == Brightness.dark
                               ? const Color(0x33FFFFFF)
@@ -639,7 +656,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                 outline: false,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const MyXiPage()),
+                  MaterialPageRoute(builder: (_) => const CharactersPage()),
                 ),
                 child: Row(
                   children: [
@@ -686,7 +703,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                       decoration: BoxDecoration(
                         color: xi.surface,
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(24),
                         border: Border.all(color: xi.line, width: 0.7),
                       ),
                       child: Text('切换',
@@ -767,19 +784,42 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   @override
   void initState() {
     super.initState();
+    CharacterStore.I.addListener(_onCharacterChanged);
     _load();
+  }
+
+  void _onCharacterChanged() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    CharacterStore.I.removeListener(_onCharacterChanged);
+    super.dispose();
+  }
+
+  Future<Map<String, dynamic>> _fetchMoments() => XiApi.I.moments(
+      characterId: CharacterStore.I.profile.id,
+      includeLegacy: CharacterStore.I.isFirstCharacter);
+
+  List<Map<String, dynamic>> _filterMoments(List<Map<String, dynamic>> items) {
+    final cid = CharacterStore.I.profile.id;
+    return items.where((m) {
+      final owner = (m['characterId'] ?? '').toString();
+      return owner == cid || (owner.isEmpty && CharacterStore.I.isFirstCharacter);
+    }).toList();
   }
 
   Future<void> _load() async {
     await XiAutoLogin.ensure();
     try {
-      final j = await XiApi.I.moments();
+      final j = await _fetchMoments();
       if (!mounted) return;
       setState(() {
-        _items = (j['items'] as List? ?? const [])
+        _items = _filterMoments((j['items'] as List? ?? const [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+            .toList());
         _busy = j['busy'] == true;
         _loading = false;
         _err = '';
@@ -799,13 +839,13 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     Future<void>.delayed(const Duration(seconds: 3), () async {
       if (!mounted) return;
       try {
-        final j = await XiApi.I.moments();
+        final j = await _fetchMoments();
         if (!mounted) return;
         setState(() {
-          _items = (j['items'] as List? ?? const [])
+          _items = _filterMoments((j['items'] as List? ?? const [])
               .whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e))
-              .toList();
+              .toList());
           _busy = j['busy'] == true;
         });
         if (_busy) _watch();
@@ -815,7 +855,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   Future<void> _newMoment() async {
     try {
-      await XiApi.I.momentNew();
+      await XiApi.I.momentNew(characterId: CharacterStore.I.profile.id, characterName: CharacterStore.I.profile.name);
       if (mounted) {
         setState(() => _busy = true);
         _watch();
@@ -850,7 +890,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     );
     if (text == null || text.isEmpty) return;
     try {
-      await XiApi.I.momentPost(text);
+      await XiApi.I.momentPost(text, characterId: CharacterStore.I.profile.id);
       await _load();
     } catch (e) {
       if (mounted) {
@@ -862,7 +902,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   Future<void> _like(Map<String, dynamic> m) async {
     try {
-      await XiApi.I.momentLike((m['id'] ?? '').toString());
+      await XiApi.I.momentLike((m['id'] ?? '').toString(), characterId: CharacterStore.I.profile.id);
       await _load();
     } catch (e) {
       if (mounted) {
@@ -890,7 +930,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     );
     if (text == null || text.isEmpty) return;
     try {
-      await XiApi.I.momentComment((m['id'] ?? '').toString(), text);
+      await XiApi.I.momentComment((m['id'] ?? '').toString(), text, characterId: CharacterStore.I.profile.id, characterName: CharacterStore.I.profile.name);
       await _load();
     } catch (e) {
       if (mounted) {
@@ -949,24 +989,33 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                 style: TextStyle(color: xi.muted)),
                           ),
                         )
-                      : ListView(
+                      : ListView.builder(
                           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                          children: [
-                            if (_busy)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 8, left: 4),
-                                child: Text('${ch.name}正在写一条新动态…',
-                                    style: TextStyle(fontSize: 12, color: xi.muted)),
-                              ),
-                            if (_items.isEmpty && !_busy)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 60),
-                                child: Center(
-                                    child: Text('${ch.name}还没有发过动态',
-                                        style: TextStyle(color: xi.muted))),
-                              ),
-                            for (final m in _items)
-                              TideCard(
+                          cacheExtent: 600,
+                          itemCount: _items.length + 1,
+                          itemBuilder: (context, index) {
+                            if (index == 0) {
+                              return Column(children: [
+                                if (_busy)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8, left: 4),
+                                    child: Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text('${ch.name}正在写一条新动态…',
+                                          style: TextStyle(fontSize: 12, color: xi.muted)),
+                                    ),
+                                  ),
+                                if (_items.isEmpty && !_busy)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 60),
+                                    child: Center(
+                                        child: Text('${ch.name}还没有发过动态',
+                                            style: TextStyle(color: xi.muted))),
+                                  ),
+                              ]);
+                            }
+                            final m = _items[index - 1];
+                            return TideCard(
                                 margin: const EdgeInsets.only(bottom: 10),
                                 padding: const EdgeInsets.all(14),
                                 child: Column(
@@ -1038,8 +1087,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                       ),
                                   ],
                                 ),
-                              ),
-                          ],
+                            );
+                          },
                         ),
             ),
           ],
@@ -1075,9 +1124,10 @@ class _MeTabState extends State<_MeTab> {
 
   Future<void> _loadMemCount() async {
     try {
-      final j = await XiApi.I.memory();
+      await LocalMemoryStore.load();
       if (!mounted) return;
-      setState(() => _memCount = (j['items'] as List? ?? const []).length);
+      setState(() => _memCount =
+          LocalMemoryStore.forCharacter(CharacterStore.I.profile.id).length);
     } catch (_) {}
   }
 
@@ -1204,7 +1254,7 @@ class _MeTabState extends State<_MeTab> {
                 child: Container(
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(22),
+                    borderRadius: BorderRadius.circular(24),
                     gradient: const LinearGradient(
                         colors: [Color(0xFF1B7D8F), Color(0xFF2E9FB5)]),
                   ),
@@ -1213,20 +1263,7 @@ class _MeTabState extends State<_MeTab> {
                     children: [
                       Row(
                         children: [
-                          Container(
-                            width: 60,
-                            height: 60,
-                            alignment: Alignment.center,
-                            decoration: const BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Color(0xFFE4F7FA),
-                            ),
-                            child: Text(ch.initial,
-                                style: const TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF165868))),
-                          ),
+                          CharacterAvatar(character: ch, size: 60),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
@@ -1249,7 +1286,7 @@ class _MeTabState extends State<_MeTab> {
                                           horizontal: 10, vertical: 3),
                                       decoration: BoxDecoration(
                                         color: Colors.white,
-                                        borderRadius: BorderRadius.circular(12),
+                                        borderRadius: BorderRadius.circular(24),
                                       ),
                                       child: Text(ch.relation,
                                           style: const TextStyle(
@@ -1289,7 +1326,7 @@ class _MeTabState extends State<_MeTab> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('此刻的她', style: TextStyle(fontSize: 12, color: xi.muted)),
+                    Text('此刻', style: TextStyle(fontSize: 12, color: xi.muted)),
                     const SizedBox(height: 10),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1341,11 +1378,19 @@ class _MeTabState extends State<_MeTab> {
                   ],
                 ),
               ),
-              TideSectionTitle('她的事', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              TideSectionTitle('角色的事', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.people_outline, size: 16)),
+                      title: '全部角色',
+                      trailingText: '${CharacterStore.I.characters.length} 个',
+                      onTap: () => _open(const CharactersPage()),
+                    ),
+                    _divider(context),
                     TideListTile(
                       leading: TideIconCircle(
                           child: Icon(Icons.face_outlined, size: 16)),

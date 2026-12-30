@@ -1,6 +1,4 @@
 import '../widgets/tr_text.dart';
-import '../api/xi_auto_login.dart';
-import '../api/xi_api.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../character/character.dart';
@@ -19,7 +17,6 @@ class _PersonaPageState extends State<PersonaPage> {
   String _name = '';
   String _text = '';
   String _mode = '';
-  List<Map<String, dynamic>> _list = const [];
 
   @override
   void initState() {
@@ -28,29 +25,16 @@ class _PersonaPageState extends State<PersonaPage> {
   }
 
   Future<void> _load() async {
-    await XiAutoLogin.ensure();
-    try {
-      final j = await XiApi.I.persona();
-      if (!mounted) return;
-      setState(() {
-        _name = (j['name'] ?? '').toString();
-        _text = (j['text'] ?? '').toString();
-        _mode = (j['mode'] ?? '').toString();
-        _list = (j['list'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        _loading = false;
-        _err = '';
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _err = '$e';
-        });
-      }
-    }
+    // 人设以当前角色本地档案为准（隔离），引擎只是被推送的一份副本
+    final ch = CharacterStore.I.profile;
+    if (!mounted) return;
+    setState(() {
+      _name = ch.name;
+      _text = ch.personaText;
+      _mode = ch.template.name;
+      _loading = false;
+      _err = '';
+    });
   }
 
   Future<void> _edit() async {
@@ -90,7 +74,10 @@ class _PersonaPageState extends State<PersonaPage> {
     );
     if (ok != true) return;
     try {
-      await XiApi.I.savePersona(nameCtl.text, textCtl.text);
+      final ch = CharacterStore.I.profile;
+      if (nameCtl.text.trim().isNotEmpty) ch.name = nameCtl.text.trim();
+      ch.personaText = textCtl.text;
+      await CharacterStore.I.save();
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -139,7 +126,7 @@ class _PersonaPageState extends State<PersonaPage> {
                         style: TextStyle(
                             fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
                     const SizedBox(height: 6),
-                    Text('现在用的是：${_name.isEmpty ? '（没设置）' : _name}',
+                    Text('当前角色：${_name.isEmpty ? '（没设置）' : _name} · 模板 $_mode',
                         style: TextStyle(fontSize: 14, color: xi.muted)),
                     const SizedBox(height: 12),
                     TideCard(

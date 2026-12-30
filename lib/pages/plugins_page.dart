@@ -125,6 +125,23 @@ class _PluginsPageState extends State<PluginsPage> {
                               (sk['description'] ?? '').toString(),
                               (sk['whenToUse'] ?? '').toString(),
                             ].where((t) => t.isNotEmpty).join(' · '),
+                            onTap: () => showGlassDialog<void>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: Text((sk['name'] ?? '').toString()),
+                                content: Text([
+                                  (sk['description'] ?? '').toString(),
+                                  if ((sk['whenToUse'] ?? '').toString().isNotEmpty)
+                                    '什么时候用：${sk['whenToUse']}',
+                                  '技能会在对话里按需要自动调用，不用手动开关。',
+                                ].where((t) => t.isNotEmpty).join('\n\n')),
+                                actions: [
+                                  FilledButton(
+                                      onPressed: () => Navigator.pop(ctx),
+                                      child: const Text('知道了')),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                     ],

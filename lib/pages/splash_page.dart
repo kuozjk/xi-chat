@@ -68,6 +68,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   Future<void> _go() async {
     if (_leaving || !mounted) return;
     _leaving = true;
+    _statusTimer?.cancel();
     bool seen = false;
     try {
       seen = await XiPaths.file('xi_welcome_seen').exists();

@@ -339,15 +339,20 @@ public final class PhoneBridge {
     }
 
     private static boolean phoneBlocked(Context ctx, String pkg) {
-        if (pkg == null || pkg.isEmpty()) return false;
+        // 拿不到包名时按敏感处理（fail-closed），防空包名绕过
+        if (pkg == null || pkg.trim().isEmpty()) return true;
+        String p = pkg.trim().toLowerCase(java.util.Locale.ROOT);
+        String raw = DEFAULT_BLOCKLIST;
         try {
-            String raw = ctx.getSharedPreferences("xi-phone", Context.MODE_PRIVATE)
-                .getString("blocklist", DEFAULT_BLOCKLIST);
-            if (raw == null) raw = DEFAULT_BLOCKLIST;
-            for (String item : raw.split(",")) {
-                if (pkg.equals(item.trim())) return true;
-            }
+            String custom = ctx.getSharedPreferences("xi-phone", Context.MODE_PRIVATE)
+                .getString("blocklist", "");
+            // 默认敏感名单不可被自定义移除，只能追加
+            if (custom != null && !custom.trim().isEmpty()) raw = raw + "," + custom;
         } catch (Exception ignored) {}
+        for (String item : raw.split(",")) {
+            String it = item.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!it.isEmpty() && (p.equals(it) || p.startsWith(it + "."))) return true;
+        }
         return false;
     }
 
@@ -370,6 +375,9 @@ public final class PhoneBridge {
             text = "当前应用在敏感名单里，小汐不碰";
             error = true;
         } else if ("screenshot".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
+            text = "当前应用在敏感名单里，小汐不碰";
+            error = true;
+        } else if ("back".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
             text = "当前应用在敏感名单里，小汐不碰";
             error = true;
         } else if ("screenshot".equals(name)) {
