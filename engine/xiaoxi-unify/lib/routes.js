@@ -1768,7 +1768,13 @@ async function handleCompact(plugin, req, res, url) {
   const sessionId = await boundSessionId(plugin)
   const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
   const compaction = agent?.ctx?.get?.('compaction') ?? agent?.ctx?.compaction ?? plugin.ctx.get?.('compaction')
-  const available = !!(agent && compaction && typeof compaction.compactNow === 'function')
+  const commands = plugin.ctx.get?.('commands')
+  let viaCommand = false
+  let available = !!(agent && compaction && typeof compaction.compactNow === 'function')
+  if (!available && agent && commands && typeof commands.execute === 'function') {
+    available = true
+    viaCommand = true
+  }
   if (String(req.method || 'GET').toUpperCase() === 'GET') {
     sendJson(res, 200, { ok: true, available })
     return
@@ -1777,6 +1783,16 @@ async function handleCompact(plugin, req, res, url) {
     throw new HttpError(503, '这台引擎版本还没启用上下文压缩，升级自带运行环境后就能用；现在不影响聊天，记忆照样单独保存')
   }
   try {
+    if (viaCommand) {
+      const r = await commands.execute(agent, '/compact', [], noSignal())
+      if (!r) throw new HttpError(503, '引擎现在不认 /compact 命令（更新引擎环境后再试）')
+      const kind = String(r.result?.kind || '')
+      if (kind === 'success') {
+        sendJson(res, 200, { ok: true, compacted: true, message: r.result?.text || '压缩好了：旧对话收成了摘要，长期记忆不会丢' })
+        return
+      }
+      throw new HttpError(409, r.result?.text || '现在没压成')
+    }
     const result = await compaction.compactNow(agent, noSignal(), `xi-chat-${randomUUID()}`)
     if (!result) {
       sendJson(res, 200, { ok: true, compacted: false, message: '现在内容还不多，不用压缩' })
@@ -1784,6 +1800,7 @@ async function handleCompact(plugin, req, res, url) {
     }
     sendJson(res, 200, { ok: true, compacted: true, message: '压缩好了：旧对话收成了摘要，长期记忆不会丢' })
   } catch (e) {
+    if (e instanceof HttpError) throw e
     const msg = String(e?.message || '')
     if (msg.toLowerCase().includes('busy')) throw new HttpError(409, '她这会儿正忙，等这一轮说完再压缩')
     if (msg.includes('no safe') || msg.includes('not smaller')) throw new HttpError(400, '现在没有能压缩的旧内容')
