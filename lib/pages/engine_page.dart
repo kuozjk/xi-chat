@@ -65,6 +65,64 @@ class _EnginePageState extends State<EnginePage> {
     } catch (_) {}
   }
 
+  Future<void> _stopEngine() async {
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('停止引擎？'),
+        content: Text('停止后聊天暂时连不上，数据都还在；想再聊点上面的「启动」就行。',
+            style: TextStyle(fontSize: 13, color: ctx.xi.muted)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('停止')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _ch.invokeMethod('stopEngine');
+      if (mounted) {
+        setState(() => _engineState = '已停止（点启动恢复）');
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('引擎停了')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('停止没成：$e')));
+      }
+    }
+  }
+
+  Future<void> _restartEngine() async {
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重启引擎？'),
+        content: Text('会断开几秒，等于关掉再开；数据、设置、记忆都还在。',
+            style: TextStyle(fontSize: 13, color: ctx.xi.muted)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('重启')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _ch.invokeMethod('restartEngine');
+      if (mounted) {
+        setState(() => _engineState = '正在重启…');
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('正在重启引擎，等十几秒再聊')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('重启没成：$e')));
+      }
+    }
+  }
+
   Future<void> _startOwnEngine() async {
     try {
       try { await _ch.invokeMethod('requestNotifyPermission'); } catch (_) {}
@@ -252,6 +310,24 @@ class _EnginePageState extends State<EnginePage> {
                       label: _engineBusy ? '启动中…' : '启动',
                       small: true,
                       onTap: _engineBusy ? null : _startOwnEngine),
+                ),
+                _div(context),
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.restart_alt,
+                          size: 16, color: xi.primary)),
+                  title: '重启引擎',
+                  subtitle: '会断开几秒，重新加载引擎代码',
+                  trailing: TextButton(onPressed: _restartEngine, child: const Text('重启')),
+                ),
+                _div(context),
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.stop_circle_outlined,
+                          size: 16, color: xi.primary)),
+                  title: '停止引擎',
+                  subtitle: '停下来省电，点上面的启动可以恢复',
+                  trailing: TextButton(onPressed: _stopEngine, child: const Text('停止')),
                 ),
                 _div(context),
                 TideListTile(

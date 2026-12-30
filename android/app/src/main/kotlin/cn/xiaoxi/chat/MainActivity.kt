@@ -362,6 +362,30 @@ class MainActivity : FlutterActivity() {
                             result.error("pick_failed", e.message, null)
                         }
                     }
+                    "stopEngine" -> {
+                        try {
+                            val i = android.content.Intent(this, EngineService::class.java).setAction("stop")
+                            startService(i)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("stop_failed", e.message, null)
+                        }
+                    }
+                    "restartEngine" -> {
+                        try {
+                            val i = android.content.Intent(this, EngineService::class.java).setAction("stop")
+                            startService(i)
+                            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                try {
+                                    val j = android.content.Intent(this, EngineService::class.java)
+                                    if (Build.VERSION.SDK_INT >= 26) startForegroundService(j) else startService(j)
+                                } catch (_: Exception) {}
+                            }, 1800)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("restart_failed", e.message, null)
+                        }
+                    }
                     "startOwnEngine" -> {
                         val i = android.content.Intent(this, EngineService::class.java)
                         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)

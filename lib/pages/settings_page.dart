@@ -343,7 +343,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final sb = StringBuffer()
       ..writeln('DSH Chat 诊断（已做基础脱敏，发之前自己再看一眼）')
       ..writeln('时间: ${DateTime.now().toIso8601String()}')
-      ..writeln('App 版本: 0.4.9 (197)')
+      ..writeln('App 版本: 0.5.0 (197)')
       ..writeln('引擎状态: ${status.split('\n').first}')
       ..writeln('--- 引擎日志 ---')
       ..writeln(log);
@@ -378,7 +378,7 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _ownStatus = '正在检查…');
     try {
       final r = await http
-          .get(Uri.parse('http://127.0.0.1:3083/'))
+          .get(Uri.parse('http://127.0.5.0:3083/'))
           .timeout(const Duration(seconds: 3));
       if (mounted) setState(() => _ownStatus = '有响应（HTTP ${r.statusCode}）');
     } catch (_) {
@@ -417,11 +417,11 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('引擎地址'),
         children: [
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3082'),
+            onPressed: () => Navigator.pop(ctx, 'http://127.0.5.0:3082'),
             child: const Text('3082 · 旧版引擎'),
           ),
           SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'http://127.0.0.1:3083'),
+            onPressed: () => Navigator.pop(ctx, 'http://127.0.5.0:3083'),
             child: const Text('3083 · 自带引擎'),
           ),
         ],
@@ -593,12 +593,12 @@ class _SettingsPageState extends State<SettingsPage> {
                           : (_engineState.contains('已启动') ? '运行中' : '查看')),
                   _line(context),
                   _cardNav(context, Icons.hub_outlined, '远程主机', null, () async {
-                    await Clipboard.setData(const ClipboardData(text: 'http://127.0.0.1:3083'));
+                    await Clipboard.setData(const ClipboardData(text: 'http://127.0.5.0:3083'));
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('地址复制好了')));
                     }
-                  }, trailing: '127.0.0.1'),
+                  }, trailing: '127.0.5.0'),
                 ],
               ),
             ),
@@ -719,7 +719,7 @@ class _SettingsPageState extends State<SettingsPage> {
               child: _cardNav(context, Icons.info_outline_rounded, '关于 DSH Chat', null,
                   () => Navigator.of(context).push(MaterialPageRoute(
                       builder: (_) => const AboutPage())),
-                  trailing: '0.4.9'),
+                  trailing: '0.5.0'),
             ),
           ],
         ),
