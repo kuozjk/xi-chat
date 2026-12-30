@@ -289,6 +289,7 @@ public final class PhoneBridge {
     private static JSONArray tools() throws Exception {
         JSONArray arr = new JSONArray();
         arr.put(tool("screen", "读取当前手机屏幕的可操作节点，返回 #编号、文字和是否可点击/可输入。编号只在本屏有效。", new JSONObject()));
+        arr.put(tool("screenshot", "截一张当前屏幕的图（存本机，返回文件路径，需要先开手机操控总开关；敏感名单应用会拒绝）。", new JSONObject()));
         arr.put(tool("tap", "按 screen 返回的编号点击节点。", schema("id", "integer")));
         arr.put(tool("type", "把文字填到当前焦点输入框，或指定 screen 编号的输入框。", schema2("text", "string", "id", "integer")));
         arr.put(tool("back", "按系统返回键。", new JSONObject()));
@@ -368,6 +369,28 @@ public final class PhoneBridge {
         } else if ("type".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
             text = "当前应用在敏感名单里，小汐不碰";
             error = true;
+        } else if ("screenshot".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
+            text = "当前应用在敏感名单里，小汐不碰";
+            error = true;
+        } else if ("screenshot".equals(name)) {
+            final String[] pathOut = new String[1];
+            final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            boolean started = XiaoxiAccessibilityService.captureScreenshot(p -> {
+                pathOut[0] = p;
+                latch.countDown();
+            });
+            if (!started) {
+                text = "截不了：需要 Android 11 以上并打开无障碍服务";
+                error = true;
+            } else {
+                latch.await(4, java.util.concurrent.TimeUnit.SECONDS);
+                if (pathOut[0] != null) {
+                    text = "截图存好了：" + pathOut[0];
+                } else {
+                    text = "截图失败或超时";
+                    error = true;
+                }
+            }
         } else if ("screen".equals(name)) {
             String snap = XiaoxiAccessibilityService.snapshot();
             if (snap == null) {

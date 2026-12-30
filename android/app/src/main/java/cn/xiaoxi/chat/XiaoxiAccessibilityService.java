@@ -192,5 +192,36 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
         out.append(text.trim());
     }
 
+    public static boolean captureScreenshot(java.util.function.Consumer<String> cb) {
+        final XiaoxiAccessibilityService s = instance;
+        if (s == null) return false;
+        if (android.os.Build.VERSION.SDK_INT < 30) return false;
+        try {
+            s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, s.getMainExecutor(),
+                new TakeScreenshotCallback() {
+                    @Override public void onSuccess(ScreenshotResult result) {
+                        try {
+                            android.graphics.Bitmap hw = android.graphics.Bitmap.wrapHardwareBuffer(
+                                result.getHardwareBuffer(), result.getColorSpace());
+                            if (hw == null) { cb.accept(null); return; }
+                            android.graphics.Bitmap bmp = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+                            result.getHardwareBuffer().close();
+                            if (bmp == null) { cb.accept(null); return; }
+                            java.io.File dir = new java.io.File(s.getFilesDir(), "screenshots");
+                            dir.mkdirs();
+                            java.io.File f = new java.io.File(dir, "shot-" + System.currentTimeMillis() + ".png");
+                            java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+                            out.close();
+                            bmp.recycle();
+                            cb.accept(f.getAbsolutePath());
+                        } catch (Exception e) { cb.accept(null); }
+                    }
+                    @Override public void onFailure(int code) { cb.accept(null); }
+                });
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
     @Override public void onInterrupt() {}
 }
