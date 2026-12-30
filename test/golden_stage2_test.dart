@@ -12,14 +12,29 @@ Widget app(Widget child) => MaterialApp(theme: xiTheme(false).copyWith(textTheme
 void main() {
   setUpAll(() async {
     final loader = FontLoader('NotoSansCJK');
+    var hasCjk = false;
     for (final path in ['/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc']) {
-      final bytes = await File(path).readAsBytes();
+      final file = File(path);
+      if (!await file.exists()) continue;
+      hasCjk = true;
+      final bytes = await file.readAsBytes();
       loader.addFont(Future.value(ByteData.sublistView(bytes)));
     }
-    await loader.load();
-    final icons = FontLoader('MaterialIcons');
-    icons.addFont(File('/home/hatch/workspace/dev-tools/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf').readAsBytes().then((b) => ByteData.sublistView(b)));
-    await icons.load();
+    if (hasCjk) await loader.load();
+    // MaterialIcons 从 Flutter SDK 推导，找不到就跳过（云端/本地路径不同）
+    final flutterRoot = Platform.environment['FLUTTER_ROOT'];
+    final candidates = <String>[
+      if (flutterRoot != null) '$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+      '${File(Platform.resolvedExecutable).parent.parent.parent.path}/artifacts/material_fonts/MaterialIcons-Regular.otf',
+    ];
+    for (final path in candidates) {
+      final file = File(path);
+      if (!await file.exists()) continue;
+      final icons = FontLoader('MaterialIcons');
+      icons.addFont(file.readAsBytes().then((b) => ByteData.sublistView(b)));
+      await icons.load();
+      break;
+    }
   });
   testWidgets('创建角色样板', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
