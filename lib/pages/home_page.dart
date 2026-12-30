@@ -300,7 +300,8 @@ class _TideNavBar extends StatelessWidget {
 class _RoundIconButton extends StatelessWidget {
   final IconData icon;
   final VoidCallback? onTap;
-  const _RoundIconButton({required this.icon, this.onTap});
+  final String tip;
+  const _RoundIconButton({required this.icon, this.onTap, this.tip = ''});
 
   @override
   Widget build(BuildContext context) {
@@ -311,7 +312,12 @@ class _RoundIconButton extends StatelessWidget {
       child: InkWell(
         customBorder: const CircleBorder(),
         onTap: onTap,
-        child: Container(
+        child: Tooltip(
+          message: tip,
+          child: Semantics(
+            button: true,
+            label: tip.isEmpty ? null : tip,
+            child: Container(
           width: 36,
           height: 36,
           alignment: Alignment.center,
@@ -325,6 +331,8 @@ class _RoundIconButton extends StatelessWidget {
                 width: 1),
           ),
           child: Icon(icon, size: 19, color: xi.text),
+        ),
+          ),
         ),
       ),
     );
@@ -579,7 +587,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                   Text('DSH Chat',
                       style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
                   const Spacer(),
-                  _RoundIconButton(icon: Icons.add, onTap: _new),
+                  _RoundIconButton(icon: Icons.add, tip: '新建对话', onTap: _new),
                 ],
               ),
               const SizedBox(height: 6),
@@ -917,12 +925,12 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                       style: TextStyle(
                           fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
                   const Spacer(),
-                  _RoundIconButton(icon: Icons.add, onTap: _myMoment),
+                  _RoundIconButton(icon: Icons.add, tip: '发表新动态', onTap: _myMoment),
                   const SizedBox(width: 8),
                   _RoundIconButton(
-                      icon: Icons.edit_outlined, onTap: _busy ? null : _newMoment),
+                      icon: Icons.edit_outlined, tip: '写动态', onTap: _busy ? null : _newMoment),
                   const SizedBox(width: 8),
-                  _RoundIconButton(icon: Icons.refresh_rounded, onTap: _load),
+                  _RoundIconButton(icon: Icons.refresh_rounded, tip: '刷新', onTap: _load),
                 ],
               ),
             ),
