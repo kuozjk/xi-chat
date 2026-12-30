@@ -353,7 +353,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('开关在首页「我」页；这里调她多关心你一点',
+              Text('开关在首页「我」页；这里调她多关心你一点（23:30–7:30 休息时间不会主动发）',
                   style: TextStyle(fontSize: 11, color: xi.muted)),
               const SizedBox(height: 8),
               Text('关心程度', style: TextStyle(fontSize: 12, color: xi.muted)),
