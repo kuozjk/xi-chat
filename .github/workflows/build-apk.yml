@@ -26,6 +26,7 @@ jobs:
           java-version: '17'
       - uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.38.5'
           channel: stable
           cache: true
       - name: flutter version
@@ -34,14 +35,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p android/app/src/main/assets/runtime android/app/src/main/assets/seed
-          curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+          mkdir -p android/app/src/main/assets/runtime
+          curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
             "https://api.github.com/repos/kuozjk/xi-chat/releases/assets/956212968" \
             -o android/app/src/main/assets/runtime/xiaoxi-rootfs-arm64-v8a.tar.xz
-          curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-            "https://api.github.com/repos/kuozjk/xi-chat/releases/assets/957344316" \
-            -o android/app/src/main/assets/seed/xi-seed.tar.xz
+          test -s android/app/src/main/assets/runtime/xiaoxi-rootfs-arm64-v8a.tar.xz
+          test -s android/app/src/main/assets/seed/xi-seed-clean.tar.xz
           ls -la android/app/src/main/assets/runtime/ android/app/src/main/assets/seed/
+      - name: require release signing
+        if: github.event_name == 'workflow_dispatch' && inputs.release == true && env.KEYSTORE_B64 == ''
+        run: |
+          echo "::error::正式版缺少签名密钥 secrets，拒绝用 debug 签名冒充正式版"
+          exit 1
       - name: prepare signing
         if: env.KEYSTORE_B64 != ''
         run: |
@@ -77,14 +82,3 @@ jobs:
         run: |
           gh release view ci-latest >/dev/null 2>&1 || gh release create ci-latest --prerelease --title "CI 最新构建" --notes "自动构建的开发版/正式版（每次覆盖）"
           gh release upload ci-latest /tmp/out/app-debug.apk --clobber
-      - name: publish release apk to ci-latest release
-        if: github.event_name == 'workflow_dispatch' && inputs.release == true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release view ci-latest >/dev/null 2>&1 || gh release create ci-latest --prerelease --title "DSH Chat CI 最新构建" --notes "自动构建的测试包（非正式发布）：正式版 app-release.apk + 开发版 app-debug.apk（每次覆盖）"
-          gh release upload ci-latest build/app/outputs/flutter-apk/app-release.apk --clobber
-          git tag -f ci-latest "$GITHUB_SHA"
-          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" refs/tags/ci-latest
-          VER=$(grep '^version:' pubspec.yaml | awk '{print $2}')
-          gh release edit ci-latest --title "DSH Chat $VER (${GITHUB_SHA:0:7})" --notes "自动构建的测试包（非正式发布）：app-release.apk = 正式版（约 230MB，每次覆盖最新）；app-debug.apk = 开发版。下载 app-release.apk 覆盖安装即可。" 
