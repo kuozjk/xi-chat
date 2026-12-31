@@ -161,18 +161,15 @@ void main() {
     await pump(tester, const VoicePage());
     // 并行跑时登录/探活可能慢，等状态落定再断言
     for (var i = 0;
-        i < 30 && find.text('还没准备好，现在用不了').evaluate().isEmpty;
+        i < 30 && find.text('自定义声音').evaluate().isEmpty;
         i++) {
       await tester.runAsync(
           () => Future.delayed(const Duration(milliseconds: 500)));
       await tester.pump(const Duration(milliseconds: 200));
     }
-    expect(find.text('自然声音'), findsOneWidget);
-    expect(find.text('还没准备好，现在用不了'), findsOneWidget);
-    expect(find.textContaining('更自然'), findsNothing);
-    // 点它也不能选中假可用
-    await tester.tap(find.text('自然声音'));
-    await tester.pump(const Duration(milliseconds: 300));
+    // 通用版不预置 Breeze/自然声音，只留自定义添加
+    expect(find.text('自然声音'), findsNothing);
+    expect(find.text('自定义声音'), findsOneWidget);
     expect(AppPrefs.I.ttsMode, isNot('breeze'));
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/p0-voice-breeze-down.png');

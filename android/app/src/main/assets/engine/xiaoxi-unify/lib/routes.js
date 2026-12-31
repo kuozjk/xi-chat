@@ -399,7 +399,7 @@ async function handleSend(plugin, req, res) {
     if (meta.kind === 'voice') {
       const transcript = plugin.config.voiceTranscribe ? await transcribeVoice(plugin, meta, bytes) : null
       if (transcript) notes.push(`[语音消息${meta.dur ? ` ${meta.dur} 秒` : ''}]\n${transcript}`)
-      else notes.push(`[语音消息 ${meta.name}${meta.dur ? `（${meta.dur} 秒）` : ''} 无法自动转写，已存档]`)
+      else notes.push(`[语音消息${meta.dur ? ` ${meta.dur} 秒` : ''}：这条语音没能转成文字。不要用任何工具或命令去找语音文件，直接自然回应，并请对方打字或再发一次。]`)
       const voiceUploads = plugin.ctx.get?.('fileUploads')
       if (voiceUploads && typeof voiceUploads.uploadStream === 'function') {
         try {
@@ -624,7 +624,7 @@ async function handleTts(plugin, req, res, url) {
   }
   if (text.length > 4000) text = text.slice(0, 4000)
   const vcfg = plugin.store.state.voice?.tts || {}
-  const ttsUrl = String(plugin.config.ttsUrl || '').trim()
+  const ttsUrl = String(vcfg.provider === 'breeze' ? (vcfg.baseURL || '') : '').trim()
   const mode = String(body.mode || '').trim() || (vcfg.provider === 'openai' && vcfg.baseURL ? 'openai' : (ttsUrl ? 'breeze' : 'deepseek'))
   // 自定义 OpenAI 兼容 TTS
   if (mode === 'openai') {
@@ -663,14 +663,15 @@ async function handleTts(plugin, req, res, url) {
     return
   }
   if (mode === 'breeze' && !ttsUrl) {
-    throw new HttpError(503, '自然声音服务还没配置，现在用不了')
+    throw new HttpError(503, '还没添加自定义声音，去语音里添加一下')
   }
   if (mode === 'breeze' && ttsUrl) {
     let wav
     try {
+      const breezeKey = await voiceKey(plugin, vcfg.keyRef || voiceRef('tts'))
       const upstream = await fetch(ttsUrl, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...(breezeKey ? { Authorization: 'Bearer ' + breezeKey } : {}) },
         body: JSON.stringify({ text }),
         signal: AbortSignal.timeout(Number(plugin.config.ttsTimeoutMs) || 90000),
       })
@@ -1426,6 +1427,7 @@ async function handleNewSession(plugin, req, res) {
   plugin.store.state.sessionId = sessionId
   try { const body = await readJson(req, 16 * 1024); claimSession(plugin, sessionId, body?.characterId) } catch { /* body 可选 */ }
   plugin.store.save()
+  await applyPendingPermission(plugin, sessionId)
   sendJson(res, 200, { ok: true, sessionId })
 }
 
@@ -2379,6 +2381,18 @@ async function handleMemory(plugin, req, res, url) {
 
 /* ----------------------------------------------------------- permissions */
 
+async function applyPendingPermission(plugin, sessionId) {
+  const preset = String(plugin.store?.state?.pendingPermissionPreset || '')
+  if (!preset || !sessionId) return
+  const svc = plugin.ctx.get?.('permissionPresets') ?? null
+  if (!svc || typeof svc.setPreset !== 'function') return
+  try {
+    await svc.setPreset({ sessionId, preset })
+    delete plugin.store.state.pendingPermissionPreset
+    plugin.store.save()
+  } catch { /* 下次再试，不挡聊天 */ }
+}
+
 async function permissionPayload(plugin, sessionId) {
   const svc = plugin.ctx.get?.('permissionPresets') ?? null
   let catalog = null
@@ -2395,12 +2409,17 @@ async function permissionPayload(plugin, sessionId) {
     name: o.name,
     description: o.description || '',
   }))
-  return { ok: true, sessionId, current, defaultPreset: catalog?.defaultPreset ?? null, options }
+  const pendingPreset = String(plugin.store?.state?.pendingPermissionPreset || '')
+  return { ok: true, sessionId, current: current || pendingPreset || null, pending: Boolean(pendingPreset && !current), defaultPreset: catalog?.defaultPreset ?? null, options }
 }
 
 async function handlePermission(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const sessionId = url?.searchParams?.get('sessionId') || await boundSessionId(plugin)
+  let sessionId = url?.searchParams?.get('sessionId') || ''
+  if (!sessionId) {
+    try { sessionId = await boundSessionId(plugin) } catch { sessionId = '' }
+  }
+  // 还没有会话也能看/改：先存成新聊天默认档，不报错
   sendJson(res, 200, await permissionPayload(plugin, sessionId))
 }
 
@@ -2409,9 +2428,19 @@ async function handlePermissionSet(plugin, req, res) {
   const body = await readJson(req, 16 * 1024)
   const svc = plugin.ctx.get?.('permissionPresets') ?? null
   if (!svc || typeof svc.setPreset !== 'function') throw new HttpError(503, '引擎没有权限服务')
-  const sessionId = String(body.sessionId || await boundSessionId(plugin))
   const preset = String(body.preset || '')
   if (!preset) throw new HttpError(400, '缺少要切换的权限档')
+  let sessionId = String(body.sessionId || '')
+  if (!sessionId) {
+    try { sessionId = await boundSessionId(plugin) } catch { sessionId = '' }
+  }
+  if (!sessionId) {
+    plugin.store.state.pendingPermissionPreset = preset
+    plugin.store.save()
+    const payload = await permissionPayload(plugin, '')
+    sendJson(res, 200, { ...payload, current: preset, pending: true })
+    return
+  }
   let selection
   try {
     selection = await svc.setPreset({ sessionId, preset })
@@ -2685,7 +2714,7 @@ async function handleVoiceConfig(plugin, req, res, url) {
       masked = d?.masked || ''
     } catch { /* ignore */ }
     return {
-      provider: c.provider || (kind === 'tts' ? 'breeze' : 'auto'),
+      provider: c.provider || (kind === 'tts' ? 'system' : 'auto'),
       baseURL: c.baseURL || '',
       model: c.model || '',
       voice: c.voice || '',
@@ -2696,7 +2725,8 @@ async function handleVoiceConfig(plugin, req, res, url) {
       keyMasked: masked,
     }
   }
-  const breeze = await probeBreeze(plugin.config.ttsUrl, {
+  const breezeUrl = v.tts?.provider === 'breeze' ? String(v.tts?.baseURL || '') : ''
+  const breeze = await probeBreeze(breezeUrl, {
     timeoutMs: Number(plugin.config.ttsProbeTimeoutMs) || 1500,
   })
   sendJson(res, 200, {
@@ -2716,7 +2746,7 @@ async function handleVoiceSave(plugin, req, res) {
   const provider = String(body.provider || '').trim()
   if (!['openai', 'deepseek', 'breeze'].includes(provider)) throw new HttpError(400, '不支持的语音服务')
   const base = String(body.baseURL || '').trim().replace(/\/+$/, '')
-  if (provider === 'openai' && !/^https?:\/\//i.test(base)) throw new HttpError(400, '地址要以 http:// 或 https:// 开头')
+  if ((provider === 'openai' || provider === 'breeze') && !/^https?:\/\//i.test(base)) throw new HttpError(400, '地址要以 http:// 或 https:// 开头')
   const ref = voiceRef(kind)
   const apiKey = String(body.apiKey || '').trim()
   if (apiKey) {
@@ -2766,11 +2796,11 @@ async function handleVoiceTest(plugin, req, res) {
     return
   }
   if (provider === 'breeze') {
-    const breeze = await probeBreeze(plugin.config.ttsUrl, {
+    const breeze = await probeBreeze(String(body.baseURL || saved.baseURL || ''), {
       timeoutMs: Number(plugin.config.ttsProbeTimeoutMs) || 1500,
     })
-    if (!breeze.configured) throw new HttpError(400, '这台主机没有配置自然声音服务')
-    if (!breeze.available) throw new HttpError(503, '自然声音服务还没启动，连不上，现在用不了')
+    if (!breeze.configured) throw new HttpError(400, '先填你的 Breeze 服务地址')
+    if (!breeze.available) throw new HttpError(503, '这个 Breeze 服务连不上，检查地址')
     sendJson(res, 200, { ok: true, message: '可以用' })
     return
   }

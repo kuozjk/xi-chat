@@ -150,7 +150,7 @@ class GlassBlur extends StatelessWidget {
       return ClipRRect(borderRadius: r, child: body);
     }
     // 模糊克制：上限 14 且独立重绘层，滚动内容不跟着重绘
-    final sigma = blur.clamp(0.0, 5.0); // 真机滚动：模糊上限再降
+    final sigma = blur.clamp(0.0, 3.5); // 真机滚动：模糊上限再降
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: r,

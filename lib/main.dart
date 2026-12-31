@@ -12,6 +12,18 @@ import 'xi_paths.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 真机上偶发构建异常时别闪红错页：换成深色统一提示，错误仍进日志。
+  ErrorWidget.builder = (details) => const Material(
+        color: Color(0xFF071826),
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('这一块刚才没显示好，返回再进来就好',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xFFBFEFFF), fontSize: 14)),
+          ),
+        ),
+      );
   await XiPaths.init();
   await XiPaths.migrate();
   await ThemeController.I.load();

@@ -66,8 +66,8 @@ test('probeBreeze: hanging service times out -> unavailable', async () => {
 
 async function mountVoice(ttsUrl) {
   const plugin = {
-    config: { prefix: '/xiaoxi', ttsUrl, uploadDir: '/tmp', ttsProbeTimeoutMs: 800 },
-    store: { state: {}, save() {} },
+    config: { prefix: '/xiaoxi', uploadDir: '/tmp', ttsProbeTimeoutMs: 800 },
+    store: { state: ttsUrl ? { voice: { tts: { provider: 'breeze', baseURL: ttsUrl } } } : {}, save() {} },
     auth: { isAuthed: () => true },
     ctx: { get: () => null },
     attachmentIndex: new Map(),
@@ -83,7 +83,7 @@ async function mountVoice(ttsUrl) {
   return { srv, base: `http://127.0.0.1:${srv.address().port}` }
 }
 
-test('GET /api/voice: fresh seed, no breeze service -> not available', async () => {
+test('GET /api/voice: user-added breeze unreachable -> not available', async () => {
   const port = await deadPort()
   const { srv, base } = await mountVoice(`http://127.0.0.1:${port}/tts`)
   try {
@@ -103,7 +103,7 @@ test('GET /api/voice: fresh seed, no breeze service -> not available', async () 
   }
 })
 
-test('GET /api/voice: breeze service up -> available', async () => {
+test('GET /api/voice: user-added breeze up -> available', async () => {
   const breeze = await liveBreeze()
   const { srv, base } = await mountVoice(breeze.url)
   try {
@@ -122,7 +122,7 @@ test('GET /api/voice: breeze service up -> available', async () => {
   }
 })
 
-test('GET /api/voice: no ttsUrl -> unconfigured, not available', async () => {
+test('GET /api/voice: generic default has no preset breeze', async () => {
   const { srv, base } = await mountVoice('')
   try {
     const j = await (await fetch(base + '/api/voice')).json()

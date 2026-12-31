@@ -28,6 +28,7 @@ class _PermissionPageState extends State<PermissionPage> {
   String _defaultPreset = '';
   List<Map<String, dynamic>> _log = const [];
   String _busyPreset = '';
+  bool _pendingPreset = false;
 
   static const _presets = [
     ('read-only', '只看看', '只能看、查、说，不能改东西，也不能动手机', Icons.visibility_outlined),
@@ -96,6 +97,7 @@ class _PermissionPageState extends State<PermissionPage> {
       setState(() {
         _stale = false;
         _current = (j['current'] ?? '').toString();
+        _pendingPreset = j['pending'] == true;
         _defaultPreset = (j['defaultPreset'] ?? '').toString();
         _log = log;
       });
@@ -139,12 +141,18 @@ class _PermissionPageState extends State<PermissionPage> {
     try {
       final j = await XiApi.I.setPermission(preset);
       if (!mounted) return;
-      setState(() => _current = (j['current'] ?? preset).toString());
+      setState(() {
+        _current = (j['current'] ?? preset).toString();
+        _pendingPreset = j['pending'] == true;
+      });
       await PermissionCache.save(
           current: _current, defaultPreset: _defaultPreset, log: _log);
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('改好了')));
+            .showSnackBar(SnackBar(
+                content: Text(_pendingPreset
+                    ? '改好了，新聊天开始时生效'
+                    : '改好了')));
       }
     } catch (e) {
       if (!mounted) return;
@@ -294,6 +302,7 @@ class _PermissionPageState extends State<PermissionPage> {
                   if (_online && _stale) '已连接，但权限刚才没拉到，下面是本机记录，点重试拉最新',
                   if (_checked && _online && !_stale && _current.isEmpty)
                     '还不知道现在是哪一档，选一个就定下来',
+                  if (_pendingPreset) '这一档会在新聊天开始时生效',
                   if (_defaultPreset.isNotEmpty)
                     '新聊天默认「${_label(_defaultPreset)}」',
                   '手机操控也走这套确认',

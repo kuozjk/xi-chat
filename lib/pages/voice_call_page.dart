@@ -129,7 +129,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     }
     try {
       final j = await XiApi.I.tts(id,
-          mode: AppPrefs.I.ttsMode == 'system' ? 'breeze' : AppPrefs.I.ttsMode,
+          mode: AppPrefs.I.ttsMode == 'system' ? 'deepseek' : AppPrefs.I.ttsMode,
           voice: customVoiceName(CharacterStore.I.profile.voiceId));
       final att = j['attachment'];
       final attId = att is Map ? (att['id'] ?? '').toString() : '';

@@ -269,7 +269,8 @@ void main() {
     await pump(tester, const VoicePage());
     expect(find.text('角色的声音'), findsOneWidget);
     expect(find.text('手机自带声音'), findsOneWidget);
-    expect(find.text('自然声音'), findsOneWidget);
+    expect(find.text('自然声音'), findsNothing);
+    expect(find.text('自定义声音'), findsOneWidget);
     expect(find.text('试听'), findsOneWidget);
     expect(find.text('语速'), findsOneWidget);
     // 日常界面不露术语/地址
@@ -282,11 +283,6 @@ void main() {
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/next-voice-simple.png');
 
-    // 高级展开见自定义声音；自定义识别只在日常区一处，不重复
-    await tester.scrollUntilVisible(find.text('高级设置'), 300,
-        scrollable: find.byType(Scrollable).first);
-    await tester.tap(find.text('高级设置'));
-    await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('自定义声音'), findsOneWidget);
     expect(find.text('自定义识别'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 800));

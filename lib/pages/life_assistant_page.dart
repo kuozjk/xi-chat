@@ -668,16 +668,21 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     required ValueChanged<String> onPick,
   }) {
     final xi = context.xi;
+    // 等宽分段：大字/窄屏也不溢出（真机关心页右侧黄黑条根源）
     return Row(
       children: [
         SizedBox(
-          width: 64,
+          width: 58,
           child: Text(label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: XiType.label, color: xi.muted)),
         ),
-        for (final o in options) ...[
-          _capsuleChoice(o.$2, o.$1 == selected, enabled, () => onPick(o.$1)),
-          const SizedBox(width: XiSpace.sm),
+        for (var i = 0; i < options.length; i++) ...[
+          if (i > 0) const SizedBox(width: XiSpace.sm),
+          Expanded(
+              child: _capsuleChoice(options[i].$2, options[i].$1 == selected,
+                  enabled, () => onPick(options[i].$1))),
         ],
       ],
     );
@@ -693,7 +698,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
         borderRadius: BorderRadius.circular(XiRadius.capsule),
         child: Container(
           padding: const EdgeInsets.symmetric(
-              horizontal: XiSpace.md, vertical: XiSpace.sm),
+              horizontal: XiSpace.sm, vertical: XiSpace.sm),
           decoration: BoxDecoration(
             gradient: selected
                 ? LinearGradient(colors: [xi.primary, xi.accent])
@@ -703,6 +708,9 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
             border: selected ? null : Border.all(color: xi.line, width: 0.7),
           ),
           child: Text(label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
               style: TextStyle(
                   fontSize: XiType.label,
                   fontWeight: FontWeight.w600,

@@ -75,7 +75,8 @@ void main() {
     expect(find.text('重试'), findsOneWidget);
     expect(find.textContaining('读取中'), findsNothing);
     expect(find.textContaining('温柔版A'), findsNothing);
-    expect(find.text('自然声音'), findsOneWidget);
+    expect(find.text('自然声音'), findsNothing);
+    expect(find.text('自定义声音'), findsOneWidget);
     expect(find.textContaining('Breeze'), findsNothing);
     expect(find.text('音色与语速'), findsNothing);
     expect(find.text('听听效果'), findsOneWidget);
@@ -114,19 +115,11 @@ void main() {
 
   testWidgets('voice configure tts dialog', (tester) async {
     await pump(tester, const VoicePage());
-    // 自定义地址收在高级设置里，日常界面不露
-    expect(find.text('自定义声音'), findsNothing);
-    await tester.scrollUntilVisible(find.text('高级设置'), 300,
-        scrollable: find.byType(Scrollable).first);
-    await tester.tap(find.text('高级设置'));
-    await tester.pump(const Duration(milliseconds: 800));
-    await tester.scrollUntilVisible(find.text('自定义声音'), 200,
-        scrollable: find.byType(Scrollable).first);
-    await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('自定义声音'));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('自定义声音（高级）'), findsOneWidget);
-    expect(find.text('服务器地址'), findsOneWidget);
+    expect(find.text('添加自定义声音'), findsOneWidget);
+    expect(find.text('Breeze（自备）'), findsOneWidget);
+    expect(find.text('服务地址'), findsOneWidget);
     expect(find.text('钥匙'), findsOneWidget);
     expect(find.text('真发一小段试试'), findsOneWidget);
     await expectGoldenFile(
@@ -142,7 +135,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     // 离线没配过：说人话，不假开配置框；连上后点这里才填地址钥匙
     expect(find.text('引擎还没连上，配不了，先重试连接'), findsOneWidget);
-    expect(find.text('自定义识别（高级）'), findsNothing);
+    expect(find.text('添加自定义识别'), findsNothing);
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/voice-configure-asr.png');
   });

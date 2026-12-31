@@ -268,7 +268,7 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setSystemTts(bool v) async {
     _systemTts = v;
-    _ttsMode = v ? 'system' : 'breeze';
+    _ttsMode = v ? 'system' : 'deepseek';
     notifyListeners();
     await _save();
   }

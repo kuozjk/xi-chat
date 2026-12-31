@@ -117,6 +117,54 @@ String workStepLabel(Map<String, dynamic> s) {
   return workToolLabel((s['name'] ?? '').toString());
 }
 
+bool _mostlyEnglish(String s) {
+  final letters = RegExp(r'[A-Za-z]').allMatches(s).length;
+  final han = RegExp(r'[\u4e00-\u9fff]').allMatches(s).length;
+  return letters >= 4 && letters > han * 2;
+}
+
+/// 按所选语言显示步骤名：中文模式不露英文工具说明，换成人话；
+/// 英文模式保留原文说明。审批卡/进度卡共用。
+String localizedWorkStepLabel(Map<String, dynamic> s, {String? language}) {
+  final lang = language ?? AppPrefs.I.language;
+  final label = workStepLabel(s);
+  if (lang == 'en' || !_mostlyEnglish(label)) return label;
+  final arg = (s['arg'] ?? '').toString().toLowerCase();
+  if (arg.contains('voice') || arg.contains('audio')) return '想听听这条语音';
+  if (arg.contains('ls ') || arg.contains('list')) return '想看看文件在不在';
+  return workToolLabel((s['name'] ?? '').toString());
+}
+
+/// 步骤结果摘要按语言显示：已知英文报错翻成人话，其余英文在中文模式不直露。
+String localizedStepSummary(String summary, {String? language}) {
+  final lang = language ?? AppPrefs.I.language;
+  final s = summary.trim();
+  if (s.isEmpty || lang == 'en' || !_mostlyEnglish(s)) return s;
+  final low = s.toLowerCase();
+  if (low.contains('sandbox')) return '这一步被拦下了，没做成';
+  if (low.contains('aborted') || low.contains('cancel')) return '这一步停下了';
+  if (low.contains('permission') || low.contains('denied')) return '没有权限，这一步没做成';
+  if (low.contains('not found') || low.contains('no such')) return '没找到要用的东西';
+  if (low.contains('timeout') || low.contains('timed out')) return '等太久了，这一步没做成';
+  return '这一步没做成';
+}
+
+/// 审批原因按语言显示（中文模式不露英文原文）。
+String localizedApprovalReason(String reason, {String? language}) {
+  final lang = language ?? AppPrefs.I.language;
+  final s = reason.trim();
+  if (s.isEmpty || lang == 'en' || !_mostlyEnglish(s)) return s;
+  return '需要你点头才能继续';
+}
+
+/// 语音气泡只显示人话，不露文件名/存档说明（历史消息也一样）。
+String displayChatText(String text) {
+  var t = text.replaceAll(
+      RegExp(r'\[语音消息[^\]]*\]'), '');
+  t = t.replaceAll(RegExp(r'voice-[A-Za-z0-9._-]+\.(?:wav|m4a|mp3|webm)'), '');
+  return t.trim();
+}
+
 /// 做东西的四个阶段（阶段卡顶部一排，当前阶段高亮、走过的打勾）。
 const workStages = ['想办法', '动手做', '等你点头', '收尾'];
 
@@ -249,7 +297,7 @@ class ToolStepsCard extends StatelessWidget {
       final done = step['done'] == true;
       final ok = step['ok'] != false;
       final isCurrent = idx == currentIdx && active && !waitingApproval;
-      final summary = (step['summary'] ?? '').toString().trim();
+      final summary = localizedStepSummary((step['summary'] ?? '').toString());
       final state = done
           ? (ok ? '完成' : '没成')
           : isCurrent
@@ -286,7 +334,7 @@ class ToolStepsCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(workStepLabel(step),
+                  Text(localizedWorkStepLabel(step),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1639,9 +1687,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final id = (a['id'] ?? '').toString();
     if (id.isNotEmpty && !_approvalAnnounced.add(id)) return;
     final tool = _toolLabel((a['toolName'] ?? '').toString());
-    final reason = (a['displayReason'] ?? '').toString().isNotEmpty
-        ? (a['displayReason']).toString()
-        : (a['reason'] ?? '').toString();
+    final reason = localizedApprovalReason(
+        (a['displayReason'] ?? '').toString().isNotEmpty
+            ? (a['displayReason']).toString()
+            : (a['reason'] ?? '').toString());
     // 手机自带声音直读：不靠引擎/Breeze 钥匙，离线也要出声
     XiAudio.speakSystem(
         '需要你点头：$tool。${reason.isEmpty ? '' : '$reason。'}可以选择允许这一次、这个聊天里都行，或者不许。');
@@ -2484,12 +2533,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  String _stepLabel(Map<String, dynamic> s) => workStepLabel(s);
+  String _stepLabel(Map<String, dynamic> s) => localizedWorkStepLabel(s);
 
   String _stepDetail(Map<String, dynamic> s) {
     final arg = (s['arg'] ?? '').toString();
     final parts = <String>[];
-    final sum = (s['summary'] ?? '').toString().trim();
+    final sum = localizedStepSummary((s['summary'] ?? '').toString());
     if (sum.isNotEmpty) parts.add(sum);
     final cmd = RegExp(r'command=([^=]+?)(?=\s[a-zA-Z]+=|$)').firstMatch(arg);
     if (cmd != null) {
@@ -3280,6 +3329,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
+        toolbarHeight: 66,
         // 有返回键时贴着返回键；作为根页面时留左边距，头像不贴边裁切。
         titleSpacing: Navigator.of(context).canPop() ? 0 : 16,
         title: GestureDetector(
@@ -3316,11 +3366,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontWeight: FontWeight.w600, fontSize: 17)),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 16,
+                            height: 1.1)),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TideCapsuleTag(_statusCapsule(typing).$1,
-                          icon: _statusCapsule(typing).$3),
+                          small: true, icon: _statusCapsule(typing).$3),
                     ),
                   ],
                 ),
@@ -3709,7 +3761,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Widget _bubble(_Msg m, {String? text, bool showAttachments = true}) {
     final xi = context.xi;
     final mine = m.role == 'user';
-    final shown = text ?? m.text;
+    final shown = displayChatText(text ?? m.text);
     final radius = mine
         ? const BorderRadius.only(
             topLeft: Radius.circular(20),
@@ -3946,7 +3998,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     try {
       final j = await XiApi.I.tts(m.id,
-          mode: AppPrefs.I.ttsMode == 'system' ? 'breeze' : AppPrefs.I.ttsMode,
+          mode: AppPrefs.I.ttsMode == 'system' ? 'deepseek' : AppPrefs.I.ttsMode,
           voice: customVoiceName(CharacterStore.I.profile.voiceId));
       final att = j['attachment'];
       final attId = att is Map ? (att['id'] ?? '').toString() : '';

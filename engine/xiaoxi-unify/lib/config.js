@@ -17,7 +17,7 @@ const DEFAULTS = {
   streamAssistant: true,
   voiceTranscribe: true,
   ffmpegPath: 'ffmpeg',
-  ttsUrl: 'http://127.0.0.1:9882/tts',
+  ttsUrl: '', // 通用版不预置个人语音渠道，用户在自定义里添加
   ttsTimeoutMs: 90000,
 }
 

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
@@ -10,9 +9,8 @@ import '../xi_paths.dart';
 import 'home_page.dart';
 import 'welcome_page.dart';
 import '../widgets/glass.dart';
-import '../widgets/tide_x_badge.dart';
 
-/// 启动页：潮汐深海 + 潮汐波纹X动态徽章 + 进度。
+/// 准备界面：不放启动图/品牌徽章，打开直接看真实准备进度。
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
 
@@ -20,10 +18,7 @@ class SplashPage extends StatefulWidget {
   State<SplashPage> createState() => _SplashPageState();
 }
 
-class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
-  late final AnimationController _intro;
-  late final AnimationController _wave;
-  late final Animation<double> _ease;
+class _SplashPageState extends State<SplashPage> {
   bool _leaving = false;
   String _status = '正在准备…';
   Timer? _statusTimer;
@@ -40,13 +35,6 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
         } catch (_) {}
       }
     }();
-    _intro = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 900))
-      ..forward();
-    _wave = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 2200))
-      ..repeat();
-    _ease = CurvedAnimation(parent: _intro, curve: Curves.easeOutCubic);
     _pollStatus();
     _statusTimer = Timer.periodic(const Duration(seconds: 1), (_) => _pollStatus());
     if (AppPrefs.I.reduceMotion) {
@@ -114,156 +102,55 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   @override
   void dispose() {
     _statusTimer?.cancel();
-    _intro.dispose();
-    _wave.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final reduce = AppPrefs.I.reduceMotion;
     final xi = context.xi;
+    // 直接准备界面：只有真实状态和进度，没有启动图。
     return GestureDetector(
       onTap: _go,
       behavior: HitTestBehavior.opaque,
-      child: GlassRoot(child: Scaffold(
-        backgroundColor: Colors.transparent,
-        body: DecoratedBox(
-          decoration: const BoxDecoration(color: Colors.transparent),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              AnimatedBuilder(
-                animation: Listenable.merge([_intro, _wave]),
-                builder: (_, __) => CustomPaint(
-                  painter: _TideSplashPainter(
-                    t: reduce ? 1.0 : _ease.value,
-                    wave: reduce ? 0.0 : _wave.value,
-                  ),
-                ),
-              ),
-              SafeArea(
+      child: GlassRoot(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SafeArea(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 40),
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Spacer(flex: 5),
-                    AnimatedBuilder(
-                      animation: _intro,
-                      builder: (_, child) => Opacity(
-                        opacity: reduce ? 1 : _ease.value,
-                        child: Transform.translate(
-                          offset: Offset(0, reduce ? 0 : 12 * (1 - _ease.value)),
-                          child: child,
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AnimatedBuilder(
-                            animation: Listenable.merge([_intro, _wave]),
-                            builder: (_, __) {
-                              final breathe = reduce ? 0.5 : 0.5 + 0.5 * sin(_wave.value * pi * 2);
-                              return Transform.scale(
-                                scale: reduce ? 1 : 0.88 + 0.12 * _ease.value,
-                                child: TideXBadge(
-                                  size: 104,
-                                  t: reduce ? 1 : _ease.value,
-                                  phase: reduce ? 0 : _wave.value,
-                                  breathe: breathe,
-                                ),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 30),
-                          Text(
-                            'XiCore',
-                            style: TextStyle(
-                              color: xi.text,
-                              fontSize: 38,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 2.4,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          Container(width: 36, height: 3, decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), gradient: const LinearGradient(colors: [XiBrand.cyan, XiBrand.mint]))),
-                          const SizedBox(height: 14),
-                          Text(
-                            XiBrand.tagline,
-                            style: TextStyle(
-                              color: xi.muted,
-                              fontSize: 13,
-                              letterSpacing: 0.4,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Spacer(flex: 5),
-                    Center(
-                      child: SizedBox(
-                        width: 132,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(2),
-                          child: LinearProgressIndicator(
-                            value: _progress,
-                            minHeight: 4,
-                            backgroundColor: xi.line.withValues(alpha: 0.6),
-                            color: XiBrand.cyanSoft,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Center(child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: Colors.white.withValues(alpha: 0.06), border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 0.7)),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Container(width: 6, height: 6, decoration: const BoxDecoration(shape: BoxShape.circle, color: XiBrand.mint)),
-                        const SizedBox(width: 8),
-                        Text(_status, style: TextStyle(color: xi.muted, fontSize: 11, letterSpacing: 0.3)),
-                      ]),
-                    )),
-                    const Spacer(flex: 2),
                     Text(
-                      '点一下跳过',
-                      style: TextStyle(color: xi.muted, fontSize: 10),
+                      _status,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: xi.text,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                    const SizedBox(height: 26),
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: 180,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: _progress,
+                          minHeight: 4,
+                          backgroundColor: xi.line.withValues(alpha: 0.6),
+                          color: XiBrand.cyanSoft,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
-      )),
+      ),
     );
   }
 }
-
-class _TideSplashPainter extends CustomPainter {
-  final double t;
-  final double wave;
-  _TideSplashPainter({required this.t, required this.wave});
-  @override
-  void paint(Canvas canvas, Size size) {
-    final u = size.width / 390;
-    final cx = size.width / 2;
-    final cy = size.height * 0.36;
-    final glow = Paint()
-      ..shader = RadialGradient(colors: [XiBrand.cyan.withValues(alpha: 0.20 * t), Colors.transparent])
-          .createShader(Rect.fromCircle(center: Offset(cx, cy), radius: 190 * u));
-    canvas.drawCircle(Offset(cx, cy), 190 * u, glow);
-    for (var i = 0; i < 3; i++) {
-      final r = (92 + i * 34) * u;
-      canvas.drawCircle(Offset(cx, cy), r, Paint()..style = PaintingStyle.stroke..strokeWidth = 0.7 * u
-        ..color = XiBrand.cyan.withValues(alpha: (0.14 - i * 0.04) * t));
-    }
-    // fine particles
-    final dot = Paint()..color = XiBrand.cyanSoft.withValues(alpha: 0.35 * t);
-    for (final o in [(-118,-70),(-88,52),(104,-96),(126,30),(-140,10),(82,88)]) {
-      canvas.drawCircle(Offset(cx + o.$1 * u, cy + o.$2 * u), 1.4 * u, dot);
-    }
-  }
-  @override
-  bool shouldRepaint(covariant _TideSplashPainter old) => old.t != t || old.wave != wave;
-}
-
