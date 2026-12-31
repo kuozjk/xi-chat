@@ -20,3 +20,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # 汐官方模板头像（用户定版图，模板自带、不带记忆）
+    - assets/avatars/xi.webp

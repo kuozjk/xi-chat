@@ -85,8 +85,9 @@ void main() {
     expect(find.text('全部角色'), findsNothing);
     expect(find.text('其他角色'), findsNothing);
     expect(find.text('角色名字'), findsOneWidget);
-    expect(find.text('人设'), findsOneWidget);
-    expect(find.text('记忆'), findsOneWidget);
+    // 人设/记忆只归「我的」，编辑页不再重复放
+    expect(find.text('人设'), findsNothing);
+    expect(find.text('记忆'), findsNothing);
   });
 
   testWidgets('人设子页真实渲染', (tester) async {

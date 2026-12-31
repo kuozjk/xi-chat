@@ -3,6 +3,7 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../character/character.dart';
 import '../widgets/glass.dart';
+import 'characters_page.dart' show CharacterAvatar;
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key});
@@ -96,20 +97,8 @@ class _PersonaPageState extends State<PersonaPage> {
             radius: 30,
             padding: const EdgeInsets.fromLTRB(18, 18, 16, 18),
             child: Row(children: [
-              Container(
-                width: 56,
-                height: 56,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(colors: [xi.primary, xi.accent]),
-                ),
-                child: Text(initialOf(_name),
-                    style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white)),
-              ),
+              CharacterAvatar(
+                  character: CharacterStore.I.profile, size: 56),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(

@@ -11,7 +11,8 @@ import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 import '../xi_paths.dart';
 
-/// 角色头像：有图用图，没有用首字渐变圆。
+/// 角色头像：用户自己的图优先；没有时用模板自带头像
+/// （官方模板「汐」的定版图）；再没有用首字渐变圆。
 /// 文件在不在只查一次（别每次重绘同步查磁盘），图按显示尺寸解码。
 class CharacterAvatar extends StatefulWidget {
   final CharacterProfile character;
@@ -34,7 +35,10 @@ class _CharacterAvatarState extends State<CharacterAvatar> {
   @override
   void didUpdateWidget(CharacterAvatar old) {
     super.didUpdateWidget(old);
-    if (old.character.avatarPath != widget.character.avatarPath) _check();
+    if (old.character.avatarPath != widget.character.avatarPath ||
+        old.character.templateId != widget.character.templateId) {
+      _check();
+    }
   }
 
   void _check() {
@@ -47,7 +51,10 @@ class _CharacterAvatarState extends State<CharacterAvatar> {
     final xi = context.xi;
     final size = widget.size;
     final path = widget.character.avatarPath;
-    final hasImage = _hasImage;
+    // 模板自带头像只在用户没设自己的头像时用；
+    // 设了但文件没了就回退首字，不拿官方图冒充。
+    final asset = path.isEmpty ? widget.character.avatarAsset : '';
+    final hasImage = _hasImage || asset.isNotEmpty;
     return Container(
       width: size,
       height: size,
@@ -58,7 +65,10 @@ class _CharacterAvatarState extends State<CharacterAvatar> {
             hasImage ? null : LinearGradient(colors: [xi.primary, xi.accent]),
         image: hasImage
             ? DecorationImage(
-                image: ResizeImage(FileImage(File(path)),
+                image: ResizeImage(
+                    _hasImage
+                        ? FileImage(File(path))
+                        : AssetImage(asset) as ImageProvider,
                     width: (size * 3).round()),
                 fit: BoxFit.cover,
                 onError: (_, __) {
@@ -654,6 +664,17 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
                       border: Border.all(color: xi.line, width: 0.7),
                     ),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (t.avatarAsset.isNotEmpty) ...[
+                        ClipOval(
+                          child: Image.asset(t.avatarAsset,
+                              width: 20,
+                              height: 20,
+                              fit: BoxFit.cover,
+                              cacheWidth: 60,
+                              semanticLabel: '${t.name}头像'),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       if (t.id == _tpl.id) ...[
                         Icon(Icons.check_rounded, size: 15, color: xi.onMine),
                         const SizedBox(width: 4),

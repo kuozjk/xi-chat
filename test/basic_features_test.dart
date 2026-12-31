@@ -27,7 +27,7 @@ void main() {
     expect(EngineConfig.requiresPin(EngineConfig.localBase), isFalse);
     expect(EngineConfig.requiresPin('http://127.0.0.1:3082'), isTrue);
     expect(EngineConfig.requiresPin('https://example.com'), isTrue);
-    expect(kCharacterTemplates.length, 9); // 八模板+空白
+    expect(kCharacterTemplates.length, 10); // 汐+八模板+空白
   });
 
   test('记忆增删召回持久化', () async {

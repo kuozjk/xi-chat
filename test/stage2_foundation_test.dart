@@ -11,8 +11,9 @@ void main() {
     expect(EngineConfig.requiresPin('https://example.com'), isTrue);
   });
 
-  test('八个模板加空白，旧模板 id 可迁移', () {
-    expect(kCharacterTemplates.length, 9);
+  test('汐官方模板打头加八个模板与空白，旧模板 id 可迁移', () {
+    expect(kCharacterTemplates.length, 10);
+    expect(kCharacterTemplates.first.id, 'xi');
     expect(kCharacterTemplates.map((e) => e.name), containsAll(['温柔陪伴', '活泼朋友', '靠谱助手', '学习搭子', '创作伙伴', '生活管家', '程序员搭档', '安静倾听']));
     expect(templateOf('sister').id, 'gentle');
     expect(templateOf('custom').id, 'blank');

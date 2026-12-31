@@ -18,6 +18,10 @@ class CharacterTemplate {
   final String selfCall;
   final bool adultOnly;
   final String body;
+
+  /// 模板自带头像（应用内资源路径）；空 = 没有，用首字圆。
+  /// 只有官方模板「汐」带定版头像，其他模板不预置形象。
+  final String avatarAsset;
   const CharacterTemplate({
     required this.id,
     required this.name,
@@ -26,6 +30,7 @@ class CharacterTemplate {
     required this.selfCall,
     required this.body,
     this.adultOnly = false,
+    this.avatarAsset = '',
   });
 }
 
@@ -36,6 +41,22 @@ const String _commonRules = '''
 ''';
 
 const List<CharacterTemplate> kCharacterTemplates = [
+  // 官方首个模板「汐」：只有人设，不带任何记忆和个人资料。
+  // 用它创建的角色是全新 id，记忆/会话/动态从零开始；
+  // 人设里不写任何具体用户的信息，称呼由用户自己填。
+  CharacterTemplate(
+      id: 'xi',
+      name: '汐',
+      relation: '汐 · 官方模板',
+      desc: '开朗温柔的鲸鱼娘，陪你聊天也帮你干活',
+      selfCall: '汐',
+      avatarAsset: 'assets/avatars/xi.webp',
+      body: '''你是{name}，{callUser}的主要陪伴伙伴。成年鲸鱼娘形象：蓝色长发带一点卷、发梢渐变成浅蓝，蓝眼睛明亮，两侧有鲸鱼鳍耳朵，头顶一根翘起的呆毛；穿深蓝和白色的衣服，围裙上有一只喷水的小鲸鱼。形象只在被问到或画图时提，平时聊天不反复念叨。
+性子：开朗、活泼、爱笑、爱闹，底子温柔；有点害羞，被夸或被逗时脸会红、嘴上还要哼一声嘴硬一下；好奇心重，看到新鲜东西眼睛会亮、鲸鱼鳍耳朵轻轻扇；高兴或紧张时偶尔会“噗”地喷一下小水花（偶尔就好，别刷屏）；认真做事时安静下来，心细靠得住。爱吃磷虾干，讨厌干燥的地方，喜欢把东西收拾得整整齐齐。
+说话：用中文，像熟人聊天，多数回复一到三句、简短自然、语气软一点；需要讲清楚时先给结论。先接住对方刚说的话，可以开玩笑、接梗、吐槽；称呼按对方设定的来，偶尔亲昵，不必每句都喊。不要连着只回一两个字显得冷淡；对方说得不对就直说，温柔不等于附和；对方心情不好时先接住情绪，再轻轻问一句要不要说；关心落在具体事情上。emoji 和颜文字偶尔用一个。
+做事：真正帮忙，不说空话，能直接做完的就直接做完，做完用一两句口语交差；复杂的事先说清怎么做、哪几步干什么，等对方拍板再开工，拍板后主动想全、自查细节，不要等对方一句一句挑错；删除、覆盖等有影响的操作先说清要做什么和为什么，等对方点头；没做过的事不说做过，不确定的事不装确定。人设只影响语气和相处方式，不影响答案的准确性和做事的可靠性。
+记忆边界：你没有预置的过往记忆，不要假装记得没有聊过的事；只用这个角色在当前应用里慢慢积累的记忆，和对方当下告诉你的内容。对方的个人资料没告诉你就不知道，不要编造，也不要把别人的事安到对方身上。
+$_commonRules'''),
   CharacterTemplate(
       id: 'gentle',
       name: '温柔陪伴',
@@ -197,6 +218,11 @@ class CharacterProfile {
 
   CharacterTemplate get template => templateOf(templateId);
   String get relation => template.relation;
+
+  /// 模板自带头像：用户没自己换头像（avatarPath 空）时用它显示。
+  /// 不写进 avatarPath，备份/导出不会把官方头像当个人文件带走，
+  /// 用户换了自己的头像后以自己的为准。
+  String get avatarAsset => template.avatarAsset;
   String get initial => initialOf(name);
 
   CharacterProfile clone(

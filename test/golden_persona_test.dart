@@ -27,8 +27,13 @@ void main() {
     expect(find.textContaining('{name}'), findsNothing);
     expect(find.textContaining('{callUser}'), findsNothing);
     expect(find.textContaining('{selfCall}'), findsNothing);
-    expect(find.text('改人设'), findsOneWidget);
     expect(find.text('定位'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('改人设'), 200,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
+    expect(find.text('改人设'), findsOneWidget);
     await expectGoldenFile(find.byType(PersonaPage), 'goldens/persona.png');
   });
   testWidgets('点改人设后弹窗', (tester) async {
@@ -44,6 +49,13 @@ void main() {
     );
     await tester.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: theme, home: const PersonaPage()));
     await tester.pump(const Duration(milliseconds: 400));
+    await tester.scrollUntilVisible(find.text('改人设'), 200,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView), matching: find.byType(Scrollable))
+            .first);
+    await tester.ensureVisible(find.text('改人设'));
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('改人设'));
     await tester.pumpAndSettle();
     expect(find.text('分段写，改哪段点哪段'), findsNothing);

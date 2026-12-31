@@ -85,8 +85,9 @@ void main() {
     await pumpPage(tester);
     await tester.tap(find.byIcon(Icons.more_horiz_rounded).last);
     await tester.pumpAndSettle();
-    // 切换行内已有胶囊，菜单留编辑/复制/导出/删除四项
-    expect(find.byType(XiMenuRow), findsNWidgets(4));
+    // 切换行内已有胶囊，菜单留设为主要/编辑/复制/导出/删除五项
+    expect(find.byType(XiMenuRow), findsNWidgets(5));
+    expect(find.text('设为主要'), findsOneWidget);
     expect(find.text('导出角色包'), findsOneWidget);
     expect(find.text('切换到这个角色'), findsNothing);
     expect(find.text('删除角色'), findsOneWidget);

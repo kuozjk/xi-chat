@@ -11,6 +11,7 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
+import 'characters_page.dart' show CharacterAvatar;
 
 /// 语音聊天（不是电话通话）：按住说话 → 识别发送 → 角色回复后朗读。
 class VoiceCallPage extends StatefulWidget {
@@ -246,13 +247,8 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
               ),
               const Spacer(),
               Container(
-                width: 116,
-                height: 116,
-                alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: LinearGradient(colors: [xi.primary, xi.accent]),
-                  border: Border.all(color: XiBrand.glassBorder, width: 1),
                   boxShadow: [
                     BoxShadow(
                         color: xi.primary.withValues(alpha: 0.35),
@@ -260,11 +256,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                         offset: const Offset(0, 10)),
                   ],
                 ),
-                child: Text(ch.initial,
-                    style: TextStyle(
-                        fontSize: 44,
-                        color: xi.onMine,
-                        fontWeight: FontWeight.w700)),
+                child: CharacterAvatar(character: ch, size: 116),
               ),
               const SizedBox(height: 18),
               Text(ch.name,

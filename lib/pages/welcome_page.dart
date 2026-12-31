@@ -284,21 +284,32 @@ class _WelcomePageState extends State<WelcomePage> {
           children: [
             Row(
               children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: xi.primary.withValues(alpha: 0.18),
+                if (t.avatarAsset.isNotEmpty)
+                  // 官方模板「汐」定版头像
+                  ClipOval(
+                    child: Image.asset(t.avatarAsset,
+                        width: 36,
+                        height: 36,
+                        fit: BoxFit.cover,
+                        cacheWidth: 108,
+                        semanticLabel: '${t.name}头像'),
+                  )
+                else
+                  Container(
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: xi.primary.withValues(alpha: 0.18),
+                    ),
+                    child: Text(
+                        t.relation.isEmpty ? '?' : t.relation.substring(0, 1),
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: xi.primary)),
                   ),
-                  child: Text(
-                      t.relation.isEmpty ? '?' : t.relation.substring(0, 1),
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: xi.primary)),
-                ),
                 const Spacer(),
                 if (selected)
                   Icon(Icons.check_circle_rounded, size: 18, color: xi.primary),
@@ -733,7 +744,7 @@ class _WelcomePageState extends State<WelcomePage> {
                 padding: const EdgeInsets.only(bottom: 10),
                 child: GestureDetector(
                   onTap: _busy ? null : _useDefault,
-                  child: Text('先用温柔陪伴也行',
+                  child: Text('先用汐也行',
                       style: TextStyle(fontSize: 12, color: xi.muted)),
                 ),
               ),

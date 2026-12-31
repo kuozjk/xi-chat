@@ -68,7 +68,8 @@ void main() {
     expect(find.text('正在'), findsNothing);
     expect(find.textContaining('在一起 1 天'), findsOneWidget);
     expect(find.text('日常设置'), findsNothing);
-    expect(find.text('模型'), findsOneWidget);
+    // 模型只归设置，「我的」不再重复放
+    expect(find.text('模型'), findsNothing);
     expect(find.text('角色与记忆'), findsOneWidget);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/mine.png');
   });
