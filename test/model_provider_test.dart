@@ -54,9 +54,11 @@ void mergeTests() {
   test('三份清单收敛为单一来源', () {
     final ids = kAllProviderPresets.map((p) => p.id).toList();
     expect(ids.toSet().length, ids.length, reason: '服务商 id 不重复');
-    // 高级常用服务 = 表单八家 + 渠道专用，本地单独一份
+    // 高级常用服务只放上方表单没有的，不与上方选模型重复
     expect(kCommonChannelPresets.map((p) => p.id),
-        containsAll(['deepseek', 'gemini', 'openrouter', 'siliconflow', 'xai', 'groq', 'mistral', 'together']));
+        ['openrouter', 'siliconflow', 'xai', 'groq', 'mistral', 'together']);
+    expect(
+        kCommonChannelPresets.any((p) => isMainFormProvider(p.id)), isFalse);
     expect(kCommonChannelPresets.any((p) => p.id == 'custom'), isFalse);
     expect(kLocalChannelPresets.map((p) => p.id),
         ['ollama', 'lmstudio', 'vllm']);

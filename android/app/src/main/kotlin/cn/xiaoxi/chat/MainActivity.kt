@@ -100,12 +100,14 @@ class MainActivity : FlutterActivity() {
                 r?.success(false)
                 return
             }
-            try {
-                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                r?.success(true)
-            } catch (e: Exception) {
-                r?.error("save_failed", e.message, null)
-            }
+            Thread {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    runOnUiThread { r?.success(true) }
+                } catch (e: Exception) {
+                    runOnUiThread { r?.error("save_failed", e.message, null) }
+                }
+            }.start()
             return
         }
         if (requestCode == 7007) {
@@ -118,12 +120,14 @@ class MainActivity : FlutterActivity() {
                 r?.success(false)
                 return
             }
-            try {
-                contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
-                r?.success(true)
-            } catch (e: Exception) {
-                r?.error("save_failed", e.message, null)
-            }
+            Thread {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                    runOnUiThread { r?.success(true) }
+                } catch (e: Exception) {
+                    runOnUiThread { r?.error("save_failed", e.message, null) }
+                }
+            }.start()
             return
         }
         if (requestCode == 7010) {
@@ -160,30 +164,34 @@ class MainActivity : FlutterActivity() {
             r?.success(null)
             return
         }
-        try {
-            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
-            var name = "file"
-            contentResolver.query(uri, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) {
-                    val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                    if (i >= 0) c.getString(i)?.let { name = it }
+        // 读文件+转 base64 放后台：大文件在主线程会把界面冻住好几秒
+        Thread {
+            try {
+                val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                var name = "file"
+                contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (i >= 0) c.getString(i)?.let { name = it }
+                    }
                 }
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: throw Exception("读不到这个文件")
+                if (bytes.size > 30 * 1024 * 1024) {
+                    runOnUiThread { r?.error("too_large", "文件超过 30MB", null) }
+                    return@Thread
+                }
+                val payload = mapOf(
+                    "name" to name,
+                    "mime" to mime,
+                    "size" to bytes.size,
+                    "base64" to android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                )
+                runOnUiThread { r?.success(payload) }
+            } catch (e: Exception) {
+                runOnUiThread { r?.error("pick_failed", e.message, null) }
             }
-            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: throw Exception("读不到这个文件")
-            if (bytes.size > 30 * 1024 * 1024) {
-                r?.error("too_large", "文件超过 30MB", null)
-                return
-            }
-            r?.success(mapOf(
-                "name" to name,
-                "mime" to mime,
-                "size" to bytes.size,
-                "base64" to android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-            ))
-        } catch (e: Exception) {
-            r?.error("pick_failed", e.message, null)
-        }
+        }.start()
     }
 
     private fun hasMic(): Boolean =
@@ -207,7 +215,15 @@ class MainActivity : FlutterActivity() {
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
             val pending = pendingPermResult
             pendingPermResult = null
-            pending?.success(if (ok) startRecording() else false)
+            if (!ok) {
+                pending?.success(false)
+            } else {
+                // 开录要等旧录音线程收尾，别堵主线程
+                Thread {
+                    val started = startRecording()
+                    runOnUiThread { pending?.success(started) }
+                }.start()
+            }
         }
     }
 
@@ -344,13 +360,20 @@ class MainActivity : FlutterActivity() {
                     }
                     "startRecord" -> {
                         if (hasMic()) {
-                            result.success(startRecording())
+                            Thread {
+                                val started = startRecording()
+                                runOnUiThread { result.success(started) }
+                            }.start()
                         } else {
                             pendingPermResult = result
                             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 7004)
                         }
                     }
-                    "stopRecord" -> result.success(stopRecording())
+                    // 停录要等录音线程+写 wav 文件，放后台，松手不冻界面
+                    "stopRecord" -> Thread {
+                        val path = stopRecording()
+                        runOnUiThread { result.success(path) }
+                    }.start()
                     "setSpeaker" -> {
                         val on = call.argument<Boolean>("on") ?: false
                         try {

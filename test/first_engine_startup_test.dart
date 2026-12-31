@@ -1,0 +1,149 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xi_chat/api/engine_bootstrap.dart';
+import 'package:xi_chat/api/engine_status.dart';
+import 'package:xi_chat/main.dart';
+import 'package:xi_chat/pages/home_page.dart';
+import 'package:xi_chat/pages/splash_page.dart';
+import 'package:xi_chat/pages/welcome_page.dart';
+import 'package:xi_chat/theme/tokens.dart';
+import 'package:xi_chat/xi_paths.dart';
+
+import 'golden_helper.dart';
+
+void main() {
+  setUpAll(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('xi/audio'), (call) async => null);
+    XiPaths.dirOverride =
+        Directory.systemTemp.createTempSync('xicore_first_startup').path;
+    final loader = FontLoader('NotoSansCJK');
+    var has = false;
+    for (final p in [
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc'
+    ]) {
+      final f = File(p);
+      if (!await f.exists()) continue;
+      has = true;
+      loader.addFont(Future.value(ByteData.sublistView(await f.readAsBytes())));
+    }
+    if (has) await loader.load();
+  });
+
+  setUp(() {
+    EngineStatus.I.reset();
+    for (final name in [
+      EngineBootstrap.readyOnceFile,
+      EngineBootstrap.welcomeSeenFile,
+      'engine-status.txt',
+    ]) {
+      final f = XiPaths.file(name);
+      if (f.existsSync()) f.deleteSync();
+    }
+  });
+
+  ThemeData theme() {
+    final base = xiTheme(true);
+    return base.copyWith(
+        textTheme: base.textTheme.apply(fontFamily: 'NotoSansCJK'));
+  }
+
+  test('首屏路由：只首次等引擎，之后直达', () async {
+    expect(
+      EngineBootstrap.routeFor(welcomeSeen: false, engineReadyOnce: false),
+      InitialRoute.firstEngineStartup,
+    );
+    expect(
+      EngineBootstrap.routeFor(welcomeSeen: false, engineReadyOnce: true),
+      InitialRoute.welcome,
+    );
+    expect(
+      EngineBootstrap.routeFor(welcomeSeen: true, engineReadyOnce: false),
+      InitialRoute.home,
+    );
+    expect(
+      EngineBootstrap.routeFor(welcomeSeen: true, engineReadyOnce: true),
+      InitialRoute.home,
+    );
+
+    // 老用户已完成欢迎引导但没有新标记：直接首页并补标记，不再看准备页。
+    XiPaths.file(EngineBootstrap.welcomeSeenFile).writeAsStringSync('1');
+    expect(await EngineBootstrap.resolveInitialRoute(), InitialRoute.home);
+    expect(XiPaths.file(EngineBootstrap.readyOnceFile).existsSync(), isTrue);
+  });
+
+  testWidgets('首次启动等真实状态，不按秒数放行', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    XiPaths.file('engine-status.txt').writeAsStringSync(
+        '正在启动引擎，等待就绪…\n${DateTime.now().millisecondsSinceEpoch}');
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: theme(),
+        home: const SplashPage(),
+      ));
+      // 超过旧版 1.5 秒放行线：没真连上就还停在准备界面。
+      await Future<void>.delayed(const Duration(milliseconds: 1800));
+    });
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.byType(SplashPage), findsOneWidget);
+    expect(find.text('正在启动引擎，等待就绪…'), findsOneWidget);
+    expect(find.text('准备环境'), findsOneWidget);
+    expect(find.text('铺设环境'), findsOneWidget);
+    expect(find.text('启动引擎'), findsOneWidget);
+    expect(find.text('连接确认'), findsOneWidget);
+    expect(find.textContaining('只等这一次，之后打开直接进'), findsOneWidget);
+    expect(find.text('点一下跳过'), findsNothing);
+    await expectGoldenFile(
+      find.byType(MaterialApp),
+      '../../goals/xi-chat/files/screenshots-first-startup/first-engine-startup.png',
+    );
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('引擎真连上才落标记并进入', (tester) async {
+    EngineStatus.I.debugSet(EngineConnection.connected);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: theme(),
+        home: const SplashPage(),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+    });
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(XiPaths.file(EngineBootstrap.readyOnceFile).existsSync(), isTrue);
+    expect(find.byType(SplashPage), findsNothing);
+    expect(find.byType(WelcomePage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('之后打开直接首页，不闪准备界面', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(const XiApp(initialRoute: InitialRoute.home));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await tester.pump();
+    expect(find.byType(HomePage), findsOneWidget);
+    expect(find.byType(SplashPage), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+}

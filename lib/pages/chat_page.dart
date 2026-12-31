@@ -3012,6 +3012,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     headers: {'cookie': XiApi.I.cookie ?? ''},
                     width: 32,
                     height: 32,
+                    cacheWidth: 96, // 缩略图别把原图整张解码进内存
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) =>
                         Icon(Icons.image_outlined, size: 18, color: xi.primary),
@@ -4003,6 +4004,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final att = j['attachment'];
       final attId = att is Map ? (att['id'] ?? '').toString() : '';
       if (attId.isEmpty) throw Exception('没有返回语音');
+      if (!mounted) return; // 合成期间已离开聊天，不突然出声
       final ok = await XiAudio.play(
         '${XiApi.base}/api/att?id=$attId',
         cookie: XiApi.I.cookie,
@@ -4046,9 +4048,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     setState(() => _recording = false);
     try {
       final path = await XiAudio.stopRecord();
-      if (path == null) return;
+      if (path == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('没录上，按住多说一会儿')));
+        }
+        return;
+      }
       final bytes = await File(path).readAsBytes();
-      if (bytes.length < 2000) return;
+      if (bytes.length < 2000) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('太短了，按住多说一会儿')));
+        }
+        return;
+      }
       if (AppPrefs.I.voiceAsMessage) {
         final name = 'voice-${DateTime.now().millisecondsSinceEpoch}.wav';
         final att = await XiApi.I.upload(
@@ -4199,6 +4213,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               '${XiApi.base}/api/att?id=$id',
               headers: {'cookie': XiApi.I.cookie ?? ''},
               width: 200,
+              cacheWidth: 600, // 气泡里按显示宽解码，滚动不卡
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Container(
                 width: 200,

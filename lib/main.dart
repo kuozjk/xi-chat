@@ -1,9 +1,12 @@
 import 'widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'api/engine_bootstrap.dart';
 import 'character/character.dart';
 import 'memory/local_memory.dart';
+import 'pages/home_page.dart';
 import 'pages/splash_page.dart';
+import 'pages/welcome_page.dart';
 import 'theme/app_prefs.dart';
 import 'theme/theme_controller.dart';
 import 'theme/tokens.dart';
@@ -26,24 +29,42 @@ Future<void> main() async {
       );
   await XiPaths.init();
   await XiPaths.migrate();
-  await ThemeController.I.load();
-  await AppPrefs.I.load();
+  // 本机数据互不依赖，并行读，别串行等磁盘才出第一帧。
+  // 首屏路由也在这里定：引擎真连上过一次后直接进首页，不闪准备界面。
+  late final InitialRoute initialRoute;
+  await Future.wait([
+    ThemeController.I.load(),
+    AppPrefs.I.load(),
+    CharacterStore.I.load(),
+    LocalMemoryStore.load(),
+    EngineBootstrap.resolveInitialRoute().then((r) => initialRoute = r),
+  ]);
+  runApp(XiApp(initialRoute: initialRoute));
+  // 非首次打开不等引擎：后台拉起并自动登录，首页先显示本机内容。
+  if (initialRoute != InitialRoute.firstEngineStartup) {
+    EngineBootstrap.startInBackground();
+  }
   // 采集开关同步给原生：通知摘要/手机操控关着时原生不采集，
-  // 重启或升级后也以 App 里开关为准，不靠进生活助手页才对齐
-  try {
-    const ch = MethodChannel('xi/audio');
-    await ch.invokeMethod('setNotifyDigest', {'on': AppPrefs.I.notifyDigest});
-    await ch.invokeMethod('setPhoneControl', {'on': AppPrefs.I.phoneControl});
-    await ch.invokeMethod(
-        'setPhoneBlocklist', {'list': AppPrefs.I.sensitiveApps});
-  } catch (_) {}
-  await CharacterStore.I.load();
-  await LocalMemoryStore.load();
-  runApp(const XiApp());
+  // 重启或升级后也以 App 里开关为准，不靠进生活助手页才对齐。
+  // 放到首帧之后，不挡启动。
+  () async {
+    try {
+      const ch = MethodChannel('xi/audio');
+      await ch.invokeMethod('setNotifyDigest', {'on': AppPrefs.I.notifyDigest});
+      await ch.invokeMethod('setPhoneControl', {'on': AppPrefs.I.phoneControl});
+      await ch.invokeMethod(
+          'setPhoneBlocklist', {'list': AppPrefs.I.sensitiveApps});
+    } catch (_) {}
+  }();
 }
 
 class XiApp extends StatelessWidget {
-  const XiApp({super.key});
+  const XiApp({
+    super.key,
+    this.initialRoute = InitialRoute.firstEngineStartup,
+  });
+
+  final InitialRoute initialRoute;
 
   @override
   Widget build(BuildContext context) {
@@ -81,7 +102,11 @@ class XiApp extends StatelessWidget {
             child: BlindReadOverlay(child: child!),
           );
         },
-        home: const SplashPage(),
+        home: switch (initialRoute) {
+          InitialRoute.firstEngineStartup => const SplashPage(),
+          InitialRoute.welcome => const WelcomePage(),
+          InitialRoute.home => const HomePage(),
+        },
       ),
     );
   }

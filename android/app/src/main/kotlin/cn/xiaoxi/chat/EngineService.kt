@@ -25,6 +25,7 @@ class EngineService : Service() {
     private var running = false
     private var engineRestarts = 0
     private var safeMode = false
+    private var lastStatus = ""
     private val port = 3083
 
     private fun failsFile() = File(filesDir, "engine-fails.txt")
@@ -69,6 +70,10 @@ class EngineService : Service() {
                     running = false
                 }
             }.start()
+        } else if (lastStatus.isNotEmpty()) {
+            // 服务已在跑、界面刚打开：把当前真实状态重新写一遍刷新时间，
+            // 首次准备界面只认这次启动后的状态，不会被旧时间戳误判。
+            writeStatus(lastStatus)
         }
         return START_STICKY
     }
@@ -102,6 +107,7 @@ class EngineService : Service() {
     }
 
     private fun writeStatus(text: String) {
+        lastStatus = text
         try {
             File(filesDir, "engine-status.txt").writeText(text + "\n" + System.currentTimeMillis())
         } catch (_: Exception) {}
@@ -209,6 +215,7 @@ class EngineService : Service() {
                     log("missing rootfs tar")
                     return
                 }
+                setText("正在解包运行环境（第一次会久一点）…")
                 val busybox = busyboxPath()
                 val extract = ProcessBuilder(
                     busybox.absolutePath, "tar", "-xJf", tar.absolutePath, "-C", rootfs.absolutePath

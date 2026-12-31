@@ -231,12 +231,8 @@ const List<ModelProviderPreset> kLocalChannelPresets = [
       category: 'local'),
 ];
 
-/// 高级渠道「常用服务」= 表单八家（除自定义）+ 渠道专用服务，同一份数据。
-List<ModelProviderPreset> get kCommonChannelPresets => [
-      for (final p in kModelProviders)
-        if (p.id != 'custom') p,
-      ...kChannelOnlyProviders,
-    ];
+/// 高级渠道「常用服务」只放上方表单没有的服务，避免和上方选模型重复。
+const List<ModelProviderPreset> kCommonChannelPresets = kChannelOnlyProviders;
 
 /// 全部已知服务商（表单 + 渠道专用 + 本地），查真实名/档位时用。
 List<ModelProviderPreset> get kAllProviderPresets =>

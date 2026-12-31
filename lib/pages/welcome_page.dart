@@ -9,6 +9,7 @@ import '../character/character_switch.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/tide_x_badge.dart';
 import '../xi_paths.dart';
 import 'account_page.dart';
 import 'home_page.dart';
@@ -691,14 +692,7 @@ class _WelcomePageState extends State<WelcomePage> {
               padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
               child: Row(
                 children: [
-                  TideIconCircle(
-                      size: 36,
-                      child: Text(
-                          initialOf(_nameCtl.text.trim().isEmpty
-                              ? '角'
-                              : _nameCtl.text.trim()),
-                          style: const TextStyle(
-                              fontSize: 15, fontWeight: FontWeight.w700))),
+                  const TideXBadge(size: 36),
                   const SizedBox(width: 10),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

@@ -166,9 +166,21 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     setState(() => _recording = false);
     try {
       final path = await XiAudio.stopRecord();
-      if (path == null) return;
+      if (path == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('没录上，按住多说一会儿')));
+        }
+        return;
+      }
       final bytes = await File(path).readAsBytes();
-      if (bytes.length < 2000) return;
+      if (bytes.length < 2000) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('太短了，按住多说一会儿')));
+        }
+        return;
+      }
       final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
       final am = AppPrefs.I.asrMode;
       final text = (await XiApi.I.asr(

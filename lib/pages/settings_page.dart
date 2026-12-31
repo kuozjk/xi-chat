@@ -13,6 +13,7 @@ import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/tide_x_badge.dart';
 import 'accessibility_page.dart';
 import 'notification_page.dart';
 import 'life_assistant_page.dart';
@@ -754,14 +755,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
             TideCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: _cardNav(
-                  context,
-                  Icons.info_outline_rounded,
-                  '关于 XiCore',
-                  null,
-                  () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const AboutPage())),
-                  trailing: kAppVersion),
+              child: TideListTile(
+                  leading: const TideXBadge(size: 34),
+                  title: '关于 XiCore',
+                  trailingText: kAppVersion,
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const AboutPage()))),
             ),
           ],
         ),

@@ -8,6 +8,7 @@ import '../api/engine_status.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
+import '../widgets/tide_x_badge.dart';
 import '../theme/theme_controller.dart';
 import '../character/character.dart';
 import 'characters_page.dart';
@@ -648,6 +649,8 @@ class _ChatsTabState extends State<_ChatsTab> {
             children: [
               Row(
                 children: [
+                  const TideXBadge(size: 36),
+                  const SizedBox(width: 10),
                   Text('XiCore',
                       style: TextStyle(
                           fontSize: 24,

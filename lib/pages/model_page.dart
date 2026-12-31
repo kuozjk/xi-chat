@@ -687,20 +687,30 @@ class _ModelPageState extends State<ModelPage> {
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
                       value: api,
+                      // 大字号下不自适应宽度会溢出黄黑条（真机已现）
+                      isExpanded: true,
                       decoration: const InputDecoration(hintText: '类型'),
                       items: const [
                         DropdownMenuItem(
                             value: 'openai-completions',
-                            child: Text('OpenAI 兼容（常用）')),
+                            child: Text('OpenAI 兼容（常用）',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis)),
                         DropdownMenuItem(
                             value: 'anthropic-messages',
-                            child: Text('Anthropic 兼容')),
+                            child: Text('Anthropic 兼容',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis)),
                         DropdownMenuItem(
                             value: 'openai-responses',
-                            child: Text('OpenAI Responses 兼容')),
+                            child: Text('OpenAI Responses 兼容',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis)),
                         DropdownMenuItem(
                             value: 'google-generative-ai',
-                            child: Text('Gemini（Google）')),
+                            child: Text('Gemini（Google）',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis)),
                       ],
                       onChanged: (v) => setS(() => api = v ?? api),
                     ),
@@ -1475,7 +1485,7 @@ class _ModelPageState extends State<ModelPage> {
                             padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                          child: Text('上面八家点一下回到顶部填钥匙，其余在这里添加',
+                          child: Text('上方没有的服务在这里添加',
                               style: TextStyle(fontSize: 11, color: xi.muted)),
                         ),
                         _presetGrid(context, kCommonChannelPresets, (p) {

@@ -14,16 +14,42 @@ import 'memory_page.dart';
 import 'persona_page.dart';
 
 /// 角色头像：有图用图，没有用首字渐变圆。
-class CharacterAvatar extends StatelessWidget {
+/// 文件在不在只查一次（别每次重绘同步查磁盘），图按显示尺寸解码。
+class CharacterAvatar extends StatefulWidget {
   final CharacterProfile character;
   final double size;
   const CharacterAvatar({super.key, required this.character, this.size = 52});
 
   @override
+  State<CharacterAvatar> createState() => _CharacterAvatarState();
+}
+
+class _CharacterAvatarState extends State<CharacterAvatar> {
+  bool _hasImage = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  @override
+  void didUpdateWidget(CharacterAvatar old) {
+    super.didUpdateWidget(old);
+    if (old.character.avatarPath != widget.character.avatarPath) _check();
+  }
+
+  void _check() {
+    final path = widget.character.avatarPath;
+    _hasImage = path.isNotEmpty && File(path).existsSync();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    final path = character.avatarPath;
-    final hasImage = path.isNotEmpty && File(path).existsSync();
+    final size = widget.size;
+    final path = widget.character.avatarPath;
+    final hasImage = _hasImage;
     return Container(
       width: size,
       height: size,
@@ -33,14 +59,20 @@ class CharacterAvatar extends StatelessWidget {
         gradient:
             hasImage ? null : LinearGradient(colors: [xi.primary, xi.accent]),
         image: hasImage
-            ? DecorationImage(image: FileImage(File(path)), fit: BoxFit.cover)
+            ? DecorationImage(
+                image: ResizeImage(FileImage(File(path)),
+                    width: (size * 3).round()),
+                fit: BoxFit.cover,
+                onError: (_, __) {
+                  if (mounted && _hasImage) setState(() => _hasImage = false);
+                })
             : null,
         border:
             Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
       ),
       child: hasImage
           ? null
-          : Text(character.initial,
+          : Text(widget.character.initial,
               style: TextStyle(
                   color: Colors.white,
                   fontSize: size * 0.4,

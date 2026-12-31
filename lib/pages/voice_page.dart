@@ -20,6 +20,7 @@ class VoicePage extends StatefulWidget {
 class _VoicePageState extends State<VoicePage> {
   Map<String, dynamic>? _vc;
   bool _playing = false;
+  int _previewGen = 0; // 合成中点停止/离开页面：在途试听回来也不许再播
   bool _loading = true;
   // 连接状态只认 EngineStatus；_stale 表示引擎声音配置没拉到、是本机设置。
   bool get _offline => EngineStatus.I.isOffline;
@@ -42,6 +43,7 @@ class _VoicePageState extends State<VoicePage> {
   @override
   void dispose() {
     EngineStatus.I.removeListener(_onEngineStatus);
+    _previewGen++;
     // 离开页面就停试听，不留后台朗读
     XiAudio.stop();
     super.dispose();
@@ -97,10 +99,12 @@ class _VoicePageState extends State<VoicePage> {
 
   Future<void> _preview() async {
     if (_playing) {
+      _previewGen++; // 还在合成的那段回来也不播
       await XiAudio.stop();
       if (mounted) setState(() => _playing = false);
       return;
     }
+    final gen = ++_previewGen;
     final p = AppPrefs.I;
     if (p.ttsMode == 'breeze' && !_offline && _vc?['breezeAvailable'] != true) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -128,16 +132,17 @@ class _VoicePageState extends State<VoicePage> {
       final att = j['attachment'];
       final id = att is Map ? (att['id'] ?? '').toString() : '';
       if (id.isEmpty) throw Exception('没有返回语音');
+      if (gen != _previewGen || !mounted) return; // 已点停止/已离开
       final ok = await XiAudio.play('${XiApi.base}/api/att?id=$id',
           cookie: XiApi.I.cookie);
       if (!ok) throw Exception('语音没播出来');
     } catch (e) {
-      if (mounted) {
+      if (mounted && gen == _previewGen) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('试听没成：${_human(e)}')));
       }
     } finally {
-      if (mounted) setState(() => _playing = false);
+      if (mounted && gen == _previewGen) setState(() => _playing = false);
     }
   }
 
