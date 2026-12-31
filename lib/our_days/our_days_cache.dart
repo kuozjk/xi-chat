@@ -51,4 +51,20 @@ class OurDaysCache {
       await tmp.rename(f.path);
     } catch (_) {}
   }
+
+  /// 删除角色时清掉它的「我们的日子」缓存，不留孤儿。
+  static Future<void> removeCharacter(String characterId) async {
+    try {
+      final f = XiPaths.file('our_days_cache.json');
+      if (!await f.exists()) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map || j['byCharacter'] is! Map) return;
+      final byCharacter = Map<String, dynamic>.from(j['byCharacter'] as Map);
+      if (byCharacter.remove(characterId) == null) return;
+      final tmp = XiPaths.file('our_days_cache.json.tmp');
+      await tmp.writeAsString(jsonEncode({'byCharacter': byCharacter}),
+          flush: true);
+      await tmp.rename(f.path);
+    } catch (_) {}
+  }
 }

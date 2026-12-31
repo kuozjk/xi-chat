@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../life/sensitive_apps.dart';
 import '../xi_paths.dart';
 
 /// 本地偏好：对话字号缩放。
@@ -10,9 +12,10 @@ class AppPrefs extends ChangeNotifier {
 
   double _textScale = 1.0;
   double get textScale => _textScale;
-  bool _systemTts = false;
+  bool _systemTts = true;
   bool get systemTts => _systemTts;
-  String _ttsMode = 'breeze';
+  // 新鲜安装默认手机自带声音：Breeze 服务不一定在跑，不能默认选中假可用
+  String _ttsMode = 'system';
   String get ttsMode => _ttsMode;
 
   String get ttsLabel {
@@ -27,6 +30,7 @@ class AppPrefs extends ChangeNotifier {
         return '自然声音';
     }
   }
+
   double _ttsSpeed = 1.0;
   double get ttsSpeed => _ttsSpeed;
   String _asrMode = 'auto';
@@ -53,8 +57,8 @@ class AppPrefs extends ChangeNotifier {
   String get language => _language;
   bool _phoneControl = false;
   bool get phoneControl => _phoneControl;
-  String _sensitiveApps =
-      'com.android.settings,com.eg.android.AlipayGphone,com.tencent.mm,com.unionpay,com.icbc,com.chinamworld.main';
+  // 只存用户自己加的；系统/支付类默认名单在 sensitive_apps.dart，删不掉
+  String _sensitiveApps = '';
   String get sensitiveApps => _sensitiveApps;
   int _dndStart = 23;
   int get dndStart => _dndStart;
@@ -68,6 +72,7 @@ class AppPrefs extends ChangeNotifier {
     if (_dndStart < _dndEnd) return h >= _dndStart && h < _dndEnd;
     return h >= _dndStart || h < _dndEnd;
   }
+
   int _callPauseMs = 1200;
   int get callPauseMs => _callPauseMs;
   bool _splitReplies = true;
@@ -84,8 +89,6 @@ class AppPrefs extends ChangeNotifier {
   bool get simpleMode => _simpleMode;
   bool _blindMode = false;
   bool get blindMode => _blindMode;
-  bool _allowPasswords = false;
-  bool get allowPasswords => _allowPasswords;
   bool _notifyNew = true;
   bool get notifyNew => _notifyNew;
   bool _notifyAlert = true;
@@ -106,13 +109,21 @@ class AppPrefs extends ChangeNotifier {
   Future<void> load() async {
     try {
       final j = jsonDecode(await _file.readAsString()) as Map<String, dynamic>;
+      _applyJson(j);
+      notifyListeners();
+    } catch (_) {}
+    // 启动就把提醒闸门同步给原生闹钟，关着的真取消、开着的按清单重排
+    await _syncReminderGate();
+  }
+
+  void _applyJson(Map<String, dynamic> j) {
       final s = (j['textScale'] as num?)?.toDouble() ?? 1.0;
       _textScale = s.clamp(0.9, 1.4);
       _systemTts = j['systemTts'] != false;
       final tmode = (j['ttsMode'] ?? '').toString();
       _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(tmode)
           ? tmode
-          : (_systemTts ? 'system' : 'breeze');
+          : 'system';
       _systemTts = _ttsMode == 'system';
       final sp = (j['ttsSpeed'] as num?)?.toDouble() ?? 1.0;
       _ttsSpeed = sp.clamp(0.5, 2.0);
@@ -128,7 +139,8 @@ class AppPrefs extends ChangeNotifier {
       _attachHintSeen = j['attachHintSeen'] == true;
       _dndOn = j['dndOn'] == true;
       _phoneControl = j['phoneControl'] == true;
-      _sensitiveApps = (j['sensitiveApps'] ?? _sensitiveApps).toString();
+      _sensitiveApps =
+          customSensitiveApps((j['sensitiveApps'] ?? '').toString()).join(',');
       final lg = (j['language'] ?? 'zh_CN').toString();
       _language = ['zh_CN', 'zh_TW', 'en'].contains(lg) ? lg : 'zh_CN';
       _dndStart = ((j['dndStart'] as num?)?.toInt() ?? 23).clamp(0, 23);
@@ -142,7 +154,6 @@ class AppPrefs extends ChangeNotifier {
       _replyPace = rp.clamp(0.5, 1.6);
       _simpleMode = j['simpleMode'] == true;
       _blindMode = j['blindMode'] == true;
-      _allowPasswords = j['allowPasswords'] == true;
       _notifyNew = j['notifyNew'] != false;
       _notifyAlert = j['notifyAlert'] != false;
       _notifyRemind = j['notifyRemind'] != false;
@@ -151,19 +162,9 @@ class AppPrefs extends ChangeNotifier {
       final tm = (j['tokenMode'] ?? 'balance').toString();
       _tokenMode = ['save', 'balance', 'quality'].contains(tm) ? tm : 'balance';
       _notifyDigest = j['notifyDigest'] == true;
-      notifyListeners();
-    } catch (_) {}
   }
 
-  Future<void> setTextScale(double v) async {
-    _textScale = v.clamp(0.9, 1.4);
-    notifyListeners();
-    await _save();
-  }
-
-  Future<void> _save() async {
-    try {
-      await _file.writeAsString(jsonEncode({
+  Map<String, dynamic> _toJson() => {
         'textScale': _textScale,
         'systemTts': _systemTts,
         'ttsMode': _ttsMode,
@@ -191,7 +192,6 @@ class AppPrefs extends ChangeNotifier {
         'replyPace': _replyPace,
         'simpleMode': _simpleMode,
         'blindMode': _blindMode,
-        'allowPasswords': _allowPasswords,
         'notifyNew': _notifyNew,
         'notifyAlert': _notifyAlert,
         'notifyRemind': _notifyRemind,
@@ -199,7 +199,51 @@ class AppPrefs extends ChangeNotifier {
         'usageStats': _usageStats,
         'tokenMode': _tokenMode,
         'notifyDigest': _notifyDigest,
-      }));
+      };
+
+  /// 备份用：全部本机设置（不含任何钥匙，钥匙不在这里存）。
+  Map<String, dynamic> exportSettings() => _toJson();
+
+  /// 从备份恢复设置。权限类开关（手机操控/通知摘要/使用时长/生活提醒）
+  /// 不跟着备份文件打开——恢复后要用户自己重新开，避免备份文件静默开权限。
+  Future<void> importSettings(Map<String, dynamic> j) async {
+    final keep = <String, dynamic>{
+      'phoneControl': _phoneControl,
+      'notifyDigest': _notifyDigest,
+      'usageStats': _usageStats,
+      'lifeReminders': _lifeReminders,
+    };
+    _applyJson({...j, ...keep});
+    notifyListeners();
+    await _save();
+    await _syncReminderGate();
+  }
+
+  static const _remCh = MethodChannel('xi/audio');
+
+  /// 生活提醒总开关/通知开关/免打扰 -> 原生闹钟闸门。
+  /// 只存偏好不算关：原生收到后关=取消全部闹钟，开=重排，免打扰到点不响。
+  Future<void> _syncReminderGate() async {
+    try {
+      await _remCh.invokeMethod('reminderGate', {
+        'masterOn': _lifeReminders,
+        'notifyRemind': _notifyRemind,
+        'dndOn': _dndOn,
+        'dndStart': _dndStart,
+        'dndEnd': _dndEnd,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> setTextScale(double v) async {
+    _textScale = v.clamp(0.9, 1.4);
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> _save() async {
+    try {
+      await _file.writeAsString(jsonEncode(_toJson()));
     } catch (_) {}
   }
 
@@ -252,12 +296,6 @@ class AppPrefs extends ChangeNotifier {
     await _save();
   }
 
-  Future<void> setAllowPasswords(bool v) async {
-    _allowPasswords = v;
-    notifyListeners();
-    await _save();
-  }
-
   Future<void> setNotifyNew(bool v) async {
     _notifyNew = v;
     notifyListeners();
@@ -274,12 +312,14 @@ class AppPrefs extends ChangeNotifier {
     _notifyRemind = v;
     notifyListeners();
     await _save();
+    await _syncReminderGate();
   }
 
   Future<void> setLifeReminders(bool v) async {
     _lifeReminders = v;
     notifyListeners();
     await _save();
+    await _syncReminderGate();
   }
 
   Future<void> setUsageStats(bool v) async {
@@ -301,7 +341,8 @@ class AppPrefs extends ChangeNotifier {
   }
 
   Future<void> setTtsMode(String v) async {
-    _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(v) ? v : 'breeze';
+    _ttsMode =
+        ['system', 'breeze', 'deepseek', 'openai'].contains(v) ? v : 'system';
     _systemTts = _ttsMode == 'system';
     notifyListeners();
     await _save();
@@ -368,7 +409,7 @@ class AppPrefs extends ChangeNotifier {
   }
 
   Future<void> setSensitiveApps(String v) async {
-    _sensitiveApps = v;
+    _sensitiveApps = customSensitiveApps(v).join(',');
     notifyListeners();
     await _save();
   }
@@ -383,18 +424,21 @@ class AppPrefs extends ChangeNotifier {
     _dndOn = v;
     notifyListeners();
     await _save();
+    await _syncReminderGate();
   }
 
   Future<void> setDndStart(int v) async {
     _dndStart = v.clamp(0, 23);
     notifyListeners();
     await _save();
+    await _syncReminderGate();
   }
 
   Future<void> setDndEnd(int v) async {
     _dndEnd = v.clamp(0, 23);
     notifyListeners();
     await _save();
+    await _syncReminderGate();
   }
 
   Future<void> setAttachHintSeen() async {

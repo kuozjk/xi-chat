@@ -16,7 +16,8 @@ class _EnginePageState extends State<EnginePage> {
   static const _ch = MethodChannel('xi/audio');
   String _engineState = '';
   Timer? _enginePoll;
-  DateTime? _updatedAt;
+  DateTime? _statusAt;
+  DateTime? _checkedAt;
 
   bool get _engineBusy {
     final s = _engineState;
@@ -49,13 +50,35 @@ class _EnginePageState extends State<EnginePage> {
     try {
       final st = await _ch.invokeMethod<String>('getEngineStatus');
       if (!mounted) return;
-      final s = (st ?? '').split('\n').first.trim();
-      if (!mounted) return;
+      final lines = (st ?? '').split('\n');
+      final s = lines.first.trim();
+      // 第二行是引擎写状态的真实时间戳，不拿“刚刚”糊弄
+      final ts = lines.length > 1 ? int.tryParse(lines[1].trim()) : null;
       setState(() {
         if (s.isNotEmpty) _engineState = s;
-        _updatedAt = DateTime.now();
+        _statusAt =
+            ts == null ? null : DateTime.fromMillisecondsSinceEpoch(ts);
+        _checkedAt = DateTime.now();
       });
     } catch (_) {}
+  }
+
+
+  Future<void> _pickRootfs() async {
+    try {
+      final ok = await _ch.invokeMethod<bool>('pickRootfs');
+      if (!mounted) return;
+      if (ok == true) {
+        setState(() => _engineState = '正在读取所选的环境包…');
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('选好了，正在装运行环境，第一次要几分钟')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没选上：$e')));
+      }
+    }
   }
 
   Future<void> _restartEngine() async {
@@ -150,7 +173,18 @@ class _EnginePageState extends State<EnginePage> {
                     '正在启动…',
                     _engineState.isEmpty ? '第一次解包会久一点，好了会自动连上' : _engineState
                   );
-    final timeText = _updatedAt == null ? '实时状态 · 连接中' : '实时状态 · 刚刚更新';
+    String hhmm(DateTime t) =>
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
+    final age = _statusAt == null
+        ? null
+        : DateTime.now().difference(_statusAt!);
+    final timeText = _checkedAt == null
+        ? '正在读状态…'
+        : _statusAt == null
+            ? '状态时间未知 · ${_checkedAt == null ? '' : hhmm(_checkedAt!)} 查的'
+            : age != null && age.inMinutes >= 2 && !ready && !stopped
+                ? '状态停在 ${hhmm(_statusAt!)}，${age.inMinutes} 分钟没变，可能卡住了'
+                : '状态更新于 ${hhmm(_statusAt!)}';
     return GlassRoot(
         child: Scaffold(
       appBar: AppBar(title: const Text('本机引擎')),
@@ -233,6 +267,36 @@ class _EnginePageState extends State<EnginePage> {
                   ])),
               _RestartPill(
                   enabled: ready, onTap: ready ? _restartEngine : null),
+            ]),
+          ),
+          const SizedBox(height: 16),
+          // 运行环境包单独入口：缺包/坏包时从这里选，不用重装
+          TideCard(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+            child: Row(children: [
+              TideIconCircle(
+                  child: Icon(Icons.inventory_2_outlined,
+                      size: 18, color: xi.primary)),
+              const SizedBox(width: 12),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    const Text('运行环境包',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(
+                        failed
+                            ? '引擎没起来多半是缺这个包，选一个就能装'
+                            : '一般不用管；引擎起不来时从这里重新选',
+                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                  ])),
+              TidePillButton(
+                  label: '选择',
+                  small: true,
+                  primary: false,
+                  onTap: _pickRootfs),
             ]),
           ),
         ],

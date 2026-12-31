@@ -1,4 +1,6 @@
+import 'dart:convert';
 import '../widgets/tr_text.dart';
+import '../audio/xi_audio.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../files/files_cache.dart';
@@ -200,6 +202,215 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
+
+  void _snack(String t) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+    }
+  }
+
+  String _err(Object e) =>
+      e is XiApiException ? e.message : '引擎还没连上';
+
+  Future<String?> _askName(String title, String hint, [String initial = '']) {
+    final ctl = TextEditingController(text: initial);
+    return showGlassDialog<String>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.drive_file_rename_outline_rounded,
+        title: Text(title),
+        content: TextField(
+          controller: ctl,
+          autofocus: true,
+          decoration: InputDecoration(hintText: hint),
+        ),
+        actions: [
+          TidePillButton(
+              label: '算了', primary: false, onTap: () => Navigator.pop(ctx)),
+          TidePillButton(
+              label: '确定',
+              onTap: () => Navigator.pop(ctx, ctl.text.trim())),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _mkdir() async {
+    final name = await _askName('新建文件夹', '文件夹名字');
+    if (name == null || name.isEmpty || !mounted) return;
+    setState(() => _acting = true);
+    try {
+      await XiApi.I.filesManage('mkdir', _stack.last.path, name: name);
+      _snack('建好了：$name');
+      await _load();
+    } catch (e) {
+      _snack('没建上：${_err(e)}');
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  Future<void> _menu(Map<String, dynamic> it) async {
+    final isDir = it['type'] == 'dir';
+    final name = (it['name'] ?? '').toString();
+    final action = await showGlassDialog<String>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+        title: Text(name, overflow: TextOverflow.ellipsis),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (!isDir)
+            TideListTile(
+              leading: const TideIconCircle(
+                  child: Icon(Icons.edit_outlined, size: XiIconSize.sm)),
+              title: '查看 / 编辑',
+              showChevron: false,
+              onTap: () => Navigator.pop(ctx, 'edit'),
+            ),
+          if (!isDir)
+            TideListTile(
+              leading: const TideIconCircle(
+                  child: Icon(Icons.download_outlined, size: XiIconSize.sm)),
+              title: '下载到手机',
+              showChevron: false,
+              onTap: () => Navigator.pop(ctx, 'download'),
+            ),
+          if (!isDir)
+            TideListTile(
+              leading: const TideIconCircle(
+                  child: Icon(Icons.drive_file_rename_outline_rounded,
+                      size: XiIconSize.sm)),
+              title: '改名',
+              showChevron: false,
+              onTap: () => Navigator.pop(ctx, 'rename'),
+            ),
+          TideListTile(
+            leading: const TideIconCircle(
+                child: Icon(Icons.delete_outline_rounded, size: XiIconSize.sm)),
+            title: '删除',
+            showChevron: false,
+            onTap: () => Navigator.pop(ctx, 'delete'),
+          ),
+        ]),
+        actions: [
+          TidePillButton(
+              label: '算了', primary: false, onTap: () => Navigator.pop(ctx)),
+        ],
+      ),
+    );
+    if (action == null || !mounted) return;
+    final path = (it['path'] ?? '').toString();
+    switch (action) {
+      case 'edit':
+        await _edit(path, name);
+      case 'download':
+        await _download(path, name);
+      case 'rename':
+        final n = await _askName('改名', '新名字', name);
+        if (n == null || n.isEmpty || n == name || !mounted) return;
+        await _manage('rename', path, name: n, done: '改好了：$n');
+      case 'delete':
+        final ok = await showGlassDialog<bool>(
+          context: context,
+          builder: (ctx) => XiDialog(
+            icon: Icons.delete_outline_rounded,
+            danger: true,
+            title: Text('删除「$name」？'),
+            content: Text(isDir ? '文件夹和里面的东西都会删掉，撤不回来。' : '删掉后撤不回来。'),
+            actions: [
+              TidePillButton(
+                  label: '算了',
+                  primary: false,
+                  onTap: () => Navigator.pop(ctx, false)),
+              TidePillButton(
+                  label: '确认删除',
+                  primary: false,
+                  danger: true,
+                  onTap: () => Navigator.pop(ctx, true)),
+            ],
+          ),
+        );
+        if (ok == true) {
+          await _manage('delete', path, confirm: true, done: '删掉了：$name');
+        }
+    }
+  }
+
+  Future<void> _manage(String op, String path,
+      {String? name, bool confirm = false, required String done}) async {
+    setState(() => _acting = true);
+    try {
+      await XiApi.I.filesManage(op, path, name: name, confirm: confirm);
+      _snack(done);
+      await _load();
+    } catch (e) {
+      _snack('没成：${_err(e)}');
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  Future<void> _download(String path, String name) async {
+    setState(() => _acting = true);
+    try {
+      final bytes = await XiApi.I.fileBytes(path);
+      final ok = await XiAudio.saveBytes(
+          name, 'application/octet-stream', base64Encode(bytes));
+      _snack(ok ? '下载好了：$name' : '没保存');
+    } catch (e) {
+      _snack('下载没成：${_err(e)}');
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  Future<void> _edit(String path, String name) async {
+    setState(() => _acting = true);
+    try {
+      final j = await XiApi.I.file(path);
+      if (!mounted) return;
+      if (j['content'] is! String) {
+        _snack('这是二进制文件或太大了，不能在这里编辑，可以下载到手机');
+        return;
+      }
+      final ctl = TextEditingController(text: j['content'] as String);
+      final save = await showGlassDialog<bool>(
+        context: context,
+        builder: (ctx) => XiDialog(
+          icon: Icons.edit_outlined,
+          title: Text(name, overflow: TextOverflow.ellipsis),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: TextField(
+              controller: ctl,
+              maxLines: 14,
+              minLines: 6,
+              style: const TextStyle(fontSize: XiType.bodySmall, height: 1.5),
+              decoration: const InputDecoration(
+                  hintText: '文件内容', border: OutlineInputBorder()),
+            ),
+          ),
+          actions: [
+            TidePillButton(
+                label: '算了',
+                primary: false,
+                onTap: () => Navigator.pop(ctx, false)),
+            TidePillButton(
+                label: '保存', onTap: () => Navigator.pop(ctx, true)),
+          ],
+        ),
+      );
+      if (save != true || !mounted) return;
+      await XiApi.I.fileSave(path, ctl.text);
+      _snack('保存好了（旧版引擎自动留了备份）');
+      await _load();
+    } catch (e) {
+      _snack('没成：${_err(e)}');
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
   String _size(dynamic v) {
     final n = (v as num?)?.toDouble() ?? 0;
     if (n < 1024) return '${n.toInt()} B';
@@ -214,7 +425,7 @@ class _FilesPageState extends State<FilesPage> {
     final dirs = _items.where((e) => e['type'] == 'dir').length;
     final files = _items.length - dirs;
     final offline = _checked && !_online;
-    final hasActions = inFolder || offline;
+    final hasActions = inFolder || offline || _online;
     return GlassRoot(
         child: Scaffold(
       appBar: AppBar(title: const Text('文件')),
@@ -277,10 +488,19 @@ class _FilesPageState extends State<FilesPage> {
                           primary: false,
                           onTap: _busy ? null : _up),
                       const SizedBox(width: XiSpace.sm),
+                    ],
+                    if (_online) ...[
                       TidePillButton(
                         label: _acting ? '传着…' : '传文件',
                         small: true,
-                        onTap: _online && !_acting ? _upload : null,
+                        onTap: !_acting ? _upload : null,
+                      ),
+                      const SizedBox(width: XiSpace.sm),
+                      TidePillButton(
+                        label: '新建文件夹',
+                        small: true,
+                        primary: false,
+                        onTap: _acting ? null : _mkdir,
                       ),
                     ],
                     if (offline) ...[
@@ -311,7 +531,7 @@ class _FilesPageState extends State<FilesPage> {
                   style:
                       TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
                 ),
-                if (inFolder && _online) ...[
+                if (_online) ...[
                   const SizedBox(height: XiSpace.md),
                   TidePillButton(
                       label: '传个文件进来',
@@ -351,9 +571,17 @@ class _FilesPageState extends State<FilesPage> {
             color: isDir ? xi.accent : xi.primary),
       ),
       title: (it['name'] ?? '').toString(),
-      // 文件夹图标+箭头已说明，不再写一遍「文件夹」；文件大小放右侧
-      trailingText: isDir ? null : _size(it['size']),
-      showChevron: isDir,
+      subtitle: isDir ? null : _size(it['size']),
+      showChevron: false,
+      trailing: _online
+          ? IconButton(
+              icon: Icon(Icons.more_horiz_rounded, color: xi.muted),
+              tooltip: '更多操作',
+              onPressed: _acting ? null : () => _menu(it),
+            )
+          : (isDir
+              ? Icon(Icons.chevron_right_rounded, color: xi.muted)
+              : null),
       onTap: _acting ? null : () => _enter(it),
     );
   }

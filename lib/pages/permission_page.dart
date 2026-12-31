@@ -143,6 +143,51 @@ class _PermissionPageState extends State<PermissionPage> {
         _ => (d.toString(), Icons.help_outline_rounded, xi.muted),
       };
 
+  Future<void> _detail(Map<String, dynamic> it) async {
+    final xi = context.xi;
+    final (label, icon, color) = _decision(it['decision'], xi);
+    final reason = (it['displayReason'] ?? '').toString().isNotEmpty
+        ? (it['displayReason']).toString()
+        : (it['reason'] ?? '').toString();
+    final time = _time(it['at']);
+    Widget row(String k, String v) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+                width: 72,
+                child: Text(k,
+                    style: TextStyle(
+                        fontSize: XiType.label, color: xi.muted))),
+            Expanded(
+                child: Text(v,
+                    style:
+                        TextStyle(fontSize: XiType.bodySmall, color: xi.text))),
+          ]),
+        );
+    await showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: icon,
+        title: const Text('审批详情'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            row('想做的事', (it['toolName'] ?? '工具').toString()),
+            row('结果', label),
+            if (time.isNotEmpty) row('时间', time),
+            row('怎么批的', it['auto'] == true ? '这个聊天里放行，自动通过' : '你当场点的'),
+            row('原因', reason.isEmpty ? '当时没写原因' : reason),
+          ],
+        ),
+        actions: [
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
+        ],
+      ),
+    );
+  }
+
   String _time(dynamic at) {
     final ms = at is num ? at.toInt() : int.tryParse('${at ?? ''}') ?? 0;
     if (ms <= 0) return '';
@@ -264,7 +309,7 @@ class _PermissionPageState extends State<PermissionPage> {
                           if (it['auto'] == true) '本聊天放行',
                           if (time.isNotEmpty) time,
                         ].join(' · '),
-                        showChevron: false,
+                        onTap: () => _detail(it),
                       );
                     }),
                   ],

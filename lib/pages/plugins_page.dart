@@ -130,6 +130,111 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
+
+  Future<void> _toggleSkill(Map<String, dynamic> sk, bool enabled) async {
+    final name = (sk['name'] ?? '').toString();
+    final key = 'skill:$name';
+    if (_toggling.contains(key)) return;
+    final before = sk['enabled'] != false;
+    setState(() {
+      _toggling.add(key);
+      sk['enabled'] = enabled;
+    });
+    try {
+      await XiApi.I.skillToggle((sk['path'] ?? '').toString(), enabled);
+      PluginsCache.save(plugins: _items, skills: _skills);
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => sk['enabled'] = before);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('没改成：${e is XiApiException ? e.message : '引擎还没连上'}')));
+    } finally {
+      if (mounted) setState(() => _toggling.remove(key));
+    }
+  }
+
+  Future<void> _installPlugin() async {
+    final ctl = TextEditingController();
+    final spec = await showGlassDialog<String>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.extension_outlined,
+        title: const Text('安装插件'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: ctl,
+            autofocus: true,
+            decoration: const InputDecoration(
+                hintText: 'npm 包名或本机路径', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 8),
+          Text('只装你信得过的插件；装完可能要重启引擎才生效。',
+              style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+        ]),
+        actions: [
+          TidePillButton(
+              label: '算了', primary: false, onTap: () => Navigator.pop(ctx)),
+          TidePillButton(
+              label: '安装',
+              onTap: () => Navigator.pop(ctx, ctl.text.trim())),
+        ],
+      ),
+    );
+    if (spec == null || spec.isEmpty || !mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('正在安装，可能要一会儿…')));
+    try {
+      await XiApi.I.pluginInstall(spec);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('装好了，如没生效到引擎页重启一次')));
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('没装上：${e is XiApiException ? e.message : '引擎还没连上'}')));
+      }
+    }
+  }
+
+  Future<void> _removePlugin(Map<String, dynamic> p) async {
+    final name = (p['name'] ?? '').toString();
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.delete_outline_rounded,
+        danger: true,
+        title: Text('卸载「$name」？'),
+        content: const Text('卸载后它的功能就没了，之后可以重新安装。'),
+        actions: [
+          TidePillButton(
+              label: '算了',
+              primary: false,
+              onTap: () => Navigator.pop(ctx, false)),
+          TidePillButton(
+              label: '确认卸载',
+              primary: false,
+              danger: true,
+              onTap: () => Navigator.pop(ctx, true)),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await XiApi.I.pluginRemove(name);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('卸载了：$name')));
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('没卸掉：${e is XiApiException ? e.message : '引擎还没连上'}')));
+      }
+    }
+  }
+
   void _showSkill(Map<String, dynamic> sk) {
     final desc = (sk['description'] ?? '').toString();
     final when = (sk['whenToUse'] ?? '').toString();
@@ -142,7 +247,7 @@ class _PluginsPageState extends State<PluginsPage> {
         content: Text([
           if (desc.isNotEmpty) desc,
           if (when.isNotEmpty) '什么时候用：$when',
-          '对话里会按需要自动调用，不用手动开关。',
+          sk['toggleable'] == true ? '开着时对话里会按需要自动调用；关掉就不用它。' : '这是内置技能，对话里自动调用，不能在这里关。',
         ].join('\n\n')),
         actions: [
           TidePillButton(
@@ -183,7 +288,7 @@ class _PluginsPageState extends State<PluginsPage> {
                     ),
                     const SizedBox(height: XiSpace.xs),
                     Text(
-                      offline ? '离线先看本机记录，连上才能开关' : '技能在对话里自动调用',
+                      offline ? '离线先看本机记录，连上才能开关' : '技能开着时在对话里自动调用',
                       style:
                           TextStyle(fontSize: XiType.caption, color: xi.muted),
                     ),
@@ -208,6 +313,13 @@ class _PluginsPageState extends State<PluginsPage> {
                         small: true,
                         primary: false,
                         onTap: _busy ? null : _load),
+                  ] else if (_online) ...[
+                    const SizedBox(height: XiSpace.sm),
+                    TidePillButton(
+                        label: '安装插件',
+                        small: true,
+                        primary: false,
+                        onTap: _installPlugin),
                   ],
                 ],
               ),
@@ -268,6 +380,9 @@ class _PluginsPageState extends State<PluginsPage> {
       (p['version'] ?? '').toString(),
       if (p['official'] == true) '官方',
       if (core) '核心组件，不能关',
+      if (!core && p['installed'] != true) '未安装',
+      if (!core && p['installed'] == true && p['removable'] != true)
+        '随引擎自带，不能卸载',
     ].where((s) => s.isNotEmpty).join(' · ');
     return TideListTile(
       leading: TideIconCircle(
@@ -278,27 +393,54 @@ class _PluginsPageState extends State<PluginsPage> {
       subtitle: subtitle.isEmpty ? null : subtitle,
       showChevron: false,
       // 核心组件和离线时压暗不可点，不再点一个必失败的开关
-      trailing: Opacity(
-        opacity: core || !_online ? 0.45 : 1,
-        child: XiSwitch(
-          value: p['enabled'] == true,
-          onChanged: core || !_online || _toggling.contains(name)
-              ? null
-              : (v) => _toggle(p, v),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (!core && p['removable'] == true && _online)
+          IconButton(
+            icon: Icon(Icons.delete_outline_rounded,
+                size: XiIconSize.sm, color: xi.muted),
+            tooltip: '卸载',
+            onPressed: () => _removePlugin(p),
+          ),
+        Opacity(
+          opacity: core || !_online ? 0.45 : 1,
+          child: XiSwitch(
+            value: p['enabled'] == true,
+            onChanged: core || !_online || _toggling.contains(name)
+                ? null
+                : (v) => _toggle(p, v),
+          ),
         ),
-      ),
+      ]),
     );
   }
 
   Widget _skillRow(XiPalette xi, Map<String, dynamic> sk) {
+    final toggleable = sk['toggleable'] == true;
+    final enabled = sk['enabled'] != false;
+    final name = (sk['name'] ?? '').toString();
     return TideListTile(
       leading: TideIconCircle(
         child: Icon(Icons.auto_awesome_outlined,
             size: XiIconSize.sm, color: xi.accent),
       ),
-      title: (sk['name'] ?? '').toString(),
-      // 列表只放说明，什么时候用进详情，不再两处重复一遍
-      subtitle: (sk['description'] ?? '').toString(),
+      title: name,
+      subtitle: [
+        (sk['description'] ?? '').toString(),
+        if (!toggleable) '内置 · 自动调用',
+        if (toggleable && !enabled) '已关',
+      ].where((e) => e.isNotEmpty).join(' · '),
+      showChevron: false,
+      trailing: toggleable
+          ? Opacity(
+              opacity: _online ? 1 : 0.45,
+              child: XiSwitch(
+                value: enabled,
+                onChanged: !_online || _toggling.contains('skill:$name')
+                    ? null
+                    : (v) => _toggleSkill(sk, v),
+              ),
+            )
+          : null,
       onTap: () => _showSkill(sk),
     );
   }

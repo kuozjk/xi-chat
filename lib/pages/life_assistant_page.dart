@@ -2,6 +2,8 @@ import 'dart:convert';
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
+import '../audio/xi_audio.dart';
+import '../life/sensitive_apps.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -214,7 +216,21 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   }
 
   Future<void> _loadNotif() async {
-    if (!AppPrefs.I.notifyDigest) return;
+    // 开关状态先同步给原生监听：关着时原生不采集、已记的也清掉，
+    // 不能只在 Dart 侧不读、后台还一直记
+    try {
+      await _ch
+          .invokeMethod('setNotifyDigest', {'on': AppPrefs.I.notifyDigest});
+    } catch (_) {}
+    if (!AppPrefs.I.notifyDigest) {
+      if (mounted) {
+        setState(() {
+          _notifGranted = null;
+          _notifItems = const [];
+        });
+      }
+      return;
+    }
     bool? granted;
     List<Map<String, dynamic>> items = const [];
     try {
@@ -277,12 +293,22 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
       _proactive = cfg;
       _proactiveChecked = true;
     });
+    // 设备时区变了（出国/改系统时区）就同步给引擎，任务按新时区重建
+    final tz = await XiAudio.deviceTimeZone();
+    if (tz.isNotEmpty && cfg != null && cfg['timeZone'] != tz && mounted) {
+      await _saveProactive({'timeZone': tz});
+    }
   }
 
   Future<void> _saveProactive(Map<String, dynamic> body) async {
     if (_proactiveBusy) return;
     setState(() => _proactiveBusy = true);
     try {
+      // 每次保存都带设备时区，引擎不再写死上海
+      if (!body.containsKey('timeZone')) {
+        final tz = await XiAudio.deviceTimeZone();
+        if (tz.isNotEmpty) body = {...body, 'timeZone': tz};
+      }
       final j = await XiApi.I.setProactiveCfg(body);
       if (!mounted) return;
       final p = j['proactive'];
@@ -335,6 +361,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
               p.usageStats,
               p.notifyDigest,
               p.phoneControl,
+              _proactive?['on'] == true,
             ].where((v) => v).length;
             return ListView(
               padding: const EdgeInsets.fromLTRB(
@@ -451,10 +478,15 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 icon: Icons.notifications_none_rounded,
                 title: '到点提醒我',
                 subtitle: on
-                    ? (_items.isEmpty ? '还没有提醒' : '共 ${_items.length} 个提醒')
-                    : '喝水、吃药、早睡，到点响铃',
+                    ? (_items.isEmpty
+                        ? '还没有提醒'
+                        : '共 ${_items.length} 个提醒${AppPrefs.I.dndOn ? ' · 免打扰时段不响' : ''}')
+                    : (_items.isEmpty ? '喝水、吃药、早睡，到点响铃' : '关着，不会响，提醒还留着'),
                 value: on,
-                onChanged: (v) => AppPrefs.I.setLifeReminders(v),
+                onChanged: (v) async {
+                  await AppPrefs.I.setLifeReminders(v);
+                  await _loadReminders();
+                },
               ),
               if (on) ...[
                 _divider(),
@@ -533,6 +565,13 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     final level = (cfg?['careLevel'] ?? 'normal').toString();
     final dailyMax = (cfg?['dailyMax'] as num?)?.toInt() ?? 2;
     final editable = known && on && !_proactiveBusy;
+    // 条数/时段以引擎实际存在的任务为准，不拿设置冒充
+    final taskCount = (cfg?['tasks'] as num?)?.toInt() ?? 0;
+    final taskLabels = (cfg?['taskLabels'] as List? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .join('、');
+    final quiet = cfg?['quietToday'] == true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -548,9 +587,13 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                     child: Text(
                       !known
                           ? '连上引擎后才能调'
-                          : on
-                              ? '23:30–7:30 不主动发'
-                              : '现在关着，去设置页打开「主动找你」',
+                          : !on
+                              ? '现在关着，去设置页打开「主动找你」'
+                              : quiet
+                                  ? '今天不发，明天打开应用后自动恢复'
+                                  : taskCount == 0
+                                      ? '任务还没建好，下次打开会自动重试'
+                                      : '每天 $taskCount 条（$taskLabels）· 23:30–7:30 不主动发',
                       style:
                           TextStyle(fontSize: XiType.caption, color: xi.muted),
                     ),
@@ -570,7 +613,10 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 ],
                 selected: known ? level : '',
                 enabled: editable,
-                onPick: (v) => _saveProactive({'careLevel': v}),
+                onPick: (v) => _saveProactive({
+                  'careLevel': v,
+                  'dailyMax': v == 'low' ? 1 : (v == 'high' ? 3 : 2),
+                }),
               ),
               const SizedBox(height: XiSpace.md),
               _choiceRow(
@@ -583,7 +629,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
               const SizedBox(height: XiSpace.sm),
               _miniSwitch(
                 title: '今天别管我',
-                subtitle: '今天不发，明天自动恢复',
+                subtitle: '今天不发，明天打开应用后自动恢复',
                 value: cfg?['quietToday'] == true,
                 onChanged: known && !_proactiveBusy
                     ? (v) => _saveProactive({'quietToday': v})
@@ -699,7 +745,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
               _switchRow(
                 icon: Icons.bar_chart_rounded,
                 title: '应用使用时长',
-                subtitle: '只看哪个 App 用了多久',
+                subtitle: '看哪个 App 用了多久，会告诉角色',
                 value: p.usageStats,
                 onChanged: (v) async {
                   await p.setUsageStats(v);
@@ -711,11 +757,12 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
               _switchRow(
                 icon: Icons.markunread_mailbox_outlined,
                 title: '通知摘要',
-                subtitle: '验证码、银行、支付会自动跳过',
+                subtitle: '验证码、银行、支付跳过，其余会告诉角色',
                 value: p.notifyDigest,
                 onChanged: (v) async {
                   await p.setNotifyDigest(v);
-                  if (v) _loadNotif();
+                  // 开/关都同步原生：关了立刻停采集并清掉已记的
+                  _loadNotif();
                 },
               ),
               if (p.notifyDigest) _notifDetail(context),
@@ -879,8 +926,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   Widget _phoneSection(BuildContext context) {
     final xi = context.xi;
     final p = AppPrefs.I;
-    final count =
-        p.sensitiveApps.split(',').where((e) => e.trim().isNotEmpty).length;
+    final count = kLockedSensitiveApps.length +
+        customSensitiveApps(p.sensitiveApps).length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -919,7 +966,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
               _switchRow(
                 icon: Icons.touch_app_outlined,
                 title: '允许看屏幕和操作',
-                subtitle: '只读屏幕文字，不截图、不读密码框',
+                subtitle: '读屏幕文字、截图、点按输入；密码框不读不填',
                 value: p.phoneControl,
                 onChanged: (v) async {
                   await p.setPhoneControl(v);
@@ -952,7 +999,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                                     fontWeight: FontWeight.w500,
                                     color: xi.text)),
                             const SizedBox(height: XiSpace.xs),
-                            Text('名单里的 App 不读、不点、不打开',
+                            Text('名单里的 App 不读、不截图、不点、不打开',
                                 style: TextStyle(
                                     fontSize: XiType.caption, color: xi.muted)),
                           ],
@@ -1081,7 +1128,7 @@ class _AddReminderDialogState extends State<_AddReminderDialog> {
   }
 }
 
-/// 敏感名单子页：说明一句 + 名单框，保存前去重。
+/// 敏感名单子页：默认名单锁定展示 + 自己加的名单框，保存前校验包名。
 class _BlocklistDialog extends StatefulWidget {
   final String initial;
   const _BlocklistDialog({required this.initial});
@@ -1093,15 +1140,13 @@ class _BlocklistDialog extends StatefulWidget {
 class _BlocklistDialogState extends State<_BlocklistDialog> {
   late final TextEditingController _ctl;
   bool _busy = false;
+  String? _error;
 
   @override
   void initState() {
     super.initState();
     _ctl = TextEditingController(
-        text: widget.initial
-            .split(',')
-            .where((e) => e.trim().isNotEmpty)
-            .join('\n'));
+        text: customSensitiveApps(widget.initial).join('\n'));
   }
 
   @override
@@ -1112,13 +1157,21 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
 
   Future<void> _save() async {
     if (_busy) return;
-    setState(() => _busy = true);
-    final seen = <String>{};
-    final list = _ctl.text
+    final lines = _ctl.text
         .split(RegExp(r'[\n,，]+'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty && seen.add(e))
-        .join(',');
+        .map((e) => e.trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final bad = lines.where((e) => !isPackageName(e)).toList();
+    if (bad.isNotEmpty) {
+      setState(() => _error = '「${bad.first}」不像包名，包名长这样：com.example.app');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final list = customSensitiveApps(lines.join(',')).join(',');
     await AppPrefs.I.setSensitiveApps(list);
     try {
       await const MethodChannel('xi/audio')
@@ -1137,14 +1190,45 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('每行一个包名，名单里的 App 角色不会读屏、点按或打开。',
+          Text('名单里的 App 角色不会读屏、截图、点按或打开。',
               style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
           const SizedBox(height: XiSpace.md),
+          Text('默认就拦（系统和支付类，删不掉）',
+              style: TextStyle(
+                  fontSize: XiType.label,
+                  fontWeight: FontWeight.w600,
+                  color: xi.text)),
+          const SizedBox(height: XiSpace.xs),
+          for (final pkg in kLockedSensitiveApps)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(children: [
+                Icon(Icons.lock_outline_rounded,
+                    size: XiIconSize.sm, color: xi.muted),
+                const SizedBox(width: XiSpace.sm),
+                Expanded(
+                    child: Text(pkg,
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted))),
+              ]),
+            ),
+          const SizedBox(height: XiSpace.md),
+          Text('你自己加的（每行一个包名）',
+              style: TextStyle(
+                  fontSize: XiType.label,
+                  fontWeight: FontWeight.w600,
+                  color: xi.text)),
+          const SizedBox(height: XiSpace.xs),
           TextField(
             controller: _ctl,
-            maxLines: 5,
-            decoration: const InputDecoration(hintText: 'com.android.settings'),
+            maxLines: 4,
+            decoration: const InputDecoration(hintText: 'com.example.bank'),
           ),
+          if (_error != null) ...[
+            const SizedBox(height: XiSpace.sm),
+            Text(_error!,
+                style: TextStyle(fontSize: XiType.label, color: xi.danger)),
+          ],
         ],
       ),
       actions: [

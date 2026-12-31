@@ -21,7 +21,13 @@ void main() {
             (call) async {
       calls.add(call.method);
       switch (call.method) {
+        case 'deviceSecure':
+          return true;
         case 'verifyDevice':
+          return true;
+        case 'vaultExport':
+          return 'sealed-demo';
+        case 'saveText':
           return true;
         case 'vaultList':
           return [
@@ -93,12 +99,12 @@ void main() {
   testWidgets('vault list search add, password hidden until tapped',
       (tester) async {
     await pump(tester);
-    // 只留列表/搜索/新增：备份导出导入没了
     expect(find.text('共 2 条'), findsOneWidget);
     expect(find.text('本机加密'), findsOneWidget);
     expect(find.text('新增'), findsOneWidget);
-    expect(find.textContaining('导出'), findsNothing);
-    expect(find.textContaining('导入'), findsNothing);
+    // 加密导出/导入入口在（验证通过后才可点）
+    expect(find.text('加密导出'), findsOneWidget);
+    expect(find.text('导入'), findsOneWidget);
     expect(find.textContaining('重复的一份'), findsNothing);
     // 列表默认隐藏密码
     expect(find.textContaining('••••••••'), findsNWidgets(2));

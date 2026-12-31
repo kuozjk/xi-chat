@@ -21,6 +21,18 @@ import '../widgets/glass.dart';
 import '../chat/session_cache.dart';
 import '../moments/moments_cache.dart';
 
+/// 消息搜索的真实范围：本机列表里每个会话的标题 + 最近一条消息
+/// （preview / lastText）。不搜全部历史消息，界面上会把范围写明，
+/// 不假装是全量搜索。
+bool chatSearchMatches(Map<String, dynamic> item, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  for (final k in const ['title', 'preview', 'lastText']) {
+    if ((item[k] ?? '').toString().toLowerCase().contains(q)) return true;
+  }
+  return false;
+}
+
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -40,8 +52,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // 第一次进来就把通知权限要了（引擎进度/后台回复提醒都要用）
-    XiNotify.request();
+    // 新消息提醒开着才要通知权限；欢迎页/通知页关了就不弹权限框
+    if (AppPrefs.I.notifyNew) XiNotify.request();
     _listenEvents();
     AppPrefs.I.addListener(_onPrefs);
     _checkOpenChat();
@@ -220,7 +232,7 @@ class _TideNavBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(24),
           blur: 14,
           child: SizedBox(
-            height: 58,
+            height: simple ? 68 : 58,
             child: Row(
               children: [
                 for (var i = 0; i < items.length; i++)
@@ -243,7 +255,7 @@ class _TideNavBar extends StatelessWidget {
                                 clipBehavior: Clip.none,
                                 children: [
                                   Icon(index == i ? items[i].$2 : items[i].$1,
-                                      size: 20,
+                                      size: simple ? 26 : 20,
                                       color:
                                           index == i ? xi.primary : xi.muted),
                                   if (i == 0)
@@ -280,7 +292,7 @@ class _TideNavBar extends StatelessWidget {
                               const SizedBox(height: 1),
                               Text(items[i].$3,
                                   style: TextStyle(
-                                    fontSize: 10,
+                                    fontSize: simple ? 13 : 10,
                                     color: index == i ? xi.primary : xi.muted,
                                     fontWeight: index == i
                                         ? FontWeight.w600
@@ -310,62 +322,39 @@ class _RoundIconButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Material(
-      color: Colors.transparent,
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: Tooltip(
-          message: tip,
-          child: Semantics(
-            button: true,
-            label: tip.isEmpty ? null : tip,
-            child: Container(
-              width: 36,
-              height: 36,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: xi.surface,
-                border: Border.all(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? XiBrand.glassBorder
-                        : XiBrand.glassBorderLight,
-                    width: 1),
+    return Opacity(
+      // 禁用（离线/忙）时置灰，一眼看出点不了
+      opacity: onTap == null ? 0.4 : 1,
+      child: Material(
+        color: Colors.transparent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Tooltip(
+            message: tip,
+            child: Semantics(
+              button: true,
+              label: tip.isEmpty ? null : tip,
+              child: Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: xi.surface,
+                  border: Border.all(
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? XiBrand.glassBorder
+                          : XiBrand.glassBorderLight,
+                      width: 1),
+                ),
+                child: Icon(icon, size: 18, color: xi.text),
               ),
-              child: Icon(icon, size: 18, color: xi.text),
             ),
           ),
         ),
       ),
-    );
-  }
-}
-
-class _TideAvatar extends StatelessWidget {
-  final double size;
-  final String text;
-  const _TideAvatar({this.size = 40, this.text = '角'});
-
-  @override
-  Widget build(BuildContext context) {
-    final xi = context.xi;
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: LinearGradient(colors: [xi.primary, xi.accent]),
-        border:
-            Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
-      ),
-      child: Text(text,
-          style: TextStyle(
-              color: Colors.white,
-              fontSize: size * 0.42,
-              fontWeight: FontWeight.w600)),
     );
   }
 }
@@ -384,7 +373,16 @@ class _ChatsTabState extends State<_ChatsTab> {
   bool _loggedIn = false;
   bool _searching = false;
   String _query = '';
+  final _searchCtl = TextEditingController();
   Timer? _retry;
+
+  void _closeSearch() {
+    _searchCtl.clear();
+    setState(() {
+      _searching = false;
+      _query = '';
+    });
+  }
 
   @override
   void initState() {
@@ -401,6 +399,7 @@ class _ChatsTabState extends State<_ChatsTab> {
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
     _retry?.cancel();
+    _searchCtl.dispose();
     super.dispose();
   }
 
@@ -550,16 +549,13 @@ class _ChatsTabState extends State<_ChatsTab> {
     final sid = item['sessionId'].toString();
     final preview =
         (item['preview'] ?? item['lastText'] ?? '').toString().trim();
-    final avatarText = (item['title'] ?? '').toString().trim().isEmpty
-        ? ch.initial
-        : title.substring(0, 1);
     return TideCard(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       onTap: () => _open(sid),
       child: Row(
         children: [
-          _TideAvatar(size: 40, text: avatarText),
+          CharacterAvatar(character: ch, size: 40),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -608,12 +604,8 @@ class _ChatsTabState extends State<_ChatsTab> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    final q = _query.trim().toLowerCase();
-    final visible = _items
-        .where((it) =>
-            q.isEmpty ||
-            (it['title'] ?? '').toString().toLowerCase().contains(q))
-        .toList();
+    final q = _query.trim();
+    final visible = _items.where((it) => chatSearchMatches(it, q)).toList();
     return GlassRoot(
         child: Scaffold(
       backgroundColor: Colors.transparent,
@@ -646,16 +638,42 @@ class _ChatsTabState extends State<_ChatsTab> {
                 ),
               ),
               const SizedBox(height: 14),
-              if (_searching)
-                TextField(
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    hintText: '搜聊天…',
-                    prefixIcon: Icon(Icons.search, size: 20),
-                  ),
-                  onChanged: (v) => setState(() => _query = v),
-                )
-              else
+              if (_searching) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _searchCtl,
+                        autofocus: true,
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: '搜聊天名字或最近说的话…',
+                          prefixIcon: const Icon(Icons.search, size: 20),
+                          suffixIcon: _query.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: '清除搜索词',
+                                  icon:
+                                      const Icon(Icons.close_rounded, size: 18),
+                                  onPressed: () {
+                                    _searchCtl.clear();
+                                    setState(() => _query = '');
+                                  },
+                                ),
+                        ),
+                        onChanged: (v) => setState(() => _query = v),
+                      ),
+                    ),
+                    TextButton(
+                        onPressed: _closeSearch, child: const Text('取消')),
+                  ],
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, top: 6),
+                  child: Text('能搜聊天名字和最近说的一句话',
+                      style: TextStyle(fontSize: 11, color: xi.muted)),
+                ),
+              ] else
                 GestureDetector(
                   onTap: () => setState(() => _searching = true),
                   child: Container(
@@ -680,7 +698,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                       children: [
                         Icon(Icons.search, size: 18, color: xi.muted),
                         const SizedBox(width: 8),
-                        Text('搜聊天…',
+                        Text('搜聊天名字或最近说的话…',
                             style: TextStyle(fontSize: 14, color: xi.muted)),
                       ],
                     ),
@@ -700,7 +718,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                     Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        _TideAvatar(size: 56, text: ch.initial),
+                        CharacterAvatar(character: ch, size: 56),
                         Positioned(
                           right: 0,
                           bottom: 0,
@@ -791,13 +809,28 @@ class _ChatsTabState extends State<_ChatsTab> {
                         onPressed: _load, child: const Text('重试')),
                   ]),
                 ),
-              if (_loading && _items.isEmpty)
+              if (q.isNotEmpty && visible.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(32),
+                  child: Column(
+                    children: [
+                      Text('没搜到「$q」', style: TextStyle(color: xi.muted)),
+                      const SizedBox(height: 4),
+                      Text('换个词试试，或者看看全部聊天',
+                          style: TextStyle(fontSize: 11, color: xi.muted)),
+                      TextButton(
+                          onPressed: _closeSearch,
+                          child: const Text('取消搜索，看全部')),
+                    ],
+                  ),
+                )
+              else if (_loading && _items.isEmpty)
                 TideCard(
                   margin: const EdgeInsets.only(bottom: 10),
                   onTap: () => _open(null),
                   child: Row(
                     children: [
-                      _TideAvatar(size: 40, text: ch.initial),
+                      CharacterAvatar(character: ch, size: 40),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -824,7 +857,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                   onTap: () => _open(null),
                   child: Row(
                     children: [
-                      _TideAvatar(size: 40, text: ch.initial),
+                      CharacterAvatar(character: ch, size: 40),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
@@ -879,6 +912,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   bool _busy = false;
   bool _connected = false;
   String _err = '';
+  String _momentError = '';
   List<Map<String, dynamic>> _items = const [];
 
   @override
@@ -952,6 +986,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       setState(() {
         _items = items;
         _busy = j['busy'] == true;
+        _momentError = _busy ? '' : (j['lastError'] ?? '').toString();
         _loading = false;
         _connected = true;
         _err = '';
@@ -982,15 +1017,37 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         setState(() {
           _items = items;
           _busy = j['busy'] == true;
+          _momentError = _busy ? '' : (j['lastError'] ?? '').toString();
           _connected = true;
           _err = '';
         });
         if (_busy) _watch();
-      } catch (_) {}
+      } catch (e) {
+        // 刷新失败如实反馈并解开忙碌态，不假装还在写、也不静默卡死
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _connected = false;
+            _err = '刷新动态失败：$e';
+          });
+        }
+      }
     });
   }
 
+  bool get _offline => !_connected && !_loading;
+
+  void _offlineHint() {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('引擎未连接，动态暂时发不了，连上再试')));
+  }
+
   Future<void> _newMoment() async {
+    if (_offline) {
+      _offlineHint();
+      return;
+    }
+    setState(() => _momentError = '');
     try {
       await XiApi.I.momentNew(
           characterId: CharacterStore.I.profile.id,
@@ -1008,6 +1065,10 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 
   Future<void> _myMoment() async {
+    if (_offline) {
+      _offlineHint();
+      return;
+    }
     final ctl = TextEditingController();
     final text = await showGlassDialog<String>(
       context: context,
@@ -1042,6 +1103,10 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 
   Future<void> _like(Map<String, dynamic> m) async {
+    if (_offline) {
+      _offlineHint();
+      return;
+    }
     try {
       await XiApi.I.momentLike((m['id'] ?? '').toString(),
           characterId: CharacterStore.I.profile.id);
@@ -1055,6 +1120,10 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 
   Future<void> _comment(Map<String, dynamic> m) async {
+    if (_offline) {
+      _offlineHint();
+      return;
+    }
     final ctl = TextEditingController();
     final text = await showGlassDialog<String>(
       context: context,
@@ -1118,12 +1187,14 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                           color: xi.text)),
                   const Spacer(),
                   _RoundIconButton(
-                      icon: Icons.edit_outlined, tip: '我发动态', onTap: _myMoment),
+                      icon: Icons.edit_outlined,
+                      tip: _offline ? '离线，发不了动态' : '我发动态',
+                      onTap: _offline ? null : _myMoment),
                   const SizedBox(width: 8),
                   _RoundIconButton(
                       icon: Icons.auto_awesome_outlined,
-                      tip: '让角色发一条',
-                      onTap: _busy ? null : _newMoment),
+                      tip: _offline ? '离线，发不了动态' : '让角色发一条',
+                      onTap: (_busy || _offline) ? null : _newMoment),
                   const SizedBox(width: 8),
                   _RoundIconButton(
                       icon: Icons.refresh_rounded, tip: '刷新', onTap: _load),
@@ -1174,13 +1245,33 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                               const SizedBox(width: 10),
                               Expanded(
                                   child: Text(
-                                      _items.isEmpty
-                                          ? '引擎未连接，本机还没有缓存动态'
-                                          : '引擎未连接，先看本机动态',
+                                      _err.isNotEmpty && _err != '引擎未连接'
+                                          ? _err
+                                          : (_items.isEmpty
+                                              ? '引擎未连接，本机还没有缓存动态'
+                                              : '引擎未连接，先看本机动态'),
                                       style: TextStyle(
                                           fontSize: 12, color: xi.muted))),
                               FilledButton.tonal(
                                   onPressed: _load, child: const Text('重试')),
+                            ]),
+                          ),
+                        if (_momentError.isNotEmpty && !_busy)
+                          TideCard(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 10),
+                            child: Row(children: [
+                              Icon(Icons.error_outline_rounded,
+                                  size: 18, color: xi.danger),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                  child: Text(_momentError,
+                                      style: TextStyle(
+                                          fontSize: 12, color: xi.text))),
+                              FilledButton.tonal(
+                                  onPressed: _offline ? null : _newMoment,
+                                  child: const Text('再试一次')),
                             ]),
                           ),
                         if (_busy)
@@ -1206,30 +1297,22 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                               children: [
                                 Row(
                                   children: [
-                                    Container(
-                                      width: 26,
-                                      height: 26,
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: (m['by'] ?? '') == 'me'
-                                            ? xi.accent
-                                            : null,
-                                        gradient: (m['by'] ?? '') == 'me'
-                                            ? null
-                                            : const LinearGradient(colors: [
-                                                XiBrand.mineGradA,
-                                                XiBrand.mineGradB
-                                              ]),
-                                      ),
-                                      child: Text(
-                                          (m['by'] ?? '') == 'me'
-                                              ? '我'
-                                              : ch.initial,
-                                          style: const TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.white)),
-                                    ),
+                                    if ((m['by'] ?? '') == 'me')
+                                      Container(
+                                        width: 26,
+                                        height: 26,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: xi.accent,
+                                        ),
+                                        child: const Text('我',
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.white)),
+                                      )
+                                    else
+                                      CharacterAvatar(character: ch, size: 26),
                                     const SizedBox(width: 8),
                                     Text(
                                         (m['by'] ?? '') == 'me' ? '我' : ch.name,
@@ -1253,7 +1336,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                 Row(
                                   children: [
                                     TextButton.icon(
-                                      onPressed: () => _like(m),
+                                      onPressed:
+                                          _offline ? null : () => _like(m),
                                       icon: Icon(
                                           m['liked'] == true
                                               ? Icons.favorite
@@ -1263,7 +1347,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                           Text(m['liked'] == true ? '已赞' : '赞'),
                                     ),
                                     TextButton.icon(
-                                      onPressed: () => _comment(m),
+                                      onPressed:
+                                          _offline ? null : () => _comment(m),
                                       icon: const Icon(
                                           Icons.chat_bubble_outline,
                                           size: 16),
@@ -1306,7 +1391,9 @@ class _MeTab extends StatefulWidget {
 class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
   Map<String, String>? _mood;
   String _modelLabel = '';
-  int _memCount = 0;
+  // 没数完之前是 null，界面显示「…」，不先报一个假的 0 条
+  int? _memCount;
+  bool _memRemoteKnown = false;
   int? _daysCount;
   bool _online = false;
   bool _refreshing = false;
@@ -1342,7 +1429,19 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
   }
 
   void _onCharacter() {
-    if (CharacterStore.I.profile.id != _loadedCharacterId) _refresh();
+    if (CharacterStore.I.profile.id != _loadedCharacterId) {
+      // 切角色先清上一角色的统计，不串数
+      if (mounted) {
+        setState(() {
+          _mood = null;
+          _modelLabel = '';
+          _memCount = null;
+          _memRemoteKnown = false;
+          _daysCount = null;
+        });
+      }
+      _refresh();
+    }
   }
 
   Future<void> _refresh() async {
@@ -1363,6 +1462,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
       if (mounted && cid == CharacterStore.I.profile.id) {
         setState(() {
           _memCount = count;
+          _memRemoteKnown = false;
           _daysCount = days;
         });
       }
@@ -1390,7 +1490,6 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
         mood = {
           'mood': (moodJ['mood'] ?? '').toString(),
           'energy': (moodJ['energy'] ?? '').toString(),
-          'doing': (moodJ['doing'] ?? moodJ['activity'] ?? '').toString(),
         };
       }
       var modelLabel = _modelLabel;
@@ -1427,9 +1526,11 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
             : _togetherDays(ts.reduce((a, b) => a < b ? a : b));
       }
       setState(() {
-        if (mood != null) _mood = mood;
-        _modelLabel = modelLabel;
+        // 离线/拉不到就清掉旧心情和旧模型名，不拿过期数据冒充此刻
+        _mood = mood;
+        _modelLabel = modelJ == null ? '' : modelLabel;
         _memCount = count;
+        _memRemoteKnown = memJ != null;
         _daysCount = days;
         _online = online;
         _updatedAt = DateTime.now();
@@ -1438,6 +1539,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
       if (mounted)
         setState(() {
           _online = false;
+          _mood = null;
           _updatedAt = DateTime.now();
         });
     } finally {
@@ -1523,7 +1625,6 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
     final ch = CharacterStore.I.profile;
     final mood = _mood?['mood'] ?? '';
     final energy = _mood?['energy'] ?? '';
-    final doing = _mood?['doing'] ?? '';
     return GlassRoot(
         child: Scaffold(
       backgroundColor: Colors.transparent,
@@ -1635,8 +1736,11 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                                       ],
                                     ),
                                     const SizedBox(height: 4),
-                                    const Text('今天也在陪你',
-                                        style: TextStyle(
+                                    Text(
+                                        ch.sessionIds.isEmpty
+                                            ? '还没有聊天记录'
+                                            : '和你聊过 ${ch.sessionIds.length} 个对话',
+                                        style: const TextStyle(
                                             fontSize: 12,
                                             color: XiBrand.mist2)),
                                   ],
@@ -1666,7 +1770,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('此刻',
+                        Text(_online ? '此刻' : '此刻 · 离线，心情看不到',
                             style: TextStyle(fontSize: 12, color: xi.muted)),
                         const SizedBox(height: 10),
                         Row(
@@ -1678,7 +1782,12 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                                 child: _stat(context, xi.accent, '精神', energy)),
                             Expanded(
                                 child: _stat(
-                                    context, XiBrand.warning, '正在', doing)),
+                                    context,
+                                    XiBrand.warning,
+                                    '记忆',
+                                    _memCount == null
+                                        ? '…'
+                                        : '$_memCount 条${_memRemoteKnown ? '' : '（本机）'}')),
                           ],
                         ),
                       ],
@@ -1722,7 +1831,11 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                           leading: TideIconCircle(
                               child: Icon(Icons.psychology_outlined, size: 16)),
                           title: '记忆',
-                          trailingText: '$_memCount 条',
+                          trailingText: _memCount == null
+                              ? '…'
+                              : (_memRemoteKnown
+                                  ? '$_memCount 条'
+                                  : '本机 $_memCount 条'),
                           onTap: () => _open(const MemoryPage()),
                         ),
                         _divider(context),

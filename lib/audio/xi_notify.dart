@@ -20,6 +20,13 @@ class XiNotify {
     }
   }
 
+  /// 跳系统应用设置页（通知权限被拒、系统不再弹窗时用）。
+  static Future<void> openAppSettings() async {
+    try {
+      await _ch.invokeMethod('openAppSettings');
+    } catch (_) {}
+  }
+
   static Future<bool> request() async {
     try {
       final r = await _ch.invokeMethod<bool>('requestNotifyPermission');

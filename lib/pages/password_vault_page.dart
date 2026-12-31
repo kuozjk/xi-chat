@@ -1,14 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
-import '../theme/app_prefs.dart';
+import '../picker/xi_picker.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 import '../widgets/tr_text.dart';
 
-/// 密码本：只留列表 / 搜索 / 新增。
+/// 密码本：列表 / 搜索 / 新增 / 加密导出导入。验证通过前什么都不能动。
 /// 密码存本机 Keystore 加密保险箱，默认隐藏，点开一条才看；
 /// 不发给模型、不进聊天记录/记忆。复制后原生 30 秒自动清剪贴板。
 class PasswordVaultPage extends StatefulWidget {
@@ -24,6 +25,8 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   List<Map<String, dynamic>> _items = [];
   bool _loading = true;
   bool _loadFailed = false;
+  bool _verified = false;
+  bool _noLock = false; // 手机没设锁屏：验证根本无从谈起，明说不假装
   String _query = '';
 
   @override
@@ -41,6 +44,28 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   }
 
   Future<void> _verifyThenLoad() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _noLock = false;
+      });
+    }
+    bool secure = true;
+    try {
+      secure = await _ch.invokeMethod<bool>('deviceSecure') != false;
+    } catch (_) {}
+    if (!secure) {
+      // 没锁屏就没法验证身份：停在这一页明说，给去设锁屏的路，
+      // 不能只报「没验证通过」就把人赶走，也不能放行新增/导出
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _noLock = true;
+          _verified = false;
+        });
+      }
+      return;
+    }
     bool ok = false;
     try {
       ok = await _ch.invokeMethod<bool>('verifyDevice') == true;
@@ -49,12 +74,15 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
     }
     if (!ok) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('没验证通过，密码本先不打开')));
-        Navigator.of(context).maybePop();
+        setState(() {
+          _loading = false;
+          _verified = false;
+        });
+        _snack('没验证通过，密码本先不打开');
       }
       return;
     }
+    if (mounted) setState(() => _verified = true);
     await _load();
   }
 
@@ -113,6 +141,10 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   }
 
   Future<void> _add() async {
+    if (!_verified) {
+      _snack(_noLock ? '先给手机设个锁屏，才能用密码本' : '先验证是你，才能记密码');
+      return;
+    }
     final site = TextEditingController();
     final user = TextEditingController();
     final pass = TextEditingController();
@@ -228,6 +260,139 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
     if (saved == true) {
       await _load();
       _snack('存好了，只在本机加密保险箱里');
+    }
+  }
+
+  /// 导出/导入共用的口令弹窗。导出要输两遍防打错，导入输一遍。
+  Future<String?> _passDialog({required bool confirm}) async {
+    final pass = TextEditingController();
+    final again = TextEditingController();
+    String? error;
+    final result = await showGlassDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final xi = ctx.xi;
+          Widget field(String label, TextEditingController c) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label,
+                      style: TextStyle(
+                          fontSize: XiType.label,
+                          fontWeight: FontWeight.w600,
+                          color: xi.muted)),
+                  const SizedBox(height: XiSpace.xs),
+                  TextField(controller: c, obscureText: true),
+                ],
+              );
+          return XiDialog(
+            icon: Icons.key_outlined,
+            title: Text(confirm ? '给导出文件设个口令' : '输入导出时的口令'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                    confirm
+                        ? '文件是加密的，导入时要这个口令。忘了就打不开，别和登录密码用同一个。'
+                        : '口令不对就导入不了。',
+                    style:
+                        TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                const SizedBox(height: XiSpace.md),
+                field('口令（至少 8 位）', pass),
+                if (confirm) ...[
+                  const SizedBox(height: XiSpace.md),
+                  field('再输一遍', again),
+                ],
+                if (error != null) ...[
+                  const SizedBox(height: XiSpace.sm),
+                  Text(error!,
+                      style:
+                          TextStyle(fontSize: XiType.label, color: xi.danger)),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('算了')),
+              FilledButton(
+                onPressed: () {
+                  if (pass.text.length < 8) {
+                    setLocal(() => error = '口令至少 8 位');
+                    return;
+                  }
+                  if (confirm && pass.text != again.text) {
+                    setLocal(() => error = '两遍输的不一样');
+                    return;
+                  }
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  Navigator.pop(ctx, pass.text);
+                },
+                child: const Text('好'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    // 等弹窗退出动画完全走完再释放，免得动画里还在用控制器
+    Future.delayed(const Duration(seconds: 1), () {
+      pass.dispose();
+      again.dispose();
+    });
+    return result;
+  }
+
+  Future<void> _export() async {
+    if (!_verified) {
+      _snack('先验证是你，才能导出');
+      return;
+    }
+    if (_items.isEmpty) {
+      _snack('还没有密码可导出');
+      return;
+    }
+    final pass = await _passDialog(confirm: true);
+    if (pass == null || !mounted) return;
+    try {
+      final sealed =
+          await _ch.invokeMethod<String>('vaultExport', {'pass': pass});
+      if (sealed == null || sealed.isEmpty) throw Exception('empty');
+      final ok = await _ch.invokeMethod<bool>('saveText', {
+        'name': 'xicore-vault-export.json',
+        'content': sealed,
+        'mime': 'application/json',
+      });
+      _snack(ok == true ? '加密导出了，口令别忘' : '没保存成');
+    } catch (_) {
+      _snack('导出没成，再试一次');
+    }
+  }
+
+  Future<void> _import() async {
+    if (!_verified) {
+      _snack('先验证是你，才能导入');
+      return;
+    }
+    final picked = await XiPicker.pick('file');
+    if (picked == null || !mounted) return;
+    String data;
+    try {
+      data = utf8.decode(base64Decode((picked['base64'] ?? '').toString()));
+    } catch (_) {
+      _snack('这个文件读不出来，换导出的那个文件试试');
+      return;
+    }
+    final pass = await _passDialog(confirm: false);
+    if (pass == null || !mounted) return;
+    try {
+      final added = await _ch
+          .invokeMethod<int>('vaultImport', {'pass': pass, 'data': data});
+      await _load();
+      _snack('导入了 ${added ?? 0} 条（重复的跳过了）');
+    } catch (_) {
+      _snack('口令不对或文件损坏，没导入');
     }
   }
 
@@ -391,7 +556,11 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                     children: [
                       Expanded(
                         child: Text(
-                          _loading ? '正在打开…' : '共 ${_items.length} 条',
+                          _loading
+                              ? '正在验证…'
+                              : _verified
+                                  ? '共 ${_items.length} 条'
+                                  : '还没打开',
                           style: TextStyle(
                               fontSize: XiType.emphasis,
                               fontWeight: FontWeight.w700,
@@ -411,6 +580,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                       Expanded(
                         child: TextField(
                           controller: _search,
+                          enabled: _verified,
                           onChanged: (v) => setState(() => _query = v),
                           decoration: InputDecoration(
                             hintText: '搜网站或账号',
@@ -431,7 +601,30 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                         ),
                       ),
                       const SizedBox(width: XiSpace.sm),
-                      TidePillButton(label: '新增', onTap: _add),
+                      TidePillButton(
+                          label: '新增',
+                          primary: _verified,
+                          onTap: _verified ? _add : null),
+                    ],
+                  ),
+                  const SizedBox(height: XiSpace.sm),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TidePillButton(
+                            label: '加密导出',
+                            small: true,
+                            primary: false,
+                            onTap: _verified ? _export : null),
+                      ),
+                      const SizedBox(width: XiSpace.sm),
+                      Expanded(
+                        child: TidePillButton(
+                            label: '导入',
+                            small: true,
+                            primary: false,
+                            onTap: _verified ? _import : null),
+                      ),
                     ],
                   ),
                 ],
@@ -442,6 +635,44 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
               const Padding(
                 padding: EdgeInsets.all(XiSpace.xxl),
                 child: Center(child: CircularProgressIndicator()),
+              )
+            else if (!_verified)
+              TideCard(
+                padding: const EdgeInsets.all(XiSpace.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Icon(
+                        _noLock
+                            ? Icons.lock_open_outlined
+                            : Icons.fingerprint_rounded,
+                        size: XiIconSize.lg,
+                        color: xi.muted),
+                    const SizedBox(height: XiSpace.sm),
+                    Text(
+                        _noLock
+                            ? '手机还没设锁屏，密码本没法验证是你，先不打开。去系统设置设个锁屏密码/指纹，回来点重试。'
+                            : '还没验证是你，密码、新增、导出都先锁着。',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: XiType.bodySmall, color: xi.muted)),
+                    const SizedBox(height: XiSpace.md),
+                    if (_noLock) ...[
+                      TidePillButton(
+                          label: '去设锁屏',
+                          small: true,
+                          onTap: () => _ch
+                              .invokeMethod('openSecuritySettings')
+                              .catchError((_) => null)),
+                      const SizedBox(height: XiSpace.sm),
+                    ],
+                    TidePillButton(
+                        label: _noLock ? '设好了，重试' : '重新验证',
+                        small: true,
+                        primary: false,
+                        onTap: _verifyThenLoad),
+                  ],
+                ),
               )
             else if (_loadFailed)
               TideCard(
@@ -497,26 +728,6 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                   ],
                 ),
               ),
-            const SizedBox(height: XiSpace.md),
-            AnimatedBuilder(
-              animation: AppPrefs.I,
-              builder: (context, _) => TideCard(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: XiSpace.lg, vertical: XiSpace.xs),
-                child: SwitchListTile(
-                  dense: true,
-                  visualDensity: VisualDensity.compact,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('允许角色帮我记密码',
-                      style: TextStyle(fontSize: XiType.body, color: xi.text)),
-                  subtitle: Text('关着时只能自己在这里添加',
-                      style:
-                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
-                  value: AppPrefs.I.allowPasswords,
-                  onChanged: (v) => AppPrefs.I.setAllowPasswords(v),
-                ),
-              ),
-            ),
           ],
         ),
       ),

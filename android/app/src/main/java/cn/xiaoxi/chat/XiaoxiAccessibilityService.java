@@ -11,7 +11,12 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Reads a small text snapshot of the active window, skipping password fields. */
+/**
+ * Reads a small text snapshot of the active window, skipping password fields.
+ * 采集以 App 内「允许看屏幕和操作」开关为准（xi-phone/enabled，默认关）：
+ * 开关关着时哪怕系统无障碍服务开着，也不采集、不快照、不点按，
+ * 关掉时已采集的屏幕文字和节点立刻清掉。
+ */
 public class XiaoxiAccessibilityService extends AccessibilityService {
     private static volatile String latestText = "";
     private static volatile String latestPackage = "";
@@ -25,9 +30,29 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
     public static String getLatestPackage() { return latestPackage; }
     public static long getLatestAt() { return latestAt; }
 
+    /** App 内开关是否开着；拿不到一律按关（fail-closed）。 */
+    private static boolean captureEnabled(Context ctx) {
+        try {
+            return ctx != null && ctx.getSharedPreferences("xi-phone", Context.MODE_PRIVATE)
+                    .getBoolean("enabled", false);
+        } catch (Exception ignored) { return false; }
+    }
+
+    private boolean captureEnabled() { return captureEnabled(this); }
+
+    /** 清掉已采集的屏幕文字/包名/节点（关开关时调用）。 */
+    public static synchronized void clearLatest() {
+        latestText = "";
+        latestPackage = "";
+        latestAt = 0L;
+        nodes.clear();
+        nodeSeq = 0;
+    }
+
     @Override public void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        if (!captureEnabled()) clearLatest();
     }
 
     public static boolean isReady() {
@@ -37,7 +62,7 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
     /** Numbered, clickable/editable text snapshot; ids are valid until the next snapshot. */
     public static synchronized String snapshot() {
         XiaoxiAccessibilityService s = instance;
-        if (s == null) return null;
+        if (s == null || !s.captureEnabled()) return null;
         try {
             AccessibilityNodeInfo root = s.getRootInActiveWindow();
             if (root == null) return null;
@@ -86,7 +111,7 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
 
     public static synchronized boolean clickNode(int id) {
         XiaoxiAccessibilityService s = instance;
-        if (s == null) return false;
+        if (s == null || !s.captureEnabled()) return false;
         AccessibilityNodeInfo node = nodes.get(id);
         if (node == null) return false;
         try {
@@ -104,7 +129,7 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
 
     public static synchronized boolean inputText(String text, int id) {
         XiaoxiAccessibilityService s = instance;
-        if (s == null) return false;
+        if (s == null || !s.captureEnabled()) return false;
         try {
             AccessibilityNodeInfo node = id > 0 ? nodes.get(id) : null;
             if (node == null) {
@@ -113,6 +138,7 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
                 node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
             }
             if (node == null) return false;
+            if (node.isPassword()) return false; // 密码框不读也不填
             Bundle b = new Bundle();
             b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
             return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
@@ -123,15 +149,18 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
 
     public static boolean globalBack() {
         XiaoxiAccessibilityService s = instance;
-        return s != null && s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+        return s != null && s.captureEnabled()
+                && s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
     }
 
     public static boolean globalHome() {
         XiaoxiAccessibilityService s = instance;
-        return s != null && s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+        return s != null && s.captureEnabled()
+                && s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
     }
 
     public static String openApp(Context ctx, String pkg) {
+        if (!captureEnabled(ctx)) return "手机操控在 App 里是关着的";
         if (ctx == null || pkg == null || pkg.length() == 0) return "缺少包名";
         try {
             Intent intent = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
@@ -146,10 +175,13 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
 
     @Override public void onDestroy() {
         if (instance == this) instance = null;
+        clearLatest();
         super.onDestroy();
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        // 开关关着：不采集，并清掉之前记的（防开关在别处被关后留尾巴）
+        if (!captureEnabled()) { clearLatest(); return; }
         if (event == null) return;
         if (event.getPackageName() != null && event.getPackageName().toString().equals(getPackageName())) return;
         long now = System.currentTimeMillis();
@@ -194,7 +226,7 @@ public class XiaoxiAccessibilityService extends AccessibilityService {
 
     public static boolean captureScreenshot(java.util.function.Consumer<String> cb) {
         final XiaoxiAccessibilityService s = instance;
-        if (s == null) return false;
+        if (s == null || !s.captureEnabled()) return false;
         if (android.os.Build.VERSION.SDK_INT < 30) return false;
         try {
             s.takeScreenshot(android.view.Display.DEFAULT_DISPLAY, s.getMainExecutor(),

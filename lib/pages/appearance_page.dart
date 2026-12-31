@@ -202,6 +202,14 @@ class AppearancePage extends StatelessWidget {
                   onPick: prefs.setLanguage,
                 ),
               ),
+              if (prefs.language == 'en')
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                      XiSpace.sm, XiSpace.sm, XiSpace.sm, 0),
+                  child: Text('English 还在补全，没译的先显示中文',
+                      style: TextStyle(
+                          fontSize: XiType.caption, color: xi.muted)),
+                ),
               const TideSectionTitle('对话字号',
                   padding: EdgeInsets.fromLTRB(
                       XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),

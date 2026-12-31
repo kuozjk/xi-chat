@@ -1,12 +1,27 @@
 import 'package:flutter/services.dart';
+import '../theme/app_prefs.dart';
 
 /// 原生音频播放/录音（MediaPlayer / AudioRecord），走 xi/audio 通道。
+///
+/// 播放语义（真状态，不假报）：
+/// - [play] / [speakSystem] 的 Future 在**播完**时完成（true），
+///   出错/被系统拒绝时 false；主动 [stop] 也会让它完成（true，不算失败）。
+/// - [stop] 同时停音频播放和系统 TTS（静音/插话/试听停止都靠它）。
+/// - 语速用设置里保存的 [AppPrefs.ttsSpeed]：系统 TTS 直接 setSpeechRate；
+///   Breeze/DeepSeek 合成不带语速，播放时变速；自定义服务合成时已带语速，
+///   播放不再叠加，避免双倍。
 class XiAudio {
   static const _ch = MethodChannel('xi/audio');
 
-  static Future<bool> play(String url, {String? cookie}) async {
+  static Future<bool> play(String url, {String? cookie, double? rate}) async {
+    final mode = AppPrefs.I.ttsMode;
+    final effective = rate ??
+        ((mode == 'breeze' || mode == 'deepseek')
+            ? AppPrefs.I.ttsSpeed
+            : 1.0);
     try {
-      final r = await _ch.invokeMethod<bool>('play', {'url': url, 'cookie': cookie});
+      final r = await _ch.invokeMethod<bool>(
+          'play', {'url': url, 'cookie': cookie, 'rate': effective});
       return r == true;
     } catch (_) {
       return false;
@@ -22,6 +37,7 @@ class XiAudio {
     }
   }
 
+  /// 停掉一切朗读（音频 + 系统 TTS），未播完的 Future 随之完成。
   static Future<void> stop() async {
     try {
       await _ch.invokeMethod('stop');
@@ -43,6 +59,13 @@ class XiAudio {
     } catch (_) {}
   }
 
+  /// 跳系统应用设置页（权限被拒后去手动开）。
+  static Future<void> openAppSettings() async {
+    try {
+      await _ch.invokeMethod('openAppSettings');
+    } catch (_) {}
+  }
+
   static Future<bool> openUrl(String url) async {
     try {
       final r = await _ch.invokeMethod<bool>('openUrl', {'url': url});
@@ -61,9 +84,12 @@ class XiAudio {
     }
   }
 
-  static Future<bool> speakSystem(String text) async {
+  /// 系统 TTS 朗读：播完才返回 true；引擎初始化失败/语言不支持/
+  /// 被系统拒绝返回 false（不再无条件报成功）。语速默认用保存的设置。
+  static Future<bool> speakSystem(String text, {double? rate}) async {
     try {
-      final r = await _ch.invokeMethod<bool>('ttsSpeak', {'text': text});
+      final r = await _ch.invokeMethod<bool>(
+          'ttsSpeak', {'text': text, 'rate': rate ?? AppPrefs.I.ttsSpeed});
       return r == true;
     } catch (_) {
       return false;
@@ -74,6 +100,15 @@ class XiAudio {
     try {
       await _ch.invokeMethod('ttsStop');
     } catch (_) {}
+  }
+
+  /// 设备时区 IANA 名（如 Asia/Shanghai），拿不到返回空串，引擎用自己的设备时区兜底。
+  static Future<String> deviceTimeZone() async {
+    try {
+      return (await _ch.invokeMethod<String>('deviceTimeZone')) ?? '';
+    } catch (_) {
+      return '';
+    }
   }
 
   static Future<String?> stopRecord() async {

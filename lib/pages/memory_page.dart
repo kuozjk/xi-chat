@@ -6,6 +6,7 @@ import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
+import '../backup/import_export_ui.dart';
 
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key});
@@ -220,6 +221,13 @@ class _MemoryPageState extends State<MemoryPage> {
       appBar: AppBar(
         title: const Text('记忆'),
         actions: [
+          IconButton(
+              tooltip: '导入记忆 / 角色包',
+              onPressed: () async {
+                await ImportExportUi.importFromFile(context);
+                if (mounted) await _load();
+              },
+              icon: const Icon(Icons.file_download_outlined)),
           IconButton(
               tooltip: '让角色记住一件事',
               onPressed: () => _edit(),

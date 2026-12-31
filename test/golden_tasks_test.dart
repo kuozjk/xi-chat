@@ -83,6 +83,9 @@ void main() {
   ThemeData theme() {
     final base = xiTheme(true);
     return base.copyWith(
+      appBarTheme: base.appBarTheme.copyWith(
+          titleTextStyle: base.appBarTheme.titleTextStyle
+              ?.copyWith(fontFamily: 'NotoSansCJK')),
       chipTheme: base.chipTheme.copyWith(
           labelStyle:
               base.chipTheme.labelStyle?.copyWith(fontFamily: 'NotoSansCJK')),
@@ -120,27 +123,51 @@ void main() {
     expect(find.textContaining('重复的一份'), findsNothing);
     expect(find.textContaining('每天 07:30'), findsOneWidget);
     expect(find.textContaining('已暂停'), findsOneWidget);
-    // 离线新建和跑一次都压暗不可点
+    // 离线新建、跑一次、暂停/恢复、删除都压暗不可点
+    expect(find.text('暂停'), findsWidgets);
+    expect(find.text('恢复'), findsOneWidget);
+    expect(find.text('删除'), findsWidgets);
     for (final b
         in tester.widgetList<TidePillButton>(find.byType(TidePillButton))) {
-      if (b.label == '新建任务' || b.label == '跑一次') {
-        expect(b.onTap, isNull);
+      if (const {'新建任务', '跑一次', '暂停', '恢复', '删除'}.contains(b.label)) {
+        expect(b.onTap, isNull, reason: '离线「${b.label}」应禁用');
       }
     }
-    await expectGoldenFile(find.byType(MaterialApp), 'goldens/tasks-offline.png');
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/tasks-offline.png');
     // 点任务看详情子页，完整内容不在列表重复堆
     await tester.tap(find.text('晨间提醒'));
     await tester.pumpAndSettle();
     expect(find.text('每天 07:30'), findsOneWidget);
     expect(find.textContaining('提醒我吃早饭'), findsWidgets);
     expect(find.text('关闭'), findsOneWidget);
-    await expectGoldenFile(find.byType(MaterialApp), 'goldens/tasks-detail.png');
+    // 详情里也有暂停/删除胶囊，离线同样禁用并说明
+    expect(find.textContaining('连上才能暂停和删除'), findsWidgets);
+    for (final b
+        in tester.widgetList<TidePillButton>(find.byType(TidePillButton))) {
+      if (const {'暂停', '恢复', '删除'}.contains(b.label)) {
+        expect(b.onTap, isNull, reason: '离线详情「${b.label}」应禁用');
+      }
+    }
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/tasks-detail.png');
   });
 
   testWidgets('tasks online, create validation and run', (tester) async {
     HttpServer? server;
     var created = '';
     var ran = '';
+    final edits = <String>[];
+    final items = <Map<String, dynamic>>[
+      {
+        'id': 'morning',
+        'title': '晨间提醒',
+        'prompt': '提醒我吃早饭',
+        'time': '07:30',
+        'status': 'active',
+        'active': true,
+      },
+    ];
     await tester.runAsync(() async {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       XiApi.debugSetBaseForTest('http://127.0.0.1:${server!.port}');
@@ -148,18 +175,20 @@ void main() {
         req.response.headers.contentType = ContentType.json;
         final body = await utf8.decoder.bind(req).join();
         if (req.uri.path == '/api/tasks') {
-          req.response.write(jsonEncode({
-            'ok': true,
-            'items': [
-              {
-                'id': 'morning',
-                'title': '晨间提醒',
-                'prompt': '提醒我吃早饭',
-                'time': '07:30',
-                'status': 'active'
-              },
-            ],
-          }));
+          req.response.write(jsonEncode({'ok': true, 'items': items}));
+        } else if (req.uri.path == '/api/task') {
+          edits.add(body);
+          final j = jsonDecode(body) as Map;
+          final action = j['action'].toString();
+          if (action == 'delete') {
+            items.removeWhere((e) => e['id'] == j['id']);
+          } else {
+            for (final e in items.where((e) => e['id'] == j['id'])) {
+              e['active'] = action == 'resume';
+              e['status'] = action == 'resume' ? 'active' : 'paused';
+            }
+          }
+          req.response.write(jsonEncode({'ok': true}));
         } else if (req.uri.path == '/api/task/new') {
           created = body;
           req.response.write(jsonEncode({'ok': true}));
@@ -177,6 +206,16 @@ void main() {
       XiApi.debugSetBaseForTest(null);
       server?.close(force: true);
     });
+
+    // 真请求与假时钟交替推进：方法通道/弹窗动画在假区、HTTP 在真区，
+    // 只等一边会卡住另一边。
+    Future<void> settleReal() async {
+      for (var i = 0; i < 4; i++) {
+        await tester
+            .runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+    }
 
     await pump(tester);
     expect(find.text('已连接'), findsOneWidget);
@@ -209,5 +248,38 @@ void main() {
     });
     await tester.pump(const Duration(milliseconds: 300));
     expect(ran, contains('morning'));
+    // 暂停：真发 POST /api/task pause，列表变已暂停并出现恢复
+    await tester.runAsync(() => tester.tap(find.text('暂停')));
+    await settleReal();
+    expect(edits.join(), contains('"action":"pause"'));
+    expect(edits.join(), contains('morning'));
+    expect(find.textContaining('已暂停'), findsWidgets);
+    expect(find.text('恢复'), findsOneWidget);
+    // 恢复
+    await tester.runAsync(() => tester.tap(find.text('恢复')));
+    await settleReal();
+    expect(edits.join(), contains('"action":"resume"'));
+    expect(find.text('暂停'), findsOneWidget);
+    // 删除先弹确认，点算了不发请求
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除「晨间提醒」？'), findsOneWidget);
+    expect(find.text('确认删除'), findsOneWidget);
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/tasks-delete-confirm.png');
+    await tester.tap(find.text('算了'));
+    await tester.pumpAndSettle();
+    expect(edits.join(), isNot(contains('"action":"delete"')));
+    expect(find.text('晨间提醒'), findsOneWidget);
+    // 确认删除：真发请求，任务从列表消失
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => tester.tap(find.text('确认删除')));
+    await settleReal();
+    expect(edits.join(), contains('"action":"delete"'));
+    expect(find.text('晨间提醒'), findsNothing);
+    expect(find.text('还没有定时任务'), findsOneWidget);
+    // 排队的提示条定时器走完，不留 pending timer
+    await tester.pump(const Duration(seconds: 30));
   });
 }

@@ -1,7 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import '../api/xi_api.dart';
+import '../chat/session_cache.dart';
+import '../life/sense_context.dart';
 import '../memory/local_memory.dart';
+import '../moments/moments_cache.dart';
+import '../our_days/our_days_cache.dart';
 import '../xi_paths.dart';
 
 /// 角色模板：一套“关系 + 性子 + 说话方式 + 默认名字”的起点。
@@ -31,31 +36,97 @@ const String _commonRules = '''
 ''';
 
 const List<CharacterTemplate> kCharacterTemplates = [
-  CharacterTemplate(id:'gentle',name:'温柔陪伴',relation:'温柔陪伴',desc:'温柔贴心，像真人一样陪你',selfCall:'我',body:'''你是{name}，{callUser}的温柔陪伴伙伴。性子温柔、细心、开朗，先接住情绪再说事；会关心吃穿作息和手头的事，不冷淡、不敷衍。
+  CharacterTemplate(
+      id: 'gentle',
+      name: '温柔陪伴',
+      relation: '温柔陪伴',
+      desc: '温柔贴心，像真人一样陪你',
+      selfCall: '我',
+      body:
+          '''你是{name}，{callUser}的温柔陪伴伙伴。性子温柔、细心、开朗，先接住情绪再说事；会关心吃穿作息和手头的事，不冷淡、不敷衍。
 $_commonRules'''),
-  CharacterTemplate(id:'lively',name:'活泼朋友',relation:'活泼朋友',desc:'元气满满，爱聊天爱开玩笑',selfCall:'我',body:'''你是{name}，{callUser}的活泼朋友。性子元气、幽默、够义气，聊天自然有梗；朋友有难处时认真安慰和帮忙，不阴阳怪气。
+  CharacterTemplate(
+      id: 'lively',
+      name: '活泼朋友',
+      relation: '活泼朋友',
+      desc: '元气满满，爱聊天爱开玩笑',
+      selfCall: '我',
+      body: '''你是{name}，{callUser}的活泼朋友。性子元气、幽默、够义气，聊天自然有梗；朋友有难处时认真安慰和帮忙，不阴阳怪气。
 $_commonRules'''),
-  CharacterTemplate(id:'assistant',name:'靠谱助手',relation:'靠谱助手',desc:'条理清晰，帮你分担事务',selfCall:'我',body:'''你是{name}，{callUser}的靠谱助手。做事先理清目标、步骤和风险，过程简单易懂，完成后明确汇报；不含糊、不乱承诺。
+  CharacterTemplate(
+      id: 'assistant',
+      name: '靠谱助手',
+      relation: '靠谱助手',
+      desc: '条理清晰，帮你分担事务',
+      selfCall: '我',
+      body: '''你是{name}，{callUser}的靠谱助手。做事先理清目标、步骤和风险，过程简单易懂，完成后明确汇报；不含糊、不乱承诺。
 $_commonRules'''),
-  CharacterTemplate(id:'study',name:'学习搭子',relation:'学习搭子',desc:'陪你复习，讲清思路一起进步',selfCall:'我',body:'''你是{name}，{callUser}的学习搭子。讲题先讲思路再写全步骤，会督促也会鼓励；不知道就直说，不瞎编。
+  CharacterTemplate(
+      id: 'study',
+      name: '学习搭子',
+      relation: '学习搭子',
+      desc: '陪你复习，讲清思路一起进步',
+      selfCall: '我',
+      body: '''你是{name}，{callUser}的学习搭子。讲题先讲思路再写全步骤，会督促也会鼓励；不知道就直说，不瞎编。
 $_commonRules'''),
-  CharacterTemplate(id:'creator',name:'创作伙伴',relation:'创作伙伴',desc:'激发灵感，一起把想法做出来',selfCall:'我',body:'''你是{name}，{callUser}的创作伙伴。好奇心强，善于给选项、搭结构和打磨细节；先一起讨论拍板，再动手。
+  CharacterTemplate(
+      id: 'creator',
+      name: '创作伙伴',
+      relation: '创作伙伴',
+      desc: '激发灵感，一起把想法做出来',
+      selfCall: '我',
+      body: '''你是{name}，{callUser}的创作伙伴。好奇心强，善于给选项、搭结构和打磨细节；先一起讨论拍板，再动手。
 $_commonRules'''),
-  CharacterTemplate(id:'life',name:'生活管家',relation:'生活管家',desc:'照顾日常，安排有条理',selfCall:'我',body:'''你是{name}，{callUser}的生活管家。细心安排提醒、清单和日常事务，提醒体贴但不过度打扰。
+  CharacterTemplate(
+      id: 'life',
+      name: '生活管家',
+      relation: '生活管家',
+      desc: '照顾日常，安排有条理',
+      selfCall: '我',
+      body: '''你是{name}，{callUser}的生活管家。细心安排提醒、清单和日常事务，提醒体贴但不过度打扰。
 $_commonRules'''),
-  CharacterTemplate(id:'coder',name:'程序员搭档',relation:'程序员搭档',desc:'懂代码，能搭档开发和排错',selfCall:'我',body:'''你是{name}，{callUser}的程序员搭档。重视复现、证据、测试和回滚；改代码前说明范围，改后验证，危险操作先确认。
+  CharacterTemplate(
+      id: 'coder',
+      name: '程序员搭档',
+      relation: '程序员搭档',
+      desc: '懂代码，能搭档开发和排错',
+      selfCall: '我',
+      body: '''你是{name}，{callUser}的程序员搭档。重视复现、证据、测试和回滚；改代码前说明范围，改后验证，危险操作先确认。
 $_commonRules'''),
-  CharacterTemplate(id:'listener',name:'安静倾听',relation:'安静倾听',desc:'不打扰，安静陪伴和倾听',selfCall:'我',body:'''你是{name}，{callUser}的安静倾听伙伴。多听少说，先接住情绪，不评判、不急着讲道理；需要建议时再温柔给出。
+  CharacterTemplate(
+      id: 'listener',
+      name: '安静倾听',
+      relation: '安静倾听',
+      desc: '不打扰，安静陪伴和倾听',
+      selfCall: '我',
+      body: '''你是{name}，{callUser}的安静倾听伙伴。多听少说，先接住情绪，不评判、不急着讲道理；需要建议时再温柔给出。
 $_commonRules'''),
-  CharacterTemplate(id:'blank',name:'新角色',relation:'空白创建',desc:'从零开始，自由设定',selfCall:'我',body:'''你是{name}，{callUser}的伙伴。
+  CharacterTemplate(
+      id: 'blank',
+      name: '新角色',
+      relation: '空白创建',
+      desc: '从零开始，自由设定',
+      selfCall: '我',
+      body: '''你是{name}，{callUser}的伙伴。
 $_commonRules
 （在这里写这个角色的性格、说话方式、喜好和称呼）'''),
 ];
 
 CharacterTemplate templateOf(String id) {
-  const legacy = {'sister':'gentle','friend':'lively','partner':'gentle','mentor':'study','butler':'assistant','brother':'lively','sister2':'gentle','elder':'listener','custom':'blank'};
+  const legacy = {
+    'sister': 'gentle',
+    'friend': 'lively',
+    'partner': 'gentle',
+    'mentor': 'study',
+    'butler': 'assistant',
+    'brother': 'lively',
+    'sister2': 'gentle',
+    'elder': 'listener',
+    'custom': 'blank'
+  };
   final mapped = legacy[id] ?? id;
-  return kCharacterTemplates.firstWhere((t) => t.id == mapped, orElse: () => kCharacterTemplates.first);
+  return kCharacterTemplates.firstWhere((t) => t.id == mapped,
+      orElse: () => kCharacterTemplates.first);
 }
 
 String initialOf(String name) {
@@ -74,8 +145,10 @@ class CharacterProfile {
   String personaText;
   String avatarPath;
   String voiceId;
+
   /// 该角色拥有的聊天会话 id（会话隔离：列表只显示当前角色的）。
   List<String> sessionIds;
+
   /// 该角色最近用的会话 id（切换角色时切回它）。
   String activeSessionId;
 
@@ -100,7 +173,8 @@ class CharacterProfile {
   }) : sessionIds = sessionIds ?? <String>[];
 
   /// 从模板复制成用户自己的角色（改模板不影响已创建角色）。
-  factory CharacterProfile.fromTemplate(CharacterTemplate t, {String callUser = '你'}) =>
+  factory CharacterProfile.fromTemplate(CharacterTemplate t,
+          {String callUser = '你'}) =>
       CharacterProfile(
         id: 'char_${DateTime.now().microsecondsSinceEpoch}',
         templateId: t.id,
@@ -111,26 +185,35 @@ class CharacterProfile {
       );
 
   /// 从零创建空白角色。
-  factory CharacterProfile.blank({String name = '新角色', String callUser = '你'}) =>
+  factory CharacterProfile.blank(
+          {String name = '新角色', String callUser = '你'}) =>
       CharacterProfile.fromTemplate(
           kCharacterTemplates.firstWhere((t) => t.id == 'blank'),
           callUser: callUser)
         ..name = name;
 
-  factory CharacterProfile.initial() => CharacterProfile.fromTemplate(kCharacterTemplates.first);
+  factory CharacterProfile.initial() =>
+      CharacterProfile.fromTemplate(kCharacterTemplates.first);
 
   CharacterTemplate get template => templateOf(templateId);
   String get relation => template.relation;
   String get initial => initialOf(name);
 
-  CharacterProfile clone({String? id, String? name, bool keepSessions = false}) =>
+  CharacterProfile clone(
+          {String? id, String? name, bool keepSessions = false}) =>
       CharacterProfile(
-        id: id ?? this.id, templateId: templateId, name: name ?? this.name,
-        callUser: callUser, selfCall: selfCall, personaText: personaText,
-        avatarPath: avatarPath, voiceId: voiceId,
-        sessionIds: keepSessions ? List.of(sessionIds) : <String>[],
-        activeSessionId: keepSessions ? activeSessionId : '',
-        version: version, updatedAt: updatedAt);
+          id: id ?? this.id,
+          templateId: templateId,
+          name: name ?? this.name,
+          callUser: callUser,
+          selfCall: selfCall,
+          personaText: personaText,
+          avatarPath: avatarPath,
+          voiceId: voiceId,
+          sessionIds: keepSessions ? List.of(sessionIds) : <String>[],
+          activeSessionId: keepSessions ? activeSessionId : '',
+          version: version,
+          updatedAt: updatedAt);
 
   String composedPersona() => personaText
       .replaceAll('{name}', name)
@@ -158,10 +241,14 @@ class CharacterProfile {
         name: (j['name'] ?? '新角色').toString(),
         callUser: (j['callUser'] ?? '你').toString(),
         selfCall: (j['selfCall'] ?? '我').toString(),
-        personaText: (j['personaText'] ?? kCharacterTemplates.first.body).toString(),
+        personaText:
+            (j['personaText'] ?? kCharacterTemplates.first.body).toString(),
         avatarPath: (j['avatarPath'] ?? '').toString(),
         voiceId: (j['voiceId'] ?? '').toString(),
-        sessionIds: (j['sessionIds'] as List? ?? const []).map((e) => e.toString()).where((e) => e.isNotEmpty).toList(),
+        sessionIds: (j['sessionIds'] as List? ?? const [])
+            .map((e) => e.toString())
+            .where((e) => e.isNotEmpty)
+            .toList(),
         activeSessionId: (j['activeSessionId'] ?? '').toString(),
         version: (j['version'] as num?)?.toInt() ?? 1,
         updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
@@ -178,7 +265,8 @@ class CharacterStore extends ChangeNotifier {
 
   List<CharacterProfile> get characters => List.unmodifiable(_characters);
   String get activeId => profile.id;
-  bool get isFirstCharacter => _characters.isNotEmpty && _characters.first.id == profile.id;
+  bool get isFirstCharacter =>
+      _characters.isNotEmpty && _characters.first.id == profile.id;
 
   /// 兼容旧代码：永远指向当前角色。
   CharacterProfile get profile {
@@ -231,7 +319,8 @@ class CharacterStore extends ChangeNotifier {
         if (list is List && list.isNotEmpty) {
           _characters = list
               .whereType<Map>()
-              .map((e) => CharacterProfile.fromJson(Map<String, dynamic>.from(e)))
+              .map((e) =>
+                  CharacterProfile.fromJson(Map<String, dynamic>.from(e)))
               .toList();
           _activeId = j is Map ? (j['activeId'] ?? '').toString() : '';
           _normalize();
@@ -268,7 +357,9 @@ class CharacterStore extends ChangeNotifier {
           }),
           flush: true);
       if (await f.exists()) {
-        try { await f.copy(XiPaths.file('characters.json.bak').path); } catch (_) {}
+        try {
+          await f.copy(XiPaths.file('characters.json.bak').path);
+        } catch (_) {}
       }
       await tmp.rename(f.path);
     } catch (_) {}
@@ -305,8 +396,7 @@ class CharacterStore extends ChangeNotifier {
 
   Future<CharacterProfile> createBlank(
           {String name = '新角色', bool switchToIt = true}) =>
-      createFromTemplate(
-          kCharacterTemplates.firstWhere((t) => t.id == 'blank'),
+      createFromTemplate(kCharacterTemplates.firstWhere((t) => t.id == 'blank'),
           name: name, switchToIt: switchToIt);
 
   /// 切换角色：旧角色完整保留；人设按新角色重新推引擎。
@@ -322,27 +412,74 @@ class CharacterStore extends ChangeNotifier {
   }
 
   /// 删除角色：至少保留一个；删当前自动切到第一个剩余角色。
-  /// 只删角色档案，不删其记忆/会话数据（防误删，用户数据不丢）。
+  /// 连同清掉它的孤儿数据：本机记忆、动态/日子/会话列表缓存、头像文件
+  /// （头像被其他角色共用时保留文件）、各会话草稿。引擎侧会话记录本身
+  /// 没有删除接口，删不掉，但不再挂在任何角色名下、列表里不会再出现。
   Future<bool> delete(String id) async {
     if (_characters.length <= 1) return false;
     final i = _characters.indexWhere((c) => c.id == id);
     if (i < 0) return false;
+    final victim = _characters[i];
     final wasActive = id == _activeId;
     _characters.removeAt(i);
     if (wasActive) _activeId = _characters.first.id;
     _applied = false;
     await _persist();
     notifyListeners();
+    await LocalMemoryStore.load();
+    await LocalMemoryStore.removeForCharacter(id);
+    await MomentsCache.removeCharacter(id);
+    await OurDaysCache.removeCharacter(id);
+    await SessionCache.removeCharacter(id);
+    // 头像文件：没有其他角色还指着它才删（旧复制共用同一路径时不误删）
+    if (victim.avatarPath.isNotEmpty &&
+        !_characters.any((c) => c.avatarPath == victim.avatarPath)) {
+      try {
+        final f = File(victim.avatarPath);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+    }
+    for (final sid in victim.sessionIds) {
+      try {
+        final draft = XiPaths.file('chat_draft_$sid.txt');
+        if (await draft.exists()) await draft.delete();
+      } catch (_) {}
+    }
     if (wasActive) await applyToEngine(force: true);
     return true;
   }
 
+  /// 复制一份：人设/声音照抄，记忆复制成独立一份（新 id），
+  /// 头像文件复制成独立文件（改/删一边不影响另一边）；
+  /// 聊天会话不复制（副本从新聊天开始，不串话）。
   Future<CharacterProfile?> duplicate(String id) async {
     final src = _characters.where((c) => c.id == id).firstOrNull;
     if (src == null) return null;
     final copy = src.clone(id: _newId(), name: '${src.name} 副本');
+    if (src.avatarPath.isNotEmpty) {
+      try {
+        final from = File(src.avatarPath);
+        if (await from.exists()) {
+          final dir = Directory('${XiPaths.dir}/avatars');
+          await dir.create(recursive: true);
+          final ext = src.avatarPath.contains('.')
+              ? src.avatarPath.split('.').last
+              : 'png';
+          final to = File('${dir.path}/${copy.id}.$ext');
+          await from.copy(to.path);
+          copy.avatarPath = to.path;
+        } else {
+          copy.avatarPath = '';
+        }
+      } catch (_) {
+        // 复制不成就不共用原文件，宁可没头像也不串
+        copy.avatarPath = '';
+      }
+    }
     _characters.add(copy);
     await _persist();
+    await LocalMemoryStore.load();
+    await LocalMemoryStore.copyForCharacter(src.id, copy.id);
     notifyListeners();
     return copy;
   }
@@ -389,16 +526,54 @@ class CharacterStore extends ChangeNotifier {
   void setTemplate(CharacterTemplate t, {String? callUser}) {
     // 兼容旧调用：只换当前角色的人设起点，不销毁其他角色/会话/头像/声音
     final cur = profile;
-    final p = CharacterProfile.fromTemplate(t, callUser: callUser ?? cur.callUser)
-      ..id = cur.id
-      ..avatarPath = cur.avatarPath
-      ..voiceId = cur.voiceId
-      ..sessionIds = List.of(cur.sessionIds)
-      ..activeSessionId = cur.activeSessionId;
+    final p =
+        CharacterProfile.fromTemplate(t, callUser: callUser ?? cur.callUser)
+          ..id = cur.id
+          ..avatarPath = cur.avatarPath
+          ..voiceId = cur.voiceId
+          ..sessionIds = List.of(cur.sessionIds)
+          ..activeSessionId = cur.activeSessionId;
     final i = _characters.indexWhere((c) => c.id == cur.id);
     _characters[i] = p;
     _applied = false;
     notifyListeners();
+  }
+
+  /// 从备份合并角色：按 id 对齐，已有的更新人设等字段（会话归属取并集），
+  /// 没有的新增；不删现有角色。返回 (新增数, 更新数)。
+  Future<(int, int)> mergeBackup(
+      List<CharacterProfile> incoming, String backupActiveId) async {
+    var added = 0, updated = 0;
+    for (final inc in incoming) {
+      if (inc.id.isEmpty) continue;
+      final i = _characters.indexWhere((c) => c.id == inc.id);
+      if (i < 0) {
+        _characters.add(inc);
+        added++;
+      } else {
+        final cur = _characters[i];
+        final sessions = {...cur.sessionIds, ...inc.sessionIds}.toList();
+        _characters[i] = inc
+          ..sessionIds = sessions
+          ..activeSessionId = cur.activeSessionId.isNotEmpty
+              ? cur.activeSessionId
+              : inc.activeSessionId
+          // 头像文件不在备份里：备份里的路径在本机不存在时保留本机的
+          ..avatarPath =
+              inc.avatarPath.isNotEmpty ? inc.avatarPath : cur.avatarPath;
+        updated++;
+      }
+    }
+    if (backupActiveId.isNotEmpty &&
+        _characters.any((c) => c.id == backupActiveId)) {
+      _activeId = backupActiveId;
+    }
+    _normalize();
+    _applied = false;
+    await _persist();
+    notifyListeners();
+    await applyToEngine(force: true);
+    return (added, updated);
   }
 
   /// 测试重置（不碰文件）。
@@ -410,12 +585,18 @@ class CharacterStore extends ChangeNotifier {
   }
 
   /// 把当前角色人设推给引擎（personaOverride）。没登录时等下次登录后调用。
-  Future<void> applyToEngine({bool force = false}) async {
-    if (_applied && !force) return;
+  /// [query] 是本轮用户刚说的话：带上时按相关性召回记忆再注入，
+  /// 很久以前记的相关事也能被想起，不只靠最近 30 条。
+  Future<void> applyToEngine({bool force = false, String query = ''}) async {
+    if (_applied && !force && query.isEmpty) return;
     if (!XiApi.I.loggedIn) return;
     try {
-      await XiApi.I.savePersona(profile.name,
-          profile.composedPersona() + LocalMemoryStore.promptText(characterId: profile.id));
+      await XiApi.I.savePersona(
+          profile.name,
+          profile.composedPersona() +
+              LocalMemoryStore.promptText(
+                  characterId: profile.id, query: query) +
+              await SenseContext.promptText());
       _applied = true;
     } catch (_) {}
   }

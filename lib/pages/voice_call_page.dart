@@ -6,12 +6,13 @@ import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../audio/xi_audio.dart';
 import '../character/character.dart';
+import '../character/character_switch.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 
-/// 简易语音通话：按住说话 → 识别发送 → 角色回复后朗读。
+/// 语音聊天（不是电话通话）：按住说话 → 识别发送 → 角色回复后朗读。
 class VoiceCallPage extends StatefulWidget {
   const VoiceCallPage({super.key});
 
@@ -26,6 +27,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   bool _thinking = false;
   bool _speaker = AppPrefs.I.callHandsFree;
   bool _muted = false;
+  int _speakGen = 0; // 静音/挂断后作废在途合成，回来也不许再播
   int _seconds = 0;
   Timer? _timer;
   bool _ready = false;
@@ -35,11 +37,14 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   @override
   void initState() {
     super.initState();
+    // 默认免提要真生效：进来就按设置切外放，不只是图标变样
+    if (_speaker) XiAudio.setSpeaker(true);
     _boot();
   }
 
   @override
   void dispose() {
+    _speakGen++;
     _timer?.cancel();
     _sub?.cancel();
     XiAudio.stop();
@@ -107,6 +112,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
 
   Future<void> _speak(String id) async {
     if (_muted) return;
+    final gen = ++_speakGen;
     if (!AppPrefs.I.callAutoRead) return;
     String speakText = _lastText;
     if (AppPrefs.I.callSpeakShort) {
@@ -115,14 +121,21 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
       if (m.length > 1) speakText = speakText.substring(0, m[1].end);
     }
     if (AppPrefs.I.systemTts) {
-      if (speakText.trim().isNotEmpty) await XiAudio.speakSystem(speakText);
+      // 语速用保存的设置；静音/插话走 XiAudio.stop()，系统 TTS 一并停
+      if (speakText.trim().isNotEmpty && !_muted && gen == _speakGen) {
+        await XiAudio.speakSystem(speakText);
+      }
       return;
     }
     try {
-      final j = await XiApi.I.tts(id, mode: AppPrefs.I.ttsMode == 'system' ? 'breeze' : AppPrefs.I.ttsMode);
+      final j = await XiApi.I.tts(id,
+          mode: AppPrefs.I.ttsMode == 'system' ? 'breeze' : AppPrefs.I.ttsMode,
+          voice: customVoiceName(CharacterStore.I.profile.voiceId));
       final att = j['attachment'];
       final attId = att is Map ? (att['id'] ?? '').toString() : '';
       if (attId.isEmpty) return;
+      // 合成期间按了静音/已离开：这段不许再播出来
+      if (_muted || gen != _speakGen || !mounted) return;
       await XiAudio.play(
         '${XiApi.base}/api/att?id=$attId',
         cookie: XiApi.I.cookie,
@@ -132,13 +145,19 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
 
   Future<void> _startRec() async {
     if (_recording || !_ready) return;
-    if (AppPrefs.I.callBargeIn) XiAudio.stop();
+    if (AppPrefs.I.callBargeIn) {
+      _speakGen++; // 插话作废在途朗读，合成回来也不播
+      XiAudio.stop();
+    }
     setState(() => _recording = true);
     final ok = await XiAudio.startRecord();
     if (!ok && mounted) {
       setState(() => _recording = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('需要麦克风权限')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('麦克风没允许，说不了话'),
+        action:
+            SnackBarAction(label: '去设置', onPressed: XiAudio.openAppSettings),
+      ));
     }
   }
 
@@ -173,13 +192,15 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     }
   }
 
-  String _mmss(int s) => '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
+  String _mmss(int s) =>
+      '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Padding(
@@ -199,7 +220,10 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                     onTap: () {
                       final next = !_muted;
                       setState(() => _muted = next);
-                      if (next) XiAudio.stop();
+                      if (next) {
+                        _speakGen++; // 在途合成作废
+                        XiAudio.stop(); // 正在念的立刻停（音频+系统TTS）
+                      }
                     },
                     child: TideCapsuleTag(_muted ? '已静音' : '朗读开',
                         icon: _muted
@@ -231,7 +255,11 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                         fontWeight: FontWeight.w700)),
               ),
               const SizedBox(height: 18),
-              Text(ch.name, style: TextStyle(fontSize: XiType.pageTitle - 2, fontWeight: FontWeight.w700, color: xi.text)),
+              Text(ch.name,
+                  style: TextStyle(
+                      fontSize: XiType.pageTitle - 2,
+                      fontWeight: FontWeight.w700,
+                      color: xi.text)),
               const SizedBox(height: 8),
               TideCapsuleTag(
                 _bootFailed
@@ -242,7 +270,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                             ? '正在听…'
                             : (_thinking
                                 ? '对方正在回你…'
-                                : '通话中 ${_mmss(_seconds)}'))),
+                                : '语音聊天中 ${_mmss(_seconds)}'))),
                 icon: _bootFailed
                     ? Icons.cloud_off_outlined
                     : (_ready
@@ -257,7 +285,8 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
               const SizedBox(height: 20),
               if (_lastText.isNotEmpty)
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   decoration: BoxDecoration(
                       color: xi.surface,
                       borderRadius: BorderRadius.circular(XiRadius.card),
@@ -266,7 +295,8 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+                      style: TextStyle(
+                          fontSize: XiType.bodySmall, color: xi.text)),
                 ),
               const Spacer(),
               Row(
@@ -313,8 +343,8 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                                     colors: [xi.primary, xi.accent]),
                             boxShadow: [
                               BoxShadow(
-                                  color: xi.primary
-                                      .withValues(alpha: _recording ? 0.55 : 0.3),
+                                  color: xi.primary.withValues(
+                                      alpha: _recording ? 0.55 : 0.3),
                                   blurRadius: _recording ? 36 : 24,
                                   offset: const Offset(0, 8)),
                             ],
@@ -328,7 +358,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                   const SizedBox(width: 28),
                   _labeled(
                     context,
-                    '挂断',
+                    '结束',
                     _roundBtn(
                       context,
                       icon: Icons.call_end_rounded,
@@ -350,12 +380,14 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
       child,
       const SizedBox(height: XiSpace.sm),
       Text(label,
-          style:
-              TextStyle(fontSize: XiType.caption, color: context.xi.muted)),
+          style: TextStyle(fontSize: XiType.caption, color: context.xi.muted)),
     ]);
   }
 
-  Widget _roundBtn(BuildContext context, {required IconData icon, required Color color, required VoidCallback onTap}) {
+  Widget _roundBtn(BuildContext context,
+      {required IconData icon,
+      required Color color,
+      required VoidCallback onTap}) {
     final xi = context.xi;
     final danger = color == XiBrand.dangerDeep || color == xi.danger;
     return GestureDetector(
@@ -374,7 +406,8 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                       : XiBrand.glassBorderLight,
                   width: 1),
         ),
-        child: Icon(icon, color: danger ? Colors.white : color, size: XiIconSize.xl),
+        child: Icon(icon,
+            color: danger ? Colors.white : color, size: XiIconSize.xl),
       ),
     );
   }

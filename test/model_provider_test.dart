@@ -47,4 +47,152 @@ void main() {
     expect(effortChoicesFor('gemini','gemini-helium').map((e)=>e.$1),
         ['', 'minimal', 'low', 'medium', 'high', 'xhigh']);
   });
+  mergeTests();
+}
+
+void mergeTests() {
+  test('三份清单收敛为单一来源', () {
+    final ids = kAllProviderPresets.map((p) => p.id).toList();
+    expect(ids.toSet().length, ids.length, reason: '服务商 id 不重复');
+    // 高级常用服务 = 表单八家 + 渠道专用，本地单独一份
+    expect(kCommonChannelPresets.map((p) => p.id),
+        containsAll(['deepseek', 'gemini', 'openrouter', 'siliconflow', 'xai', 'groq', 'mistral', 'together']));
+    expect(kCommonChannelPresets.any((p) => p.id == 'custom'), isFalse);
+    expect(kLocalChannelPresets.map((p) => p.id),
+        ['ollama', 'lmstudio', 'vllm']);
+    expect(providerOf('openrouter').baseUrl, 'https://openrouter.ai/api/v1');
+    expect(providerOf('anthropic').channelApi, 'anthropic-messages');
+    expect(providerOf('gemini').channelApi, 'google-generative-ai');
+    expect(providerOf('gemini').engineBaseUrl,
+        'https://generativelanguage.googleapis.com/v1beta');
+    expect(isMainFormProvider('deepseek'), isTrue);
+    expect(isMainFormProvider('openrouter'), isFalse);
+  });
+  test('真实名：副标题不甩原始 id', () {
+    expect(providerDisplayName('deepseek-official'), 'DeepSeek');
+    expect(providerDisplayName('deepseek-account'), 'DeepSeek 账号');
+    expect(modelDisplayName('deepseek-flash', providerId: 'deepseek-official'),
+        'DeepSeek V4.1 Flash');
+    expect(modelDisplayName('claude-opus-5-6'), 'Claude Opus 5.6');
+    expect(modelDisplayName('unknown-x'), 'unknown-x');
+    expect(channelApiLabel('openai-completions'), 'OpenAI 兼容');
+  });
+  test('不补假不想思考，引擎真给了才有', () {
+    expect(engineEffortChoices(['low', 'high']).map((e) => e.$1),
+        ['', 'low', 'high']);
+    expect(engineEffortChoices(['low', 'high']).map((e) => e.$2),
+        isNot(contains('不思考')));
+    expect(engineEffortChoices(['off', 'low']).map((e) => e.$2),
+        contains('不思考'));
+    expect(engineEffortChoices(const []), isEmpty);
+    expect(effortChoicesFor('kimi', 'kimi-k3').map((e) => e.$1),
+        isNot(contains('none')));
+  });
+  test('测试连接不静默换模型，档位失效明说', () {
+    final fetched = [const ModelOption('other', 'Other', ['low'], 'low')];
+    final r = applyFetchedModels(
+        currentModel: 'deepseek-flash', currentEffort: 'high', fetched: fetched);
+    expect(r.model, 'deepseek-flash');
+    expect(r.message, contains('没替你换'));
+    final r2 = applyFetchedModels(
+        currentModel: 'other', currentEffort: 'high', fetched: fetched);
+    expect(r2.effort, '');
+    expect(r2.message, contains('已改跟随默认'));
+    final r3 = applyFetchedModels(
+        currentModel: 'other', currentEffort: 'low', fetched: fetched);
+    expect(r3.effort, 'low');
+    expect(r3.message, contains('连接成功'));
+  });
+  test('反复保存复用已有服务并保留真实档位', () {
+    final c = ModelConfig(
+        providerId: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'future-model',
+        apiKey: 'k',
+        reasoningEffort: 'high',
+        modelDisplayName: 'Future Model',
+        efforts: ['low', 'high'],
+        defaultEffort: 'high');
+    final channels = <Map<String, dynamic>>[
+      {
+        'id': 'custom-old',
+        'name': 'OpenAI',
+        'category': 'custom',
+        'baseURL': 'https://api.openai.com/v1/',
+        'models': ['future-model', 'keep-me']
+      },
+      {
+        'id': 'custom-other',
+        'name': '我的',
+        'category': 'custom',
+        'baseURL': 'https://api.openai.com/v1',
+        'models': []
+      },
+    ];
+    final reuse = findReusableChannel(channels, c);
+    expect(reuse?['id'], 'custom-old');
+    final payload = channelPayloadFor(c, existing: reuse);
+    expect(payload['id'], 'custom-old');
+    final models = payload['models'] as List;
+    expect(models.first['name'], 'Future Model');
+    expect(models.first['reasoningEfforts'], ['low', 'high']);
+    expect(models.map((m) => m['id']), contains('keep-me'));
+    // channelId 优先
+    c.channelId = 'custom-other';
+    expect(findReusableChannel(channels, c)?['id'], 'custom-other');
+    // 配置往返保留 channelId/档位
+    final back = ModelConfig.fromJson(c.toJson(includeKey: true));
+    expect(back.channelId, 'custom-other');
+    expect(back.efforts, ['low', 'high']);
+    expect(back.modelDisplayName, 'Future Model');
+  });
+  test('DeepSeek 只走一条路', () {
+    final groups = <Map<String, dynamic>>[
+      {
+        'id': 'deepseek-official',
+        'models': [
+          {'id': 'deepseek-flash'}
+        ]
+      }
+    ];
+    expect(deepSeekUseOfficialChannel(groups, 'deepseek-flash'), isTrue);
+    expect(deepSeekUseOfficialChannel(groups, 'deepseek-v4-pro'), isFalse);
+    expect(deepSeekUseOfficialChannel(const [], 'deepseek-flash'), isFalse);
+    expect(
+        isOfficialDeepSeekConfig(ModelConfig(
+            providerId: 'deepseek',
+            baseUrl: 'https://api.deepseek.com/',
+            model: 'm')),
+        isTrue);
+    expect(
+        isOfficialDeepSeekConfig(ModelConfig(
+            providerId: 'deepseek', baseUrl: 'https://proxy.example.com', model: 'm')),
+        isFalse);
+  });
+  test('沿用上次不拿默认冒充当前', () {
+    final remember = modelHeadline(
+        fixed: false,
+        defaultProvider: 'custom-1',
+        defaultModel: 'm1',
+        currentProvider: 'deepseek-official',
+        currentModel: 'deepseek-flash');
+    expect(remember.model, 'deepseek-flash');
+    expect(remember.subtitle, contains('当前聊天在用'));
+    expect(remember.subtitle, contains('DeepSeek'));
+    final fixed = modelHeadline(
+        fixed: true,
+        defaultProvider: 'custom-1',
+        defaultModel: 'm1',
+        currentProvider: 'deepseek-official',
+        currentModel: 'deepseek-flash');
+    expect(fixed.model, 'm1');
+    expect(fixed.subtitle, contains('固定默认'));
+    final noCurrent = modelHeadline(
+        fixed: false,
+        defaultProvider: 'custom-1',
+        defaultModel: 'm1',
+        currentProvider: '',
+        currentModel: '');
+    expect(noCurrent.subtitle, contains('当前还没确认'));
+  });
 }

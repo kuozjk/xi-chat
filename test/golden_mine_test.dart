@@ -63,7 +63,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('离线 · 本机数据'), findsOneWidget);
     expect(find.text('刷新'), findsOneWidget);
-    expect(find.text('2 条'), findsOneWidget);
+    expect(find.text('本机 2 条'), findsOneWidget);
+    expect(find.text('2 条（本机）'), findsOneWidget);
+    expect(find.text('正在'), findsNothing);
     expect(find.textContaining('在一起 1 天'), findsOneWidget);
     expect(find.text('日常设置'), findsNothing);
     expect(find.text('模型'), findsOneWidget);

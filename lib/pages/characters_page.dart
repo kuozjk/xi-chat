@@ -4,7 +4,7 @@ import '../widgets/tr_text.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
 import '../picker/xi_picker.dart';
-import '../theme/app_prefs.dart';
+import '../backup/import_export_ui.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
@@ -81,7 +81,7 @@ class CharactersPage extends StatelessWidget {
         icon: Icons.person_remove_outlined,
         danger: true,
         title: Text('删除「${ch.name}」？'),
-        content: const Text('角色档案会被删掉；它的记忆和聊天记录不会被删，之后也找不回这个角色。'),
+        content: const Text('角色档案、本机记忆、头像和它的动态缓存都会一起删掉，删了找不回。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -138,9 +138,15 @@ class CharactersPage extends StatelessWidget {
     if (v == 'duplicate') {
       final copy = await CharacterStore.I.duplicate(ch.id);
       if (copy != null && context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('已复制为「${copy.name}」')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('已复制为「${copy.name}」，记忆和头像都是独立一份')));
       }
+    }
+    if (v == 'export' && context.mounted) {
+      await ImportExportUi.exportCharacterPack(context, ch);
+    }
+    if (v == 'import' && context.mounted) {
+      await ImportExportUi.importFromFile(context);
     }
     if (v == 'delete' && context.mounted) await _delete(context, ch);
   }
@@ -161,6 +167,8 @@ class CharactersPage extends StatelessWidget {
               value: 'edit', icon: Icons.edit_outlined, label: '编辑资料'),
         xiPopupMenuItem(
             value: 'duplicate', icon: Icons.copy_outlined, label: '复制一份'),
+        xiPopupMenuItem(
+            value: 'export', icon: Icons.ios_share_rounded, label: '导出角色包'),
         xiPopupMenuItem(
             value: 'delete',
             icon: Icons.delete_outline_rounded,
@@ -416,6 +424,47 @@ class CharactersPage extends StatelessWidget {
                                     color: xi.text)),
                             const SizedBox(height: 4),
                             Text('选模板打底，或从零创建',
+                                style:
+                                    TextStyle(fontSize: 12, color: xi.muted)),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 22, color: xi.muted),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TideCard(
+                  radius: 30,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                  onTap: () => ImportExportUi.importFromFile(context),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: xi.soft,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: xi.line, width: 0.7),
+                        ),
+                        child: Icon(Icons.file_download_outlined,
+                            size: 22, color: xi.primary),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('导入角色 / 记忆',
+                                style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: xi.text)),
+                            const SizedBox(height: 4),
+                            Text('选文件先预览，角色包、旧备份、旧人设都能导',
                                 style:
                                     TextStyle(fontSize: 12, color: xi.muted)),
                           ],
@@ -699,9 +748,9 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
         ? _voiceCtl.text.trim()
         : _voiceId;
     await CharacterStore.I.save();
-    if (CharacterStore.I.profile.id == ch.id &&
-        kVoiceOptions.any((v) => v.$1 == ch.voiceId)) {
-      await AppPrefs.I.setTtsMode(ch.voiceId);
+    // 当前角色保存后立刻应用，包括自定义音色标识（走自定义服务）
+    if (CharacterStore.I.profile.id == ch.id) {
+      await applyCharacterVoice(ch);
     }
     if (mounted) {
       if (widget.onSaved != null) {
@@ -849,7 +898,8 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
                 TextField(
                   controller: _voiceCtl,
                   onChanged: (v) => setState(() => _voiceId = v.trim()),
-                  decoration: const InputDecoration(hintText: '填自定义声音标识'),
+                  decoration: const InputDecoration(
+                      hintText: '自定义服务的音色名，如 alloy；保存后朗读就用它'),
                 ),
               ],
             ],

@@ -28,10 +28,10 @@ void main() {
     expect(find.text('维护'), findsNothing);
     expect(find.text('重启引擎'), findsOneWidget);
     expect(find.text('查看日志'), findsNothing);
-    expect(find.textContaining('运行环境包'), findsNothing);
+    expect(find.text('运行环境包'), findsOneWidget); // 单独入口：缺包时从这里选
     expect(find.text('启动'), findsOneWidget);
     expect(find.text('停止'), findsOneWidget);
-    expect(find.textContaining('实时状态'), findsOneWidget);
+    expect(find.textContaining('状态'), findsWidgets); // 真实状态时间，不再写“刚刚更新”
     expect(find.text('检测连接'), findsNothing);
     expect(find.text('导出诊断'), findsNothing);
     expect(find.text('复制连接令牌'), findsNothing);

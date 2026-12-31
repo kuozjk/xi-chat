@@ -14,13 +14,27 @@ class NotificationPage extends StatefulWidget {
   State<NotificationPage> createState() => _NotificationPageState();
 }
 
-class _NotificationPageState extends State<NotificationPage> {
+class _NotificationPageState extends State<NotificationPage>
+    with WidgetsBindingObserver {
   bool? _perm; // null=确认中，不假报已允许
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _checkPerm();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 从系统设置回来立刻刷新，不停在「没允许」的旧状态
+    if (state == AppLifecycleState.resumed) _checkPerm();
   }
 
   Future<void> _checkPerm() async {
@@ -30,7 +44,28 @@ class _NotificationPageState extends State<NotificationPage> {
 
   Future<void> _requestPerm() async {
     final ok = await XiNotify.request();
-    if (mounted) setState(() => _perm = ok);
+    if (!mounted) return;
+    setState(() => _perm = ok);
+    if (ok) return;
+    // 被拒后系统可能不再弹窗：给去系统设置手动开的路，不反复点「去开启」
+    final go = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.notifications_off_outlined,
+        title: const Text('通知没允许'),
+        content: const Text(
+            '系统没给通知权限，收不到通知栏提醒。去系统设置里给 XiCore 打开「通知」就行，回来这里会自动刷新。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('先不')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('去系统设置')),
+        ],
+      ),
+    );
+    if (go == true) await XiNotify.openAppSettings();
   }
 
   Future<void> _try(String name, String label) async {

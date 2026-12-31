@@ -12,8 +12,31 @@ import '../xi_paths.dart';
 import '../widgets/glass.dart';
 
 /// 检查更新结果弹窗：返回 true = 下载并安装。
+/// 版本比较：tag 形如 v0.5.1 / 0.5.1+208；比当前新才 true，解析不了返回 false。
+bool isNewerVersion(String tag, [String current = kAppVersion]) {
+  List<int> parse(String v) {
+    final m = RegExp(r'(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?').firstMatch(v);
+    if (m == null) return const [];
+    return [
+      int.parse(m.group(1)!),
+      int.parse(m.group(2)!),
+      int.parse(m.group(3)!),
+      int.tryParse(m.group(4) ?? '') ?? 0,
+    ];
+  }
+
+  final a = parse(tag);
+  final b = parse(current);
+  if (a.isEmpty || b.isEmpty) return false;
+  for (var i = 0; i < 4; i++) {
+    if (a[i] != b[i]) return a[i] > b[i];
+  }
+  return false;
+}
+
 Future<bool?> showUpdateDialog(BuildContext context,
     {required String tag, required String url}) {
+  final newer = isNewerVersion(tag);
   final xi = context.xi;
   return showGlassDialog<bool>(
     context: context,
@@ -37,16 +60,18 @@ Future<bool?> showUpdateDialog(BuildContext context,
           ]),
           const SizedBox(height: XiSpace.md),
           Text(
-            url.isEmpty
-                ? '这个发布没有带安装包，先不用更新。'
-                : '可以直接在 App 里下载安装，第一次要允许“安装未知应用”。',
+            !newer
+                ? '已经是最新版了，不用更新。'
+                : url.isEmpty
+                    ? '有新版，但这个发布没有带安装包，先不用更新。'
+                    : '可以直接在 App 里下载安装，第一次要允许“安装未知应用”。',
             style: TextStyle(fontSize: XiType.bodySmall, color: xi.muted, height: 1.55),
           ),
         ],
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
-        if (url.isNotEmpty)
+        if (newer && url.isNotEmpty)
           FilledButton(
               onPressed: () => Navigator.pop(ctx, true), child: const Text('下载并安装')),
       ],

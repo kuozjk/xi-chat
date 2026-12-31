@@ -23,7 +23,51 @@ class MainActivity : FlutterActivity() {
     private var pendingNotifyPermResult: MethodChannel.Result? = null
     private var tts: android.speech.tts.TextToSpeech? = null
     private var ttsReady = false
+    // 播放/TTS 的完成回调：Future 在播完/出错/被停时才完成，不再一调就报成功
+    private var pendingPlayResult: MethodChannel.Result? = null
+    private var pendingTtsResult: MethodChannel.Result? = null
     private var pendingTtsText: String? = null
+    private var pendingTtsRate: Float = 1.0f
+    private var ttsSeq = 0
+    // 通知 id 每条递增：以前固定 5001，新消息/审批/提醒互相覆盖只剩最后一条
+    private var notifySeq = (System.currentTimeMillis() % 100000).toInt()
+
+    // TTS 回调可能不在主线程，Result 必须回主线程完成
+    private fun finishPlay(ok: Boolean) {
+        val r = pendingPlayResult ?: return
+        pendingPlayResult = null
+        runOnUiThread { r.success(ok) }
+    }
+
+    private fun finishTts(ok: Boolean) {
+        val r = pendingTtsResult ?: return
+        pendingTtsResult = null
+        pendingTtsText = null
+        runOnUiThread { r.success(ok) }
+    }
+
+    /** 停掉一切朗读：音频播放 + 系统 TTS，未完成的回调按「主动停」收尾。 */
+    private fun stopAllAudio() {
+        try { player?.stop() } catch (_: Exception) {}
+        try { player?.release() } catch (_: Exception) {}
+        player = null
+        finishPlay(true)
+        try { tts?.stop() } catch (_: Exception) {}
+        finishTts(true)
+    }
+
+    /** 真朗读：初始化失败/语言不支持/语速设置失败/speak 被拒都回 false。 */
+    private fun speakNow(text: String, rate: Float): Boolean {
+        val engine = tts ?: return false
+        val lang = engine.setLanguage(java.util.Locale.SIMPLIFIED_CHINESE)
+        if (lang == android.speech.tts.TextToSpeech.LANG_MISSING_DATA ||
+            lang == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) return false
+        if (engine.setSpeechRate(rate.coerceIn(0.5f, 2.0f)) ==
+            android.speech.tts.TextToSpeech.ERROR) return false
+        val id = "xi-${++ttsSeq}"
+        val rc = engine.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id)
+        return rc == android.speech.tts.TextToSpeech.SUCCESS
+    }
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingVerifyResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
@@ -246,13 +290,14 @@ class MainActivity : FlutterActivity() {
                     "play" -> {
                         val url = call.argument<String>("url")
                         val cookie = call.argument<String>("cookie")
-                        if (url == null) {
+                        val rate = (call.argument<Double>("rate") ?: 1.0).toFloat().coerceIn(0.5f, 2.0f)
+                        if (url.isNullOrEmpty()) {
                             result.success(false)
                             return@setMethodCallHandler
                         }
+                        // 新播放顶掉旧的：旧回调先收尾，旧播放器真停
+                        stopAllAudio()
                         try {
-                            player?.release()
-                            player = null
                             val mp = MediaPlayer()
                             if (!cookie.isNullOrEmpty()) {
                                 mp.setDataSource(
@@ -263,31 +308,39 @@ class MainActivity : FlutterActivity() {
                             } else {
                                 mp.setDataSource(url)
                             }
-                            mp.setOnPreparedListener { it.start(); result.success(true) }
+                            mp.setOnPreparedListener {
+                                try {
+                                    if (rate != 1.0f) {
+                                        it.playbackParams = it.playbackParams.setSpeed(rate)
+                                    }
+                                } catch (_: Exception) {}
+                                it.start()
+                            }
                             mp.setOnCompletionListener {
                                 it.release()
                                 if (player === it) player = null
+                                finishPlay(true)
                             }
                             mp.setOnErrorListener { it2, _, _ ->
                                 it2.release()
                                 if (player === it2) player = null
-                                result.error("play_failed", "播放失败", null)
+                                finishPlay(false)
                                 true
                             }
                             player = mp
+                            pendingPlayResult = result
                             mp.prepareAsync()
                         } catch (e: Exception) {
-                            result.error("play_failed", e.message, null)
+                            player = null
+                            result.success(false)
                         }
                     }
                     "stop" -> {
-                        try {
-                            player?.stop()
-                            player?.release()
-                        } catch (_: Exception) {
-                        }
-                        player = null
+                        stopAllAudio()
                         result.success(true)
+                    }
+                    "deviceTimeZone" -> {
+                        result.success(java.util.TimeZone.getDefault().id)
                     }
                     "startRecord" -> {
                         if (hasMic()) {
@@ -315,34 +368,51 @@ class MainActivity : FlutterActivity() {
                     }
                     "ttsSpeak" -> {
                         val text = call.argument<String>("text") ?: ""
-                        if (text.isEmpty()) {
+                        val rate = (call.argument<Double>("rate") ?: 1.0).toFloat()
+                        if (text.isBlank()) {
                             result.success(false)
                             return@setMethodCallHandler
                         }
+                        // 顶掉上一句：旧回调收尾，不悬空
+                        finishTts(true)
+                        pendingTtsResult = result
                         if (tts == null) {
+                            ttsReady = false
+                            pendingTtsText = text
+                            pendingTtsRate = rate
                             tts = android.speech.tts.TextToSpeech(this) { status ->
                                 ttsReady = status == android.speech.tts.TextToSpeech.SUCCESS
-                                if (ttsReady) {
-                                    tts?.language = java.util.Locale.SIMPLIFIED_CHINESE
+                                if (!ttsReady) {
+                                    // 初始化失败如实报失败，并清掉以便下次重试
+                                    tts?.shutdown()
+                                    tts = null
+                                    finishTts(false)
+                                } else {
+                                    tts?.setOnUtteranceProgressListener(
+                                        object : android.speech.tts.UtteranceProgressListener() {
+                                            override fun onStart(id: String?) {}
+                                            override fun onDone(id: String?) = finishTts(true)
+                                            @Deprecated("deprecated")
+                                            override fun onError(id: String?) = finishTts(false)
+                                            override fun onError(id: String?, code: Int) = finishTts(false)
+                                            override fun onStop(id: String?, interrupted: Boolean) = finishTts(true)
+                                        })
                                     val t = pendingTtsText
                                     pendingTtsText = null
-                                    if (t != null) tts?.speak(
-                                        t, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "xi"
-                                    )
+                                    if (t != null && !speakNow(t, pendingTtsRate)) finishTts(false)
                                 }
                             }
-                        }
-                        if (ttsReady) {
-                            tts?.stop()
-                            tts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "xi")
+                        } else if (ttsReady) {
+                            if (!speakNow(text, rate)) finishTts(false)
                         } else {
+                            // 还在初始化：排队等回调，初始化失败会回 false
                             pendingTtsText = text
+                            pendingTtsRate = rate
                         }
-                        result.success(true)
                     }
                     "ttsStop" -> {
-                        tts?.stop()
-                        pendingTtsText = null
+                        try { tts?.stop() } catch (_: Exception) {}
+                        finishTts(true)
                         result.success(true)
                     }
                     "pickFile" -> {
@@ -485,8 +555,9 @@ class MainActivity : FlutterActivity() {
                                 action = "cn.xiaoxi.chat.OPEN_CHAT"
                                 addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                             }
+                            val notifyId = 100000 + (++notifySeq)
                             val pi = android.app.PendingIntent.getActivity(
-                                this, 1, openIntent,
+                                this, notifyId, openIntent,
                                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
                             )
                             val b = if (Build.VERSION.SDK_INT >= 26)
@@ -495,7 +566,7 @@ class MainActivity : FlutterActivity() {
                             val n = b.setContentTitle(title).setContentText(text)
                                 .setSmallIcon(R.drawable.ic_launcher).setContentIntent(pi)
                                 .setAutoCancel(true).build()
-                            nm.notify(5001, n)
+                            nm.notify(notifyId, n)
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("notify_failed", e.message, null)
@@ -562,9 +633,24 @@ class MainActivity : FlutterActivity() {
                             result.error("notif_failed", e.message, null)
                         }
                     }
+                    "setNotifyDigest" -> {
+                        try {
+                            val on = call.argument<Boolean>("on") == true
+                            XiaoxiNotificationListener.setCollectEnabled(this, on)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("notif_digest_failed", e.message, null)
+                        }
+                    }
                     "notifRecent" -> {
                         try {
-                            result.success(XiaoxiNotificationListener.recent())
+                            // 开关关着时不给已记内容（关时已清，这里再兜一层）
+                            if (!XiaoxiNotificationListener.isCollectEnabled(this)) {
+                                XiaoxiNotificationListener.clear()
+                                result.success("[]")
+                            } else {
+                                result.success(XiaoxiNotificationListener.recent())
+                            }
                         } catch (_: Exception) { result.success("[]") }
                     }
                     "notifClear" -> {
@@ -633,6 +719,21 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(out)
                     }
+                    "reminderGate" -> {
+                        // 总开关/通知开关/免打扰同步到原生：关真取消闹钟，开按清单重排
+                        try {
+                            xiRemSetGate(this, XiRemGate(
+                                masterOn = call.argument<Boolean>("masterOn") == true,
+                                notifyRemind = call.argument<Boolean>("notifyRemind") != false,
+                                dndOn = call.argument<Boolean>("dndOn") == true,
+                                dndStart = call.argument<Int>("dndStart") ?: 23,
+                                dndEnd = call.argument<Int>("dndEnd") ?: 7,
+                            ))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("reminder_failed", e.message, null)
+                        }
+                    }
                     "reminderAdd" -> {
                         try {
                             val id = java.util.UUID.randomUUID().toString()
@@ -647,9 +748,14 @@ class MainActivity : FlutterActivity() {
                             o.put("hour", hour)
                             o.put("minute", minute)
                             o.put("repeat", repeat)
+                            // 一次性提醒记下目标日期，响过/错过就清，不次日复活
+                            val (triggerAt, date) = xiRemNext(hour, minute)
+                            if (!repeat) o.put("date", date)
                             arr.put(o)
                             xiRemWrite(this, arr)
-                            xiRemSchedule(this, id, title.take(60), hour, minute, repeat)
+                            if (xiRemGate(this).effectiveOn) {
+                                xiRemScheduleAt(this, id, title.take(60), hour, minute, repeat, triggerAt)
+                            }
                             result.success(id)
                         } catch (e: Exception) {
                             result.error("reminder_failed", e.message, null)
@@ -669,6 +775,19 @@ class MainActivity : FlutterActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("reminder_failed", e.message, null)
+                        }
+                    }
+                    "deviceSecure" -> {
+                        val km = getSystemService(android.app.KeyguardManager::class.java)
+                        result.success(km != null && km.isDeviceSecure)
+                    }
+                    "openSecuritySettings" -> {
+                        try {
+                            startActivity(android.content.Intent(
+                                android.provider.Settings.ACTION_SECURITY_SETTINGS))
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("open_failed", e.message, null)
                         }
                     }
                     "verifyDevice" -> {
@@ -700,6 +819,8 @@ class MainActivity : FlutterActivity() {
                             val on = call.argument<Boolean>("on") == true
                             getSharedPreferences("xi-phone", MODE_PRIVATE).edit()
                                 .putBoolean("enabled", on).apply()
+                            // 关了立刻清掉无障碍已采集的屏幕文字/节点，不留尾巴
+                            if (!on) XiaoxiAccessibilityService.clearLatest()
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("phone_ctl_failed", e.message, null)
@@ -889,6 +1010,39 @@ class MainActivity : FlutterActivity() {
                         } catch (_: Exception) { "" }
                         result.success(txt)
                     }
+                    "getBatteryStatus" -> {
+                        // 后台保活真状态：系统是否已把本应用放出省电限制
+                        val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                        result.success(
+                            android.os.Build.VERSION.SDK_INT < 23 ||
+                                pm.isIgnoringBatteryOptimizations(packageName)
+                        )
+                    }
+                    "requestIgnoreBattery" -> {
+                        try {
+                            val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                            if (android.os.Build.VERSION.SDK_INT >= 23 &&
+                                !pm.isIgnoringBatteryOptimizations(packageName)
+                            ) {
+                                startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                        android.net.Uri.parse("package:$packageName")
+                                    )
+                                )
+                            } else {
+                                startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        android.net.Uri.parse("package:$packageName")
+                                    )
+                                )
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("open_failed", e.message, null)
+                        }
+                    }
                     "openAccessibilitySettings" -> {
                         try {
                             startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -1002,11 +1156,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        try {
-            player?.release()
-        } catch (_: Exception) {
-        }
-        player = null
+        stopAllAudio()
         try {
             tts?.shutdown()
         } catch (_: Exception) {

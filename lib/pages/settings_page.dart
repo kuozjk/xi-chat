@@ -3,8 +3,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
-import '../picker/xi_picker.dart';
+import '../audio/xi_audio.dart';
 import '../api/xi_auto_login.dart';
+import '../backup/import_export_ui.dart';
+import '../backup/xi_backup.dart';
+import '../character/character.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
@@ -39,6 +42,7 @@ class _SettingsPageState extends State<SettingsPage> {
   String _permLabel = '';
   Timer? _enginePoll;
   bool? _proactive;
+  bool? _batteryFree;
   bool _proactiveBusy = false;
 
   @override
@@ -47,6 +51,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _loadProactive();
     _loadTrailing();
     _refreshEngineStatus();
+    _refreshBattery();
     // 引擎状态实时跟：3 秒查一次，变了才重绘（以前到终态停表，状态会过期）
     _enginePoll = Timer.periodic(
         const Duration(seconds: 3), (_) => _refreshEngineStatus());
@@ -114,12 +119,19 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_proactiveBusy) return;
     setState(() => _proactiveBusy = true);
     try {
-      final j = await XiApi.I.setProactive(v);
+      final tz = await XiAudio.deviceTimeZone();
+      final j = await XiApi.I.setProactiveCfg(
+          {'on': v, if (tz.isNotEmpty) 'timeZone': tz});
       final p = j['proactive'];
       if (mounted) {
         setState(() => _proactive = p is Map && p['on'] == true);
+        final tasks = p is Map ? (p['tasks'] as num?)?.toInt() ?? 0 : 0;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(v ? '开了，会在早、中、晚主动找你' : '关了，不再主动打扰')));
+            content: Text(!v
+                ? '关了，不再主动打扰'
+                : tasks > 0
+                    ? '开了，每天 $tasks 条主动找你，程度在「关心我的日常」里调'
+                    : '开了，但任务还没建好，下次打开应用会自动重试')));
       }
     } catch (e) {
       if (mounted) {
@@ -165,8 +177,7 @@ class _SettingsPageState extends State<SettingsPage> {
     await XiAutoLogin.ensure();
     if (!XiApi.I.loggedIn) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('先连上引擎（输一次暗号）再备份')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('先连上引擎（输一次暗号）再备份')));
       }
       return;
     }
@@ -195,13 +206,15 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _fullBackup() async {
     await XiAutoLogin.ensure();
     if (!mounted) return;
-    if (!XiApi.I.loggedIn) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('先连上引擎再备份')));
-      return;
-    }
     try {
-      final j = await XiApi.I.backupAll();
+      // 引擎连上就带引擎部分；没连上先备本机部分，不假装完整
+      Map<String, dynamic>? engine;
+      if (XiApi.I.loggedIn) {
+        try {
+          engine = await XiApi.I.backupAll();
+        } catch (_) {}
+      }
+      final j = XiBackup.compose(engine);
       final content = const JsonEncoder.withIndent('  ').convert(j);
       final now = DateTime.now();
       final mm = now.month.toString().padLeft(2, '0');
@@ -214,7 +227,11 @@ class _SettingsPageState extends State<SettingsPage> {
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok == true ? '完整备份存好了' : '没保存成')));
+          content: Text(ok != true
+              ? '没保存成'
+              : engine != null
+                  ? '备份存好了：全部角色、本机记忆、设置和引擎数据都在里面（不含钥匙）'
+                  : '引擎没连上，只备份了本机部分：全部角色、本机记忆和设置（不含钥匙）')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -223,60 +240,27 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Future<void> _restoreBackup() async {
-    // 先确认再查连接：离线也能看清恢复会合并什么、不删什么
-    final go = await showGlassDialog<bool>(
-      context: context,
-      builder: (ctx) => XiDialog(
-        icon: Icons.restore_rounded,
-        title: const Text('从备份恢复？'),
-        content: const Text('选一个完整备份文件，记忆、朋友圈和人设会合并进来，不会删掉现在的内容。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('算了')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('选备份文件')),
-        ],
-      ),
-    );
-    if (go != true || !mounted) return;
-    await XiAutoLogin.ensure();
-    if (!mounted) return;
-    if (!XiApi.I.loggedIn) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('先连上引擎再恢复')));
-      return;
-    }
-    final r = await XiPicker.pick('file');
-    if (r == null || !mounted) return;
-    try {
-      final b64 = (r['base64'] ?? '').toString();
-      if (b64.isEmpty) throw Exception('读不到文件内容');
-      final text = utf8.decode(base64Decode(b64));
-      final j = jsonDecode(text);
-      if (j is! Map<String, dynamic>) throw Exception('不是 XiCore 的备份文件');
-      final res = await XiApi.I.restoreAll(j);
-      final re = res['restored'];
-      final m = re is Map ? re : const {};
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              '恢复好了：记忆 ${m['memories'] ?? 0} 条 · 朋友圈 ${m['moments'] ?? 0} 条 · 人设 ${m['persona'] == true ? '已恢复' : '没改'}')));
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('恢复没成：${_err(e)}')));
-      }
-    }
-  }
+  /// 一步导入：选文件 → 预览 → 导入。角色包、完整/旧版备份、
+  /// 旧角色/人设/记忆、纯文本人设/记忆都走这一条。
+  Future<void> _restoreBackup() => ImportExportUi.importFromFile(context);
 
+  Future<void> _refreshBattery() async {
+    try {
+      final v = await _ch.invokeMethod<bool>('getBatteryStatus');
+      if (mounted) setState(() => _batteryFree = v);
+    } catch (_) {}
+  }
 
   Future<void> _openAppSettings() async {
     try {
-      await _ch.invokeMethod('openAppSettings');
-    } catch (_) {}
+      await _ch.invokeMethod('requestIgnoreBattery');
+    } catch (_) {
+      try {
+        await _ch.invokeMethod('openAppSettings');
+      } catch (_) {}
+    }
+    // 回来后状态可能已变，延迟再读一次真状态
+    Future<void>.delayed(const Duration(seconds: 2), _refreshBattery);
   }
 
 
@@ -524,9 +508,21 @@ class _SettingsPageState extends State<SettingsPage> {
                           .then((_) => _refreshEngineStatus()),
                       trailing: _engineTrailing),
                   _line(context),
-                  _cardNav(context, Icons.battery_charging_full_rounded,
-                      '后台保活设置', '把本应用设为不省电、允许自启动，锁屏也能收消息',
-                      _openAppSettings),
+                  _cardNav(
+                      context,
+                      Icons.battery_charging_full_rounded,
+                      '后台保活设置',
+                      _batteryFree == null
+                          ? '把本应用设为不省电、允许自启动，锁屏也能收消息'
+                          : _batteryFree!
+                              ? '已放行：系统不会为了省电杀掉它'
+                              : '还没放行：系统省电时可能杀掉它，点这里放行',
+                      _openAppSettings,
+                      trailing: _batteryFree == null
+                          ? null
+                          : _batteryFree!
+                              ? '已放行'
+                              : '未放行'),
                 ],
               ),
             ),
@@ -546,12 +542,17 @@ class _SettingsPageState extends State<SettingsPage> {
                             fontSize: XiType.body,
                             fontWeight: FontWeight.w500,
                             color: xi.text)),
-                    subtitle: Text('完整备份、聊天记录、网页版',
+                    subtitle: Text('角色包、完整备份、网页版',
                         style: TextStyle(
                             fontSize: XiType.caption, color: xi.muted)),
                     children: [
-                      _cardNav(context, Icons.backup_outlined, '完整备份（不含 Key）',
-                          '聊天、记忆、朋友圈、人设打包成 JSON；不含密钥、密码本', _fullBackup),
+                      _cardNav(context, Icons.person_outline_rounded, '导出当前角色包',
+                          '人设、记忆、头像和声音打包带走，不含钥匙和密码',
+                          () => ImportExportUi.exportCharacterPack(
+                              context, CharacterStore.I.profile)),
+                      _line(context),
+                      _cardNav(context, Icons.backup_outlined, '完整备份（不含钥匙）',
+                          '全部角色、本机记忆、设置、引擎记忆和朋友圈；聊天只留档', _fullBackup),
                       _line(context),
                       _cardNav(context, Icons.save_alt_rounded, '只备份聊天记录',
                           '导出成 JSON 文件，存在自己选的位置', _backupChat),
@@ -561,8 +562,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     ],
                   ),
                   _line(context),
-                  _cardNav(context, Icons.restore_rounded, '从备份恢复',
-                      '合并记忆、朋友圈和人设，不删现有内容', _restoreBackup),
+                  _cardNav(context, Icons.file_download_outlined, '导入 / 从备份恢复',
+                      '选文件先预览：角色包、旧备份、旧人设/记忆都能导', _restoreBackup),
                   _line(context),
                   ExpansionTile(
                     shape: const Border(), collapsedShape: const Border(),

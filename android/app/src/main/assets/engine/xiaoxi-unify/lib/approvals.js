@@ -39,7 +39,7 @@ export async function handleApprovalRequest(plugin, req, next) {
     const grant = plugin.approvals.autoAllow.get(sessionId)
     if (grant && grant.expiresAt > Date.now() && grant.toolName === String(req?.toolName || '')) {
       const toolName = String(req?.toolName || '')
-      plugin.approvals.log.push({ id: null, sessionId, toolName, decision: 'allowed-once', at: Date.now(), auto: true })
+      plugin.approvals.log.push({ id: null, sessionId, toolName, decision: 'allowed-once', at: Date.now(), auto: true, reason: String(req?.reason || ''), displayReason: String(req?.displayReason || '') })
       if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
       return 'allowed-once'
     }
@@ -56,7 +56,7 @@ export async function handleApprovalRequest(plugin, req, next) {
           if (entry.settled) return
           entry.settled = true
           plugin.approvals.pending.delete(id)
-          plugin.approvals.log.push({ id, sessionId: info.sessionId, toolName: info.toolName, decision: out, at: Date.now(), auto: false })
+          plugin.approvals.log.push({ id, sessionId: info.sessionId, toolName: info.toolName, decision: out, at: Date.now(), auto: false, reason: info.reason, displayReason: info.displayReason })
           if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
           clearTimeout(timer); try { req?.signal?.removeEventListener?.('abort', onAbort) } catch { /* ignore */ }
           resolve(out)

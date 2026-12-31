@@ -641,8 +641,9 @@ async function handleTts(plugin, req, res, url) {
         body: JSON.stringify({
           model: vcfg.model || 'tts-1',
           input: text,
-          voice: vcfg.voice || 'alloy',
-          speed: Number(vcfg.speed || body.speed || 1) || 1,
+          voice: String(body.voice || '').trim().slice(0, 80) || vcfg.voice || 'alloy',
+          // 当前语速设置优先于配置里存的旧值，滑杆改了立刻生效
+          speed: Math.max(0.5, Math.min(2, Number(body.speed ?? vcfg.speed ?? 1) || 1)),
         }),
         signal: AbortSignal.timeout(60000),
       })
@@ -659,6 +660,9 @@ async function handleTts(plugin, req, res, url) {
     const att = saveVoiceAudio(plugin, buf, ct, `voice-${Date.now()}.${ct.includes('wav') ? 'wav' : 'mp3'}`)
     sendJson(res, 200, { ok: true, attachment: att })
     return
+  }
+  if (mode === 'breeze' && !ttsUrl) {
+    throw new HttpError(503, '自然声音服务还没配置，现在用不了')
   }
   if (mode === 'breeze' && ttsUrl) {
     let wav
@@ -750,9 +754,29 @@ async function findProactiveTasks(plugin) {
   return (page?.items || []).filter((task) => { const t = String(task?.title || ''); return t.startsWith(PROACTIVE_PREFIX) || t.startsWith(PROACTIVE_PREFIX_LEGACY) })
 }
 
-function todayShanghai() {
+/**
+ * 主动关心时区：用设备时区，不写死。
+ * 客户端会把系统时区 IANA 名传进来存下；没传时用引擎进程的时区
+ * （引擎跑在手机上，即设备时区）；都拿不到才退 UTC 并如实返回。
+ */
+function validTimeZone(tz) {
+  const v = String(tz || '').trim()
+  if (!v || v.length > 64) return ''
   try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
+    new Intl.DateTimeFormat('en-CA', { timeZone: v })
+    return v
+  } catch { return '' }
+}
+function deviceTimeZone(plugin) {
+  const saved = validTimeZone(plugin.store.state.proactiveCfg?.timeZone)
+  if (saved) return saved
+  try {
+    return validTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) || 'UTC'
+  } catch { return 'UTC' }
+}
+function todayIn(timeZone) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone }).format(new Date())
   } catch { return new Date().toISOString().slice(0, 10) }
 }
 function proactiveCfg(plugin) {
@@ -761,6 +785,7 @@ function proactiveCfg(plugin) {
     careLevel: ['low', 'normal', 'high'].includes(c.careLevel) ? c.careLevel : 'normal',
     dailyMax: Math.max(1, Math.min(3, Number(c.dailyMax) || 2)),
     selfLife: c.selfLife === true,
+    timeZone: deviceTimeZone(plugin),
   }
 }
 function proactiveSlots(cfg) {
@@ -773,6 +798,21 @@ function proactiveSlots(cfg) {
     return mins >= 7 * 60 + 30 && mins < 23 * 60 + 30
   })
   return slots.slice(0, cfg.dailyMax)
+}
+/**
+ * 已建任务是否与当前设置一致：比标题集合（时段）+ 签名
+ * （程度/条数/时区/自己的生活）。只比条数会漏掉 normal→high
+ * 这种条数相同但时段不同的切换，旧任务就一直留着。
+ */
+function proactiveSignature(cfg) {
+  return [cfg.careLevel, cfg.dailyMax, cfg.timeZone, cfg.selfLife ? '1' : '0'].join('|')
+}
+function proactiveMatches(plugin, existing) {
+  const cfg = proactiveCfg(plugin)
+  const want = proactiveSlots(cfg).map((x) => `${PROACTIVE_PREFIX}${x.label}`).sort()
+  const have = existing.map((t) => String(t.title || '')).sort()
+  return JSON.stringify(want) === JSON.stringify(have) &&
+    String(plugin.store.state.proactiveApplied || '') === proactiveSignature(cfg)
 }
 async function rebuildProactive(plugin, sessionId, existing) {
   const schedule = plugin.ctx.get?.('schedule')
@@ -787,7 +827,7 @@ async function rebuildProactive(plugin, sessionId, existing) {
       const task = await schedule.create({
         title: `${PROACTIVE_PREFIX}${slot.label}`,
         prompt,
-        timing: { kind: 'daily', daily: { time: slot.time, time_zone: 'Asia/Shanghai' } },
+        timing: { kind: 'daily', daily: { time: slot.time, time_zone: cfg.timeZone } },
         target: { kind: 'session', sessionId },
       }, sessionId)
       created.push(task)
@@ -796,9 +836,57 @@ async function rebuildProactive(plugin, sessionId, existing) {
     for (const task of created) {
       try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
     }
+    plugin.store.state.proactiveApplied = ''
+    plugin.store.save()
     throw new HttpError(503, `主动找你开启失败：${error?.message || '定时任务没建成'}`)
   }
+  plugin.store.state.proactiveApplied = proactiveSignature(cfg)
+  plugin.store.save()
   return created.length
+}
+function proactiveStatus(plugin, existing) {
+  const c = proactiveCfg(plugin)
+  const today = todayIn(c.timeZone)
+  return {
+    on: plugin.store.state.proactive === true,
+    // 条数/时段以实际存在的定时任务为准，不拿设置冒充
+    tasks: existing.length,
+    taskLabels: existing
+      .map((t) => String(t.title || '').replace(PROACTIVE_PREFIX, '').replace(PROACTIVE_PREFIX_LEGACY, ''))
+      .filter(Boolean),
+    careLevel: c.careLevel,
+    dailyMax: c.dailyMax,
+    selfLife: c.selfLife,
+    timeZone: c.timeZone,
+    quietToday: String(plugin.store.state.proactiveQuiet || '') === today,
+  }
+}
+/**
+ * 把实际任务对齐到设置：开着且今天没静音就该有对的任务；
+ * 关着/今天静音就该没有。程度、条数、时区变了都会重建；
+ * 「今天别管我」删掉的任务，次日（quiet 日期过期）在这里自动重建恢复。
+ */
+async function reconcileProactive(plugin, sessionId, existing) {
+  const cfg = proactiveCfg(plugin)
+  const on = plugin.store.state.proactive === true
+  const quietNow = String(plugin.store.state.proactiveQuiet || '') === todayIn(cfg.timeZone)
+  if (!on || quietNow) {
+    if (existing.length) {
+      const schedule = plugin.ctx.get?.('schedule')
+      for (const task of existing) {
+        try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
+      }
+      plugin.store.state.proactiveApplied = ''
+      plugin.store.save()
+      return []
+    }
+    return existing
+  }
+  if (!proactiveMatches(plugin, existing)) {
+    await rebuildProactive(plugin, sessionId, existing)
+    return findProactiveTasks(plugin)
+  }
+  return existing
 }
 
 async function handleProactive(plugin, req, res, url) {
@@ -807,19 +895,13 @@ async function handleProactive(plugin, req, res, url) {
   if (!isPost) {
     let existing = []
     try { existing = await findProactiveTasks(plugin) } catch { /* lazy status */ }
-    const c = proactiveCfg(plugin)
-    const today = todayShanghai()
-    sendJson(res, 200, {
-      ok: true,
-      proactive: {
-        on: plugin.store.state.proactive === true,
-        tasks: existing.length,
-        careLevel: c.careLevel,
-        dailyMax: c.dailyMax,
-        selfLife: c.selfLife,
-        quietToday: String(plugin.store.state.proactiveQuiet || '') === today,
-      },
-    })
+    // 读状态时顺手对齐：次日恢复、时区/程度变化后的重建都在这里发生。
+    // 对齐失败（没会话/服务没好）不挡状态返回，条数仍按实际任务报。
+    try {
+      const sessionId = await boundSessionId(plugin)
+      existing = await reconcileProactive(plugin, sessionId, existing)
+    } catch { /* keep actual */ }
+    sendJson(res, 200, { ok: true, proactive: proactiveStatus(plugin, existing) })
     return
   }
   const schedule = plugin.ctx.get?.('schedule')
@@ -828,54 +910,30 @@ async function handleProactive(plugin, req, res, url) {
   }
   const body = await readJson(req, 64 * 1024)
   const sessionId = await boundSessionId(plugin)
-  const today = todayShanghai()
-  let existing = await findProactiveTasks(plugin)
+  const cfgPatch = {}
   if (typeof body.careLevel === 'string' && ['low', 'normal', 'high'].includes(body.careLevel)) {
-    plugin.store.state.proactiveCfg = { ...proactiveCfg(plugin), careLevel: body.careLevel }
+    cfgPatch.careLevel = body.careLevel
   }
   if (body.dailyMax !== undefined) {
-    plugin.store.state.proactiveCfg = { ...proactiveCfg(plugin), dailyMax: Math.max(1, Math.min(3, Number(body.dailyMax) || 1)) }
+    cfgPatch.dailyMax = Math.max(1, Math.min(3, Number(body.dailyMax) || 1))
   }
-  if (typeof body.selfLife === 'boolean') {
-    plugin.store.state.proactiveCfg = { ...proactiveCfg(plugin), selfLife: body.selfLife }
+  if (typeof body.selfLife === 'boolean') cfgPatch.selfLife = body.selfLife
+  const tz = validTimeZone(body.timeZone)
+  if (tz) cfgPatch.timeZone = tz
+  if (Object.keys(cfgPatch).length) {
+    plugin.store.state.proactiveCfg = { ...proactiveCfg(plugin), ...cfgPatch }
   }
-  let on = typeof body.on === 'boolean' ? body.on : plugin.store.state.proactive === true
+  const today = todayIn(proactiveCfg(plugin).timeZone)
   if (body.quietToday === true) {
     plugin.store.state.proactiveQuiet = today
-    for (const task of existing) {
-      try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
-    }
-    existing = []
   } else if (body.quietToday === false) {
     plugin.store.state.proactiveQuiet = ''
   }
-  plugin.store.state.proactive = on
+  if (typeof body.on === 'boolean') plugin.store.state.proactive = body.on
   plugin.store.save()
-  const quietNow = String(plugin.store.state.proactiveQuiet || '') === today
-  if (!on || quietNow) {
-    for (const task of existing) {
-      try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
-    }
-    existing = []
-  } else {
-    const want = proactiveSlots(proactiveCfg(plugin)).length
-    if (existing.length !== want) {
-      await rebuildProactive(plugin, sessionId, existing)
-      existing = await findProactiveTasks(plugin)
-    }
-  }
-  const c = proactiveCfg(plugin)
-  sendJson(res, 200, {
-    ok: true,
-    proactive: {
-      on: plugin.store.state.proactive === true,
-      tasks: existing.length,
-      careLevel: c.careLevel,
-      dailyMax: c.dailyMax,
-      selfLife: c.selfLife,
-      quietToday: quietNow,
-    },
-  })
+  let existing = await findProactiveTasks(plugin)
+  existing = await reconcileProactive(plugin, sessionId, existing)
+  sendJson(res, 200, { ok: true, proactive: proactiveStatus(plugin, existing) })
 }
 
 async function handleExport(plugin, req, res, url) {
@@ -966,6 +1024,9 @@ async function handleTasks(plugin, req, res) {
     time: String(task.time || ''),
     timeZone: String(task.timeZone || ''),
     status: String(task.status || ''),
+    // 暂停走 patch.active=false，列表要把 active 带出来，
+    // 否则前端刷新后看不出已暂停（status 未必同步变）
+    active: task.active !== false,
     scheduledAt: task.scheduledAt || null,
   }))
   sendJson(res, 200, { ok: true, items })
@@ -1058,7 +1119,7 @@ async function handleTaskUpdate(plugin, req, res) {
   if (current.kind === 'daily' && time) {
     if (!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time)) throw new HttpError(400, '时间要写成 HH:MM')
     const dailyTime = time.length === 5 ? `${time}:00` : time
-    patch.timing = { kind: 'daily', daily: { time: dailyTime, time_zone: 'Asia/Shanghai' } }
+    patch.timing = { kind: 'daily', daily: { time: dailyTime, time_zone: deviceTimeZone(plugin) } }
   }
   const sessionId = await boundSessionId(plugin)
   const result = await schedule.edit({ id, action: 'update', patch }, sessionId)
@@ -1139,7 +1200,7 @@ async function handleTaskNew(plugin, req, res) {
   const task = await schedule.create({
     title,
     prompt,
-    timing: { kind: 'daily', daily: { time: dailyTime, time_zone: 'Asia/Shanghai' } },
+    timing: { kind: 'daily', daily: { time: dailyTime, time_zone: deviceTimeZone(plugin) } },
     target: { kind: 'session', sessionId },
   }, sessionId)
   sendJson(res, 200, { ok: true, task: { id: String(task.id || ''), title: String(task.title || title) } })
@@ -1383,7 +1444,23 @@ async function handleSkills(plugin, req, res) {
     whenToUse: String(skill?.whenToUse || ''),
     provider: typeof skill?.provider === 'string' ? skill.provider : '',
     path: String(skill?.path || ''),
+    enabled: true,
+    toggleable: String(skill?.path || '').startsWith('/root/.dsh/skills/'),
   }))
+  // 关掉的本机技能在 skills-disabled 里，目录服务不报；合并进来才能再打开
+  try {
+    const offRoot = '/root/.dsh/skills-disabled/'
+    for (const entry of readdirSync(offRoot, { withFileTypes: true })) {
+      if (items.some((i) => i.name === entry.name)) continue
+      let description = ''
+      try {
+        const md = readFileSync(join(offRoot, entry.name, 'SKILL.md'), 'utf8')
+        const m = md.match(/^description:\s*(.+)$/m)
+        if (m) description = m[1].trim().replace(/^["']|["']$/g, '')
+      } catch {}
+      items.push({ name: entry.name, description, whenToUse: '', provider: '', path: offRoot + entry.name, enabled: false, toggleable: true })
+    }
+  } catch {}
   sendJson(res, 200, { ok: true, items })
 }
 
@@ -1799,7 +1876,22 @@ async function handleCompact(plugin, req, res, url) {
     viaCommand = true
   }
   if (String(req.method || 'GET').toUpperCase() === 'GET') {
-    sendJson(res, 200, { ok: true, available })
+    // 百分比只报引擎真给的配置，不写死猜测值；拿不到就不带，界面说人话。
+    const cfg = compaction?.config || compaction?.options || compaction || {}
+    const num = (...keys) => {
+      for (const k of keys) {
+        const v = Number(cfg?.[k])
+        if (Number.isFinite(v) && v > 0) return v <= 1 ? Math.round(v * 100) : Math.round(v)
+      }
+      return null
+    }
+    const triggerPercent = num('triggerPercent', 'thresholdPercent', 'triggerRatio', 'thresholdRatio', 'threshold')
+    const keepPercent = num('keepPercent', 'retainPercent', 'keepRatio', 'retainRatio')
+    sendJson(res, 200, {
+      ok: true, available,
+      ...(triggerPercent ? { triggerPercent } : {}),
+      ...(keepPercent ? { keepPercent } : {}),
+    })
     return
   }
   if (!available) {
@@ -1952,6 +2044,8 @@ async function handleMoments(plugin, req, res, url) {
   sendJson(res, 200, {
     ok: true,
     busy: plugin.store.state.momentBusy === true,
+    lastError: String(plugin.store.state.momentError || ''),
+    lastErrorAt: Number(plugin.store.state.momentErrorAt || 0),
     items: items.slice(-50).reverse(),
   })
 }
@@ -1974,6 +2068,8 @@ async function handleMomentNew(plugin, req, res) {
   const sid = await ensureMomentSession(plugin, characterId)
   if (!sid) throw new HttpError(503, '朋友圈的会话建不出来')
   plugin.store.state.momentBusy = true
+  plugin.store.state.momentError = ''
+  plugin.store.state.momentErrorAt = 0
   plugin.store.save()
   const text = '[[xi-moment]] 写一条你自己的朋友圈动态：一两句话，像真人随手发的日常（此刻的心情或一件小事），不要提“朋友圈/动态/系统提示”，可以带一点小表情。'
   try {
@@ -2000,12 +2096,19 @@ async function handleMomentNew(plugin, req, res) {
       }
       const msgs = await loadAllMessages(plugin, sid)
       const last = [...msgs].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim())
-      if (last) {
+      if (last && Number(last.time || 0) >= Date.now() - 120000) {
         const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
         arr.push({ id: 'mo-' + Date.now(), text: String(last.text).trim().slice(0, 500), time: Date.now(), characterId })
         plugin.store.state.moments = arr.slice(-100)
+      } else {
+        // 没生成出新动态就如实记失败，界面能告诉用户，不假装写好了
+        plugin.store.state.momentError = '这次没写出新动态，稍后再试一次'
+        plugin.store.state.momentErrorAt = Date.now()
       }
-    } catch { /* ignore */ }
+    } catch (e) {
+      plugin.store.state.momentError = '这次没写成：' + String(e?.message || '引擎没准备好').slice(0, 120)
+      plugin.store.state.momentErrorAt = Date.now()
+    }
     plugin.store.state.momentBusy = false
     try { plugin.store.save() } catch { /* ignore */ }
   })()
@@ -2424,6 +2527,7 @@ async function handleBackup(plugin, req, res, url) {
   } catch { /* ignore */ }
   const memories = readBackupMemories().map((m) => ({
     id: String(m.id || ''),
+    characterId: String(m.characterId || ''),
     text: String(m.text || ''),
     at: m.at || null,
     category: String(m.category || ''),
@@ -2437,7 +2541,7 @@ async function handleBackup(plugin, req, res, url) {
     app: 'xi-chat',
     version: 1,
     exportedAt: new Date().toISOString(),
-    note: '不包含 API Key、密码本、账号凭据；恢复会合并记忆、朋友圈与人设，聊天记录只做留档不自动导入。',
+    note: '引擎部分：记忆、朋友圈、当前人设，当前会话聊天只做留档不自动导入；不包含 API Key、密码本、账号凭据。角色/本地记忆/设置由客户端并入 data.local。',
     data: { chat, memories, moments, persona },
   })
 }
@@ -2459,6 +2563,7 @@ async function handleRestore(plugin, req, res) {
         seen.add(text)
         j.memories.push({
           id: String(m.id || ('restore-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8))),
+          characterId: String(m.characterId || ''),
           text,
           at: m.at || new Date().toISOString(),
           category: String(m.category || ''),
@@ -2497,6 +2602,22 @@ async function handleRestore(plugin, req, res) {
 }
 
 /* ----------------------------------------------------------------- voice */
+/**
+ * Breeze 真探活：种子默认就填了 ttsUrl（127.0.0.1:9882），只看「填没填」
+ * 会在新鲜安装、无服务时假报可用。这里真发一个 GET 探活（不触发合成）：
+ * 收到任何 HTTP 响应（哪怕 404/405）= 服务在听；连不上/超时 = 不可用。
+ */
+export async function probeBreeze(ttsUrl, { timeoutMs = 1500, fetchImpl = fetch } = {}) {
+  const url = String(ttsUrl || '').trim()
+  if (!url) return { configured: false, available: false, status: 'unconfigured' }
+  try {
+    const r = await fetchImpl(url, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) })
+    try { await r.body?.cancel() } catch { /* ignore */ }
+    return { configured: true, available: true, status: 'available' }
+  } catch (e) {
+    return { configured: true, available: false, status: 'unreachable', error: String(e?.message || '连不上').slice(0, 120) }
+  }
+}
 function voiceRef(kind) { return kind === 'tts' ? 'XIAOXI_VOICE_TTS_KEY' : 'XIAOXI_VOICE_ASR_KEY' }
 async function handleVoiceConfig(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
@@ -2524,11 +2645,16 @@ async function handleVoiceConfig(plugin, req, res, url) {
       keyMasked: masked,
     }
   }
+  const breeze = await probeBreeze(plugin.config.ttsUrl, {
+    timeoutMs: Number(plugin.config.ttsProbeTimeoutMs) || 1500,
+  })
   sendJson(res, 200, {
     ok: true,
     tts: await view('tts'),
     asr: await view('asr'),
-    breezeConfigured: !!String(plugin.config.ttsUrl || '').trim(),
+    breezeConfigured: breeze.configured,
+    breezeAvailable: breeze.available,
+    breezeStatus: breeze.status,
   })
 }
 async function handleVoiceSave(plugin, req, res) {
@@ -2561,6 +2687,21 @@ async function handleVoiceSave(plugin, req, res) {
   plugin.store.save()
   sendJson(res, 200, { ok: true })
 }
+// 0.5 秒 440Hz 提示音 wav（16k 单声道），只给 ASR 真发测试用
+function tinyToneWav() {
+  const rate = 16000
+  const n = rate / 2
+  const buf = Buffer.alloc(44 + n * 2)
+  buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8)
+  buf.writeUInt32LE(16, 16); buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22)
+  buf.writeUInt32LE(rate, 24); buf.writeUInt32LE(rate * 2, 28)
+  buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34)
+  buf.write('data', 36); buf.writeUInt32LE(n * 2, 40)
+  for (let i = 0; i < n; i++) {
+    buf.writeInt16LE(Math.round(Math.sin(2 * Math.PI * 440 * i / rate) * 6000), 44 + i * 2)
+  }
+  return buf
+}
 async function handleVoiceTest(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res)) return
   const body = await readJson(req, 16 * 1024)
@@ -2574,7 +2715,11 @@ async function handleVoiceTest(plugin, req, res) {
     return
   }
   if (provider === 'breeze') {
-    if (!String(plugin.config.ttsUrl || '').trim()) throw new HttpError(400, '这台主机没有配置温柔版A朗读服务')
+    const breeze = await probeBreeze(plugin.config.ttsUrl, {
+      timeoutMs: Number(plugin.config.ttsProbeTimeoutMs) || 1500,
+    })
+    if (!breeze.configured) throw new HttpError(400, '这台主机没有配置自然声音服务')
+    if (!breeze.available) throw new HttpError(503, '自然声音服务还没启动，连不上，现在用不了')
     sendJson(res, 200, { ok: true, message: '可以用' })
     return
   }
@@ -2582,20 +2727,56 @@ async function handleVoiceTest(plugin, req, res) {
     const base = String(body.baseURL || saved.baseURL || '').trim().replace(/\/+$/, '')
     if (!/^https?:\/\//i.test(base)) throw new HttpError(400, '先填地址')
     const key = String(body.apiKey || '').trim() || await voiceKey(plugin, voiceRef(kind))
+    const model = String(body.model || saved.model || '').trim()
+    if (!model) throw new HttpError(400, '先填模型名再测')
+    const headers = key ? { Authorization: 'Bearer ' + key } : {}
+    // 真发一小段：只查 /models 会在模型名/音色写错时假报连上。
+    // TTS 真合成一句「你好」，ASR 真送 0.5 秒提示音去识别。
     let r
     try {
-      r = await fetch(base + '/models', {
-        headers: key ? { Authorization: 'Bearer ' + key } : {},
-        signal: AbortSignal.timeout(12000),
-      })
+      if (kind === 'tts') {
+        r = await fetch(base + '/audio/speech', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            voice: String(body.voice || saved.voice || 'alloy').trim() || 'alloy',
+            input: '你好',
+            response_format: 'mp3',
+          }),
+          signal: AbortSignal.timeout(30000),
+        })
+      } else {
+        const form = new FormData()
+        form.append('file', new Blob([tinyToneWav()], { type: 'audio/wav' }), 'test.wav')
+        form.append('model', model)
+        r = await fetch(base + '/audio/transcriptions', {
+          method: 'POST',
+          headers,
+          body: form,
+          signal: AbortSignal.timeout(30000),
+        })
+      }
     } catch (e) {
       throw new HttpError(400, '连不上：' + (e?.message || '网络超时'))
     }
     if (!r.ok) {
       const t = await r.text().catch(() => '')
-      throw new HttpError(400, '服务返回错误：' + (t.slice(0, 120) || ('HTTP ' + r.status)))
+      const hint = r.status === 401 || r.status === 403
+        ? '钥匙不对或没权限'
+        : r.status === 404
+          ? '地址或模型名不对'
+          : '服务返回错误'
+      throw new HttpError(400, hint + '（HTTP ' + r.status + '）' + (t ? '：' + t.slice(0, 120) : ''))
     }
-    sendJson(res, 200, { ok: true, message: '连上了' })
+    if (kind === 'tts') {
+      const buf = await r.arrayBuffer().catch(() => null)
+      if (!buf || buf.byteLength < 100) throw new HttpError(400, '服务回了空语音，模型或音色可能不对')
+      sendJson(res, 200, { ok: true, message: '真合成了一句，能用' })
+    } else {
+      await r.text().catch(() => '')
+      sendJson(res, 200, { ok: true, message: '真识别了一小段，能用' })
+    }
     return
   }
   throw new HttpError(400, '不支持的语音服务')

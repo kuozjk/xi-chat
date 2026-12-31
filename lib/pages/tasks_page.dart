@@ -19,7 +19,10 @@ class _TasksPageState extends State<TasksPage> {
   bool _online = false;
   bool _checked = false;
   bool _busy = false;
+  int _loadGen = 0; // 刷新代次：旧刷新结果不覆盖暂停/删除后的新状态
   final Set<String> _running = {};
+  // 正在暂停/恢复/删除的任务 id -> 动作，防连点、按钮压暗
+  final Map<String, String> _acting = {};
 
   @override
   void initState() {
@@ -35,9 +38,10 @@ class _TasksPageState extends State<TasksPage> {
   }
 
   Future<void> _load() async {
-    if (_busy) return;
+    final gen = ++_loadGen;
     setState(() => _busy = true);
     await XiAutoLogin.ensure();
+    if (!mounted || gen != _loadGen) return;
     List<Map<String, dynamic>>? items;
     try {
       final j = await XiApi.I.tasks();
@@ -47,7 +51,7 @@ class _TasksPageState extends State<TasksPage> {
           .where((e) => (e['title'] ?? '').toString().trim().isNotEmpty)
           .toList();
     } catch (_) {}
-    if (!mounted) return;
+    if (!mounted || gen != _loadGen) return;
     setState(() {
       if (items != null) _items = _sorted(items);
       _online = items != null;
@@ -84,12 +88,14 @@ class _TasksPageState extends State<TasksPage> {
     return '${m.group(1)!.padLeft(2, '0')}:${m.group(2)}';
   }
 
+  bool _isPaused(Map<String, dynamic> t) =>
+      t['active'] == false ||
+      const {'paused', 'inactive', 'disabled'}
+          .contains((t['status'] ?? '').toString().toLowerCase());
+
   String _statusOf(Map<String, dynamic> t) {
+    if (_isPaused(t)) return '已暂停';
     switch ((t['status'] ?? '').toString().toLowerCase()) {
-      case 'paused':
-      case 'inactive':
-      case 'disabled':
-        return '已暂停';
       case 'completed':
       case 'done':
         return '已完成';
@@ -104,6 +110,7 @@ class _TasksPageState extends State<TasksPage> {
   String _nextText() {
     DateTime? next;
     for (final t in _items) {
+      if (_isPaused(t)) continue;
       final raw = t['scheduledAt'];
       final dt = raw is num
           ? DateTime.fromMillisecondsSinceEpoch(raw.toInt())
@@ -162,6 +169,119 @@ class _TasksPageState extends State<TasksPage> {
     }
   }
 
+  bool _canAct(Map<String, dynamic> t) =>
+      _online &&
+      (t['id'] ?? '').toString().isNotEmpty &&
+      !_acting.containsKey((t['id'] ?? '').toString());
+
+  /// 暂停/恢复/删除共用：先确认（删除时）再发引擎，成功先本地对齐再刷新，
+  /// 刷新失败也保留本地结果，不把已删/已暂停的任务又显示回来。
+  Future<void> _editTask(Map<String, dynamic> t, String action) async {
+    final id = (t['id'] ?? '').toString();
+    if (!_canAct(t)) return;
+    if (action == 'delete') {
+      final ok = await showGlassDialog<bool>(
+        context: context,
+        builder: (ctx) => XiDialog(
+          icon: Icons.delete_outline_rounded,
+          danger: true,
+          title: Text('删除「${(t['title'] ?? '').toString()}」？'),
+          content: const Text('删掉后到点就不会再自动做了，这个操作撤不回来。'),
+          actions: [
+            TidePillButton(
+                label: '算了',
+                primary: false,
+                onTap: () => Navigator.pop(ctx, false)),
+            TidePillButton(
+                label: '确认删除',
+                primary: false,
+                danger: true,
+                onTap: () => Navigator.pop(ctx, true)),
+          ],
+        ),
+      );
+      if (ok != true || !mounted || !_canAct(t)) return;
+    }
+    setState(() => _acting[id] = action);
+    try {
+      await XiApi.I.taskEdit(id, action);
+      if (!mounted) return;
+      setState(() {
+        if (action == 'delete') {
+          _items =
+              _items.where((e) => (e['id'] ?? '').toString() != id).toList();
+        } else {
+          _items = [
+            for (final e in _items)
+              if ((e['id'] ?? '').toString() == id)
+                {
+                  ...e,
+                  'active': action == 'resume',
+                  'status': action == 'resume' ? 'active' : 'paused',
+                }
+              else
+                e,
+          ];
+        }
+      });
+      TasksCache.save(_items);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(switch (action) {
+        'pause' => '已暂停，到点不会自动做了',
+        'resume' => '已恢复，到点会自动做',
+        _ => '已删除',
+      })));
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                '${action == 'delete' ? '没删成' : action == 'pause' ? '没暂停成' : '没恢复成'}：${_humanError(e)}')));
+      }
+    } finally {
+      if (mounted) setState(() => _acting.remove(id));
+    }
+  }
+
+  /// 暂停/恢复 + 删除胶囊（行内与详情共用同一套深色胶囊，离线压暗不可点）。
+  List<Widget> _editPills(Map<String, dynamic> t,
+      {bool small = true, VoidCallback? before}) {
+    final id = (t['id'] ?? '').toString();
+    final acting = _acting[id];
+    final paused = _isPaused(t);
+    return [
+      TidePillButton(
+        label: acting == 'pause'
+            ? '暂停中…'
+            : acting == 'resume'
+                ? '恢复中…'
+                : paused
+                    ? '恢复'
+                    : '暂停',
+        small: small,
+        primary: false,
+        onTap: _canAct(t)
+            ? () {
+                before?.call();
+                _editTask(t, paused ? 'resume' : 'pause');
+              }
+            : null,
+      ),
+      TidePillButton(
+        label: acting == 'delete' ? '删着…' : '删除',
+        small: small,
+        primary: false,
+        danger: true,
+        onTap: _canAct(t)
+            ? () {
+                before?.call();
+                _editTask(t, 'delete');
+              }
+            : null,
+      ),
+    ];
+  }
+
   void _showDetail(Map<String, dynamic> t) {
     final time = _timeOf(t);
     final status = _statusOf(t);
@@ -183,6 +303,18 @@ class _TasksPageState extends State<TasksPage> {
             if (prompt.isNotEmpty) ...[
               const SizedBox(height: XiSpace.md),
               Text(prompt),
+            ],
+            const SizedBox(height: XiSpace.lg),
+            Wrap(spacing: XiSpace.sm, runSpacing: XiSpace.sm, children: [
+              for (final pill in _editPills(t,
+                  small: false, before: () => Navigator.pop(ctx)))
+                pill,
+            ]),
+            if (!_online) ...[
+              const SizedBox(height: XiSpace.sm),
+              Text('离线先看本机记录，连上才能暂停和删除',
+                  style: TextStyle(
+                      fontSize: XiType.caption, color: context.xi.muted)),
             ],
           ],
         ),
@@ -238,7 +370,7 @@ class _TasksPageState extends State<TasksPage> {
                         const SizedBox(height: XiSpace.xs),
                         Text(
                           offline
-                              ? '离线先看本机记录，连上才能新建和运行'
+                              ? '离线先看本机记录，连上才能新建、暂停和删除'
                               : next.isNotEmpty
                                   ? next
                                   : '到点会自动做，也可以现在跑一次',
@@ -330,45 +462,60 @@ class _TasksPageState extends State<TasksPage> {
       child: Padding(
         padding: const EdgeInsets.symmetric(
             horizontal: XiSpace.lg, vertical: XiSpace.md),
-        child: Row(children: [
-          TideIconCircle(
-            child: Icon(Icons.schedule_rounded,
-                size: XiIconSize.sm, color: xi.primary),
-          ),
-          const SizedBox(width: XiSpace.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text((t['title'] ?? '').toString(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: XiType.body,
-                        fontWeight: FontWeight.w500,
-                        color: xi.text)),
-                if (subtitle.isNotEmpty) ...[
-                  const SizedBox(height: XiSpace.xs),
-                  Text(subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
-                ],
-              ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              TideIconCircle(
+                child: Icon(Icons.schedule_rounded,
+                    size: XiIconSize.sm, color: xi.primary),
+              ),
+              const SizedBox(width: XiSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text((t['title'] ?? '').toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: XiType.body,
+                            fontWeight: FontWeight.w500,
+                            color: xi.text)),
+                    if (subtitle.isNotEmpty) ...[
+                      const SizedBox(height: XiSpace.xs),
+                      Text(subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted)),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: XiSpace.sm),
+              // 离线/没 id/正在跑时压暗不可点，不再点一个必失败的按钮
+              TidePillButton(
+                label: _running.contains(id) ? '跑着…' : '跑一次',
+                small: true,
+                primary: false,
+                onTap: _online && id.isNotEmpty && !_running.contains(id)
+                    ? () => _run(t)
+                    : null,
+              ),
+            ]),
+            const SizedBox(height: XiSpace.sm),
+            // 与标题对齐的第二行胶囊：暂停/恢复、删除，离线压暗
+            Padding(
+              padding: const EdgeInsets.only(left: 34 + XiSpace.md),
+              child: Wrap(
+                spacing: XiSpace.sm,
+                runSpacing: XiSpace.sm,
+                children: _editPills(t),
+              ),
             ),
-          ),
-          const SizedBox(width: XiSpace.sm),
-          // 离线/没 id/正在跑时压暗不可点，不再点一个必失败的按钮
-          TidePillButton(
-            label: _running.contains(id) ? '跑着…' : '跑一次',
-            small: true,
-            primary: false,
-            onTap: _online && id.isNotEmpty && !_running.contains(id)
-                ? () => _run(t)
-                : null,
-          ),
-        ]),
+          ],
+        ),
       ),
     );
   }

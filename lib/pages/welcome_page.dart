@@ -1,3 +1,4 @@
+import 'dart:convert';
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
@@ -39,6 +40,54 @@ class _WelcomePageState extends State<WelcomePage> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _restoreDraft();
+    _nameCtl.addListener(_saveDraft);
+    _callCtl.addListener(_saveDraft);
+  }
+
+  /// 半路退出/被杀也不丢：每步选择落盘，下次打开接着选。
+  void _saveDraft() {
+    try {
+      XiPaths.file('xi_welcome_draft.json').writeAsStringSync(jsonEncode({
+        'step': _step,
+        'tpl': _tpl,
+        'name': _nameCtl.text,
+        'call': _callCtl.text,
+        'nameEdited': _nameEdited,
+        'perm': _perm,
+        'notifyOn': _notifyOn,
+        'voiceId': _voiceId,
+      }), flush: true);
+    } catch (_) {}
+  }
+
+  Future<void> _restoreDraft() async {
+    try {
+      final f = XiPaths.file('xi_welcome_draft.json');
+      if (!await f.exists()) return;
+      final j = jsonDecode(await f.readAsString());
+      if (j is! Map || !mounted) return;
+      setState(() {
+        _step = ((j['step'] as num?)?.toInt() ?? 0).clamp(0, 2);
+        _tpl = ((j['tpl'] as num?)?.toInt() ?? 0)
+            .clamp(0, kCharacterTemplates.length - 1);
+        if ((j['name'] ?? '').toString().isNotEmpty) {
+          _nameCtl.text = j['name'].toString();
+        }
+        if ((j['call'] ?? '').toString().isNotEmpty) {
+          _callCtl.text = j['call'].toString();
+        }
+        _nameEdited = j['nameEdited'] == true;
+        _perm = ((j['perm'] as num?)?.toInt() ?? 1).clamp(0, 2);
+        _notifyOn = j['notifyOn'] != false;
+        _voiceId = (j['voiceId'] ?? 'system').toString();
+      });
+    } catch (_) {}
+  }
+
+  @override
   void dispose() {
     _nameCtl.dispose();
     _callCtl.dispose();
@@ -71,11 +120,13 @@ class _WelcomePageState extends State<WelcomePage> {
       _tpl = i;
       if (!_nameEdited) _nameCtl.text = t.name;
     });
+    _saveDraft();
   }
 
   void _next() {
     if (_step < 2) {
       setState(() => _step++);
+      _saveDraft();
     } else {
       _finish();
     }
@@ -124,17 +175,30 @@ class _WelcomePageState extends State<WelcomePage> {
       voiceId: _voiceId,
     );
     await AppPrefs.I.setTtsMode(_voiceId);
+    // 欢迎页关了新消息提醒就真关：落盘到通知开关，之后不弹也不再要权限
+    await AppPrefs.I.setNotifyNew(_notifyOn);
     await CharacterStore.I.save();
     if (_notifyOn) await XiNotify.request();
+    var permApplied = false;
     try {
       await XiAutoLogin.ensure();
       if (XiApi.I.loggedIn) {
         await XiApi.I.setPermission(_perms[_perm].$1);
+        permApplied = true;
         await CharacterStore.I.applyToEngine(force: true);
       }
     } catch (_) {}
+    if (!permApplied) {
+      // 离线选的权限不丢：存待办，引擎连上自动补上（见 XiAutoLogin）
+      try {
+        await XiPaths.file('xi_pending_permission')
+            .writeAsString(_perms[_perm].$1, flush: true);
+      } catch (_) {}
+    }
     try {
-      await XiPaths.file('xi_welcome_seen').writeAsString('1');
+      await XiPaths.file('xi_welcome_seen').writeAsString('1', flush: true);
+      final draft = XiPaths.file('xi_welcome_draft.json');
+      if (await draft.exists()) await draft.delete();
     } catch (_) {}
     if (!mounted) return;
     Navigator.of(context)
@@ -394,7 +458,7 @@ class _WelcomePageState extends State<WelcomePage> {
           children: [
             for (var i = 0; i < _perms.length; i++)
               GestureDetector(
-                onTap: () => setState(() => _perm = i),
+                onTap: () { setState(() => _perm = i); _saveDraft(); },
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -420,17 +484,38 @@ class _WelcomePageState extends State<WelcomePage> {
         const SizedBox(height: 6),
         Text(_perms[_perm].$3, style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 16),
+        // 与全应用一致的开关行（整行可点），不用 SwitchListTile
         TideCard(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          child: SwitchListTile(
-            dense: true,
-            visualDensity: VisualDensity.compact,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-            title: const Text('新消息提醒', style: TextStyle(fontSize: 14)),
-            subtitle: Text('通知栏提醒，可以之后再改',
-                style: TextStyle(fontSize: 11, color: xi.muted)),
-            value: _notifyOn,
-            onChanged: (v) => setState(() => _notifyOn = v),
+          padding: const EdgeInsets.symmetric(
+              horizontal: XiSpace.lg, vertical: XiSpace.md),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () { setState(() => _notifyOn = !_notifyOn); _saveDraft(); },
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('新消息提醒',
+                          style: TextStyle(
+                              fontSize: XiType.body,
+                              fontWeight: FontWeight.w500,
+                              color: xi.text)),
+                      const SizedBox(height: XiSpace.xs),
+                      Text('通知栏提醒，可以之后再改',
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: XiSpace.sm),
+                XiSwitch(
+                  value: _notifyOn,
+                  onChanged: (v) { setState(() => _notifyOn = v); _saveDraft(); },
+                ),
+              ],
+            ),
           ),
         ),
       ],

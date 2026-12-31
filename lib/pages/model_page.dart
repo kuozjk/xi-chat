@@ -10,7 +10,7 @@ import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import 'account_page.dart';
 
-/// 模型与渠道（潮汐玻璃定稿 g04b/g04c）。
+/// 模型页：上方一步选模型，高级区折叠更多服务与登录。
 class ModelPage extends StatefulWidget {
   const ModelPage({super.key});
 
@@ -26,8 +26,26 @@ class _ModelPageState extends State<ModelPage> {
   List<Map<String, dynamic>> _flows = const [];
   Map<String, dynamic> _default = const {};
   Map<String, dynamic>? _current;
-  // 渠道五段与顶部选模型重复，默认折叠成一个高级入口，展开后功能全在。
+  // 高级区与顶部选模型重复，默认折叠成一个入口，展开后功能全在。
   bool _channelsExpanded = false;
+  final _formKey = GlobalKey<_OfflineModelFormState>();
+  final _scroll = ScrollController();
+  ModelConfig? _localConfig; // 本机已存配置（钥匙单一来源）
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 高级区点一家主服务：回到顶部表单选它，不再开第二套填钥匙。
+  void _focusFormProvider(String providerId) {
+    _formKey.currentState?.selectProvider(providerId);
+    if (_scroll.hasClients) {
+      _scroll.animateTo(0,
+          duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+    }
+  }
 
   @override
   void initState() {
@@ -36,6 +54,8 @@ class _ModelPageState extends State<ModelPage> {
   }
 
   Future<void> _load() async {
+    final local = await LocalModelStore.load();
+    if (mounted && local != null) _localConfig = local.$1;
     try {
       await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
     } catch (_) {}
@@ -98,33 +118,6 @@ class _ModelPageState extends State<ModelPage> {
     }
   }
 
-  String _effortLabel(String id) {
-    final k = id.toLowerCase();
-    const map = {
-      'off': '不想（关）',
-      'none': '不想（关）',
-      'minimal': '最低',
-      'low': '低',
-      'medium': '中',
-      'high': '高',
-      'max': '最高',
-      'xhigh': '超高',
-    };
-    return map[k] ?? id;
-  }
-
-  String _providerLabel(String id) {
-    if (id == 'deepseek-official') return 'DeepSeek 官方';
-    if (id == 'deepseek-account') return 'DeepSeek 账号';
-    for (final g in _groups) {
-      if ((g['id'] ?? '').toString() == id) return (g['name'] ?? id).toString();
-    }
-    for (final c in _channels) {
-      if ((c['id'] ?? '').toString() == id) return (c['name'] ?? id).toString();
-    }
-    return id;
-  }
-
   String _modelLabel(String provider, String model) {
     for (final g in _groups) {
       if ((g['id'] ?? '').toString() == provider) {
@@ -135,7 +128,7 @@ class _ModelPageState extends State<ModelPage> {
         }
       }
     }
-    return model;
+    return modelDisplayName(model, providerId: provider);
   }
 
   String? _findEffortDefault(String provider, String model) {
@@ -152,22 +145,35 @@ class _ModelPageState extends State<ModelPage> {
   }
 
   Future<String?> _chooseEffort(String provider, String model) async {
-    List<Map<String, dynamic>> efforts = const [];
+    List<String> effortIds = const [];
+    String defaultEffort = '';
     for (final g in _groups) {
       if ((g['id'] ?? '').toString() != provider) continue;
       for (final m in (g['models'] as List? ?? const [])) {
         if (m is Map && (m['id'] ?? '').toString() == model) {
           final r = m['reasoning'];
-          if (r is Map && r['efforts'] is List) {
-            efforts = (r['efforts'] as List)
-                .whereType<Map>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .toList();
+          if (r is Map) {
+            defaultEffort = (r['defaultEffort'] ?? '').toString();
+            if (r['efforts'] is List) {
+              effortIds = (r['efforts'] as List)
+                  .whereType<Map>()
+                  .map((e) => (e['id'] ?? '').toString())
+                  .where((e) => e.isNotEmpty)
+                  .toList();
+            }
           }
         }
       }
     }
-    if (efforts.isEmpty) return '';
+    final choices =
+        engineEffortChoices(effortIds, defaultEffort: defaultEffort);
+    if (choices.isEmpty) return '';
+    // 高亮上次选的（默认里存的），没有就高亮跟随默认，不冒充已选档位。
+    final saved = (_default['provider'] ?? '').toString() == provider &&
+            (_default['model'] ?? '').toString() == model
+        ? (_default['reasoningEffort'] ?? '').toString()
+        : '';
+    final current = choices.any((e) => e.$1 == saved) ? saved : '';
     final picked = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => XiDialog(
@@ -175,14 +181,14 @@ class _ModelPageState extends State<ModelPage> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final e in [
-              <String, dynamic>{'id': '', 'name': '跟随模型默认'},
-              ...efforts,
-            ])
+            for (final e in choices)
               ListTile(
                 dense: true,
-                title: Text((e['name'] ?? e['id'] ?? '').toString()),
-                onTap: () => Navigator.pop(ctx, (e['id'] ?? '').toString()),
+                title: Text(e.$2),
+                trailing: e.$1 == current
+                    ? Icon(Icons.check_rounded, size: 18, color: ctx.xi.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, e.$1),
               ),
           ],
         ),
@@ -205,41 +211,35 @@ class _ModelPageState extends State<ModelPage> {
     try {
       await XiApi.I.setModel(provider, model,
           reasoningEffort: effort.isEmpty ? null : effort);
-      if (alsoDefault || _default['rememberLastSelection'] != true) {
-        try {
-          await XiApi.I.channelDefault({
-            'provider': provider,
-            'model': model,
-            'reasoningEffort': effort,
-          });
-        } catch (_) {}
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('换好了')));
-      }
-      await _load();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没换成：$e')));
+            .showSnackBar(SnackBar(content: Text('没换成，还用原来的：$e')));
+      }
+      await _load(); // 回滚显示：以引擎实际当前为准
+      return;
+    }
+    var defaultSaved = true;
+    if (alsoDefault || _default['rememberLastSelection'] != true) {
+      try {
+        await XiApi.I.channelDefault({
+          'provider': provider,
+          'model': model,
+          'reasoningEffort': effort,
+        });
+      } catch (e) {
+        defaultSaved = false;
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('当前聊天换好了，但固定默认没存上：$e')));
+        }
       }
     }
-  }
-
-  String _effortShort(String id) {
-    if (id.isEmpty) return '跟随默认';
-    const map = {
-      'off': '不想思考',
-      'none': '不想思考',
-      'minimal': '最低',
-      'low': '低',
-      'medium': '中',
-      'high': '高',
-      'max': '最高',
-      'xhigh': '超高',
-    };
-    return map[id.toLowerCase()] ?? id;
+    if (defaultSaved && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('换好了')));
+    }
+    await _load();
   }
 
   Widget _effortChip(
@@ -267,8 +267,8 @@ class _ModelPageState extends State<ModelPage> {
     );
   }
 
-  Widget _modelCard(BuildContext context, Map<String, dynamic> m, bool selected,
-      VoidCallback onTap) {
+  Widget _modelCard(BuildContext context, String provider,
+      Map<String, dynamic> m, bool selected, VoidCallback onTap) {
     final xi = context.xi;
     final hasReasoning = m['reasoning'] is Map;
     return GestureDetector(
@@ -295,7 +295,7 @@ class _ModelPageState extends State<ModelPage> {
             Row(
               children: [
                 Expanded(
-                  child: Text((m['name'] ?? m['id'] ?? '').toString(),
+                  child: Text(_modelLabel(provider, (m['id'] ?? '').toString()),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -325,7 +325,7 @@ class _ModelPageState extends State<ModelPage> {
   Future<void> _pickAnyModel() async {
     if (_groups.isEmpty) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('还没有可用模型，先添加渠道')));
+          .showSnackBar(const SnackBar(content: Text('还没有可用模型，先在上面选一家填钥匙')));
       return;
     }
     String curP =
@@ -379,12 +379,11 @@ class _ModelPageState extends State<ModelPage> {
               }
             }
           }
-          // ''=跟随模型默认排第一；off 只能用户手动选，绝不自动落到关思考
-          final effortChoices = efforts.isEmpty
-              ? const <String>[]
-              : <String>['', ...efforts.where((e) => e != 'off'), 'off'];
+          // 只认引擎给的档位，不无条件补「不想思考」
+          final effortChoices = engineEffortChoices(efforts,
+              defaultEffort: _findEffortDefault(selProvider, selModel) ?? '');
           selEffort = resolveEffort(
-            choices: effortChoices,
+            choices: [for (final e in effortChoices) e.$1],
             saved: selEffort,
             modelDefault: _findEffortDefault(selProvider, selModel) ?? '',
           );
@@ -417,6 +416,23 @@ class _ModelPageState extends State<ModelPage> {
                                   () => setS(() {
                                         selProvider =
                                             (x['id'] ?? '').toString();
+                                        final ms =
+                                            (x['models'] as List? ?? const [])
+                                                .whereType<Map>()
+                                                .map((e) =>
+                                                    (e['id'] ?? '').toString())
+                                                .toList();
+                                        selModel = ms.contains(curM) &&
+                                                curP == selProvider
+                                            ? curM
+                                            : (ms.isNotEmpty ? ms.first : '');
+                                        selEffort = (_default['provider'] ?? '')
+                                                    .toString() ==
+                                                selProvider
+                                            ? (_default['reasoningEffort'] ??
+                                                    '')
+                                                .toString()
+                                            : '';
                                       })),
                             ),
                         ],
@@ -426,7 +442,7 @@ class _ModelPageState extends State<ModelPage> {
                     if (models.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 18),
-                        child: Text('这个渠道还没有可用模型',
+                        child: Text('这家还没有可用模型',
                             style: TextStyle(fontSize: 12, color: xi.muted)),
                       )
                     else
@@ -445,6 +461,7 @@ class _ModelPageState extends State<ModelPage> {
                           for (final m in models)
                             _modelCard(
                                 ctx,
+                                selProvider,
                                 m,
                                 (m['id'] ?? '').toString() == selModel,
                                 () => setS(() {
@@ -462,8 +479,8 @@ class _ModelPageState extends State<ModelPage> {
                         runSpacing: 6,
                         children: [
                           for (final e in effortChoices)
-                            _effortChip(ctx, _effortShort(e), e == selEffort,
-                                () => setS(() => selEffort = e)),
+                            _effortChip(ctx, e.$2, e.$1 == selEffort,
+                                () => setS(() => selEffort = e.$1)),
                         ],
                       ),
                     ],
@@ -500,92 +517,32 @@ class _ModelPageState extends State<ModelPage> {
   }
 
   Future<void> _setRemember(bool remember) async {
+    final prev = _default['rememberLastSelection'] == true;
+    if (prev == remember) return;
     setState(() => _default = {..._default, 'rememberLastSelection': remember});
     try {
       await XiApi.I.channelDefault({'rememberLastSelection': remember});
     } catch (e) {
       if (mounted) {
+        setState(() => _default = {..._default, 'rememberLastSelection': prev});
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没改成：$e')));
+            .showSnackBar(SnackBar(content: Text('没改成，还是原来的：$e')));
       }
     }
   }
 
-  Future<void> _editDeepSeekKey() async {
-    final ctl = TextEditingController();
-    bool busy = false;
-    await showGlassDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => XiDialog(
-          title: const Text('DeepSeek API Key'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Key 只保存在本机凭据里，不进聊天、记忆和备份。',
-                  style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
-              const SizedBox(height: 10),
-              TextField(
-                controller: ctl,
-                obscureText: true,
-                autofocus: true,
-                decoration: const InputDecoration(hintText: 'sk-...'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-                onPressed: busy ? null : () => Navigator.pop(ctx),
-                child: const Text('算了')),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      final key = ctl.text.trim();
-                      if (key.isEmpty) return;
-                      setS(() => busy = true);
-                      try {
-                        await XiApi.I.channelAdd({
-                          'category': 'official',
-                          'providerId': 'deepseek-official',
-                          'apiKey': key,
-                        });
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Key 存好了')));
-                        }
-                        await _load();
-                      } catch (e) {
-                        setS(() => busy = false);
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx)
-                              .showSnackBar(SnackBar(content: Text('没存成：$e')));
-                        }
-                      }
-                    },
-              child: Text(busy ? '保存中…' : '保存'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
+  /// 高级区添加/改服务：预置只读 model_provider.dart 那一份清单。
   Future<void> _addChannelDialog({
     required String category,
     Map<String, dynamic>? channel,
-    String? presetName,
-    String? presetApi,
-    String? presetBase,
+    ModelProviderPreset? preset,
   }) async {
     final nameCtl = TextEditingController(
-        text: (channel?['name'] ?? presetName ?? '').toString());
-    var api = (channel?['api'] ?? presetApi ?? '').toString();
+        text: (channel?['name'] ?? preset?.label ?? '').toString());
+    var api = (channel?['api'] ?? preset?.channelApi ?? '').toString();
     if (api.isEmpty) api = 'openai-completions';
     final baseCtl = TextEditingController(
-        text: (channel?['baseURL'] ?? presetBase ?? '').toString());
+        text: (channel?['baseURL'] ?? preset?.engineBaseUrl ?? '').toString());
     final keyCtl = TextEditingController();
     final modelsCtl = TextEditingController(
         text: ((channel?['models'] as List?) ?? const [])
@@ -632,6 +589,11 @@ class _ModelPageState extends State<ModelPage> {
             }
             setS(() => busy = true);
             try {
+              final ids = modelsCtl.text
+                  .split(RegExp(r'[\n,，、]+'))
+                  .map((e) => e.trim())
+                  .where((e) => e.isNotEmpty)
+                  .toList();
               await XiApi.I.channelAdd({
                 'id': channel?['id']?.toString() ?? '',
                 'category': category,
@@ -639,12 +601,13 @@ class _ModelPageState extends State<ModelPage> {
                 'api': api,
                 'baseURL': baseCtl.text.trim(),
                 'apiKey': keyCtl.text.trim(),
-                'modelIds': modelsCtl.text.trim(),
+                // 已知模型带真实名与真实档位，不被这次保存冲掉
+                'models': [for (final id in ids) channelModelMeta(id)],
               });
               if (ctx.mounted) Navigator.pop(ctx);
               if (mounted) {
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(const SnackBar(content: Text('渠道加好了')));
+                ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(channel == null ? '加好了' : '存好了')));
               }
               await _load();
             } catch (e) {
@@ -657,7 +620,9 @@ class _ModelPageState extends State<ModelPage> {
           }
 
           return XiDialog(
-            title: Text(category == 'local' ? '添加本地模型' : '添加自定义渠道'),
+            title: Text(channel != null
+                ? '改一下'
+                : (category == 'local' ? '添加本地模型' : '添加服务')),
             content: SizedBox(
               width: double.maxFinite,
               child: SingleChildScrollView(
@@ -665,116 +630,35 @@ class _ModelPageState extends State<ModelPage> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (category == 'local') ...[
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final p in [
-                            ('Ollama', 'Ollama', 'http://127.0.0.1:11434/v1'),
-                            (
-                              'LM Studio',
-                              'LM Studio',
-                              'http://127.0.0.1:1234/v1'
-                            ),
-                            ('vLLM', 'vLLM', 'http://127.0.0.1:8000/v1'),
-                          ])
-                            ActionChip(
-                              label: Text(p.$1),
-                              onPressed: () {
-                                nameCtl.text = p.$2;
-                                baseCtl.text = p.$3;
-                                api = 'openai-completions';
-                                setS(() {});
-                              },
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                    ] else ...[
-                      Text('常见服务（点一下自动填地址）',
-                          style: TextStyle(fontSize: 11, color: ctx.xi.muted)),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          for (final p in [
-                            (
-                              'OpenAI',
-                              'OpenAI',
-                              'openai-completions',
-                              'https://api.openai.com/v1'
-                            ),
-                            (
-                              'Anthropic',
-                              'Anthropic',
-                              'anthropic-messages',
-                              'https://api.anthropic.com'
-                            ),
-                            (
-                              'Gemini',
-                              'Gemini',
-                              'google-generative-ai',
-                              'https://generativelanguage.googleapis.com/v1beta'
-                            ),
-                            (
-                              'OpenRouter',
-                              'OpenRouter',
-                              'openai-completions',
-                              'https://openrouter.ai/api/v1'
-                            ),
-                            (
-                              '硅基流动',
-                              '硅基流动',
-                              'openai-completions',
-                              'https://api.siliconflow.cn/v1'
-                            ),
-                            (
-                              '阿里云百炼',
-                              '阿里云百炼',
-                              'openai-completions',
-                              'https://dashscope.aliyuncs.com/compatible-mode/v1'
-                            ),
-                            (
-                              'Kimi',
-                              'Kimi',
-                              'openai-completions',
-                              'https://api.moonshot.cn/v1'
-                            ),
-                            (
-                              '智谱 GLM',
-                              '智谱 GLM',
-                              'openai-completions',
-                              'https://open.bigmodel.cn/api/paas/v4'
-                            ),
-                            (
-                              'xAI Grok',
-                              'xAI Grok',
-                              'openai-completions',
-                              'https://api.x.ai/v1'
-                            ),
-                          ])
-                            ActionChip(
-                              label: Text(p.$1),
-                              onPressed: () {
-                                nameCtl.text = p.$2;
-                                baseCtl.text = p.$4;
-                                api = p.$3;
-                                setS(() {});
-                              },
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                    ],
+                    Text(category == 'local' ? '点一下自动填好' : '常见服务（点一下自动填好）',
+                        style: TextStyle(fontSize: 11, color: ctx.xi.muted)),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final p in (category == 'local'
+                            ? kLocalChannelPresets
+                            : kCommonChannelPresets))
+                          ActionChip(
+                            label: Text(p.label),
+                            onPressed: () {
+                              nameCtl.text = p.label;
+                              baseCtl.text = p.engineBaseUrl;
+                              api = p.channelApi;
+                              setS(() {});
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     TextField(
                         controller: nameCtl,
                         decoration: const InputDecoration(hintText: '名字')),
                     const SizedBox(height: 8),
                     DropdownButtonFormField<String>(
                       value: api,
-                      decoration: const InputDecoration(hintText: '接口类型'),
+                      decoration: const InputDecoration(hintText: '类型'),
                       items: const [
                         DropdownMenuItem(
                             value: 'openai-completions',
@@ -795,16 +679,15 @@ class _ModelPageState extends State<ModelPage> {
                     TextField(
                       controller: baseCtl,
                       decoration: const InputDecoration(
-                          hintText: 'Base URL（如 https://api.openai.com/v1）'),
+                          hintText: '服务地址（如 https://api.openai.com/v1）'),
                     ),
                     const SizedBox(height: 8),
                     TextField(
                       controller: keyCtl,
                       obscureText: true,
                       decoration: InputDecoration(
-                          hintText: category == 'local'
-                              ? 'API Key（本地一般不用填）'
-                              : 'API Key'),
+                          hintText:
+                              category == 'local' ? '钥匙（本地一般不用填）' : '你自己的钥匙'),
                     ),
                     const SizedBox(height: 8),
                     Row(
@@ -848,7 +731,7 @@ class _ModelPageState extends State<ModelPage> {
       context: context,
       builder: (ctx) => XiDialog(
         title: Text('删掉「${c['name'] ?? c['id']}」？'),
-        content: Text('渠道和它的 Key 会一起删掉，不影响别的渠道。',
+        content: Text('它和它的钥匙会一起删掉，不影响别的。',
             style: TextStyle(fontSize: 13, color: ctx.xi.muted)),
         actions: [
           TextButton(
@@ -864,6 +747,7 @@ class _ModelPageState extends State<ModelPage> {
     if (ok != true) return;
     try {
       await XiApi.I.channelDelete((c['id'] ?? '').toString());
+      await LocalModelStore.clearChannelId((c['id'] ?? '').toString());
       await _load();
     } catch (e) {
       if (mounted) {
@@ -890,7 +774,7 @@ class _ModelPageState extends State<ModelPage> {
                       fontWeight: FontWeight.w700,
                       color: ctx.xi.text)),
               const SizedBox(height: 2),
-              Text('${c['api'] ?? ''} · ${c['baseURL'] ?? ''}',
+              Text(c['keyConfigured'] == true ? '钥匙已填好' : '还没填钥匙',
                   style: TextStyle(fontSize: 11, color: ctx.xi.muted)),
               const SizedBox(height: 10),
               for (final m
@@ -902,10 +786,12 @@ class _ModelPageState extends State<ModelPage> {
                     leading: TideIconCircle(
                         child: Icon(Icons.diamond_outlined,
                             size: 16, color: ctx.xi.primary)),
-                    title: m,
+                    title: _modelLabel((c['id'] ?? '').toString(), m),
                     subtitle: _isCurrent((c['id'] ?? '').toString(), m)
                         ? '当前聊天在用'
-                        : null,
+                        : (_modelLabel((c['id'] ?? '').toString(), m) != m
+                            ? m
+                            : null),
                     onTap: () {
                       Navigator.pop(ctx);
                       _pickModel((c['id'] ?? '').toString(), m);
@@ -916,7 +802,7 @@ class _ModelPageState extends State<ModelPage> {
               Row(
                 children: [
                   TidePillButton(
-                      label: '改渠道',
+                      label: '改一下',
                       primary: false,
                       small: true,
                       onTap: () {
@@ -1141,7 +1027,7 @@ class _ModelPageState extends State<ModelPage> {
                       ],
                     ],
                     if (!running && status == 'failed')
-                      Text('这个登录方式暂时没走通，可以改用 API Key 添加自定义渠道。',
+                      Text('这个登录方式暂时没走通，可以改在上方选一家填钥匙。',
                           style: TextStyle(fontSize: 12, color: ctx.xi.danger)),
                   ],
                 ),
@@ -1165,8 +1051,8 @@ class _ModelPageState extends State<ModelPage> {
     timer?.cancel();
   }
 
-  Widget _presetGrid(BuildContext context, String category,
-      List<(String, String, String)> presets) {
+  Widget _presetGrid(BuildContext context, List<ModelProviderPreset> presets,
+      void Function(ModelProviderPreset) onTap) {
     final xi = context.xi;
     return GridView(
       shrinkWrap: true,
@@ -1180,11 +1066,7 @@ class _ModelPageState extends State<ModelPage> {
       children: [
         for (final p in presets)
           GestureDetector(
-            onTap: () => _addChannelDialog(
-                category: category,
-                presetName: p.$1,
-                presetApi: p.$2,
-                presetBase: p.$3),
+            onTap: () => onTap(p),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
@@ -1199,7 +1081,7 @@ class _ModelPageState extends State<ModelPage> {
               child: Row(
                 children: [
                   TideIconCircle(
-                    child: Text(p.$1.substring(0, 1),
+                    child: Text(p.label.substring(0, 1),
                         style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -1207,23 +1089,13 @@ class _ModelPageState extends State<ModelPage> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(p.$1,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: xi.text)),
-                        Text(p.$3.replaceFirst(RegExp(r'^https?://'), ''),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 10, color: xi.muted)),
-                      ],
-                    ),
+                    child: Text(p.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: xi.text)),
                   ),
                   Icon(Icons.add_circle_outline, size: 16, color: xi.primary),
                 ],
@@ -1270,20 +1142,19 @@ class _ModelPageState extends State<ModelPage> {
     final official = byCat('official');
     final custom = byCat('custom');
     final local = byCat('local');
-    final avail = channels
-        .where(
-            (c) => c['keyConfigured'] == true || c['id'] == 'deepseek-account')
-        .length;
     final fixed = _default['rememberLastSelection'] != true;
-    final dProvider = (_default['provider'] ?? '').toString();
-    final dModel = (_default['model'] ?? '').toString();
     final cur = _current;
-    final curProvider =
-        (cur?['provider'] ?? cur?['providerId'] ?? '').toString();
-    final curModel =
-        (cur?['model'] ?? cur?['modelId'] ?? cur?['id'] ?? '').toString();
-    final showProvider = dProvider.isNotEmpty ? dProvider : curProvider;
-    final showModel = dModel.isNotEmpty ? dModel : curModel;
+    final headline = modelHeadline(
+      fixed: fixed,
+      defaultProvider: (_default['provider'] ?? '').toString(),
+      defaultModel: (_default['model'] ?? '').toString(),
+      currentProvider:
+          (cur?['provider'] ?? cur?['providerId'] ?? '').toString(),
+      currentModel:
+          (cur?['model'] ?? cur?['modelId'] ?? cur?['id'] ?? '').toString(),
+    );
+    final deepSeekReady = _localConfig?.providerId == 'deepseek' &&
+        (_localConfig?.apiKey.trim().isNotEmpty ?? false);
     // 订阅入口只在引擎真的提供了登录流程时才显示，不摆伪入口
     final subRows = _flows.where((f) {
       final k = (f['key'] ?? '').toString();
@@ -1310,7 +1181,7 @@ class _ModelPageState extends State<ModelPage> {
                               style: TextStyle(fontSize: 12, color: xi.muted))),
                     ]),
                     const SizedBox(height: 14),
-                    _OfflineModelForm(onSaved: _load),
+                    _OfflineModelForm(key: _formKey, onSaved: _load),
                   ])
             : _error.isNotEmpty
                 ? ListView(
@@ -1318,12 +1189,13 @@ class _ModelPageState extends State<ModelPage> {
                     children: [
                         Text(_error, style: TextStyle(color: xi.muted)),
                         const SizedBox(height: 14),
-                        _OfflineModelForm(onSaved: _load),
+                        _OfflineModelForm(key: _formKey, onSaved: _load),
                         const SizedBox(height: 12),
                         TidePillButton(
                             label: '重新连接引擎', small: true, onTap: _load),
                       ])
                 : ListView(
+                    controller: _scroll,
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     children: [
                       Text('模型',
@@ -1332,10 +1204,10 @@ class _ModelPageState extends State<ModelPage> {
                               fontWeight: FontWeight.w700,
                               color: xi.text)),
                       const SizedBox(height: 4),
-                      Text('新对话默认 · ${channels.length} 个渠道 · $avail 个可用',
+                      Text('选一家、填你的钥匙，保存就能聊',
                           style: TextStyle(fontSize: 12, color: xi.muted)),
                       const SizedBox(height: 12),
-                      _OfflineModelForm(onSaved: _load),
+                      _OfflineModelForm(key: _formKey, onSaved: _load),
                       const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(4),
@@ -1354,14 +1226,20 @@ class _ModelPageState extends State<ModelPage> {
                                       const EdgeInsets.symmetric(vertical: 10),
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
+                                    gradient: !fixed
+                                        ? LinearGradient(
+                                            colors: [xi.primary, xi.accent])
+                                        : null,
                                     color: !fixed ? null : Colors.transparent,
-                                    gradient: !fixed ? null : null,
                                     borderRadius: BorderRadius.circular(24),
                                   ),
                                   child: Text('沿用上次',
                                       style: TextStyle(
                                           fontSize: 12,
-                                          color: !fixed ? xi.text : xi.muted)),
+                                          fontWeight: !fixed
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                          color: !fixed ? xi.onMine : xi.text)),
                                 ),
                               ),
                             ),
@@ -1396,24 +1274,21 @@ class _ModelPageState extends State<ModelPage> {
                       const SizedBox(height: 12),
                       TideCard(
                         padding: const EdgeInsets.symmetric(vertical: 2),
-                        onTap: _pickAnyModel,
                         child: TideListTile(
                           leading: TideIconCircle(
                               child: Icon(Icons.diamond_outlined,
                                   size: 16, color: xi.primary)),
-                          title: showModel.isEmpty
+                          title: headline.model.isEmpty
                               ? '还没选模型'
-                              : _modelLabel(showProvider, showModel),
-                          subtitle: showProvider.isEmpty
-                              ? '点一下选'
-                              : (fixed ? '固定默认' : '当前聊天在用'),
+                              : _modelLabel(headline.provider, headline.model),
+                          subtitle: headline.subtitle,
                           trailing: const Icon(Icons.chevron_right, size: 18),
                           onTap: _pickAnyModel,
                         ),
                       ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
-                        child: Text('保存在当前主机，只影响新对话的模型与思考深度',
+                        child: Text('新对话用哪个模型，在这里定',
                             style: TextStyle(fontSize: 11, color: xi.muted)),
                       ),
                       const SizedBox(height: 6),
@@ -1425,9 +1300,8 @@ class _ModelPageState extends State<ModelPage> {
                           leading: TideIconCircle(
                               child: Icon(Icons.tune_rounded,
                                   size: 16, color: xi.primary)),
-                          title: '高级：渠道与登录',
-                          subtitle:
-                              '${channels.length} 个渠道 · $avail 个可用 · 官方 / 订阅 / 常用服务 / 自定义 / 本地',
+                          title: '高级：更多服务与登录',
+                          subtitle: '官方 / 订阅 / 常用服务 / 自定义 / 本地',
                           trailing: Icon(
                               _channelsExpanded
                                   ? Icons.expand_less_rounded
@@ -1458,20 +1332,22 @@ class _ModelPageState extends State<ModelPage> {
                                                 fontWeight: FontWeight.w700,
                                                 color: xi.primary))),
                                     title: 'DeepSeek',
-                                    subtitle: c['keyConfigured'] == true
-                                        ? '已配置'
-                                        : '还没填 API Key',
+                                    subtitle: (deepSeekReady ||
+                                            c['keyConfigured'] == true)
+                                        ? '已填好（在上方选模型里）'
+                                        : '点一下去上方填钥匙',
                                     trailing: Container(
                                       width: 10,
                                       height: 10,
                                       decoration: BoxDecoration(
                                         shape: BoxShape.circle,
-                                        color: c['keyConfigured'] == true
+                                        color: (deepSeekReady ||
+                                                c['keyConfigured'] == true)
                                             ? xi.accent
                                             : xi.muted,
                                       ),
                                     ),
-                                    onTap: _editDeepSeekKey,
+                                    onTap: () => _focusFormProvider('deepseek'),
                                   ),
                               _div(context),
                               TideListTile(
@@ -1554,87 +1430,22 @@ class _ModelPageState extends State<ModelPage> {
                             padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                          child: Text('点一下填好地址，再填 Key 就能用（Gemini、OpenAI 等）',
+                          child: Text('上面八家点一下回到顶部填钥匙，其余在这里添加',
                               style: TextStyle(fontSize: 11, color: xi.muted)),
                         ),
-                        _presetGrid(context, 'custom', const [
-                          (
-                            'DeepSeek',
-                            'openai-completions',
-                            'https://api.deepseek.com'
-                          ),
-                          (
-                            '豆包',
-                            'openai-completions',
-                            'https://ark.cn-beijing.volces.com/api/v3'
-                          ),
-                          (
-                            'OpenAI',
-                            'openai-completions',
-                            'https://api.openai.com/v1'
-                          ),
-                          (
-                            'Gemini',
-                            'google-generative-ai',
-                            'https://generativelanguage.googleapis.com/v1beta'
-                          ),
-                          (
-                            'Anthropic',
-                            'anthropic-messages',
-                            'https://api.anthropic.com'
-                          ),
-                          (
-                            'OpenRouter',
-                            'openai-completions',
-                            'https://openrouter.ai/api/v1'
-                          ),
-                          (
-                            '硅基流动',
-                            'openai-completions',
-                            'https://api.siliconflow.cn/v1'
-                          ),
-                          (
-                            '阿里云百炼',
-                            'openai-completions',
-                            'https://dashscope.aliyuncs.com/compatible-mode/v1'
-                          ),
-                          (
-                            'Kimi',
-                            'openai-completions',
-                            'https://api.moonshot.cn/v1'
-                          ),
-                          (
-                            '智谱 GLM',
-                            'openai-completions',
-                            'https://open.bigmodel.cn/api/paas/v4'
-                          ),
-                          (
-                            'xAI Grok',
-                            'openai-completions',
-                            'https://api.x.ai/v1'
-                          ),
-                          (
-                            'Groq',
-                            'openai-completions',
-                            'https://api.groq.com/openai/v1'
-                          ),
-                          (
-                            'Mistral',
-                            'openai-completions',
-                            'https://api.mistral.ai/v1'
-                          ),
-                          (
-                            'Together',
-                            'openai-completions',
-                            'https://api.together.xyz/v1'
-                          ),
-                        ]),
+                        _presetGrid(context, kCommonChannelPresets, (p) {
+                          if (isMainFormProvider(p.id)) {
+                            _focusFormProvider(p.id);
+                          } else {
+                            _addChannelDialog(category: 'custom', preset: p);
+                          }
+                        }),
                         TideSectionTitle('自定义',
                             padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                         if (custom.isEmpty)
                           Padding(
                             padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                            child: Text('还没有自定义渠道',
+                            child: Text('还没有自己添加的服务',
                                 style:
                                     TextStyle(fontSize: 12, color: xi.muted)),
                           )
@@ -1656,8 +1467,9 @@ class _ModelPageState extends State<ModelPage> {
                                                 fontWeight: FontWeight.w700,
                                                 color: xi.primary))),
                                     title: (custom[i]['name'] ?? '').toString(),
-                                    subtitle:
-                                        '${custom[i]['api'] ?? ''} · ${custom[i]['baseURL'] ?? ''}',
+                                    subtitle: custom[i]['keyConfigured'] == true
+                                        ? '钥匙已填好'
+                                        : '还没填钥匙',
                                     onTap: () => _channelSheet(custom[i]),
                                   ),
                                 ],
@@ -1665,14 +1477,14 @@ class _ModelPageState extends State<ModelPage> {
                             ),
                           ),
                         const SizedBox(height: 8),
-                        _addTile(context, '添加渠道',
+                        _addTile(context, '添加服务',
                             () => _addChannelDialog(category: 'custom')),
                         TideSectionTitle('本地',
                             padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                         if (local.isEmpty)
                           Padding(
                             padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                            child: Text('还没有本地渠道（Ollama / LM Studio / vLLM）',
+                            child: Text('还没有本地模型（Ollama / LM Studio / vLLM）',
                                 style:
                                     TextStyle(fontSize: 12, color: xi.muted)),
                           )
@@ -1688,8 +1500,7 @@ class _ModelPageState extends State<ModelPage> {
                                         child: Icon(Icons.computer_rounded,
                                             size: 16, color: xi.primary)),
                                     title: (local[i]['name'] ?? '').toString(),
-                                    subtitle:
-                                        '${local[i]['api'] ?? ''} · ${local[i]['baseURL'] ?? ''}',
+                                    subtitle: '本地运行',
                                     onTap: () => _channelSheet(local[i]),
                                   ),
                                 ],
@@ -1697,23 +1508,11 @@ class _ModelPageState extends State<ModelPage> {
                             ),
                           ),
                         const SizedBox(height: 8),
-                        _presetGrid(context, 'local', const [
-                          (
-                            'Ollama',
-                            'openai-completions',
-                            'http://127.0.0.1:11434/v1'
-                          ),
-                          (
-                            'LM Studio',
-                            'openai-completions',
-                            'http://127.0.0.1:1234/v1'
-                          ),
-                          (
-                            'vLLM',
-                            'openai-completions',
-                            'http://127.0.0.1:8000/v1'
-                          ),
-                        ]),
+                        _presetGrid(
+                            context,
+                            kLocalChannelPresets,
+                            (p) => _addChannelDialog(
+                                category: 'local', preset: p)),
                         const SizedBox(height: 8),
                         _addTile(context, '添加本地模型',
                             () => _addChannelDialog(category: 'local')),
@@ -1727,7 +1526,7 @@ class _ModelPageState extends State<ModelPage> {
 
 class _OfflineModelForm extends StatefulWidget {
   final VoidCallback onSaved;
-  const _OfflineModelForm({required this.onSaved});
+  const _OfflineModelForm({super.key, required this.onSaved});
   @override
   State<_OfflineModelForm> createState() => _OfflineModelFormState();
 }
@@ -1743,6 +1542,29 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
   String _effort = '';
   String _msg = '';
   List<ModelOption> _fetched = [];
+  ModelConfig? _loaded; // 本机已存的那套，钥匙只属于它那家
+
+  /// 选一家：切回已存的那家恢复它的钥匙/模型，切到别家不串钥匙。
+  void selectProvider(String providerId) {
+    if (!mounted) return;
+    final p = providerOf(providerId);
+    setState(() {
+      _providerId = p.id;
+      _fetched = [];
+      if (_loaded != null && _loaded!.providerId == p.id) {
+        _base.text = _loaded!.baseUrl;
+        _model.text = _loaded!.model;
+        _key.text = _loaded!.apiKey;
+        _effort = _loaded!.reasoningEffort;
+      } else {
+        _base.text = p.baseUrl;
+        _model.text = p.defaultModel;
+        _key.text = '';
+        _effort = '';
+      }
+      if (p.id == 'custom') _advanced = true;
+    });
+  }
 
   @override
   void initState() {
@@ -1751,6 +1573,7 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
       if (!mounted || loaded == null) return;
       final c = loaded.$1;
       setState(() {
+        _loaded = c;
         _providerId = c.providerId;
         _base.text = c.baseUrl;
         _model.text = c.model;
@@ -1769,17 +1592,42 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
     super.dispose();
   }
 
-  ModelConfig _config() => ModelConfig(
+  ModelConfig _config() {
+    final preset = providerOf(_providerId);
+    ModelOption? cur;
+    for (final m in (_fetched.isNotEmpty ? _fetched : preset.models)) {
+      if (m.id == _model.text.trim()) cur = m;
+    }
+    final sameLoaded = _loaded != null &&
+        _loaded!.providerId == _providerId &&
+        sameBaseUrl(_loaded!.baseUrl, _base.text.trim());
+    return ModelConfig(
       providerId: _providerId,
       baseUrl: _base.text.trim(),
       model: _model.text.trim(),
       apiKey: _key.text.trim(),
-      reasoningEffort: _effort);
+      reasoningEffort: _effort,
+      // 同一家同地址反复保存复用已同步的那个，不堆新的
+      channelId: sameLoaded ? _loaded!.channelId : '',
+      modelDisplayName: cur?.displayName ??
+          (sameLoaded && _loaded!.model == _model.text.trim()
+              ? _loaded!.modelDisplayName
+              : ''),
+      efforts: cur?.efforts ??
+          (sameLoaded && _loaded!.model == _model.text.trim()
+              ? _loaded!.efforts
+              : const []),
+      defaultEffort: cur?.defaultEffort ??
+          (sameLoaded && _loaded!.model == _model.text.trim()
+              ? _loaded!.defaultEffort
+              : ''),
+    );
+  }
 
   Future<void> _test() async {
     setState(() {
       _busy = true;
-      _msg = '正在拉真实模型列表…';
+      _msg = '正在看看这把钥匙能用哪些模型…';
     });
     final (models, msg) = await LocalModelStore.fetchModels(_config());
     if (!mounted) return;
@@ -1787,12 +1635,11 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
       _busy = false;
       if (models.isNotEmpty) {
         _fetched = models;
-        if (!models.any((m) => m.id == _model.text.trim()))
-          _model.text = models.first.id;
-        final cur = models.where((m) => m.id == _model.text.trim()).firstOrNull;
-        if (_effort.isNotEmpty && !(cur?.efforts.contains(_effort) ?? false))
-          _effort = '';
-        _msg = '$msg，选一个保存';
+        final applied = applyFetchedModels(
+            currentModel: _model.text, currentEffort: _effort, fetched: models);
+        _model.text = applied.model;
+        _effort = applied.effort;
+        _msg = applied.message;
       } else {
         _msg = msg;
       }
@@ -1812,22 +1659,27 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
     });
     try {
       await LocalModelStore.save(c);
-      var synced = false;
-      try {
-        synced = await LocalModelStore.syncToEngineIfPending();
-      } catch (_) {}
+      final (synced, syncMsg) = await LocalModelStore.syncToEngineDetailed();
+      if (!mounted) return;
+      final reloaded = await LocalModelStore.load();
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _msg = synced ? '保存好了，也同步到引擎了' : '保存到本机了，引擎连上后自动同步';
+        if (reloaded != null) _loaded = reloaded.$1;
+        _msg = synced
+            ? '保存好了，可以开始聊了'
+            : (XiApi.I.loggedIn
+                ? '保存到本机了，但$syncMsg，稍后会自动重试'
+                : '保存到本机了，引擎连上后自动同步');
       });
       if (synced) widget.onSaved();
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _busy = false;
           _msg = '没存成：$e';
         });
+      }
     }
   }
 
@@ -1871,16 +1723,7 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
       const SizedBox(height: 14),
       Wrap(spacing: 8, runSpacing: 8, children: [
         for (final p in kModelProviders)
-          _capsule(p.name, p.id == _providerId, () {
-            setState(() {
-              _providerId = p.id;
-              _base.text = p.baseUrl;
-              _model.text = p.defaultModel;
-              _fetched = [];
-              _effort = '';
-              if (p.id == 'custom') _advanced = true;
-            });
-          }),
+          _capsule(p.name, p.id == _providerId, () => selectProvider(p.id)),
       ]),
       const SizedBox(height: 14),
       Container(
@@ -1934,7 +1777,7 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
                 controller: _key,
                 obscureText: true,
                 decoration: const InputDecoration(
-                    labelText: '你自己的钥匙', hintText: '粘贴 API Key'))),
+                    labelText: '你自己的钥匙', hintText: '粘贴钥匙'))),
         if (preset.keyUrl.isNotEmpty) ...[
           const SizedBox(width: 10),
           _capsule('去拿钥匙 ↗', false, () => XiAudio.openUrl(preset.keyUrl)),
@@ -1957,13 +1800,13 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
         alignment: Alignment.centerLeft,
         child: TextButton(
           onPressed: () => setState(() => _advanced = !_advanced),
-          child: Text(_advanced ? '收起高级设置' : '高级设置（接口地址 / 模型名）'),
+          child: Text(_advanced ? '收起高级设置' : '高级设置'),
         ),
       ),
       if (_advanced) ...[
         TextField(
             controller: _base,
-            decoration: const InputDecoration(labelText: '接口地址')),
+            decoration: const InputDecoration(labelText: '服务地址')),
         const SizedBox(height: 10),
         TextField(
             controller: _model,

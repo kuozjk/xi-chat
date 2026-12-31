@@ -193,19 +193,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // 默认折叠：只有一个高级入口，五段渠道不展开、不占长页面
-    await tester.scrollUntilVisible(find.text('高级：渠道与登录'), 300,
+    await tester.scrollUntilVisible(find.text('高级：更多服务与登录'), 300,
         scrollable: find.byType(Scrollable).first);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('高级：渠道与登录'), findsWidgets);
+    expect(find.text('高级：更多服务与登录'), findsWidgets);
     expect(find.textContaining('官方 / 订阅 / 常用服务'), findsWidgets);
-    for (final t in ['官方', '订阅', '常用服务', '自定义', '本地', '添加渠道', '添加本地模型']) {
+    for (final t in ['官方', '订阅', '常用服务', '自定义', '本地', '添加服务', '添加本地模型']) {
       expect(find.text(t), findsNothing, reason: '$t 应折叠');
     }
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/model-folded.png');
 
-    // 展开后功能全在：登录 / 添加渠道 / 本地等都可达
-    await tester.tap(find.text('高级：渠道与登录').first);
+    // 展开后功能全在：登录 / 添加服务 / 本地等都可达
+    await tester.tap(find.text('高级：更多服务与登录').first);
     await tester.pump(const Duration(milliseconds: 300));
     for (final t in [
       '官方',
@@ -214,7 +214,7 @@ void main() {
       'ChatGPT（订阅）',
       '常用服务',
       '自定义',
-      '添加渠道',
+      '添加服务',
       '本地',
       '添加本地模型'
     ]) {

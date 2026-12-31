@@ -56,14 +56,42 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     }
   }
 
+  double? _progress; // null = 还不知道到哪一步，进度条走不确定态，不假装百分比
+
   Future<void> _pollStatus() async {
     try {
       final t = await XiPaths.file('engine-status.txt').readAsString();
-      final first = t.split('\n').first.trim();
-      if (first.isNotEmpty && mounted && first != _status) {
-        setState(() => _status = first);
-      }
+      final lines = t.split('\n');
+      final first = lines.first.trim();
+      final ts = lines.length > 1 ? int.tryParse(lines[1].trim()) : null;
+      // 上次运行留下的旧状态不算这次的进度
+      final stale = ts == null ||
+          DateTime.now().millisecondsSinceEpoch - ts > 10 * 60 * 1000;
+      if (!mounted) return;
+      setState(() {
+        if (stale) {
+          _status = '正在准备…';
+          _progress = null;
+        } else {
+          _status = first.isEmpty ? '正在准备…' : first;
+          _progress = _stageProgress(first);
+        }
+      });
     } catch (_) {}
+  }
+
+  /// 按引擎真实状态文案估阶段；认不出的不给假百分比。
+  static double? _stageProgress(String s) {
+    if (s.contains('已就绪') || s.contains('已启动')) return 1;
+    if (s.contains('等待就绪')) return 0.85;
+    if (s.contains('正在启动')) return 0.7;
+    if (s.contains('铺设') || s.contains('解包') || s.contains('取包') ||
+        s.contains('读取所选')) return 0.45;
+    if (s.contains('准备')) return 0.2;
+    if (s.contains('失败') || s.contains('缺少') || s.contains('已停止')) {
+      return 1;
+    }
+    return null;
   }
 
   Future<void> _go() async {
@@ -170,33 +198,19 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                       ),
                     ),
                     const Spacer(flex: 5),
-                    AnimatedBuilder(
-                      animation: _wave,
-                      builder: (_, __) {
-                        final v = reduce ? 0.7 : 0.15 + 0.7 * _ease.value;
-                        return Center(
-                          child: Container(
-                            width: 132,
-                            height: 4,
-                            decoration: BoxDecoration(
-                              color: xi.line.withValues(alpha: 0.6),
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                            child: FractionallySizedBox(
-                              alignment: Alignment.centerLeft,
-                              widthFactor: v,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    colors: [XiBrand.cyanSoft, XiBrand.cyanSoft],
-                                  ),
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                            ),
+                    Center(
+                      child: SizedBox(
+                        width: 132,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: LinearProgressIndicator(
+                            value: _progress,
+                            minHeight: 4,
+                            backgroundColor: xi.line.withValues(alpha: 0.6),
+                            color: XiBrand.cyanSoft,
                           ),
-                        );
-                      },
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 16),
                     Center(child: Container(

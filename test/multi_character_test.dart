@@ -84,7 +84,8 @@ void main() {
     final copy = await store.duplicate(a.id);
     expect(copy, isNotNull);
     expect(copy!.name, '原版 副本');
-    expect(copy.avatarPath, '/tmp/avatar.png');
+    // 头像源文件不存在时不共用原路径，宁可没头像也不串
+    expect(copy.avatarPath, isEmpty);
     expect(copy.voiceId, 'deepseek');
     expect(copy.sessionIds, isEmpty);
     expect(copy.id, isNot(a.id));

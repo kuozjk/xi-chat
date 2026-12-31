@@ -18,7 +18,11 @@ class XiApiException implements Exception {
     final detail = (serverMessage ?? '').trim();
     if (code == 401 || code == 403) {
       return XiApiException(
-          XiErrorKind.unauthorized, detail.isNotEmpty ? detail : (XiApi.isLocalEngine ? '本机引擎还没准备好' : '还没登录，或暗号不对'), code);
+          XiErrorKind.unauthorized,
+          detail.isNotEmpty
+              ? detail
+              : (XiApi.isLocalEngine ? '本机引擎还没准备好' : '还没登录，或暗号不对'),
+          code);
     }
     if (code == 402) {
       // BYOK：模型费用由用户自己的账号承担，余额问题说人话并给下一步
@@ -26,15 +30,15 @@ class XiApiException implements Exception {
           detail.isNotEmpty ? detail : '模型账号余额不足，请充值或换一把自己的钥匙', code);
     }
     if (code == 429) {
-      return XiApiException(
-          XiErrorKind.server, detail.isNotEmpty ? detail : '请求太频繁了，稍等一下再试', code);
+      return XiApiException(XiErrorKind.server,
+          detail.isNotEmpty ? detail : '请求太频繁了，稍等一下再试', code);
     }
     if (code == 404 || code == 502 || code == 503 || code == 504) {
       return XiApiException(XiErrorKind.notReady,
           detail.isNotEmpty ? detail : '引擎还没准备好，稍等一下再试', code);
     }
-    return XiApiException(
-        XiErrorKind.server, detail.isNotEmpty ? detail : '引擎那边出错了（$code）', code);
+    return XiApiException(XiErrorKind.server,
+        detail.isNotEmpty ? detail : '引擎那边出错了（$code）', code);
   }
 
   factory XiApiException.fromError(Object e) {
@@ -58,7 +62,6 @@ class XiApiException implements Exception {
   String toString() => message;
 }
 
-
 /// XiCore 网关（xiaoxi-unify）的 /api 客户端：登录、历史、发送、事件流。
 class XiApi {
   static final XiApi I = XiApi._();
@@ -76,7 +79,8 @@ class XiApi {
   static const bool isRelease = bool.fromEnvironment('dart.vm.product');
   static String _base = EngineConfig.localBase;
   static bool _baseForTest = false;
-  static bool get isLocalEngine => _baseForTest || EngineConfig.isLocalBase(_base);
+  static bool get isLocalEngine =>
+      _baseForTest || EngineConfig.isLocalBase(_base);
 
   /// 仅测试用：假引擎绑随机端口避免并行测试抢 3083，
   /// 仍按本机引擎对待（免暗号自动登录）。传 null 恢复默认。
@@ -84,6 +88,7 @@ class XiApi {
     _baseForTest = url != null;
     _base = url ?? EngineConfig.localBase;
   }
+
   static bool get requiresPin => EngineConfig.requiresPin(_base);
   static String get base => _base;
   final HttpClient _http = HttpClient();
@@ -126,7 +131,8 @@ class XiApi {
       _cookie = sc.first.split(';').first;
       lastError = null;
       try {
-        await _store.writeAsString(jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
+        await _store
+            .writeAsString(jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
       } catch (_) {}
       return true;
     } catch (e) {
@@ -139,7 +145,9 @@ class XiApi {
   Future<bool> probeEngine() async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 2);
     try {
-      final req = await c.getUrl(Uri.parse('$_base/')).timeout(const Duration(seconds: 3));
+      final req = await c
+          .getUrl(Uri.parse('$_base/'))
+          .timeout(const Duration(seconds: 3));
       final res = await req.close().timeout(const Duration(seconds: 3));
       await res.drain<void>();
       return true;
@@ -154,8 +162,10 @@ class XiApi {
     try {
       final s = (await _baseFile.readAsString()).trim();
       final uri = Uri.tryParse(s);
-      final isLocal = uri != null && (uri.host == '127.0.0.1' || uri.host == 'localhost');
-      if (s.startsWith('http') && !(isLocal && uri.port != EngineConfig.localPort)) _base = s;
+      final isLocal =
+          uri != null && (uri.host == '127.0.0.1' || uri.host == 'localhost');
+      if (s.startsWith('http') &&
+          !(isLocal && uri.port != EngineConfig.localPort)) _base = s;
     } catch (_) {}
     await _load();
   }
@@ -181,7 +191,8 @@ class XiApi {
     }
   }
 
-  Future<Map<String, dynamic>> _get(String path, {Duration timeout = defaultTimeout}) {
+  Future<Map<String, dynamic>> _get(String path,
+      {Duration timeout = defaultTimeout}) {
     return _guard(() async {
       final req = await _http.getUrl(Uri.parse('$_base$path'));
       if (_cookie != null) req.headers.set('cookie', _cookie!);
@@ -194,7 +205,9 @@ class XiApi {
         throw XiApiException.fromStatus(res.statusCode, null);
       }
       if (res.statusCode != 200 || j['ok'] == false) {
-        throw XiApiException.fromStatus(res.statusCode == 200 ? 500 : res.statusCode, j['error']?.toString());
+        throw XiApiException.fromStatus(
+            res.statusCode == 200 ? 500 : res.statusCode,
+            j['error']?.toString());
       }
       lastError = null;
       return j;
@@ -214,26 +227,46 @@ class XiApi {
         .toList();
   }
 
-  Future<Map<String, dynamic>> send(String text, {List<Map<String, dynamic>>? attachments, Map<String, dynamic>? quote, bool? steer}) async {
-    final body = <String, dynamic>{'text': text, 'client': 'app', 'async': true};
+  Future<Map<String, dynamic>> send(String text,
+      {List<Map<String, dynamic>>? attachments,
+      Map<String, dynamic>? quote,
+      bool? steer}) async {
+    final body = <String, dynamic>{
+      'text': text,
+      'client': 'app',
+      'async': true
+    };
     if (steer != null) body['steer'] = steer;
     if (attachments != null && attachments.isNotEmpty) {
       body['attachments'] = attachments.map((a) => {'id': a['id']}).toList();
     }
     if (quote != null && quote['id'] != null && quote['text'] != null) {
-      body['quote'] = {'id': quote['id'], 'text': quote['text'], 'role': quote['role'] ?? 'assistant'};
+      body['quote'] = {
+        'id': quote['id'],
+        'text': quote['text'],
+        'role': quote['role'] ?? 'assistant'
+      };
     }
-    final j = await _post('/api/send', body, timeout: const Duration(seconds: 45));
-    if (j['ok'] == false) throw XiApiException(XiErrorKind.server, (j['error'] ?? '没发出去').toString());
+    final j =
+        await _post('/api/send', body, timeout: const Duration(seconds: 45));
+    if (j['ok'] == false)
+      throw XiApiException(
+          XiErrorKind.server, (j['error'] ?? '没发出去').toString());
     return j;
   }
 
-  Future<Map<String, dynamic>> upload({required String name, required String mime, required String base64Data}) async {
-    final j = await _post('/api/upload', {
-      'name': name,
-      'mime': mime,
-      'data': 'data:$mime;base64,$base64Data',
-    }, timeout: const Duration(seconds: 180));
+  Future<Map<String, dynamic>> upload(
+      {required String name,
+      required String mime,
+      required String base64Data}) async {
+    final j = await _post(
+        '/api/upload',
+        {
+          'name': name,
+          'mime': mime,
+          'data': 'data:$mime;base64,$base64Data',
+        },
+        timeout: const Duration(seconds: 180));
     return Map<String, dynamic>.from(j['attachment'] as Map);
   }
 
@@ -245,7 +278,8 @@ class XiApi {
       req.write('{}');
       final res = await req.close();
       await res.drain<void>();
-      if (res.statusCode != 200) throw XiApiException.fromStatus(res.statusCode, '没停下来');
+      if (res.statusCode != 200)
+        throw XiApiException.fromStatus(res.statusCode, '没停下来');
     }(), const Duration(seconds: 10));
   }
 
@@ -266,7 +300,8 @@ class XiApi {
       }
       if (res.statusCode != 200 || j is! Map || j['ok'] == false) {
         throw XiApiException.fromStatus(
-            res.statusCode == 200 ? 500 : res.statusCode, j is Map ? j['error']?.toString() : null);
+            res.statusCode == 200 ? 500 : res.statusCode,
+            j is Map ? j['error']?.toString() : null);
       }
       lastError = null;
       return Map<String, dynamic>.from(j);
@@ -274,34 +309,52 @@ class XiApi {
   }
 
   Future<String> asr(String dataUrl, {String? mode, String? lang}) async {
-    final j = await _post('/api/asr', {
-      'data': dataUrl,
-      if (mode != null && mode.isNotEmpty) 'mode': mode,
-      if (lang != null && lang.isNotEmpty) 'lang': lang,
-    }, timeout: longTimeout);
+    final j = await _post(
+        '/api/asr',
+        {
+          'data': dataUrl,
+          if (mode != null && mode.isNotEmpty) 'mode': mode,
+          if (lang != null && lang.isNotEmpty) 'lang': lang,
+        },
+        timeout: longTimeout);
     return (j['text'] ?? '').toString();
   }
 
-  Future<Map<String, dynamic>> tts(String messageId, {String? mode}) async {
-    return _post('/api/tts', {'id': messageId, if (mode != null) 'mode': mode}, timeout: longTimeout);
+  Future<Map<String, dynamic>> tts(String messageId,
+      {String? mode, String? voice}) async {
+    return _post(
+        '/api/tts',
+        {
+          'id': messageId,
+          if (mode != null) 'mode': mode,
+          if (voice != null && voice.isNotEmpty) 'voice': voice,
+        },
+        timeout: longTimeout);
   }
 
-  Future<Map<String, dynamic>> ttsText(String text, {String? mode, double? speed}) async {
-    return _post('/api/tts', {
-      'text': text,
-      if (mode != null) 'mode': mode,
-      if (speed != null) 'speed': speed,
-    }, timeout: longTimeout);
+  Future<Map<String, dynamic>> ttsText(String text,
+      {String? mode, double? speed, String? voice}) async {
+    return _post(
+        '/api/tts',
+        {
+          'text': text,
+          if (mode != null) 'mode': mode,
+          if (speed != null) 'speed': speed,
+          if (voice != null && voice.isNotEmpty) 'voice': voice,
+        },
+        timeout: longTimeout);
   }
 
   Future<Map<String, dynamic>> compactStatus() => _get('/api/compact');
-  Future<Map<String, dynamic>> compact() => _post('/api/compact', {}, timeout: longTimeout);
+  Future<Map<String, dynamic>> compact() =>
+      _post('/api/compact', {}, timeout: longTimeout);
 
   Future<Map<String, dynamic>> goalGet() => _get('/api/goal');
   Future<Map<String, dynamic>> goalAction(Map<String, dynamic> body) =>
       _post('/api/goal', body);
 
-  Future<Map<String, dynamic>> backupAll() => _get('/api/backup', timeout: longTimeout);
+  Future<Map<String, dynamic>> backupAll() =>
+      _get('/api/backup', timeout: longTimeout);
   Future<Map<String, dynamic>> restoreAll(Map<String, dynamic> data) =>
       _post('/api/restore', data, timeout: longTimeout);
 
@@ -315,7 +368,8 @@ class XiApi {
 
   Future<Map<String, dynamic>> currentModel() => _get('/api/model');
 
-  Future<void> setModel(String provider, String model, {String? reasoningEffort}) async {
+  Future<void> setModel(String provider, String model,
+      {String? reasoningEffort}) async {
     final body = <String, dynamic>{'provider': provider, 'model': model};
     if (reasoningEffort != null && reasoningEffort.isNotEmpty) {
       body['reasoningEffort'] = reasoningEffort;
@@ -328,7 +382,8 @@ class XiApi {
   Future<Map<String, dynamic>> accountLogin() =>
       _post('/api/account/login', {}, timeout: const Duration(seconds: 60));
 
-  Future<Map<String, dynamic>> accountLogout() => _post('/api/account/logout', {});
+  Future<Map<String, dynamic>> accountLogout() =>
+      _post('/api/account/logout', {});
 
   Future<Map<String, dynamic>> plugins() => _get('/api/plugins');
 
@@ -337,12 +392,29 @@ class XiApi {
 
   Future<Map<String, dynamic>> skills() => _get('/api/skills');
 
+  Future<void> skillToggle(String path, bool enabled) =>
+      _post('/api/skills/toggle', {'path': path, 'enabled': enabled});
+
+  Future<void> pluginInstall(String spec) =>
+      _post('/api/plugins/install', {'spec': spec},
+          timeout: const Duration(seconds: 180));
+
+  Future<void> pluginRemove(String name) =>
+      _post('/api/plugins/remove', {'name': name},
+          timeout: const Duration(seconds: 120));
+
   Future<Map<String, dynamic>> tasks() => _get('/api/tasks');
 
-  Future<Map<String, dynamic>> taskNew(String title, String prompt, String time) =>
+  Future<Map<String, dynamic>> taskNew(
+          String title, String prompt, String time) =>
       _post('/api/task/new', {'title': title, 'prompt': prompt, 'time': time});
 
-  Future<Map<String, dynamic>> taskRun(String id) => _post('/api/task/run', {'id': id});
+  Future<Map<String, dynamic>> taskRun(String id) =>
+      _post('/api/task/run', {'id': id});
+
+  /// 暂停 / 恢复 / 删除定时任务（引擎 POST /api/task，action 三选一）。
+  Future<Map<String, dynamic>> taskEdit(String id, String action) =>
+      _post('/api/task', {'id': id, 'action': action});
 
   Future<Map<String, dynamic>> proactive() => _get('/api/proactive');
 
@@ -352,7 +424,8 @@ class XiApi {
   Future<Map<String, dynamic>> setProactiveCfg(Map<String, dynamic> body) =>
       _post('/api/proactive', body);
 
-  Future<Map<String, dynamic>> exportChat() => _get('/api/export', timeout: longTimeout);
+  Future<Map<String, dynamic>> exportChat() =>
+      _get('/api/export', timeout: longTimeout);
 
   Future<String> exportHtml() => _getText('/api/export?format=html');
 
@@ -387,6 +460,27 @@ class XiApi {
     }(), const Duration(seconds: 60));
   }
 
+  Future<List<int>> _getBytes(String path) {
+    return _guard(() async {
+      final req = await _http.getUrl(Uri.parse('$_base$path'));
+      if (_cookie != null) req.headers.set('cookie', _cookie!);
+      final res = await req.close();
+      if (res.statusCode != 200) {
+        await res.drain<void>();
+        throw XiApiException.fromStatus(res.statusCode, '文件下载失败');
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in res) {
+        builder.add(chunk);
+        if (builder.length > 8 * 1024 * 1024) {
+          throw const XiApiException(
+              XiErrorKind.server, '文件太大了，App 里只下载 8MB 以内');
+        }
+      }
+      return builder.takeBytes();
+    }(), const Duration(seconds: 60));
+  }
+
   Future<Map<String, dynamic>> approvals() => _get('/api/approvals');
 
   Future<Map<String, dynamic>> answerApproval(String id, String decision) =>
@@ -395,14 +489,29 @@ class XiApi {
   Future<Map<String, dynamic>> files([String? path]) => _get(
       '/api/files${path == null || path.isEmpty ? '' : '?path=${Uri.encodeQueryComponent(path)}'}');
 
-  Future<Map<String, dynamic>> filesUpload(String path, String name, String base64) =>
+  Future<Map<String, dynamic>> filesUpload(
+          String path, String name, String base64) =>
       _post('/api/files/upload', {'path': path, 'name': name, 'data': base64},
           timeout: const Duration(seconds: 180));
 
   Future<Map<String, dynamic>> file(String path) =>
       _get('/api/file?path=${Uri.encodeQueryComponent(path)}');
 
-  Future<Map<String, dynamic>> persona() => _get('/api/persona');
+  Future<Map<String, dynamic>> fileSave(String path, String content) =>
+      _post('/api/file', {'path': path, 'content': content});
+
+  Future<Map<String, dynamic>> filesManage(String op, String path,
+          {String? name, bool confirm = false}) =>
+      _post('/api/files/manage', {
+        'op': op,
+        'path': path,
+        if (name != null) 'name': name,
+        if (confirm) 'confirm': true
+      });
+
+  /// 下载工作区文件原始字节（8MB 以内，引擎 /api/raw）。
+  Future<List<int>> fileBytes(String path) =>
+      _getBytes('/api/raw?path=${Uri.encodeQueryComponent(path)}');
 
   Future<Map<String, dynamic>> mood() => _get('/api/mood');
   Future<Map<String, dynamic>> channels() => _get('/api/channels');
@@ -411,14 +520,21 @@ class XiApi {
   Future<Map<String, dynamic>> queueAction(String itemId, String action) =>
       _post('/api/queue/action', {'itemId': itemId, 'action': action});
   Future<Map<String, dynamic>> channelModels(
-          {String api = '', String baseURL = '', String apiKey = '', String providerId = '', String keyRef = ''}) =>
-      _post('/api/channels/models', {
-        'api': api,
-        'baseURL': baseURL,
-        'apiKey': apiKey,
-        'providerId': providerId,
-        'keyRef': keyRef,
-      }, timeout: const Duration(seconds: 60));
+          {String api = '',
+          String baseURL = '',
+          String apiKey = '',
+          String providerId = '',
+          String keyRef = ''}) =>
+      _post(
+          '/api/channels/models',
+          {
+            'api': api,
+            'baseURL': baseURL,
+            'apiKey': apiKey,
+            'providerId': providerId,
+            'keyRef': keyRef,
+          },
+          timeout: const Duration(seconds: 60));
   Future<Map<String, dynamic>> channelAdd(Map<String, dynamic> body) =>
       _post('/api/channels', body);
   Future<Map<String, dynamic>> channelDelete(String id) =>
@@ -436,14 +552,12 @@ class XiApi {
   Future<Map<String, dynamic>> channelAuthCancel(String key) =>
       _post('/api/channels/auth/cancel', {'key': key});
 
-
-  Future<Map<String, dynamic>> clearMemory() => _post('/api/memory/clear', {});
-
-  Future<Map<String, dynamic>> momentPost(String text, {String characterId = ''}) =>
-      _post('/api/moment/new', {'text': text, if (characterId.isNotEmpty) 'characterId': characterId});
-
-  Future<Map<String, dynamic>> memoryAdd(String text, {String category = ''}) =>
-      _post('/api/memory/add', {'text': text, if (category.isNotEmpty) 'category': category});
+  Future<Map<String, dynamic>> momentPost(String text,
+          {String characterId = ''}) =>
+      _post('/api/moment/new', {
+        'text': text,
+        if (characterId.isNotEmpty) 'characterId': characterId
+      });
 
   Future<Map<String, dynamic>> savePersona(String name, String text) =>
       _post('/api/persona', {'name': name, 'text': text});
@@ -460,27 +574,33 @@ class XiApi {
   Future<Map<String, dynamic>> memoryDelete(String id) =>
       _post('/api/memory/delete', {'id': id});
 
-  Future<Map<String, dynamic>> moments({String characterId = '', bool includeLegacy = false}) {
+  Future<Map<String, dynamic>> moments(
+      {String characterId = '', bool includeLegacy = false}) {
     final q = <String>[
-      if (characterId.isNotEmpty) 'characterId=${Uri.encodeQueryComponent(characterId)}',
+      if (characterId.isNotEmpty)
+        'characterId=${Uri.encodeQueryComponent(characterId)}',
       if (includeLegacy) 'legacy=1',
     ].join('&');
     return _get(q.isEmpty ? '/api/moments' : '/api/moments?$q');
   }
 
-  Future<Map<String, dynamic>> momentNew({String characterId = '', String characterName = ''}) =>
+  Future<Map<String, dynamic>> momentNew(
+          {String characterId = '', String characterName = ''}) =>
       _post('/api/moment/new', {
         if (characterId.isNotEmpty) 'characterId': characterId,
         if (characterName.isNotEmpty) 'characterName': characterName,
       });
 
-  Future<Map<String, dynamic>> momentLike(String id, {String characterId = ''}) =>
-      _post('/api/moment/like', {'id': id, if (characterId.isNotEmpty) 'characterId': characterId});
+  Future<Map<String, dynamic>> momentLike(String id,
+          {String characterId = ''}) =>
+      _post('/api/moment/like',
+          {'id': id, if (characterId.isNotEmpty) 'characterId': characterId});
 
   Future<Map<String, dynamic>> momentComment(String id, String text,
           {String characterId = '', String characterName = ''}) =>
       _post('/api/moment/comment', {
-        'id': id, 'text': text,
+        'id': id,
+        'text': text,
         if (characterId.isNotEmpty) 'characterId': characterId,
         if (characterName.isNotEmpty) 'characterName': characterName,
       });
@@ -492,8 +612,10 @@ class XiApi {
 
   Future<Map<String, dynamic>> sessionInfo() => _get('/api/session');
 
-  Future<Map<String, dynamic>> sessionsRaw({String characterId = ''}) => _get(
-      characterId.isEmpty ? '/api/sessions' : '/api/sessions?characterId=${Uri.encodeQueryComponent(characterId)}');
+  Future<Map<String, dynamic>> sessionsRaw({String characterId = ''}) =>
+      _get(characterId.isEmpty
+          ? '/api/sessions'
+          : '/api/sessions?characterId=${Uri.encodeQueryComponent(characterId)}');
 
   Future<void> setSession(String sessionId, {String characterId = ''}) async {
     await _post('/api/session', {
@@ -510,7 +632,8 @@ class XiApi {
   }
 
   Future<void> renameSession(String sessionId, String title) async {
-    await _post('/api/session/rename', {'sessionId': sessionId, 'title': title});
+    await _post(
+        '/api/session/rename', {'sessionId': sessionId, 'title': title});
   }
 
   /// SSE 事件流，自动重连（指数退避，上限 30 秒；连接阶段有超时）。

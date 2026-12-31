@@ -46,6 +46,8 @@ class PermissionCache {
                 'decision': e['decision'],
                 'at': e['at'],
                 'auto': e['auto'] == true,
+                'reason': e['reason'] ?? '',
+                'displayReason': e['displayReason'] ?? '',
               }).toList(),
         }),
         flush: true,

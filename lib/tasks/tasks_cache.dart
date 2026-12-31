@@ -34,6 +34,7 @@ class TasksCache {
                     'time': e['time'],
                     'kind': e['kind'],
                     'status': e['status'],
+                    'active': e['active'],
                     'scheduledAt': e['scheduledAt'],
                   })
               .toList(),

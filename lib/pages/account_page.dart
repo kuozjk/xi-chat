@@ -54,13 +54,15 @@ class _AccountPageState extends State<AccountPage> {
     }
   }
 
-  bool get _signedIn {
+  String get _status {
     final st = _data?['state'];
-    final status = st is Map ? (st['status'] ?? '').toString() : '';
-    return status.isNotEmpty &&
-        status != 'signed-out' &&
-        status != 'unauthenticated';
+    return st is Map ? (st['status'] ?? '').toString() : '';
   }
+
+  // 只有凭据真的存好了才算登录；pending/authorizing 之类不能假报已登录
+  bool get _signedIn =>
+      const {'credential-stored', 'signed-in', 'authenticated'}
+          .contains(_status);
 
   String get _name {
     final p = _data?['profile'];
@@ -109,12 +111,26 @@ class _AccountPageState extends State<AccountPage> {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('已在浏览器打开登录页，登录完这里会自动更新')));
       _poll?.cancel();
+      var tries = 0;
       _poll = Timer.periodic(const Duration(seconds: 3), (t) async {
+        tries++;
+        // 最多等 3 分钟，超时就停，别无限轮询装“等你登录”
+        if (tries > 60) {
+          t.cancel();
+          _poll = null;
+          if (mounted) {
+            setState(() => _waiting = false);
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content: Text('等了 3 分钟还没登录上，先不等的；登完点刷新就行')));
+          }
+          return;
+        }
         try {
           final a = await XiApi.I.account();
-          final s = a['state'];
-          final status = s is Map ? (s['status'] ?? '').toString() : '';
-          if (status == 'credential-stored') {
+          final st = a['state'];
+          final status = st is Map ? (st['status'] ?? '').toString() : '';
+          if (const {'credential-stored', 'signed-in', 'authenticated'}
+              .contains(status)) {
             t.cancel();
             _poll = null;
             if (mounted) {
@@ -122,6 +138,8 @@ class _AccountPageState extends State<AccountPage> {
                 _waiting = false;
                 _data = a;
               });
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('登录好了')));
             }
           }
         } catch (_) {}
@@ -210,7 +228,7 @@ class _AccountPageState extends State<AccountPage> {
                                 child: Icon(Icons.account_circle_outlined,
                                     size: 18, color: xi.primary)),
                             title: 'DeepSeek 账号',
-                            subtitle: _signedIn ? '已登录' : '没登录',
+                            subtitle: _signedIn ? '已登录' : (_status.isEmpty || _status == 'signed-out' || _status == 'unauthenticated' ? '没登录' : '登录还没完成（$_status）'),
                           ),
                           if (_signedIn && _name.isNotEmpty) ...[
                             Divider(height: 1, color: xi.line),
@@ -294,6 +312,17 @@ class _AccountPageState extends State<AccountPage> {
                           onTap: _waiting ? null : _startLogin,
                         ),
                       ),
+                      if (_waiting)
+                        Center(
+                          child: TextButton(
+                            onPressed: () {
+                              _poll?.cancel();
+                              _poll = null;
+                              setState(() => _waiting = false);
+                            },
+                            child: const Text('不等了'),
+                          ),
+                        ),
                     ],
                     const SizedBox(height: 8),
                     Center(

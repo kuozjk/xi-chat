@@ -14,7 +14,29 @@ String voiceLabelOf(String voiceId) {
   for (final v in kVoiceOptions) {
     if (v.$1 == voiceId) return v.$2;
   }
-  return voiceId.isEmpty ? '跟随全局设置' : voiceId;
+  return voiceId.isEmpty ? '跟随全局设置' : '自定义声音（$voiceId）';
+}
+
+/// 角色声音标识的口径：system/breeze/deepseek 是朗读方式，
+/// openai 是「用自定义服务、音色用服务里配的」，其他非空标识是
+/// 自定义服务的音色名（如 alloy），朗读时走自定义服务并把音色传给引擎。
+bool isCustomVoiceId(String voiceId) =>
+    voiceId.isNotEmpty && !kVoiceOptions.any((v) => v.$1 == voiceId);
+
+/// 该角色实际朗读方式；空标识跟随全局设置。
+String ttsModeForVoiceId(String voiceId) {
+  if (isCustomVoiceId(voiceId)) return 'openai';
+  return voiceId;
+}
+
+/// 自定义音色名（要传给引擎的 voice），不是自定义时为空。
+String customVoiceName(String voiceId) =>
+    isCustomVoiceId(voiceId) ? voiceId : '';
+
+/// 把角色的声音真正应用到全局朗读设置（自定义音色也算，不再被忽略）。
+Future<void> applyCharacterVoice(CharacterProfile ch) async {
+  final mode = ttsModeForVoiceId(ch.voiceId);
+  if (mode.isNotEmpty) await AppPrefs.I.setTtsMode(mode);
 }
 
 /// 切换角色并同步隔离状态：人设、声音、聊天会话都切到该角色，不串话。
@@ -22,9 +44,7 @@ Future<void> switchCharacter(String id) async {
   final store = CharacterStore.I;
   if (!await store.switchTo(id)) return;
   final ch = store.profile;
-  if (kVoiceOptions.any((v) => v.$1 == ch.voiceId)) {
-    await AppPrefs.I.setTtsMode(ch.voiceId);
-  }
+  await applyCharacterVoice(ch);
   try {
     await XiAutoLogin.ensure();
     if (!XiApi.I.loggedIn) return;
