@@ -4,6 +4,7 @@ import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../audio/xi_notify.dart';
 import '../api/xi_auto_login.dart';
+import '../api/engine_status.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -20,6 +21,7 @@ import 'memory_page.dart';
 import '../widgets/glass.dart';
 import '../chat/session_cache.dart';
 import '../moments/moments_cache.dart';
+import '../our_days/our_days_cache.dart';
 
 /// 消息搜索的真实范围：本机列表里每个会话的标题 + 最近一条消息
 /// （preview / lastText）。不搜全部历史消息，界面上会把范围写明，
@@ -97,9 +99,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       await XiAutoLogin.ensure();
       if (!mounted) return;
-      if (!XiApi.I.loggedIn) {
+      if (!XiApi.I.loggedIn || EngineStatus.I.isOffline) {
         _scheduleEvRetry();
-        return;
+        if (!XiApi.I.loggedIn) return;
       }
       await _evSub?.cancel();
       _evSub = XiApi.I.events().listen(_onGlobalEvent);
@@ -115,7 +117,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
+  DateTime? _lastEnsureAt;
+
   void _onGlobalEvent(Map<String, dynamic> ev) {
+    if (ev['type'] == 'offline') {
+      // 事件流断了/会话失效：统一走自动登录恢复，状态只认 EngineStatus。
+      // 事件流自己会重连，重连时读的是新 cookie。
+      final now = DateTime.now();
+      if (_lastEnsureAt == null ||
+          now.difference(_lastEnsureAt!) > const Duration(seconds: 5)) {
+        _lastEnsureAt = now;
+        XiAutoLogin.ensure();
+      }
+      return;
+    }
     if (ev['type'] != 'message') return;
     final m = ev['message'];
     if (m is! Map) return;
@@ -370,7 +385,10 @@ class _ChatsTabState extends State<_ChatsTab> {
   List<Map<String, dynamic>> _items = const [];
   String _bound = '';
   bool _loading = true;
-  bool _loggedIn = false;
+  // 连接状态只认 EngineStatus 这一份，不再自己判 cookie/请求成败。
+  bool get _loggedIn => EngineStatus.I.isConnected;
+  bool _stale = true; // 显示的是本机缓存会话，还没拉到引擎最新
+  bool _fetching = false;
   bool _searching = false;
   String _query = '';
   final _searchCtl = TextEditingController();
@@ -388,6 +406,7 @@ class _ChatsTabState extends State<_ChatsTab> {
   void initState() {
     super.initState();
     CharacterStore.I.addListener(_onCharacterChanged);
+    EngineStatus.I.addListener(_onEngineStatus);
     _load();
   }
 
@@ -395,9 +414,17 @@ class _ChatsTabState extends State<_ChatsTab> {
     if (mounted) _load();
   }
 
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    // 引擎刚连上而本页还是本机缓存：自动拉最新，不用等手动重试。
+    if (EngineStatus.I.isConnected && _stale && !_fetching) _load();
+  }
+
   @override
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
+    EngineStatus.I.removeListener(_onEngineStatus);
     _retry?.cancel();
     _searchCtl.dispose();
     super.dispose();
@@ -407,11 +434,21 @@ class _ChatsTabState extends State<_ChatsTab> {
     if (!XiApi.isLocalEngine) return;
     _retry?.cancel();
     _retry = Timer(const Duration(seconds: 4), () {
-      if (mounted && !_loggedIn) _load();
+      if (mounted && !EngineStatus.I.isConnected) _load();
     });
   }
 
   Future<void> _load() async {
+    if (_fetching) return;
+    _fetching = true;
+    try {
+      await _loadInner();
+    } finally {
+      _fetching = false;
+    }
+  }
+
+  Future<void> _loadInner() async {
     // 离线先显示本机缓存会话，不转圈不清空
     final cached = await SessionCache.load(CharacterStore.I.profile.id);
     if (mounted && cached.isNotEmpty && _items.isEmpty) {
@@ -424,14 +461,6 @@ class _ChatsTabState extends State<_ChatsTab> {
       await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
     } catch (_) {}
     if (!mounted) return;
-    if (!XiApi.I.loggedIn) {
-      setState(() {
-        _loggedIn = false;
-        _loading = false;
-      });
-      _scheduleRetry();
-      return;
-    }
     try {
       final j =
           await XiApi.I.sessionsRaw(characterId: CharacterStore.I.profile.id);
@@ -450,7 +479,7 @@ class _ChatsTabState extends State<_ChatsTab> {
       await SessionCache.save(CharacterStore.I.profile.id, mine);
       if (!mounted) return;
       setState(() {
-        _loggedIn = true;
+        _stale = false;
         _loading = false;
         _items = mine;
         _bound = (j['bound'] ?? '').toString();
@@ -459,7 +488,7 @@ class _ChatsTabState extends State<_ChatsTab> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _loggedIn = false;
+          _stale = true; // 下面是本机缓存会话，不冒充引擎最新
         });
         _scheduleRetry();
       }
@@ -614,6 +643,7 @@ class _ChatsTabState extends State<_ChatsTab> {
         child: RefreshIndicator(
           onRefresh: _load,
           child: ListView(
+            cacheExtent: 800,
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
             children: [
               Row(
@@ -752,10 +782,10 @@ class _ChatsTabState extends State<_ChatsTab> {
                           const SizedBox(height: 4),
                           Row(children: [
                             TideCapsuleTag(
-                              _loading
+                              EngineStatus.I.isChecking
                                   ? '确认中 · 本机数据'
-                                  : (_loggedIn ? '已连接' : '离线 · 本机数据'),
-                              filled: _loggedIn && !_loading,
+                                  : EngineStatus.I.label(),
+                              filled: _loggedIn,
                               icon: _loggedIn
                                   ? Icons.cloud_done_outlined
                                   : Icons.cloud_off_outlined,
@@ -794,7 +824,8 @@ class _ChatsTabState extends State<_ChatsTab> {
                 child:
                     Text('消息', style: TextStyle(fontSize: 12, color: xi.muted)),
               ),
-              if (!_loading && !_loggedIn)
+              if (!_loading &&
+                  (EngineStatus.I.isOffline || (_stale && _loggedIn)))
                 TideCard(
                   margin: const EdgeInsets.only(bottom: 10),
                   padding:
@@ -803,7 +834,10 @@ class _ChatsTabState extends State<_ChatsTab> {
                     Icon(Icons.cloud_off_outlined, size: 18, color: xi.muted),
                     const SizedBox(width: 10),
                     Expanded(
-                        child: Text('引擎未连接，先看本机聊天',
+                        child: Text(
+                            EngineStatus.I.isOffline
+                                ? '引擎还没连上，先看本机聊天'
+                                : '已连接，但会话刚才没拉到，下面是本机聊天',
                             style: TextStyle(fontSize: 12, color: xi.muted))),
                     FilledButton.tonal(
                         onPressed: _load, child: const Text('重试')),
@@ -851,7 +885,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                     ],
                   ),
                 )
-              else if (!_loggedIn && visible.isEmpty)
+              else if (EngineStatus.I.isOffline && visible.isEmpty)
                 TideCard(
                   margin: const EdgeInsets.only(bottom: 10),
                   onTap: () => _open(null),
@@ -910,7 +944,10 @@ class _DiscoverTab extends StatefulWidget {
 class _DiscoverTabState extends State<_DiscoverTab> {
   bool _loading = true;
   bool _busy = false;
-  bool _connected = false;
+  // 连接状态只认 EngineStatus；_stale 表示下面是本机缓存动态。
+  bool get _connected => EngineStatus.I.isConnected;
+  bool _stale = true;
+  bool _fetching = false;
   String _err = '';
   String _momentError = '';
   List<Map<String, dynamic>> _items = const [];
@@ -919,6 +956,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   void initState() {
     super.initState();
     CharacterStore.I.addListener(_onCharacterChanged);
+    EngineStatus.I.addListener(_onEngineStatus);
     _load();
   }
 
@@ -927,15 +965,22 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     setState(() {
       _items = const [];
       _loading = true;
-      _connected = false;
+      _stale = true;
       _err = '';
     });
     _load();
   }
 
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_fetching) _load();
+  }
+
   @override
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
+    EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }
 
@@ -953,6 +998,16 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 
   Future<void> _load() async {
+    if (_fetching) return;
+    _fetching = true;
+    try {
+      await _loadInner();
+    } finally {
+      _fetching = false;
+    }
+  }
+
+  Future<void> _loadInner() async {
     final cid = CharacterStore.I.profile.id;
     // 离线先显示本机缓存动态（按角色隔离），不转圈不清空
     final cached = _filterMoments(await MomentsCache.load(cid));
@@ -966,14 +1021,6 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       await XiAutoLogin.ensure();
     } catch (_) {}
     if (!mounted || cid != CharacterStore.I.profile.id) return;
-    if (!XiApi.I.loggedIn) {
-      setState(() {
-        _loading = false;
-        _connected = false;
-        _err = '引擎未连接';
-      });
-      return;
-    }
     try {
       final j = await _fetchMoments();
       if (!mounted || cid != CharacterStore.I.profile.id) return;
@@ -988,7 +1035,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         _busy = j['busy'] == true;
         _momentError = _busy ? '' : (j['lastError'] ?? '').toString();
         _loading = false;
-        _connected = true;
+        _stale = false;
         _err = '';
       });
       if (_busy) _watch();
@@ -996,7 +1043,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       if (mounted)
         setState(() {
           _loading = false;
-          _connected = false;
+          _stale = true; // 下面是本机缓存动态
           _err = '$e';
         });
     }
@@ -1018,7 +1065,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
           _items = items;
           _busy = j['busy'] == true;
           _momentError = _busy ? '' : (j['lastError'] ?? '').toString();
-          _connected = true;
+          _stale = false;
           _err = '';
         });
         if (_busy) _watch();
@@ -1027,7 +1074,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         if (mounted) {
           setState(() {
             _busy = false;
-            _connected = false;
+            _stale = true;
             _err = '刷新动态失败：$e';
           });
         }
@@ -1035,11 +1082,11 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     });
   }
 
-  bool get _offline => !_connected && !_loading;
+  bool get _offline => EngineStatus.I.isOffline && !_loading;
 
   void _offlineHint() {
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('引擎未连接，动态暂时发不了，连上再试')));
+        .showSnackBar(const SnackBar(content: Text('引擎还没连上，动态暂时发不了，连上再试')));
   }
 
   Future<void> _newMoment() async {
@@ -1074,7 +1121,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       context: context,
       builder: (ctx) => XiDialog(
         icon: Icons.dynamic_feed_outlined,
-        title: const Text('发一条朋友圈'),
+        title: const Text('发一条动态'),
         content: TextField(
           controller: ctl,
           autofocus: true,
@@ -1205,9 +1252,9 @@ class _DiscoverTabState extends State<_DiscoverTab> {
               padding: const EdgeInsets.fromLTRB(20, 0, 16, 8),
               child: Row(children: [
                 TideCapsuleTag(
-                  _loading && _items.isEmpty
+                  EngineStatus.I.isChecking
                       ? '连接中'
-                      : (_connected ? '已连接' : '离线 · 本机动态'),
+                      : EngineStatus.I.label(offlineSuffix: '本机动态'),
                   filled: _connected,
                   icon: _connected
                       ? Icons.cloud_done_outlined
@@ -1232,9 +1279,12 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                       ]),
                     )
                   : ListView(
+                      cacheExtent: 800,
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                       children: [
-                        if (!_connected && !_loading)
+                        if (!_loading &&
+                            (EngineStatus.I.isOffline ||
+                                (_stale && _connected)))
                           TideCard(
                             margin: const EdgeInsets.only(bottom: 10),
                             padding: const EdgeInsets.symmetric(
@@ -1245,11 +1295,11 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                               const SizedBox(width: 10),
                               Expanded(
                                   child: Text(
-                                      _err.isNotEmpty && _err != '引擎未连接'
-                                          ? _err
+                                      EngineStatus.I.isConnected
+                                          ? '已连接，但动态刚才没拉到，下面是本机动态${_err.isEmpty ? '' : '（$_err）'}'
                                           : (_items.isEmpty
-                                              ? '引擎未连接，本机还没有缓存动态'
-                                              : '引擎未连接，先看本机动态'),
+                                              ? '引擎还没连上，本机还没有缓存动态'
+                                              : '引擎还没连上，先看本机动态'),
                                       style: TextStyle(
                                           fontSize: 12, color: xi.muted))),
                               FilledButton.tonal(
@@ -1271,7 +1321,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                           fontSize: 12, color: xi.text))),
                               FilledButton.tonal(
                                   onPressed: _offline ? null : _newMoment,
-                                  child: const Text('再试一次')),
+                                  child: const Text('重试')),
                             ]),
                           ),
                         if (_busy)
@@ -1281,7 +1331,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                 style:
                                     TextStyle(fontSize: 12, color: xi.muted)),
                           ),
-                        if (_items.isEmpty && !_busy && _connected)
+                        if (_items.isEmpty && !_busy && _connected && !_stale)
                           Padding(
                             padding: const EdgeInsets.only(top: 60),
                             child: Center(
@@ -1395,7 +1445,9 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
   int? _memCount;
   bool _memRemoteKnown = false;
   int? _daysCount;
-  bool _online = false;
+  // 连接状态只认 EngineStatus；心情/模型/记忆拉没拉到是数据新鲜度，
+  // 不再拿任意一个接口成功冒充「已连接」。
+  bool get _online => EngineStatus.I.isConnected;
   bool _refreshing = false;
   DateTime? _updatedAt;
   Timer? _timer;
@@ -1411,14 +1463,25 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     CharacterStore.I.addListener(_onCharacter);
+    EngineStatus.I.addListener(_onEngineStatus);
     _refresh();
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
+  }
+
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    // 刚连上而本页还是本机数据：立刻刷新，不等 30 秒定时器。
+    if (EngineStatus.I.isConnected && !_memRemoteKnown && !_refreshing) {
+      _refresh();
+    }
   }
 
   @override
   void dispose() {
     _timer?.cancel();
     CharacterStore.I.removeListener(_onCharacter);
+    EngineStatus.I.removeListener(_onEngineStatus);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -1452,10 +1515,19 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
     try {
       await LocalMemoryStore.load();
       final local = LocalMemoryStore.forCharacter(cid);
-      var count = local.length;
+      // 与记忆页/我们的日子同一口径：本机 + 上次拉到的缓存，规范化去重
+      final cached = await OurDaysCache.load(cid);
+      String norm(String t) => t.trim().replaceAll(RegExp(r'\s+'), ' ');
+      final seen = local.map((e) => norm(e.text)).toSet();
+      final cachedNew = cached
+          .where((e) => seen.add(norm((e['text'] ?? '').toString())))
+          .toList();
+      var count = local.length + cachedNew.length;
       int? days;
-      final localTs =
-          local.map((e) => e.createdAt).where((t) => t > 0).toList();
+      final localTs = <int>[
+        ...local.map((e) => e.createdAt),
+        for (final e in cachedNew) _memTs(e),
+      ].where((t) => t > 0).toList();
       if (localTs.isNotEmpty) {
         days = _togetherDays(localTs.reduce((a, b) => a < b ? a : b));
       }
@@ -1483,10 +1555,8 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
       ]);
       if (!mounted || cid != CharacterStore.I.profile.id) return;
       final moodJ = results[0], modelJ = results[1], memJ = results[2];
-      var online = false;
       Map<String, String>? mood;
       if (moodJ != null) {
-        online = true;
         mood = {
           'mood': (moodJ['mood'] ?? '').toString(),
           'energy': (moodJ['energy'] ?? '').toString(),
@@ -1494,7 +1564,6 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
       }
       var modelLabel = _modelLabel;
       final sel = modelJ?['selected'];
-      if (modelJ != null) online = true;
       if (sel is Map) {
         final m = (sel['model'] ?? '').toString();
         final provider = (sel['provider'] ?? '').toString();
@@ -1503,7 +1572,6 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
             : (m.length > 18 ? '${m.substring(0, 18)}…' : m);
       }
       if (memJ != null) {
-        online = true;
         final remote = (memJ['items'] as List? ?? const [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
@@ -1512,11 +1580,17 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
           return owner == cid ||
               (owner.isEmpty && CharacterStore.I.isFirstCharacter);
         }).toList();
-        final texts = local.map((e) => e.text).toSet();
+        final texts = local
+            .map((e) => e.text.trim().replaceAll(RegExp(r'\s+'), ' '))
+            .toSet();
         count = local.length +
             remote
-                .where((e) => !texts.contains((e['text'] ?? '').toString()))
+                .where((e) => texts.add((e['text'] ?? '')
+                    .toString()
+                    .trim()
+                    .replaceAll(RegExp(r'\s+'), ' ')))
                 .length;
+        OurDaysCache.save(cid, remote);
         final ts = <int>[
           ...localTs,
           for (final e in remote) _memTs(e),
@@ -1532,13 +1606,11 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
         _memCount = count;
         _memRemoteKnown = memJ != null;
         _daysCount = days;
-        _online = online;
         _updatedAt = DateTime.now();
       });
     } catch (_) {
       if (mounted)
         setState(() {
-          _online = false;
           _mood = null;
           _updatedAt = DateTime.now();
         });
@@ -1568,6 +1640,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
     final time = t == null
         ? ''
         : ' · ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} 更新';
+    if (EngineStatus.I.isChecking) return '确认中 · 本机数据$time';
     return _online ? '已连接$time' : '离线 · 本机数据$time';
   }
 
@@ -1631,11 +1704,16 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
       body: SafeArea(
         bottom: false,
         child: AnimatedBuilder(
-          animation: Listenable.merge(
-              [CharacterStore.I, AppPrefs.I, ThemeController.I]),
+          animation: Listenable.merge([
+            CharacterStore.I,
+            AppPrefs.I,
+            ThemeController.I,
+            EngineStatus.I
+          ]),
           builder: (context, _) => RefreshIndicator(
               onRefresh: _refresh,
               child: ListView(
+                cacheExtent: 800,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
@@ -1738,7 +1816,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                                     const SizedBox(height: 4),
                                     Text(
                                         ch.sessionIds.isEmpty
-                                            ? '还没有聊天记录'
+                                            ? '还没有聊天记录，发一句就开始'
                                             : '和你聊过 ${ch.sessionIds.length} 个对话',
                                         style: const TextStyle(
                                             fontSize: 12,
@@ -1770,7 +1848,10 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(_online ? '此刻' : '此刻 · 离线，心情看不到',
+                        Text(
+                            _mood != null
+                                ? '此刻'
+                                : (_online ? '此刻 · 心情没拉到' : '此刻 · 离线，心情看不到'),
                             style: TextStyle(fontSize: 12, color: xi.muted)),
                         const SizedBox(height: 10),
                         Row(

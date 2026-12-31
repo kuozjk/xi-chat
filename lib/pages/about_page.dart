@@ -206,7 +206,7 @@ class _AboutPageState extends State<AboutPage> {
                 const TideCapsuleTag('版本 $kAppVersion'),
                 const SizedBox(height: XiSpace.md),
                 Text(
-                  '本地聊天客户端，陪你说说话，也帮你把事办了。\n回复由你配置的模型生成，不代表真实人物。',
+                  XiBrand.intro,
                   textAlign: TextAlign.center,
                   style: TextStyle(
                       fontSize: XiType.bodySmall, color: xi.muted, height: 1.55),

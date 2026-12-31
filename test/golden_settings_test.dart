@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/settings_page.dart';
+import 'package:xi_chat/widgets/glass.dart';
+import 'package:xi_chat/widgets/tide.dart';
 import 'package:xi_chat/xi_paths.dart';
 
 void main() {
@@ -44,12 +46,12 @@ void main() {
     final base = xiTheme(true);
     return base.copyWith(
       chipTheme: base.chipTheme.copyWith(
-          labelStyle: base.chipTheme.labelStyle
-              ?.copyWith(fontFamily: 'NotoSansCJK')),
+          labelStyle:
+              base.chipTheme.labelStyle?.copyWith(fontFamily: 'NotoSansCJK')),
       textTheme: base.textTheme.apply(fontFamily: 'NotoSansCJK'),
       dialogTheme: base.dialogTheme.copyWith(
-        titleTextStyle:
-            base.dialogTheme.titleTextStyle?.copyWith(fontFamily: 'NotoSansCJK'),
+        titleTextStyle: base.dialogTheme.titleTextStyle
+            ?.copyWith(fontFamily: 'NotoSansCJK'),
         contentTextStyle: base.dialogTheme.contentTextStyle
             ?.copyWith(fontFamily: 'NotoSansCJK'),
       ),
@@ -90,9 +92,18 @@ void main() {
     expect(find.text('连上引擎后才能改'), findsOneWidget);
     final sw = tester.widgetList<Switch>(find.byType(Switch)).first;
     expect(sw.onChanged, isNull);
-    // 开关行与其它页统一：TideListTile + 裸 Switch，不再用大字号 SwitchListTile
+    // 开关行与语音/外观页统一：TideListTile + XiSwitch（47×29），
+    // 不再用原生 Switch（52×32 偏大）或大字号 SwitchListTile
     expect(find.byType(SwitchListTile), findsNothing);
-    expect(find.byType(Switch), findsNWidgets(4));
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byType(XiSwitch), findsNWidgets(4));
+    for (final e in find.byType(XiSwitch).evaluate()) {
+      expect(tester.getSize(find.byWidget(e.widget)),
+          const Size(XiControl.switchWidth, XiControl.switchHeight));
+    }
+    // 图标圆底与其它页一档
+    expect(tester.getSize(find.byType(TideIconCircle).first),
+        const Size(XiControl.iconCircle, XiControl.iconCircle));
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings.png');
     await disposePage(tester);
   });
@@ -107,12 +118,14 @@ void main() {
     await tester.tap(find.text('文件、插件与任务'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('插件与技能'), findsOneWidget);
-    await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings-folds.png');
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/settings-folds.png');
     // 恢复先确认，不直接选文件
     await tester.scrollUntilVisible(find.text('导入 / 从备份恢复'), 300);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('导入 / 从备份恢复'));
-    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 800)));
+    await tester
+        .runAsync(() => Future.delayed(const Duration(milliseconds: 800)));
     await tester.pump(const Duration(milliseconds: 400));
     // 新流程：选文件→预览→导入。测试环境没选文件器，应说人话不崩、不假恢复
     final explained = find.textContaining('没选文件').evaluate().isNotEmpty ||
@@ -120,7 +133,8 @@ void main() {
         find.textContaining('导入').evaluate().isNotEmpty;
     expect(explained, isTrue);
     await tester.pump(const Duration(milliseconds: 600));
-    await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings-restore.png');
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/settings-restore.png');
     await disposePage(tester);
   });
 }

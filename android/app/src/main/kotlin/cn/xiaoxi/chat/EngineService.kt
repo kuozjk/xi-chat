@@ -81,7 +81,7 @@ class EngineService : Service() {
 
     private fun makeChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            val ch = NotificationChannel("xi-engine", "XiCore运行环境", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel("xi-engine", "XiCore 运行环境", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
     }
@@ -95,7 +95,7 @@ class EngineService : Service() {
         else Notification.Builder(this)
         return b.setContentTitle("XiCore")
             .setContentText(text)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_tide_x)
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
@@ -358,7 +358,7 @@ class EngineService : Service() {
                 if (healthy) {
                     writeFails(0)
                     engineRestarts = 0
-                    setText(if (safeMode) "引擎已就绪（安全模式，端口 $port）" else "引擎已就绪（端口 $port）")
+                    setText(if (safeMode) "已就绪（安全模式）" else "已就绪")
                 } else if (!stopping && p.isAlive) {
                     writeFails(readFails() + 1)
                     setText("引擎启动超时：两分钟还没响应，可在 设置 → 引擎 里重启")

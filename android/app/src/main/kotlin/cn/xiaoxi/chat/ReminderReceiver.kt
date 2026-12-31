@@ -237,7 +237,7 @@ fun xiRemNotify(ctx: Context, title: String, id: String) {
     )
     val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, "xi-remind-v2")
     else Notification.Builder(ctx)
-    val n = b.setContentTitle(title).setContentText("到点了").setSmallIcon(R.drawable.ic_launcher)
+    val n = b.setContentTitle(title).setContentText("到点了").setSmallIcon(R.drawable.ic_stat_tide_x)
         .setContentIntent(pi).setAutoCancel(true).build()
     try { nm.notify(notifyId, n) } catch (_: Exception) {}
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import '../widgets/tr_text.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
+import '../memory/local_memory.dart';
 import '../picker/xi_picker.dart';
 import '../backup/import_export_ui.dart';
 import '../theme/tokens.dart';
@@ -210,8 +211,12 @@ class CharactersPage extends StatelessWidget {
     );
   }
 
-  String _metaOf(CharacterProfile ch) =>
-      '${ch.template.name} · ${voiceLabelOf(ch.voiceId)}';
+  String _metaOf(CharacterProfile ch) {
+    final memory = '记忆 ${LocalMemoryStore.forCharacter(ch.id).length} 条';
+    return ch.templateId == 'blank'
+        ? '${voiceLabelOf(ch.voiceId)} · $memory'
+        : '${ch.template.name} · ${voiceLabelOf(ch.voiceId)} · $memory';
+  }
 
   Widget _activeCard(BuildContext context, CharacterProfile ch) {
     final xi = context.xi;

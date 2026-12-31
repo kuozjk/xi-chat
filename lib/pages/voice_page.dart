@@ -1,6 +1,7 @@
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
+import '../api/engine_status.dart';
 import '../audio/xi_audio.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
@@ -20,47 +21,61 @@ class _VoicePageState extends State<VoicePage> {
   Map<String, dynamic>? _vc;
   bool _playing = false;
   bool _loading = true;
-  bool _offline = false;
+  // 连接状态只认 EngineStatus；_stale 表示引擎声音配置没拉到、是本机设置。
+  bool get _offline => EngineStatus.I.isOffline;
+  bool _stale = true;
+  bool _fetching = false;
 
   @override
   void initState() {
     super.initState();
+    EngineStatus.I.addListener(_onEngineStatus);
     _load();
+  }
+
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_fetching) _load();
   }
 
   @override
   void dispose() {
+    EngineStatus.I.removeListener(_onEngineStatus);
     // 离开页面就停试听，不留后台朗读
     XiAudio.stop();
     super.dispose();
   }
 
   Future<void> _load() async {
+    if (_fetching) return;
+    _fetching = true;
+    try {
+      await _loadInner();
+    } finally {
+      _fetching = false;
+    }
+  }
+
+  Future<void> _loadInner() async {
     if (mounted) setState(() => _loading = true);
     try {
       await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
     } catch (_) {}
     if (!mounted) return;
-    if (!XiApi.I.loggedIn) {
-      setState(() {
-        _loading = false;
-        _offline = true;
-      });
-      return;
-    }
     try {
       final j = await XiApi.I.voice();
       if (!mounted) return;
       setState(() {
         _vc = j;
         _loading = false;
-        _offline = false;
+        _stale = false;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _offline = true;
+        _stale = true;
       });
     }
   }
@@ -277,7 +292,7 @@ class _VoicePageState extends State<VoicePage> {
               else
                 field('模型', modelCtl, '如 whisper-1'),
               const SizedBox(height: XiSpace.md),
-              field('钥匙（API Key）', keyCtl, '留空保留原来的', obscure: true),
+              field('钥匙', keyCtl, '留空保留原来的', obscure: true),
               const SizedBox(height: XiSpace.md),
               TidePillButton(
                   label: busy ? '真发一小段试着…' : '真发一小段试试',
@@ -363,12 +378,15 @@ class _VoicePageState extends State<VoicePage> {
     return TideCard(
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
       child: Row(children: [
-        TideCapsuleTag(_loading ? '连接中…' : '离线 · 本机设置',
-            icon: _loading
+        TideCapsuleTag(
+            EngineStatus.I.isChecking
+                ? '连接中…'
+                : (_offline ? '离线 · 本机设置' : '已连接 · 本机设置'),
+            icon: EngineStatus.I.isChecking
                 ? Icons.hourglass_empty_rounded
                 : Icons.cloud_off_outlined),
         const Spacer(),
-        if (_offline && !_loading)
+        if ((_offline || _stale) && !_loading)
           TidePillButton(
               label: '重试', primary: false, small: true, onTap: _load),
       ]),
@@ -396,7 +414,7 @@ class _VoicePageState extends State<VoicePage> {
             padding: const EdgeInsets.fromLTRB(
                 XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
             children: [
-              if (_loading || _offline) ...[
+              if (_loading || _offline || _stale) ...[
                 _statusBanner(),
                 const SizedBox(height: XiSpace.md),
               ],
@@ -408,7 +426,7 @@ class _VoicePageState extends State<VoicePage> {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   _tile(
-                    icon: Icons.phone_android_rounded,
+                    icon: Icons.smartphone_outlined,
                     title: '手机自带声音',
                     subtitle: '不用联网，马上能用',
                     selected: p.ttsMode == 'system',
@@ -433,7 +451,7 @@ class _VoicePageState extends State<VoicePage> {
                   ),
                   _div(),
                   _tile(
-                    icon: Icons.auto_awesome_rounded,
+                    icon: Icons.auto_awesome_outlined,
                     title: 'DeepSeek 声音',
                     subtitle: '用你的 DeepSeek 账号朗读',
                     selected: p.ttsMode == 'deepseek',
@@ -442,7 +460,7 @@ class _VoicePageState extends State<VoicePage> {
                   if (customVoiceOn) ...[
                     _div(),
                     _tile(
-                      icon: Icons.settings_voice_rounded,
+                      icon: Icons.settings_voice_outlined,
                       title: '自定义声音',
                       subtitle: customVoiceName(
                                   CharacterStore.I.profile.voiceId)
@@ -502,7 +520,7 @@ class _VoicePageState extends State<VoicePage> {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   _tile(
-                    icon: Icons.auto_mode_rounded,
+                    icon: Icons.auto_mode_outlined,
                     title: '自动识别',
                     subtitle: '按住说话，自动转成文字',
                     selected: !customHearOn,
@@ -577,7 +595,13 @@ class _VoicePageState extends State<VoicePage> {
                               ('ja', '日本語'),
                             ])
                               ChoiceChip(
-                                label: Text(e.$2),
+                                label: Text(e.$2,
+                                    style: const TextStyle(
+                                        fontSize: XiType.label)),
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                showCheckmark: false,
                                 selected: p.asrLang == e.$1,
                                 onSelected: (_) => p.setAsrLang(e.$1),
                               ),
@@ -600,8 +624,8 @@ class _VoicePageState extends State<VoicePage> {
                   _switchTile(Icons.front_hand_outlined, '你说话时角色停下',
                       '按住说话，角色就不念了', p.callBargeIn, p.setCallBargeIn),
                   _div(),
-                  _switchTile(Icons.chat_bubble_outline_rounded, '回得短一点',
-                      '像聊天一样，不念长篇', p.callSpeakShort, p.setCallSpeakShort),
+                  _switchTile(Icons.forum_outlined, '回得短一点', '像聊天一样，不念长篇',
+                      p.callSpeakShort, p.setCallSpeakShort),
                   _div(),
                   _switchTile(Icons.volume_up_outlined, '默认免提', '进来就外放',
                       p.callHandsFree, p.setCallHandsFree),
@@ -617,6 +641,7 @@ class _VoicePageState extends State<VoicePage> {
                 child: ExpansionTile(
                   shape: const Border(),
                   collapsedShape: const Border(),
+                  dense: true,
                   tilePadding: const EdgeInsets.symmetric(horizontal: 14),
                   childrenPadding: EdgeInsets.zero,
                   leading: TideIconCircle(
@@ -632,7 +657,7 @@ class _VoicePageState extends State<VoicePage> {
                           TextStyle(fontSize: XiType.caption, color: xi.muted)),
                   children: [
                     _tile(
-                      icon: Icons.settings_voice_rounded,
+                      icon: Icons.settings_voice_outlined,
                       title: '自定义声音',
                       subtitle: (tts['baseURL'] ?? '').toString().isEmpty
                           ? '还没配，点这里填'

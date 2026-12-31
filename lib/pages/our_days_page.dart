@@ -1,6 +1,7 @@
 import '../widgets/tr_text.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../api/engine_status.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
 import '../our_days/our_days_cache.dart';
@@ -20,8 +21,10 @@ class OurDaysPage extends StatefulWidget {
 
 class _OurDaysPageState extends State<OurDaysPage> {
   List<Map<String, dynamic>> _items = const [];
-  bool _online = false;
-  bool _checked = false;
+  // 连接状态只认 EngineStatus；_stale 表示下面是本机回忆、没拉到最新。
+  bool get _online => EngineStatus.I.isConnected;
+  bool get _checked => EngineStatus.I.isChecked;
+  bool _stale = true;
   bool _busy = false;
   String _loadedCharacterId = '';
 
@@ -29,12 +32,20 @@ class _OurDaysPageState extends State<OurDaysPage> {
   void initState() {
     super.initState();
     CharacterStore.I.addListener(_onCharacterChanged);
+    EngineStatus.I.addListener(_onEngineStatus);
     _init();
+  }
+
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_busy) _load();
   }
 
   @override
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
+    EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }
 
@@ -64,8 +75,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
     if (!mounted || cid != CharacterStore.I.profile.id) return;
     setState(() {
       _items = _merged(_localItems(cid), cached);
-      _online = false;
-      _checked = false;
+      _stale = true;
     });
     await _load();
   }
@@ -93,8 +103,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
       if (remote != null) {
         _items = _merged(_localItems(cid), remote);
       }
-      _online = remote != null;
-      _checked = true;
+      _stale = remote == null;
       _busy = false;
     });
     if (remote != null) OurDaysCache.save(cid, remote);
@@ -266,17 +275,13 @@ class _OurDaysPageState extends State<OurDaysPage> {
                 const SizedBox(height: XiSpace.md),
                 Row(children: [
                   TideCapsuleTag(
-                    !_checked
-                        ? '确认中'
-                        : _online
-                            ? '已连接'
-                            : '离线 · 本机回忆',
+                    EngineStatus.I.label(offlineSuffix: '本机回忆'),
                     filled: _online,
                     icon: _online
                         ? Icons.cloud_done_outlined
                         : Icons.cloud_off_outlined,
                   ),
-                  if (offline) ...[
+                  if (offline || (_online && _stale)) ...[
                     const Spacer(),
                     TidePillButton(
                       label: _busy ? '重试中…' : '重试',
@@ -288,6 +293,11 @@ class _OurDaysPageState extends State<OurDaysPage> {
               ],
             ),
           ),
+          if (_online && _stale) ...[
+            const SizedBox(height: XiSpace.sm),
+            Text('已连接，但回忆刚才没拉到，下面是本机回忆',
+                style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+          ],
           const SizedBox(height: XiSpace.lg),
           if (_items.isEmpty)
             TideCard(

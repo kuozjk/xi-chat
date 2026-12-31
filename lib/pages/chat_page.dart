@@ -8,6 +8,7 @@ import '../audio/xi_audio.dart';
 import '../audio/xi_notify.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
+import '../api/engine_status.dart';
 import '../chat/message_split.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
@@ -455,6 +456,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     XiNotify.unread.value = 0;
     _boundCharacterId = CharacterStore.I.profile.id;
     CharacterStore.I.addListener(_onCharacterChanged);
+    EngineStatus.I.addListener(_onEngineStatus);
     _restoreDraft();
     _boot();
   }
@@ -519,9 +521,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     });
   }
 
+  void _onEngineStatus() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
+    EngineStatus.I.removeListener(_onEngineStatus);
     XiNotify.chatOpen = false;
     WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
@@ -859,7 +866,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   style:
                       TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.text)),
               const SizedBox(height: 6),
-              Text('压缩只改“聊天上下文”，不会删长期记忆：人设、记忆、我们的日子、朋友圈都单独保存；开新聊天也共用同一份记忆。',
+              Text('压缩只改“聊天上下文”，不会删长期记忆：人设、记忆、我们的日子、动态都单独保存；开新聊天也共用同一份记忆。',
                   style: TextStyle(
                       fontSize: 12, height: 1.4, color: ctx.xi.muted)),
               const SizedBox(height: 6),
@@ -1547,7 +1554,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         s.contains('unreachable')) {
       return (
         '连不上模型服务（网络不通或服务没开）',
-        '看看网络，或去「模型」里换个渠道；也可以点重试',
+        '看看网络，或去「模型」里换一家；也可以点重试',
       );
     }
     if (s.contains('401') ||
@@ -1556,7 +1563,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         s.contains('invalid api key') ||
         s.contains('no api key') ||
         s.contains('authentication')) {
-      return ('API Key 不对或过期了', '去「模型」里检查或重新填一下 Key');
+      return ('钥匙不对或过期了', '去「模型」里检查或重新填一下钥匙');
     }
     if (s.contains('429') ||
         s.contains('rate limit') ||
@@ -1564,7 +1571,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         s.contains('insufficient') ||
         s.contains('balance') ||
         s.contains('too many')) {
-      return ('额度用完或被限流了', '等一会儿再试，或去「模型」里换个渠道');
+      return ('额度用完或被限流了', '等一会儿再试，或去「模型」里换一家');
     }
     if (s.contains('500') ||
         s.contains('502') ||
@@ -1585,7 +1592,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             s.contains('safety'))) {
       return ('内容被模型拒绝了', '换个说法再试');
     }
-    return ('模型这次没回复成功', '可以重试，或去「模型」里换个渠道');
+    return ('模型这次没回复成功', '可以重试，或去「模型」里换一家');
   }
 
   void _onEvent(Map<String, dynamic> ev, int gen, String characterId) {
@@ -2352,6 +2359,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       context: context,
       builder: (ctx) => SafeArea(
         child: ListView(
+          cacheExtent: 800,
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
           children: [
@@ -2873,18 +2881,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  /// 顶栏状态胶囊：离线/等待引擎优先于 loggedIn，不假在线。
+  /// 顶栏状态胶囊：连接状态只认 EngineStatus，有 cookie 不等于已连接。
   (String, Color, IconData) _statusCapsule(bool typing) {
     final xi = context.xi;
     if (_recording) return ('正在听…', xi.danger, Icons.mic_rounded);
     if (_sessionBlocked)
-      return ('离线 · 未连上会话', xi.danger, Icons.wifi_off_rounded);
-    if (_offline) return ('离线 · 重连中', xi.danger, Icons.wifi_off_rounded);
+      return ('离线 · 会话还没连上', xi.danger, Icons.wifi_off_rounded);
+    if (_offline || EngineStatus.I.isOffline)
+      return ('离线 · 重连中', xi.danger, Icons.wifi_off_rounded);
     if (_engineWaiting) return ('引擎启动中', xi.muted, Icons.hourglass_top_rounded);
     if (_stopping) return ('正在停下…', xi.muted, Icons.stop_circle_outlined);
     if (typing) return ('正在输入…', xi.primary, Icons.more_horiz_rounded);
-    if (XiApi.I.loggedIn) return ('已连接', XiBrand.mint, Icons.circle);
-    return ('未连接', xi.muted, Icons.circle_outlined);
+    if (EngineStatus.I.isConnected) return ('已连接', XiBrand.mint, Icons.circle);
+    if (EngineStatus.I.isChecking)
+      return ('连接中', xi.muted, Icons.hourglass_top_rounded);
+    return ('还没连上', xi.muted, Icons.circle_outlined);
   }
 
   /// 右上菜单项：圆底图标 + 统一字号/间距，状态用胶囊标在右侧。
@@ -3177,6 +3188,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             child: Text('和${CharacterStore.I.profile.name}说句话吧',
                                 style: TextStyle(color: context.xi.muted)))
                         : ListView.builder(
+                            cacheExtent: 800,
                             controller: _scroll,
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 12),

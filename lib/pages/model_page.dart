@@ -2,6 +2,7 @@ import 'dart:async';
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
+import '../api/engine_status.dart';
 import '../api/model_provider.dart';
 import '../api/local_model_store.dart';
 import '../audio/xi_audio.dart';
@@ -34,8 +35,18 @@ class _ModelPageState extends State<ModelPage> {
 
   @override
   void dispose() {
+    EngineStatus.I.removeListener(_onEngineStatus);
     _scroll.dispose();
     super.dispose();
+  }
+
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    // 刚连上而本页还停在离线配模型：自动拉引擎模型列表。
+    if (EngineStatus.I.isConnected && _error.isNotEmpty && !_fetching) {
+      _load();
+    }
   }
 
   /// 高级区点一家主服务：回到顶部表单选它，不再开第二套填钥匙。
@@ -50,10 +61,23 @@ class _ModelPageState extends State<ModelPage> {
   @override
   void initState() {
     super.initState();
+    EngineStatus.I.addListener(_onEngineStatus);
     _load();
   }
 
+  bool _fetching = false;
+
   Future<void> _load() async {
+    if (_fetching) return;
+    _fetching = true;
+    try {
+      await _loadInner();
+    } finally {
+      _fetching = false;
+    }
+  }
+
+  Future<void> _loadInner() async {
     final local = await LocalModelStore.load();
     if (mounted && local != null) _localConfig = local.$1;
     try {
@@ -248,7 +272,8 @@ class _ModelPageState extends State<ModelPage> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         decoration: BoxDecoration(
           gradient:
               selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
@@ -474,9 +499,13 @@ class _ModelPageState extends State<ModelPage> {
                       Text('思考深度',
                           style: TextStyle(fontSize: 12, color: xi.muted)),
                       const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
+                      GridView.count(
+                        crossAxisCount: 3,
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        childAspectRatio: 2.9,
                         children: [
                           for (final e in effortChoices)
                             _effortChip(ctx, e.$2, e.$1 == selEffort,
@@ -1015,7 +1044,7 @@ class _ModelPageState extends State<ModelPage> {
                         ),
                         const SizedBox(height: 6),
                         TidePillButton(
-                            label: '确定',
+                            label: '就这样',
                             small: true,
                             onTap: () async {
                               try {
@@ -1173,11 +1202,20 @@ class _ModelPageState extends State<ModelPage> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
                     Row(children: [
-                      const TideCapsuleTag('确认中 · 本机配置',
-                          icon: Icons.cloud_off_outlined),
+                      TideCapsuleTag(
+                          EngineStatus.I.isChecking
+                              ? '确认中 · 本机配置'
+                              : EngineStatus.I.label(offlineSuffix: '本机配置'),
+                          filled: EngineStatus.I.isConnected,
+                          icon: EngineStatus.I.isConnected
+                              ? Icons.cloud_done_outlined
+                              : Icons.cloud_off_outlined),
                       const SizedBox(width: 8),
                       Expanded(
-                          child: Text('正在确认引擎连接，可以先在这里配模型。',
+                          child: Text(
+                              EngineStatus.I.isConnected
+                                  ? '已连接，正在拉模型列表，可以先在这里配模型。'
+                                  : '正在确认引擎连接，可以先在这里配模型。',
                               style: TextStyle(fontSize: 12, color: xi.muted))),
                     ]),
                     const SizedBox(height: 14),
@@ -1187,12 +1225,16 @@ class _ModelPageState extends State<ModelPage> {
                 ? ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     children: [
-                        Text(_error, style: TextStyle(color: xi.muted)),
+                        Text(
+                            EngineStatus.I.isConnected
+                                ? '已连接，但模型列表刚才没拉到，下面是本机配置。$_error'
+                                : _error,
+                            style: TextStyle(color: xi.muted)),
                         const SizedBox(height: 14),
                         _OfflineModelForm(key: _formKey, onSaved: _load),
                         const SizedBox(height: 12),
                         TidePillButton(
-                            label: '重新连接引擎', small: true, onTap: _load),
+                            label: '重试连接', small: true, onTap: _load),
                       ])
                 : ListView(
                     controller: _scroll,
@@ -1688,7 +1730,8 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
         decoration: BoxDecoration(
           gradient:
               selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
@@ -1697,10 +1740,161 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
           border: Border.all(color: selected ? Colors.transparent : xi.line),
         ),
         child: Text(label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(
                 fontSize: 13,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                 color: selected ? xi.onMine : xi.text)),
+      ),
+    );
+  }
+
+  /// 等宽网格：胶囊大小一致、换行整齐，不再长短不一乱排。
+  Widget _capsuleGrid(List<Widget> children,
+      {int columns = 3, double aspect = 3.2}) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i += columns) {
+      final slice = children.skip(i).take(columns).toList();
+      rows.add(Row(children: [
+        for (var j = 0; j < columns; j++) ...[
+          if (j > 0) const SizedBox(width: 8),
+          Expanded(
+              child: j < slice.length
+                  ? SizedBox(height: 40, child: slice[j])
+                  : const SizedBox(height: 40)),
+        ],
+      ]));
+      if (i + columns < children.length) rows.add(const SizedBox(height: 8));
+    }
+    return Column(children: rows);
+  }
+
+  /// 思考深度：一排分段控件，等宽一段，不换行。
+  Widget _effortSegmented(ModelOption? curOpt) {
+    final xi = context.xi;
+    final choices = effortChoicesForOption(curOpt);
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+          color: xi.soft, borderRadius: BorderRadius.circular(999)),
+      child: Row(children: [
+        for (final e in choices)
+          Expanded(
+            child: GestureDetector(
+              onTap: () => setState(() => _effort = e.$1),
+              child: Container(
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  gradient: e.$1 == _effort
+                      ? LinearGradient(colors: [xi.primary, xi.accent])
+                      : null,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                    e.$2
+                        .replaceFirst('跟随默认', '默认')
+                        .replaceAll('（', '·')
+                        .replaceAll('）', ''),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            e.$1 == _effort ? FontWeight.w700 : FontWeight.w400,
+                        color: e.$1 == _effort ? xi.onMine : xi.muted)),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  /// 模型选择底部弹层：模型卡片列表，深色科技玻璃。
+  Future<void> _pickModelSheet(List<ModelOption> models) async {
+    final xi = context.xi;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+        decoration: BoxDecoration(
+          color: xi.surface,
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: xi.line),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                  color: xi.line, borderRadius: BorderRadius.circular(999))),
+          const SizedBox(height: 14),
+          Row(children: [
+            const Text('选择模型',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            const Spacer(),
+            Text('${models.length} 个',
+                style: TextStyle(fontSize: 12, color: xi.muted)),
+          ]),
+          const SizedBox(height: 12),
+          Flexible(
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: models.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (_, i) {
+                final m = models[i];
+                final selected = m.id == _model.text.trim();
+                return GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _model.text = m.id;
+                      if (_effort.isNotEmpty && !m.efforts.contains(_effort)) {
+                        _effort = '';
+                      }
+                    });
+                    Navigator.pop(ctx);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: xi.soft,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                          color: selected ? xi.primary : xi.line,
+                          width: selected ? 1.5 : 1),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.auto_awesome_rounded,
+                          size: 18, color: selected ? xi.primary : xi.muted),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(m.displayName,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600)),
+                            Text(m.id,
+                                style:
+                                    TextStyle(fontSize: 11, color: xi.muted)),
+                          ])),
+                      if (selected)
+                        Icon(Icons.check_circle_rounded,
+                            size: 20, color: xi.accent),
+                    ]),
+                  ),
+                );
+              },
+            ),
+          ),
+        ]),
       ),
     );
   }
@@ -1721,53 +1915,48 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
       Text('选一家、填你的钥匙，一步保存。钥匙只加密存在这台手机。',
           style: TextStyle(fontSize: 12, color: xi.muted)),
       const SizedBox(height: 14),
-      Wrap(spacing: 8, runSpacing: 8, children: [
+      _capsuleGrid([
         for (final p in kModelProviders)
           _capsule(p.name, p.id == _providerId, () => selectProvider(p.id)),
-      ]),
+      ], columns: 2, aspect: 3.8),
       const SizedBox(height: 14),
-      Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-            color: xi.soft, borderRadius: BorderRadius.circular(24)),
-        child: Row(children: [
-          Icon(Icons.auto_awesome_rounded, size: 18, color: xi.primary),
-          const SizedBox(width: 8),
-          Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(
-                    _model.text.isEmpty
-                        ? '自定义模型'
-                        : (curOpt?.displayName ?? _model.text.trim()),
-                    style: const TextStyle(fontWeight: FontWeight.w600)),
-                if (_model.text.isNotEmpty)
-                  Text(_model.text.trim(),
-                      style: TextStyle(fontSize: 11, color: xi.muted)),
-              ])),
-          Text(preset.name, style: TextStyle(fontSize: 12, color: xi.muted)),
-        ]),
+      GestureDetector(
+        onTap: () =>
+            _pickModelSheet(_fetched.isNotEmpty ? _fetched : preset.models),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+              color: xi.soft,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: xi.line)),
+          child: Row(children: [
+            Icon(Icons.auto_awesome_rounded, size: 18, color: xi.primary),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(
+                      _model.text.isEmpty
+                          ? '自定义模型'
+                          : (curOpt?.displayName ?? _model.text.trim()),
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                  if (_model.text.isNotEmpty)
+                    Text(_model.text.trim(),
+                        style: TextStyle(fontSize: 11, color: xi.muted)),
+                ])),
+            Text('换模型', style: TextStyle(fontSize: 12, color: xi.primary)),
+            Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: xi.muted),
+          ]),
+        ),
       ),
-      const SizedBox(height: 12),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final m in (_fetched.isNotEmpty ? _fetched : preset.models))
-          _capsule(
-              m.displayName,
-              m.id == _model.text.trim(),
-              () => setState(() {
-                    _model.text = m.id;
-                    if (_effort.isNotEmpty && !m.efforts.contains(_effort))
-                      _effort = '';
-                  })),
-      ]),
       if (preset.models.isNotEmpty)
         Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
                 _fetched.isNotEmpty
-                    ? '上面是你钥匙能用的真实模型'
+                    ? '点上面卡片换模型，都是你钥匙能用的真实模型'
                     : '预置真实模型，填钥匙点测试连接拉你能用的列表',
                 style: TextStyle(fontSize: 11, color: xi.muted))),
       const SizedBox(height: 12),
@@ -1791,10 +1980,7 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
             child: Text('这家没返回这个模型的档位，只跟随默认，不乱猜',
                 style: TextStyle(fontSize: 11, color: xi.muted))),
       const SizedBox(height: 6),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final e in effortChoicesForOption(curOpt))
-          _capsule(e.$2, e.$1 == _effort, () => setState(() => _effort = e.$1)),
-      ]),
+      _effortSegmented(curOpt),
       const SizedBox(height: 10),
       Align(
         alignment: Alignment.centerLeft,

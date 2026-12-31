@@ -191,7 +191,7 @@ public final class PhoneBridge {
                 : PendingIntent.FLAG_UPDATE_CURRENT;
             PendingIntent pending = PendingIntent.getActivity(appContext, 4301, open, flags);
             Notification.Builder b = new Notification.Builder(appContext);
-            b.setSmallIcon(R.drawable.ic_launcher)
+            b.setSmallIcon(R.drawable.ic_stat_tide_x)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(ongoing)
@@ -366,19 +366,19 @@ public final class PhoneBridge {
             text = "手机操控在 App 里是关着的，需要你在『生活助手 → 手机操控』里打开允许开关";
             error = true;
         } else if ("screen".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
-            text = "当前应用在敏感名单里，小汐不碰（可以在生活助手页的『敏感 App 黑名单』里调整）";
+            text = "当前应用在敏感名单里，XiCore 不碰（可以在生活助手页的『敏感 App 黑名单』里调整）";
             error = true;
         } else if ("tap".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
-            text = "当前应用在敏感名单里，小汐不碰";
+            text = "当前应用在敏感名单里，XiCore 不碰";
             error = true;
         } else if ("type".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
-            text = "当前应用在敏感名单里，小汐不碰";
+            text = "当前应用在敏感名单里，XiCore 不碰";
             error = true;
         } else if ("screenshot".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
-            text = "当前应用在敏感名单里，小汐不碰";
+            text = "当前应用在敏感名单里，XiCore 不碰";
             error = true;
         } else if ("back".equals(name) && phoneBlocked(appContext, XiaoxiAccessibilityService.getLatestPackage())) {
-            text = "当前应用在敏感名单里，小汐不碰";
+            text = "当前应用在敏感名单里，XiCore 不碰";
             error = true;
         } else if ("screenshot".equals(name)) {
             final String[] pathOut = new String[1];
@@ -427,7 +427,7 @@ public final class PhoneBridge {
         } else if ("open".equals(name)) {
             String pkg = args.optString("package", "");
             if (phoneBlocked(appContext, pkg)) {
-                text = "这个应用在敏感名单里，小汐不打开（可以在生活助手页的『敏感 App 黑名单』里调整）";
+                text = "这个应用在敏感名单里，XiCore 不打开（可以在生活助手页的『敏感 App 黑名单』里调整）";
                 error = true;
             } else {
                 String r = XiaoxiAccessibilityService.openApp(appContext, pkg);

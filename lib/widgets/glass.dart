@@ -150,7 +150,7 @@ class GlassBlur extends StatelessWidget {
       return ClipRRect(borderRadius: r, child: body);
     }
     // 模糊克制：上限 14 且独立重绘层，滚动内容不跟着重绘
-    final sigma = blur.clamp(0.0, 8.0);
+    final sigma = blur.clamp(0.0, 5.0); // 真机滚动：模糊上限再降
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: r,
@@ -174,22 +174,7 @@ Future<T?> showGlassDialog<T>({
     barrierDismissible: barrierDismissible,
     barrierColor: XiBrand.scrim,
     builder: (ctx) {
-      final disable =
-          MediaQuery.of(ctx).disableAnimations || AppPrefs.I.reduceMotion;
-      if (disable) return builder(ctx);
-      return Stack(
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                child: const ColoredBox(color: Colors.transparent),
-              ),
-            ),
-          ),
-          builder(ctx),
-        ],
-      );
+      return builder(ctx); // 不做全屏背景模糊，真机更顺
     },
   );
 }
@@ -499,8 +484,9 @@ PopupMenuItem<T> xiPopupMenuItem<T>({
   );
 }
 
-/// 紧凑开关：原生 Switch 52×32 在胶囊行/弹窗里偏大，缩到约 47×29，
-/// 颜色/拇指图标走主题 switchTheme，全应用一处定义。
+/// 紧凑开关：原生 Switch 52×32 在列表行里偏大，统一缩到
+/// XiControl 一档（47×29），颜色/拇指图标走主题 switchTheme。
+/// 全应用只许用这个，不许页面里直接放原生 Switch。
 class XiSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
@@ -509,11 +495,15 @@ class XiSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 47,
-      height: 29,
+      width: XiControl.switchWidth,
+      height: XiControl.switchHeight,
       child: Transform.scale(
-        scale: 0.9,
-        child: Switch(value: value, onChanged: onChanged),
+        scale: XiControl.switchScale,
+        child: Switch(
+          value: value,
+          onChanged: onChanged,
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
       ),
     );
   }

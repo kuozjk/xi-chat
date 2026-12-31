@@ -1,6 +1,7 @@
 import '../widgets/tr_text.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../api/engine_status.dart';
 import '../plugins/plugins_cache.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -16,15 +17,29 @@ class PluginsPage extends StatefulWidget {
 class _PluginsPageState extends State<PluginsPage> {
   List<Map<String, dynamic>> _items = const [];
   List<Map<String, dynamic>> _skills = const [];
-  bool _online = false;
-  bool _checked = false;
+  bool get _online => EngineStatus.I.isConnected;
+  bool get _checked => EngineStatus.I.isChecked;
+  bool _stale = true; // 下面是本机记录
   bool _busy = false;
   final Set<String> _toggling = {};
 
   @override
   void initState() {
     super.initState();
+    EngineStatus.I.addListener(_onEngineStatus);
     _init();
+  }
+
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_busy) _load();
+  }
+
+  @override
+  void dispose() {
+    EngineStatus.I.removeListener(_onEngineStatus);
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -62,8 +77,7 @@ class _PluginsPageState extends State<PluginsPage> {
     setState(() {
       if (plugins != null) _items = _sortedPlugins(plugins!);
       if (skills != null) _skills = _sortedSkills(skills!);
-      _online = plugins != null;
-      _checked = true;
+      _stale = plugins == null || skills == null;
       _busy = false;
     });
     if (plugins != null || skills != null) {
@@ -130,7 +144,6 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
-
   Future<void> _toggleSkill(Map<String, dynamic> sk, bool enabled) async {
     final name = (sk['name'] ?? '').toString();
     final key = 'skill:$name';
@@ -176,8 +189,7 @@ class _PluginsPageState extends State<PluginsPage> {
           TidePillButton(
               label: '算了', primary: false, onTap: () => Navigator.pop(ctx)),
           TidePillButton(
-              label: '安装',
-              onTap: () => Navigator.pop(ctx, ctl.text.trim())),
+              label: '安装', onTap: () => Navigator.pop(ctx, ctl.text.trim())),
         ],
       ),
     );
@@ -187,13 +199,14 @@ class _PluginsPageState extends State<PluginsPage> {
     try {
       await XiApi.I.pluginInstall(spec);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('装好了，如没生效到引擎页重启一次')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('装好了，如没生效到引擎页重启一次')));
       await _load();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('没装上：${e is XiApiException ? e.message : '引擎还没连上'}')));
+            content:
+                Text('没装上：${e is XiApiException ? e.message : '引擎还没连上'}')));
       }
     }
   }
@@ -230,7 +243,8 @@ class _PluginsPageState extends State<PluginsPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text('没卸掉：${e is XiApiException ? e.message : '引擎还没连上'}')));
+            content:
+                Text('没卸掉：${e is XiApiException ? e.message : '引擎还没连上'}')));
       }
     }
   }
@@ -247,7 +261,9 @@ class _PluginsPageState extends State<PluginsPage> {
         content: Text([
           if (desc.isNotEmpty) desc,
           if (when.isNotEmpty) '什么时候用：$when',
-          sk['toggleable'] == true ? '开着时对话里会按需要自动调用；关掉就不用它。' : '这是内置技能，对话里自动调用，不能在这里关。',
+          sk['toggleable'] == true
+              ? '开着时对话里会按需要自动调用；关掉就不用它。'
+              : '这是内置技能，对话里自动调用，不能在这里关。',
         ].join('\n\n')),
         actions: [
           TidePillButton(
@@ -288,7 +304,9 @@ class _PluginsPageState extends State<PluginsPage> {
                     ),
                     const SizedBox(height: XiSpace.xs),
                     Text(
-                      offline ? '离线先看本机记录，连上才能开关' : '技能开着时在对话里自动调用',
+                      offline
+                          ? '离线先看本机记录，连上才能开关'
+                          : (_stale ? '已连接，但刚才没拉到最新，下面是本机记录' : '技能开着时在对话里自动调用'),
                       style:
                           TextStyle(fontSize: XiType.caption, color: xi.muted),
                     ),
@@ -299,14 +317,9 @@ class _PluginsPageState extends State<PluginsPage> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  TideCapsuleTag(
-                      !_checked
-                          ? '确认中'
-                          : _online
-                              ? '已连接'
-                              : '离线 · 本机记录',
+                  TideCapsuleTag(EngineStatus.I.label(offlineSuffix: '本机记录'),
                       filled: _online),
-                  if (offline) ...[
+                  if (offline || (_online && _stale)) ...[
                     const SizedBox(height: XiSpace.sm),
                     TidePillButton(
                         label: _busy ? '重试中…' : '重试',
@@ -330,7 +343,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),
           _group(
             xi,
-            emptyText: offline ? '本机还没有插件记录' : '还没有插件',
+            emptyText: (offline || _stale) ? '本机还没有插件记录' : '还没有插件',
             rows: [for (final p in _items) _pluginRow(xi, p)],
           ),
           TideSectionTitle('技能',
@@ -338,7 +351,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),
           _group(
             xi,
-            emptyText: offline ? '本机还没有技能记录' : '还没有技能',
+            emptyText: (offline || _stale) ? '本机还没有技能记录' : '还没有技能',
             rows: [for (final sk in _skills) _skillRow(xi, sk)],
           ),
         ],

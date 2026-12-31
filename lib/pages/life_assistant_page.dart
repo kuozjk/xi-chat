@@ -2,6 +2,8 @@ import 'dart:convert';
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
+import '../api/engine_status.dart';
 import '../audio/xi_audio.dart';
 import '../life/sensitive_apps.dart';
 import '../theme/app_prefs.dart';
@@ -43,6 +45,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    EngineStatus.I.addListener(_onEngineStatus);
     _loadReminders();
     _loadUsage();
     _loadNotif();
@@ -50,9 +53,16 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     _loadA11y();
   }
 
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _proactive == null) _loadProactive();
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }
 
@@ -284,6 +294,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   Future<void> _loadProactive() async {
     Map<String, dynamic>? cfg;
     try {
+      await XiAutoLogin.ensure();
       final j = await XiApi.I.proactive();
       final p = j['proactive'];
       cfg = p is Map ? Map<String, dynamic>.from(p) : null;

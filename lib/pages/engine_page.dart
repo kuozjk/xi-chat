@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../api/engine_status.dart';
+import '../api/xi_auto_login.dart';
 
 class EnginePage extends StatefulWidget {
   const EnginePage({super.key});
@@ -34,15 +36,21 @@ class _EnginePageState extends State<EnginePage> {
   @override
   void initState() {
     super.initState();
+    EngineStatus.I.addListener(_onEngineStatus);
     _refreshEngineStatus();
     // 状态实时：页面在就每秒拉一次，不在终态停表
     _enginePoll = Timer.periodic(
         const Duration(seconds: 1), (_) => _refreshEngineStatus());
   }
 
+  void _onEngineStatus() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _enginePoll?.cancel();
+    EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }
 
@@ -56,13 +64,22 @@ class _EnginePageState extends State<EnginePage> {
       final ts = lines.length > 1 ? int.tryParse(lines[1].trim()) : null;
       setState(() {
         if (s.isNotEmpty) _engineState = s;
-        _statusAt =
-            ts == null ? null : DateTime.fromMillisecondsSinceEpoch(ts);
+        _statusAt = ts == null ? null : DateTime.fromMillisecondsSinceEpoch(ts);
         _checkedAt = DateTime.now();
       });
+      // 进程就绪但还没连上：主动登录（3 秒节流），连上后各页同步翻状态。
+      final now = DateTime.now();
+      if ((s.contains('已就绪') || s.contains('已启动')) &&
+          !EngineStatus.I.isConnected &&
+          (_lastEnsureAt == null ||
+              now.difference(_lastEnsureAt!) > const Duration(seconds: 3))) {
+        _lastEnsureAt = now;
+        XiAutoLogin.ensure();
+      }
     } catch (_) {}
   }
 
+  DateTime? _lastEnsureAt;
 
   Future<void> _pickRootfs() async {
     try {
@@ -70,8 +87,8 @@ class _EnginePageState extends State<EnginePage> {
       if (!mounted) return;
       if (ok == true) {
         setState(() => _engineState = '正在读取所选的环境包…');
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('选好了，正在装运行环境，第一次要几分钟')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('选好了，正在装运行环境，第一次要几分钟')));
       }
     } catch (e) {
       if (mounted) {
@@ -102,6 +119,7 @@ class _EnginePageState extends State<EnginePage> {
     if (ok != true) return;
     try {
       await _ch.invokeMethod('restartEngine');
+      EngineStatus.I.reportOffline('引擎重启中');
       if (mounted) {
         setState(() => _engineState = '正在重启…');
         ScaffoldMessenger.of(context)
@@ -139,6 +157,7 @@ class _EnginePageState extends State<EnginePage> {
   Future<void> _stopEngine() async {
     try {
       await _ch.invokeMethod('stopEngine');
+      EngineStatus.I.reportOffline('本机引擎已停止');
       if (mounted) {
         setState(() => _engineState = '正在停止…');
         ScaffoldMessenger.of(context)
@@ -162,8 +181,25 @@ class _EnginePageState extends State<EnginePage> {
         _engineState.contains('超时') ||
         _engineState.contains('还没准备好');
     final stopped = _engineState.contains('已停止') || _engineState.contains('退出');
+    // 进程就绪 ≠ 已连上：连接状态只认 EngineStatus，分开说真话。
     final (icon, title, subtitle) = ready
-        ? (Icons.check_circle, '已就绪', '本机引擎正常，聊天可以直接用')
+        ? switch (EngineStatus.I.connection) {
+            EngineConnection.connected => (
+                Icons.check_circle,
+                '已就绪 · 已连接',
+                '本机引擎正常，聊天可以直接用'
+              ),
+            EngineConnection.checking => (
+                Icons.hourglass_top,
+                '运行中 · 连接中',
+                '引擎进程在跑，正在登录连接…'
+              ),
+            EngineConnection.offline => (
+                Icons.cloud_off_outlined,
+                '运行中 · 还没连上',
+                '引擎进程在跑，但还没连上${EngineStatus.I.reason.isEmpty ? '' : '：${EngineStatus.I.reason}'}，正在自动重试'
+              ),
+          }
         : failed
             ? (Icons.error_outline, '启动没成功', _engineState)
             : stopped
@@ -175,9 +211,8 @@ class _EnginePageState extends State<EnginePage> {
                   );
     String hhmm(DateTime t) =>
         '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}:${t.second.toString().padLeft(2, '0')}';
-    final age = _statusAt == null
-        ? null
-        : DateTime.now().difference(_statusAt!);
+    final age =
+        _statusAt == null ? null : DateTime.now().difference(_statusAt!);
     final timeText = _checkedAt == null
         ? '正在读状态…'
         : _statusAt == null
@@ -211,7 +246,7 @@ class _EnginePageState extends State<EnginePage> {
                           style: TextStyle(
                               fontSize: 13, color: xi.muted, height: 1.4)),
                     ])),
-                const TideCapsuleTag('3083'),
+                const TideCapsuleTag('本机运行'),
               ]),
               const SizedBox(height: 10),
               Row(children: [
@@ -242,7 +277,7 @@ class _EnginePageState extends State<EnginePage> {
                         onTap: (ready || _engineBusy) ? _stopEngine : null)),
               ]),
               const SizedBox(height: 10),
-              Text('不用选端口、不用输暗号，打开应用会自动启动。',
+              Text('不用设置，打开应用会自动启动。',
                   style: TextStyle(fontSize: 12, color: xi.muted)),
             ]),
           ),
@@ -286,17 +321,11 @@ class _EnginePageState extends State<EnginePage> {
                         style: TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
-                    Text(
-                        failed
-                            ? '引擎没起来多半是缺这个包，选一个就能装'
-                            : '一般不用管；引擎起不来时从这里重新选',
+                    Text(failed ? '引擎没起来多半是缺这个包，选一个就能装' : '一般不用管；引擎起不来时从这里重新选',
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ])),
               TidePillButton(
-                  label: '选择',
-                  small: true,
-                  primary: false,
-                  onTap: _pickRootfs),
+                  label: '选择', small: true, primary: false, onTap: _pickRootfs),
             ]),
           ),
         ],

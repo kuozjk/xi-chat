@@ -187,7 +187,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                           Container(width: 36, height: 3, decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), gradient: const LinearGradient(colors: [XiBrand.cyan, XiBrand.mint]))),
                           const SizedBox(height: 14),
                           Text(
-                            '陪你说说话，也帮你把事办了',
+                            XiBrand.tagline,
                             style: TextStyle(
                               color: xi.muted,
                               fontSize: 13,

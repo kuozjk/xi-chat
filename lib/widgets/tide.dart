@@ -73,7 +73,7 @@ class TideIconCircle extends StatelessWidget {
   const TideIconCircle({
     super.key,
     required this.child,
-    this.size = 34,
+    this.size = XiControl.iconCircle,
     this.background,
     this.foreground,
   });
@@ -218,25 +218,25 @@ class TideListTile extends StatelessWidget {
     final xi = context.xi;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(XiRadius.small),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         child: Row(
           children: [
             leading,
-            const SizedBox(width: 12),
+            const SizedBox(width: XiSpace.md),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(title,
                       style: TextStyle(
-                          fontSize: 14, fontWeight: FontWeight.w500, color: xi.text)),
+                          fontSize: XiType.body, fontWeight: FontWeight.w500, color: xi.text)),
                   if (subtitle != null && subtitle!.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: Text(subtitle!,
-                          style: TextStyle(fontSize: 11, color: xi.muted)),
+                          style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
                     ),
                 ],
               ),
@@ -245,11 +245,11 @@ class TideListTile extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(left: 8),
                 child: Text(trailingText!,
-                    style: TextStyle(fontSize: 12, color: xi.muted)),
+                    style: TextStyle(fontSize: XiType.label, color: xi.muted)),
               ),
             if (trailing != null) trailing!,
             if (onTap != null && showChevron)
-              Icon(Icons.chevron_right, size: 18, color: xi.muted),
+              Icon(Icons.chevron_right, size: XiIconSize.md, color: xi.muted),
           ],
         ),
       ),

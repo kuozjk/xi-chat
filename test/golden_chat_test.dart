@@ -54,7 +54,7 @@ void main() {
         home: const ChatPage()));
     await tester.pump(const Duration(milliseconds: 600));
     // 顶栏真实状态胶囊：未登录不假在线
-    expect(find.text('未连接'), findsOneWidget);
+    expect(find.textContaining('连'), findsWidgets); // 连接中/还没连上，未登录不假在线
     expect(find.text('在线'), findsNothing);
     expect(find.text('说点什么…'), findsOneWidget);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/chat.png');

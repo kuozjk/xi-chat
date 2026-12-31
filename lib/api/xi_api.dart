@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../xi_paths.dart';
 import 'engine_config.dart';
+import 'engine_status.dart';
 import 'dart:typed_data';
 
 /// API 错误分类：界面据此给人话提示和下一步，而不是无限转圈或甩原始异常。
@@ -87,6 +88,11 @@ class XiApi {
   static void debugSetBaseForTest(String? url) {
     _baseForTest = url != null;
     _base = url ?? EngineConfig.localBase;
+    // 换了引擎地址，旧连接状态和旧 cookie 都不算数，重新确认。
+    I._cookie = null;
+    I._restored = false;
+    I._restoreFuture = null;
+    EngineStatus.I.reset();
   }
 
   static bool get requiresPin => EngineConfig.requiresPin(_base);
@@ -101,16 +107,22 @@ class XiApi {
   bool get loggedIn => _cookie != null;
   String? get cookie => _cookie;
 
-  Future<void> _load() async {
+  /// 用存下的暗号重新登录（引擎重启后 cookie 失效、远程引擎恢复时用）。
+  /// 失败不清除现有 cookie：并发的另一次登录可能刚成功，
+  /// 旧失败把新 cookie 清掉正是各页状态对不上的竞态来源。
+  Future<bool> loginWithStoredPin() async {
     try {
       final j = jsonDecode(await _store.readAsString()) as Map<String, dynamic>;
       final pin = j['pin'] as String?;
-      if (pin != null && await login(pin)) return;
+      if (pin != null && pin.isNotEmpty) return login(pin);
     } catch (_) {}
-    _cookie = null;
+    return false;
   }
 
+  Future<void> _load() => loginWithStoredPin();
+
   Future<bool> login(String pin) async {
+    final startedAt = DateTime.now();
     try {
       final req = await _http
           .postUrl(Uri.parse('$_base/api/login'))
@@ -121,15 +133,24 @@ class XiApi {
       await res.transform(utf8.decoder).join().timeout(defaultTimeout);
       if (res.statusCode != 200) {
         lastError = XiApiException.fromStatus(res.statusCode, null).message;
+        if (!EngineStatus.I.isConnected) {
+          EngineStatus.I.reportOffline(lastError!,
+              requestStartedAt: startedAt);
+        }
         return false;
       }
       final sc = res.headers['set-cookie'];
       if (sc == null || sc.isEmpty) {
         lastError = '引擎没给登录凭据，可能还没准备好';
+        if (!EngineStatus.I.isConnected) {
+          EngineStatus.I.reportOffline(lastError!,
+              requestStartedAt: startedAt);
+        }
         return false;
       }
       _cookie = sc.first.split(';').first;
       lastError = null;
+      EngineStatus.I.reportConnected();
       try {
         await _store
             .writeAsString(jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
@@ -137,6 +158,9 @@ class XiApi {
       return true;
     } catch (e) {
       lastError = XiApiException.fromError(e).message;
+      if (!EngineStatus.I.isConnected) {
+        EngineStatus.I.reportOffline(lastError!, requestStartedAt: startedAt);
+      }
       return false;
     }
   }
@@ -158,16 +182,25 @@ class XiApi {
     }
   }
 
-  Future<void> restore() async {
-    try {
-      final s = (await _baseFile.readAsString()).trim();
-      final uri = Uri.tryParse(s);
-      final isLocal =
-          uri != null && (uri.host == '127.0.0.1' || uri.host == 'localhost');
-      if (s.startsWith('http') &&
-          !(isLocal && uri.port != EngineConfig.localPort)) _base = s;
-    } catch (_) {}
-    await _load();
+  bool _restored = false;
+  Future<void>? _restoreFuture;
+
+  /// 只恢复一次且并发合并。以前每页进门都 restore+重新登录，
+  /// 并发登录互相清 cookie/轮换会话，一页刚连上另一页就被打回离线。
+  Future<void> restore() {
+    if (_restored) return Future<void>.value();
+    return _restoreFuture ??= () async {
+      try {
+        final s = (await _baseFile.readAsString()).trim();
+        final uri = Uri.tryParse(s);
+        final isLocal =
+            uri != null && (uri.host == '127.0.0.1' || uri.host == 'localhost');
+        if (s.startsWith('http') &&
+            !(isLocal && uri.port != EngineConfig.localPort)) _base = s;
+      } catch (_) {}
+      await _load();
+      _restored = true;
+    }();
   }
 
   static Future<void> setBase(String url) async {
@@ -176,17 +209,60 @@ class XiApi {
       b = b.substring(0, b.length - 1);
     }
     _base = b;
+    // 换引擎：旧 cookie/旧状态作废，下次 ensure 重新登录确认。
+    I._cookie = null;
+    I._restored = true;
+    I._restoreFuture = null;
+    EngineStatus.I.reset();
     try {
       await XiPaths.file('xi_base.txt').writeAsString(b);
     } catch (_) {}
   }
 
+  /// 所有 API 请求的统一出口，也是 EngineStatus 的唯一喂养点：
+  /// 成功→已连接；连不上/未就绪/未登录→离线；单个接口业务报错
+  /// （引擎答话了）→仍是已连接，由那一页标注本机记录，不误报离线。
   Future<T> _guard<T>(Future<T> future, Duration timeout) async {
+    final startedAt = DateTime.now();
+    final sentCookie = _cookie;
     try {
-      return await future.timeout(timeout);
+      final v = await future.timeout(timeout);
+      lastError = null;
+      EngineStatus.I.reportConnected();
+      return v;
     } catch (e) {
       final err = XiApiException.fromError(e);
       lastError = err.message;
+      switch (err.kind) {
+        case XiErrorKind.server:
+          // 带 cookie 的请求拿到 500/402/429/业务 ok:false：引擎在且
+          // 认这个会话，只是这件事没成，不算离线。没带 cookie 的报错
+          // （还没登录/连的不是引擎）不算连上。
+          if (sentCookie != null) {
+            EngineStatus.I.reportConnected();
+          } else {
+            EngineStatus.I
+                .reportOffline(err.message, requestStartedAt: startedAt);
+          }
+        case XiErrorKind.unauthorized:
+          // cookie 已失效：只清这次请求用的那份，不误清并发新登录的。
+          if (sentCookie != null && _cookie == sentCookie) _cookie = null;
+          EngineStatus.I
+              .reportOffline(err.message, requestStartedAt: startedAt);
+        case XiErrorKind.timeout:
+          // 长任务（生成/上传/导出）超时多半是活太重，不等于引擎离线；
+          // 普通请求超时才判离线。
+          if (timeout <= const Duration(seconds: 20)) {
+            EngineStatus.I
+                .reportOffline(err.message, requestStartedAt: startedAt);
+          }
+        case XiErrorKind.notReady:
+        case XiErrorKind.network:
+          EngineStatus.I
+              .reportOffline(err.message, requestStartedAt: startedAt);
+        case XiErrorKind.unknown:
+          break; // 不明错误不乱改状态，等下一次真实请求定性
+      }
       throw err;
     }
   }
@@ -641,6 +717,8 @@ class XiApi {
     var backoff = const Duration(seconds: 2);
     while (true) {
       HttpClient? c;
+      final startedAt = DateTime.now();
+      final sentCookie = _cookie;
       try {
         c = HttpClient()..connectionTimeout = const Duration(seconds: 3);
         _sse = c;
@@ -656,6 +734,7 @@ class XiApi {
           throw XiApiException.fromStatus(res.statusCode, '事件流连不上');
         }
         backoff = const Duration(seconds: 2);
+        EngineStatus.I.reportConnected();
         await for (final line
             in res.transform(utf8.decoder).transform(const LineSplitter())) {
           if (!line.startsWith('data:')) continue;
@@ -666,8 +745,17 @@ class XiApi {
             if (j is Map) yield Map<String, dynamic>.from(j);
           } catch (_) {}
         }
+        EngineStatus.I.reportOffline('事件流断了，正在重连', requestStartedAt: startedAt);
         yield {'type': 'offline'};
-      } catch (_) {
+      } catch (e) {
+        final err = XiApiException.fromError(e);
+        if (err.kind == XiErrorKind.unauthorized &&
+            sentCookie != null &&
+            _cookie == sentCookie) {
+          // 会话失效：只清这次用的那份，等 XiAutoLogin 重新登录后再连。
+          _cookie = null;
+        }
+        EngineStatus.I.reportOffline(err.message, requestStartedAt: startedAt);
         yield {'type': 'offline'};
       } finally {
         c?.close(force: true);

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import '../widgets/tr_text.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../api/engine_status.dart';
 import '../tasks/tasks_cache.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -16,8 +17,9 @@ class TasksPage extends StatefulWidget {
 
 class _TasksPageState extends State<TasksPage> {
   List<Map<String, dynamic>> _items = const [];
-  bool _online = false;
-  bool _checked = false;
+  bool get _online => EngineStatus.I.isConnected;
+  bool get _checked => EngineStatus.I.isChecked;
+  bool _stale = true; // 下面是本机记录
   bool _busy = false;
   int _loadGen = 0; // 刷新代次：旧刷新结果不覆盖暂停/删除后的新状态
   final Set<String> _running = {};
@@ -27,7 +29,20 @@ class _TasksPageState extends State<TasksPage> {
   @override
   void initState() {
     super.initState();
+    EngineStatus.I.addListener(_onEngineStatus);
     _init();
+  }
+
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_busy) _load();
+  }
+
+  @override
+  void dispose() {
+    EngineStatus.I.removeListener(_onEngineStatus);
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -54,8 +69,7 @@ class _TasksPageState extends State<TasksPage> {
     if (!mounted || gen != _loadGen) return;
     setState(() {
       if (items != null) _items = _sorted(items);
-      _online = items != null;
-      _checked = true;
+      _stale = items == null;
       _busy = false;
     });
     if (items != null) TasksCache.save(_items);
@@ -371,9 +385,11 @@ class _TasksPageState extends State<TasksPage> {
                         Text(
                           offline
                               ? '离线先看本机记录，连上才能新建、暂停和删除'
-                              : next.isNotEmpty
-                                  ? next
-                                  : '到点会自动做，也可以现在跑一次',
+                              : _stale
+                                  ? '已连接，但刚才没拉到最新，下面是本机记录'
+                                  : next.isNotEmpty
+                                      ? next
+                                      : '到点会自动做，也可以现在跑一次',
                           style: TextStyle(
                               fontSize: XiType.caption, color: xi.muted),
                         ),
@@ -381,12 +397,7 @@ class _TasksPageState extends State<TasksPage> {
                     ),
                   ),
                   const SizedBox(width: XiSpace.md),
-                  TideCapsuleTag(
-                      !_checked
-                          ? '确认中'
-                          : _online
-                              ? '已连接'
-                              : '离线 · 本机记录',
+                  TideCapsuleTag(EngineStatus.I.label(offlineSuffix: '本机记录'),
                       filled: _online),
                 ]),
                 const SizedBox(height: XiSpace.md),
@@ -397,7 +408,7 @@ class _TasksPageState extends State<TasksPage> {
                       onTap: _online ? _new : null,
                     ),
                   ),
-                  if (offline) ...[
+                  if (offline || (_online && _stale)) ...[
                     const SizedBox(width: XiSpace.sm),
                     Expanded(
                       child: TidePillButton(
@@ -421,7 +432,7 @@ class _TasksPageState extends State<TasksPage> {
                     size: XiIconSize.xl, color: xi.muted),
                 const SizedBox(height: XiSpace.sm),
                 Text(
-                  offline ? '本机还没有任务记录' : '建一个，每天到点自动做',
+                  (offline || _stale) ? '本机还没有任务记录' : '建一个，每天到点自动做',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
                 ),

@@ -162,9 +162,27 @@ class XiIconSize {
   static const xl = 22.0;
 }
 
+/// 字体回退唯一出处：Android 命名变体都列上，标题/折叠行这类
+/// 不继承正文字体的样式也不会落到缺字方框。
+class XiFont {
+  static const fallback = ['Noto Sans CJK SC', 'NotoSansCJK', 'sans-serif'];
+}
+
+/// 行内控件尺寸唯一出处：开关与图标圆底全应用一档，
+/// 页面不许再用原生 Switch 或自定圆底大小。
+class XiControl {
+  static const switchWidth = 47.0;
+  static const switchHeight = 29.0;
+  static const switchScale = 0.9; // 原生 Switch 52×32 缩到上面尺寸
+  static const iconCircle = 34.0;
+}
+
 /// 品牌色唯一出处。深色科技 B：深海底 + 青蓝 + 薄荷。
 /// 页面/组件不许再写裸 hex，一律引用这里或 context.xi。
 class XiBrand {
+  static const name = 'XiCore';
+  static const tagline = '陪你说说话，也帮你把事办了';
+  static const intro = '陪你说说话，也帮你把事办了。\n回复由你配置的模型生成，不代表真实人物。';
   static const cyan = Color(0xFF3EC6E0); // 主色（深色）
   static const mint = Color(0xFF3ED6A5); // 点缀/在线/成功
   static const deepSea = Color(0xFF071826); // 深色底
@@ -208,7 +226,7 @@ ThemeData xiTheme(bool dark) {
     scaffoldBackgroundColor: Colors.transparent,
     canvasColor: Colors.transparent,
     extensions: [p],
-    fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif'],
+    fontFamilyFallback: XiFont.fallback,
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       foregroundColor: p.text,
@@ -220,7 +238,7 @@ ThemeData xiTheme(bool dark) {
           fontSize: 17,
           fontWeight: FontWeight.w700,
           color: p.text,
-          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+          fontFamilyFallback: XiFont.fallback),
       iconTheme: IconThemeData(color: p.text, size: 22),
       actionsIconTheme: IconThemeData(color: p.muted, size: 20),
       systemOverlayStyle: dark
@@ -253,14 +271,12 @@ ThemeData xiTheme(bool dark) {
       backgroundColor: p.surface,
       selectedColor: p.primary,
       labelStyle: TextStyle(
-          fontSize: 12,
-          color: p.text,
-          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+          fontSize: 12, color: p.text, fontFamilyFallback: XiFont.fallback),
       secondaryLabelStyle: TextStyle(
           fontSize: 12,
           color: p.onMine,
           fontWeight: FontWeight.w600,
-          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+          fontFamilyFallback: XiFont.fallback),
       side: BorderSide(
           color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF)),
       showCheckmark: false,
@@ -283,12 +299,12 @@ ThemeData xiTheme(bool dark) {
           fontSize: 17,
           fontWeight: FontWeight.w700,
           color: p.text,
-          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+          fontFamilyFallback: XiFont.fallback),
       contentTextStyle: TextStyle(
           fontSize: 14,
           height: 1.5,
           color: p.text,
-          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+          fontFamilyFallback: XiFont.fallback),
       iconColor: p.primary,
       insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
       actionsPadding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
@@ -313,7 +329,7 @@ ThemeData xiTheme(bool dark) {
       contentTextStyle: const TextStyle(
           fontSize: 13,
           color: Colors.white,
-          fontFamilyFallback: ['Noto Sans CJK SC', 'sans-serif']),
+          fontFamilyFallback: XiFont.fallback),
       actionTextColor: const Color(0xFF8FE0EC),
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -483,9 +499,15 @@ ThemeData xiTheme(bool dark) {
       iconColor: p.muted,
       textColor: p.text,
       titleTextStyle: TextStyle(
-          fontSize: XiType.body, fontWeight: FontWeight.w500, color: p.text),
-      subtitleTextStyle:
-          TextStyle(fontSize: XiType.caption, height: 1.4, color: p.muted),
+          fontSize: XiType.body,
+          fontWeight: FontWeight.w500,
+          color: p.text,
+          fontFamilyFallback: XiFont.fallback),
+      subtitleTextStyle: TextStyle(
+          fontSize: XiType.caption,
+          height: 1.4,
+          color: p.muted,
+          fontFamilyFallback: XiFont.fallback),
       leadingAndTrailingTextStyle:
           TextStyle(fontSize: XiType.bodySmall, color: p.muted),
       minTileHeight: 48,

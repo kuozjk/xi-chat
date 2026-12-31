@@ -149,6 +149,9 @@ class ImportPreview {
 
   /// 完整备份的原始内容（走合并恢复，不新建角色）。
   final Map<String, dynamic>? rawBackup;
+
+  /// 旧版备份里的动态：角色/记忆先落本机，动态再按新角色归属恢复。
+  final List<Map<String, dynamic>> legacyMoments;
   final String? unsupported;
 
   /// 纯文本可改判：原文与文件名留着，预览里切「当人设/当记忆」重解析。
@@ -162,6 +165,7 @@ class ImportPreview {
     this.memories = const [],
     this.warnings = const [],
     this.rawBackup,
+    this.legacyMoments = const [],
     this.unsupported,
     this.plainText,
     this.plainFileName = '',
@@ -178,13 +182,19 @@ class ImportPreview {
 
 class ImportResult {
   final int charactersAdded;
+  final int charactersUpdated;
   final int memoriesAdded;
+  final List<String> characterNames;
+  final List<String> characterIds;
   final String? switchedToName;
   final String? switchedToId;
   final List<String> warnings;
   const ImportResult({
     this.charactersAdded = 0,
+    this.charactersUpdated = 0,
     this.memoriesAdded = 0,
+    this.characterNames = const [],
+    this.characterIds = const [],
     this.switchedToName,
     this.switchedToId,
     this.warnings = const [],
@@ -302,8 +312,7 @@ class ImportParser {
           fromPack: true);
       if (c == null) {
         return const ImportPreview(
-            formatLabel: '角色包',
-            unsupported: '这个角色包里没有人设内容，导不了。');
+            formatLabel: '角色包', unsupported: '这个角色包里没有人设内容，导不了。');
       }
       final mems = m['memories'] is List
           ? _memoriesFromList(m['memories'] as List, 0, warnings)
@@ -333,14 +342,47 @@ class ImportParser {
             unsupported: '这个备份里只有聊天记录，没有人设和记忆，'
                 '聊天记录不能自动导入，所以这个文件导不了。');
       }
+      if (hasLocal) {
+        return ImportPreview(
+          formatLabel: '完整备份',
+          rawBackup: m,
+          warnings: [
+            ...warnings,
+            if (data['chat'] is List && (data['chat'] as List).isNotEmpty)
+              '里面的聊天记录只做留档，不会自动导入',
+            '恢复是合并：不删现在的内容，权限开关不会跟着打开',
+          ],
+        );
+      }
+      // 旧版备份没有本机角色档案。以前只把记忆/人设塞回引擎，
+      // 全部角色页看不到任何变化；现在先在本机新建/更新一位明确角色，
+      // 记忆归到她名下，动态恢复时也打上她的归属。
+      final persona = data['persona'] is Map
+          ? _characterFromMap(
+              Map<String, dynamic>.from(data['persona'] as Map), warnings)
+          : null;
+      final chars = persona == null ? <ParsedCharacter>[] : [persona];
+      final mems = data['memories'] is List
+          ? _memoriesFromList(
+              data['memories'] as List, chars.isEmpty ? -1 : 0, warnings)
+          : <ParsedMemory>[];
+      final moments = data['moments'] is List
+          ? (data['moments'] as List)
+              .whereType<Map>()
+              .map((e) => XiBackup.stripSecrets(Map<String, dynamic>.from(e))
+                  as Map<String, dynamic>)
+              .toList()
+          : <Map<String, dynamic>>[];
       return ImportPreview(
-        formatLabel: hasLocal ? '完整备份' : '旧版备份',
-        rawBackup: m,
+        formatLabel: '旧版备份',
+        characters: chars,
+        memories: mems,
+        legacyMoments: moments,
         warnings: [
           ...warnings,
           if (data['chat'] is List && (data['chat'] as List).isNotEmpty)
             '里面的聊天记录只做留档，不会自动导入',
-          '恢复是合并：不删现在的内容，权限开关不会跟着打开',
+          if (chars.isEmpty) '备份里没有人设，记忆会记到当前角色名下',
         ],
       );
     }
@@ -394,8 +436,7 @@ class ImportParser {
       }
       if (chars.isEmpty) {
         return const ImportPreview(
-            formatLabel: '旧人设文件',
-            unsupported: '这个旧人设文件里没有人设内容，导不了。');
+            formatLabel: '旧人设文件', unsupported: '这个旧人设文件里没有人设内容，导不了。');
       }
       return ImportPreview(
           formatLabel: '旧人设文件', characters: chars, warnings: warnings);
@@ -421,9 +462,7 @@ class ImportParser {
     final single = _characterFromMap(personaMap, warnings);
     if (single != null) {
       return ImportPreview(
-          formatLabel: '旧人设文件',
-          characters: [single],
-          warnings: warnings);
+          formatLabel: '旧人设文件', characters: [single], warnings: warnings);
     }
 
     return _unknown();
@@ -441,7 +480,13 @@ class ImportParser {
       {bool fromPack = false}) {
     var persona = (m['personaText'] ?? '').toString();
     if (persona.trim().isEmpty) {
-      for (final k in ['text', 'prompt', 'systemPrompt', 'persona', 'instructions']) {
+      for (final k in [
+        'text',
+        'prompt',
+        'systemPrompt',
+        'persona',
+        'instructions'
+      ]) {
         final v = m[k];
         if (v is String && v.trim().isNotEmpty) {
           persona = v;
@@ -511,8 +556,14 @@ class ImportParser {
     final jpg = b[0] == 0xFF && b[1] == 0xD8;
     final gif = b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46;
     final webp = b.length >= 12 &&
-        b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 &&
-        b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50;
+        b[0] == 0x52 &&
+        b[1] == 0x49 &&
+        b[2] == 0x46 &&
+        b[3] == 0x46 &&
+        b[8] == 0x57 &&
+        b[9] == 0x45 &&
+        b[10] == 0x42 &&
+        b[11] == 0x50;
     return !(png || jpg || gif || webp);
   }
 
@@ -605,12 +656,11 @@ class ImportParser {
     }
     for (final line in body.split('\n').take(12)) {
       final l = line.trim();
-      final nameM = RegExp(r'^(?:名字|名称|角色名|name)\s*[:：]\s*(.+)$',
-              caseSensitive: false)
-          .firstMatch(l);
+      final nameM =
+          RegExp(r'^(?:名字|名称|角色名|name)\s*[:：]\s*(.+)$', caseSensitive: false)
+              .firstMatch(l);
       if (nameM != null && name.isEmpty) name = nameM.group(1)!.trim();
-      final callM =
-          RegExp(r'^(?:称呼你|叫你|对你的称呼)\s*[:：]\s*(.+)$').firstMatch(l);
+      final callM = RegExp(r'^(?:称呼你|叫你|对你的称呼)\s*[:：]\s*(.+)$').firstMatch(l);
       if (callM != null) callUser = callM.group(1)!.trim();
       final selfM = RegExp(r'^(?:自称|自称是)\s*[:：]\s*(.+)$').firstMatch(l);
       if (selfM != null) selfCall = selfM.group(1)!.trim();
@@ -663,8 +713,7 @@ class ImportParser {
     if (lines.length >= 3) {
       final bullets =
           lines.where((e) => RegExp(r'^[-*•·\d]').hasMatch(e)).length;
-      final avgLen =
-          lines.fold<int>(0, (a, e) => a + e.length) / lines.length;
+      final avgLen = lines.fold<int>(0, (a, e) => a + e.length) / lines.length;
       if (bullets >= lines.length ~/ 2 || avgLen <= 40) return true;
     }
     return false;
@@ -674,8 +723,17 @@ class ImportParser {
     var stem = fileName.split(RegExp(r'[/\\]')).last;
     stem = stem.replaceFirst(RegExp(r'\.[^.]+$'), '').trim();
     const generic = {
-      'persona', '人设', '角色', 'memory', '记忆', 'soul', 'character',
-      '未命名', '新建文本文档', 'text', '文本',
+      'persona',
+      '人设',
+      '角色',
+      'memory',
+      '记忆',
+      'soul',
+      'character',
+      '未命名',
+      '新建文本文档',
+      'text',
+      '文本',
     };
     if (stem.isEmpty || generic.contains(stem.toLowerCase())) return '';
     return stem.length > 20 ? '' : stem;
@@ -698,8 +756,7 @@ class ImportParser {
   }
 
   /// 去掉像钥匙的字符串，其余原样。
-  static String _clean(String s) =>
-      s.replaceAll(_secretValue, '（已去掉）').trim();
+  static String _clean(String s) => s.replaceAll(_secretValue, '（已去掉）').trim();
 
   static String _capPersona(String s, List<String> warnings) {
     if (s.length <= CharacterPack.maxPersonaChars) return s;
@@ -730,20 +787,26 @@ class ImportApplier {
     final warnings = <String>[];
     final newIds = <int, String>{};
     var added = 0;
+    var updated = 0;
     String? firstId;
     String? firstName;
     double? firstSpeed;
 
     for (var i = 0; i < preview.characters.length; i++) {
       final pc = preview.characters[i];
+      // 重复导入同一份旧备份：更新已导入的那位，不再堆一个同名角色。
+      final existing = CharacterStore.I.characters
+          .where((c) => c.name == pc.name && c.personaText == pc.personaText)
+          .firstOrNull;
       final profile = CharacterProfile(
-        id: 'char_import_${DateTime.now().microsecondsSinceEpoch}_$i',
-        templateId: pc.templateId,
+        id: existing?.id ??
+            'char_import_${DateTime.now().microsecondsSinceEpoch}_$i',
+        templateId: existing?.templateId ?? pc.templateId,
         name: pc.name,
         callUser: pc.callUser,
         selfCall: pc.selfCall,
         personaText: pc.personaText,
-        voiceId: pc.voiceId,
+        voiceId: pc.voiceId.isNotEmpty ? pc.voiceId : (existing?.voiceId ?? ''),
       );
       if (pc.avatarBytes != null) {
         try {
@@ -762,7 +825,11 @@ class ImportApplier {
       await CharacterStore.I.mergeBackup(
           [profile], (switchToFirst && i == 0) ? profile.id : keepActive);
       newIds[i] = profile.id;
-      added++;
+      if (existing == null) {
+        added++;
+      } else {
+        updated++;
+      }
       firstId ??= profile.id;
       firstName ??= pc.name;
       firstSpeed ??= pc.voiceSpeed;
@@ -796,7 +863,13 @@ class ImportApplier {
     }
     return ImportResult(
       charactersAdded: added,
+      charactersUpdated: updated,
       memoriesAdded: memoriesAdded,
+      characterNames: preview.characters.map((c) => c.name).toList(),
+      characterIds: [
+        for (var i = 0; i < preview.characters.length; i++)
+          if (newIds[i] != null) newIds[i]!
+      ],
       switchedToName: switchedTo,
       switchedToId: switchedTo == null ? null : firstId,
       warnings: warnings,

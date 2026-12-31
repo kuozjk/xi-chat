@@ -3,6 +3,7 @@ import '../widgets/tr_text.dart';
 import '../audio/xi_audio.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../api/engine_status.dart';
 import '../files/files_cache.dart';
 import '../picker/xi_picker.dart';
 import '../theme/tokens.dart';
@@ -21,15 +22,30 @@ class _FilesPageState extends State<FilesPage> {
   final List<({String path, String name})> _stack = [(path: '', name: '工作区')];
   Map<String, List<Map<String, dynamic>>> _cache = {};
   List<Map<String, dynamic>> _items = const [];
-  bool _online = false;
-  bool _checked = false;
+  // 连接状态只认 EngineStatus；_stale 表示下面是本机记录。
+  bool get _online => EngineStatus.I.isConnected;
+  bool get _checked => EngineStatus.I.isChecked;
+  bool _stale = true;
   bool _busy = false;
   bool _acting = false;
 
   @override
   void initState() {
     super.initState();
+    EngineStatus.I.addListener(_onEngineStatus);
     _init();
+  }
+
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_busy) _load();
+  }
+
+  @override
+  void dispose() {
+    EngineStatus.I.removeListener(_onEngineStatus);
+    super.dispose();
   }
 
   Future<void> _init() async {
@@ -55,14 +71,12 @@ class _FilesPageState extends State<FilesPage> {
       FilesCache.save(_cache);
       setState(() {
         _items = sorted;
-        _online = true;
-        _checked = true;
+        _stale = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _online = false;
-        _checked = true;
+        _stale = true;
         _items = _sorted(_cache[_stack.last.path] ?? const []);
       });
     } finally {
@@ -82,7 +96,9 @@ class _FilesPageState extends State<FilesPage> {
       final da = a['type'] == 'dir' ? 0 : 1;
       final db = b['type'] == 'dir' ? 0 : 1;
       if (da != db) return da - db;
-      return (a['name'] ?? '').toString().compareTo((b['name'] ?? '').toString());
+      return (a['name'] ?? '')
+          .toString()
+          .compareTo((b['name'] ?? '').toString());
     });
     return out;
   }
@@ -109,8 +125,8 @@ class _FilesPageState extends State<FilesPage> {
   Future<void> _open(String path, String name, dynamic size) async {
     if (_acting) return;
     if (!_online) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('离线看不了文件内容，连上引擎再点')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('离线看不了文件内容，连上引擎再点')));
       return;
     }
     setState(() => _acting = true);
@@ -151,10 +167,7 @@ class _FilesPageState extends State<FilesPage> {
                             fontSize: XiType.bodySmall,
                             height: 1.5,
                             color: context.xi.text))
-                    : Text(
-                        j['binary'] == true
-                            ? '这是二进制文件或太大了，这里看不了'
-                            : '没有内容',
+                    : Text(j['binary'] == true ? '这是二进制文件或太大了，这里看不了' : '没有内容',
                         style: TextStyle(
                             fontSize: XiType.bodySmall,
                             color: context.xi.muted)),
@@ -170,8 +183,8 @@ class _FilesPageState extends State<FilesPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(
-                '打不开：${e is XiApiException ? e.message : '引擎还没连上'}')));
+            content:
+                Text('打不开：${e is XiApiException ? e.message : '引擎还没连上'}')));
       }
     } finally {
       if (mounted) setState(() => _acting = false);
@@ -194,14 +207,13 @@ class _FilesPageState extends State<FilesPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(
-                '没传上：${e is XiApiException ? e.message : '引擎还没连上'}')));
+            content:
+                Text('没传上：${e is XiApiException ? e.message : '引擎还没连上'}')));
       }
     } finally {
       if (mounted) setState(() => _acting = false);
     }
   }
-
 
   void _snack(String t) {
     if (mounted) {
@@ -209,8 +221,7 @@ class _FilesPageState extends State<FilesPage> {
     }
   }
 
-  String _err(Object e) =>
-      e is XiApiException ? e.message : '引擎还没连上';
+  String _err(Object e) => e is XiApiException ? e.message : '引擎还没连上';
 
   Future<String?> _askName(String title, String hint, [String initial = '']) {
     final ctl = TextEditingController(text: initial);
@@ -228,8 +239,7 @@ class _FilesPageState extends State<FilesPage> {
           TidePillButton(
               label: '算了', primary: false, onTap: () => Navigator.pop(ctx)),
           TidePillButton(
-              label: '确定',
-              onTap: () => Navigator.pop(ctx, ctl.text.trim())),
+              label: '保存', onTap: () => Navigator.pop(ctx, ctl.text.trim())),
         ],
       ),
     );
@@ -395,8 +405,7 @@ class _FilesPageState extends State<FilesPage> {
                 label: '算了',
                 primary: false,
                 onTap: () => Navigator.pop(ctx, false)),
-            TidePillButton(
-                label: '保存', onTap: () => Navigator.pop(ctx, true)),
+            TidePillButton(label: '保存', onTap: () => Navigator.pop(ctx, true)),
           ],
         ),
       );
@@ -470,12 +479,7 @@ class _FilesPageState extends State<FilesPage> {
                     ),
                   ),
                   const SizedBox(width: XiSpace.md),
-                  TideCapsuleTag(
-                      !_checked
-                          ? '确认中'
-                          : _online
-                              ? '已连接'
-                              : '离线 · 本机记录',
+                  TideCapsuleTag(EngineStatus.I.label(offlineSuffix: '本机记录'),
                       filled: _online),
                 ]),
                 if (hasActions) ...[
@@ -503,7 +507,7 @@ class _FilesPageState extends State<FilesPage> {
                         onTap: _acting ? null : _mkdir,
                       ),
                     ],
-                    if (offline) ...[
+                    if (offline || (_online && _stale)) ...[
                       if (inFolder) const SizedBox(width: XiSpace.sm),
                       TidePillButton(
                           label: _busy ? '重试中…' : '重试',
@@ -526,10 +530,9 @@ class _FilesPageState extends State<FilesPage> {
                     size: XiIconSize.xl, color: xi.muted),
                 const SizedBox(height: XiSpace.sm),
                 Text(
-                  offline ? '本机还没有这个文件夹的记录' : '这个文件夹空的',
+                  (offline || _stale) ? '本机还没有这个文件夹的记录' : '这个文件夹空的',
                   textAlign: TextAlign.center,
-                  style:
-                      TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
+                  style: TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
                 ),
                 if (_online) ...[
                   const SizedBox(height: XiSpace.md),
@@ -579,9 +582,7 @@ class _FilesPageState extends State<FilesPage> {
               tooltip: '更多操作',
               onPressed: _acting ? null : () => _menu(it),
             )
-          : (isDir
-              ? Icon(Icons.chevron_right_rounded, color: xi.muted)
-              : null),
+          : (isDir ? Icon(Icons.chevron_right_rounded, color: xi.muted) : null),
       onTap: _acting ? null : () => _enter(it),
     );
   }

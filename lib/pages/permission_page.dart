@@ -1,6 +1,7 @@
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
+import '../api/engine_status.dart';
 import '../permission/permission_cache.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -17,8 +18,11 @@ class PermissionPage extends StatefulWidget {
 }
 
 class _PermissionPageState extends State<PermissionPage> {
-  bool _online = false;
-  bool _checked = false; // 至少确认过一次在线状态
+  // 连接状态只认 EngineStatus；_stale 表示下面是本机记录、没拉到最新。
+  bool get _online => EngineStatus.I.isConnected;
+  bool get _checked => EngineStatus.I.isChecked;
+  bool _stale = true;
+  bool _fetching = false;
   bool _retrying = false;
   String _current = '';
   String _defaultPreset = '';
@@ -27,20 +31,48 @@ class _PermissionPageState extends State<PermissionPage> {
 
   static const _presets = [
     ('read-only', '只看看', '只能看、查、说，不能改东西，也不能动手机', Icons.visibility_outlined),
-    ('workspace-write', '先问我再动', '只允许改这个聊天自己的文件，出范围会先问你', Icons.pan_tool_outlined),
+    (
+      'workspace-write',
+      '先问我再动',
+      '只允许改这个聊天自己的文件，出范围会先问你',
+      Icons.pan_tool_outlined
+    ),
     ('danger-full-access', '放手干', '不用老问，顶部会一直提醒，点一下能收回', Icons.bolt_outlined),
   ];
 
   @override
   void initState() {
     super.initState();
+    EngineStatus.I.addListener(_onEngineStatus);
     _load();
   }
 
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_fetching) _load();
+  }
+
+  @override
+  void dispose() {
+    EngineStatus.I.removeListener(_onEngineStatus);
+    super.dispose();
+  }
+
   Future<void> _load() async {
+    if (_fetching) return;
+    _fetching = true;
+    try {
+      await _loadInner();
+    } finally {
+      _fetching = false;
+    }
+  }
+
+  Future<void> _loadInner() async {
     // 先上本机缓存，页面立刻有内容；再去引擎确认。
     final cache = await PermissionCache.load();
-    if (mounted && !_checked) {
+    if (mounted && _stale) {
       setState(() {
         if (_current.isEmpty) _current = cache.current;
         if (_defaultPreset.isEmpty) _defaultPreset = cache.defaultPreset;
@@ -62,8 +94,7 @@ class _PermissionPageState extends State<PermissionPage> {
       }
       if (!mounted) return;
       setState(() {
-        _online = true;
-        _checked = true;
+        _stale = false;
         _current = (j['current'] ?? '').toString();
         _defaultPreset = (j['defaultPreset'] ?? '').toString();
         _log = log;
@@ -72,10 +103,7 @@ class _PermissionPageState extends State<PermissionPage> {
           current: _current, defaultPreset: _defaultPreset, log: _log);
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _online = false;
-        _checked = true;
-      });
+      setState(() => _stale = true);
     }
   }
 
@@ -120,9 +148,9 @@ class _PermissionPageState extends State<PermissionPage> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _online = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('没改成：${XiApiException.fromError(e).message}')));
+      setState(() => _stale = true);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('没改成：${XiApiException.fromError(e).message}')));
     } finally {
       if (mounted) setState(() => _busyPreset = '');
     }
@@ -156,8 +184,7 @@ class _PermissionPageState extends State<PermissionPage> {
             SizedBox(
                 width: 72,
                 child: Text(k,
-                    style: TextStyle(
-                        fontSize: XiType.label, color: xi.muted))),
+                    style: TextStyle(fontSize: XiType.label, color: xi.muted))),
             Expanded(
                 child: Text(v,
                     style:
@@ -204,11 +231,7 @@ class _PermissionPageState extends State<PermissionPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    final status = !_checked
-        ? '确认中'
-        : _online
-            ? '已连接'
-            : '离线 · 本机记录';
+    final status = EngineStatus.I.label(offlineSuffix: '本机记录');
     return GlassRoot(
       child: Scaffold(
         appBar: AppBar(title: const Text('权限')),
@@ -218,11 +241,10 @@ class _PermissionPageState extends State<PermissionPage> {
             Row(children: [
               TideCapsuleTag(status,
                   filled: _online,
-                  icon: _online
-                      ? Icons.check_rounded
-                      : Icons.cloud_off_outlined),
+                  icon:
+                      _online ? Icons.check_rounded : Icons.cloud_off_outlined),
               const Spacer(),
-              if (_checked && !_online)
+              if (_checked && (!_online || _stale))
                 TidePillButton(
                     label: _retrying ? '重试中…' : '重试',
                     small: true,
@@ -238,8 +260,7 @@ class _PermissionPageState extends State<PermissionPage> {
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   for (var i = 0; i < _presets.length; i++) ...[
-                    if (i > 0)
-                      Divider(height: 1, indent: 62, color: xi.line),
+                    if (i > 0) Divider(height: 1, indent: 62, color: xi.line),
                     TideListTile(
                       leading: TideIconCircle(
                           child: Icon(_presets[i].$4,
@@ -270,7 +291,8 @@ class _PermissionPageState extends State<PermissionPage> {
               child: Text(
                 [
                   if (_checked && !_online) '连上引擎才能改档，下面是上次的记录',
-                  if (_checked && _online && _current.isEmpty)
+                  if (_online && _stale) '已连接，但权限刚才没拉到，下面是本机记录，点重试拉最新',
+                  if (_checked && _online && !_stale && _current.isEmpty)
                     '还不知道现在是哪一档，选一个就定下来',
                   if (_defaultPreset.isNotEmpty)
                     '新聊天默认「${_label(_defaultPreset)}」',
@@ -285,24 +307,24 @@ class _PermissionPageState extends State<PermissionPage> {
             if (_log.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text('还没有记录',
-                    style:
-                        TextStyle(fontSize: XiType.label, color: xi.muted)),
+                child: Text('还没有审批记录，需要你点头时会出现在这儿',
+                    style: TextStyle(fontSize: XiType.label, color: xi.muted)),
               )
             else
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   for (var i = 0; i < _log.length && i < 10; i++) ...[
-                    if (i > 0)
-                      Divider(height: 1, indent: 62, color: xi.line),
+                    if (i > 0) Divider(height: 1, indent: 62, color: xi.line),
                     Builder(builder: (context) {
                       final it = _log[i];
-                      final (label, icon, color) = _decision(it['decision'], xi);
+                      final (label, icon, color) =
+                          _decision(it['decision'], xi);
                       final time = _time(it['at']);
                       return TideListTile(
                         leading: TideIconCircle(
-                            child: Icon(icon, size: XiIconSize.md, color: color)),
+                            child:
+                                Icon(icon, size: XiIconSize.md, color: color)),
                         title: (it['toolName'] ?? '工具').toString(),
                         subtitle: [
                           label,

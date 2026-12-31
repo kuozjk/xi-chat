@@ -13,7 +13,7 @@
     <application
         android:name="${applicationName}"
         android:extractNativeLibs="true"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:label="XiCore"
         android:usesCleartextTraffic="true">
         <activity
@@ -43,7 +43,7 @@
         </service>
         <service
             android:name=".XiaoxiAccessibilityService"
-            android:label="汐·手机操控"
+            android:label="XiCore 手机操控"
             android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
@@ -64,7 +64,7 @@
         </provider>
         <service
             android:name=".XiaoxiNotificationListener"
-            android:label="XiCore通知摘要"
+            android:label="XiCore 通知摘要"
             android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>

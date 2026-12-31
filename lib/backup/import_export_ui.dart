@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -111,21 +112,54 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
       if (_preview.isFullBackup) {
         message = await _restoreFullBackup(_preview.rawBackup!);
       } else {
-        final r = await ImportApplier.apply(_preview,
-            switchToFirst: _switchToFirst);
+        final r =
+            await ImportApplier.apply(_preview, switchToFirst: _switchToFirst);
         if (r.switchedToId != null) {
-          // 同步声音与会话到导入的角色（引擎离线也照常切本机）
-          await switchCharacter(r.switchedToId!);
+          // 本机角色已切换；声音/会话同步放后台，引擎离线不拖住成功提示
+          unawaited(switchCharacter(r.switchedToId!));
         }
-        final parts = <String>[
-          if (r.charactersAdded > 0) '新角色 ${r.charactersAdded} 个',
-          if (r.memoriesAdded > 0) '记忆 ${r.memoriesAdded} 条',
-          if (r.charactersAdded == 0 && r.memoriesAdded == 0)
-            '没有新的内容（可能已经导入过了）',
-          if (r.switchedToName != null) '已切换到「${r.switchedToName}」',
-          ...r.warnings,
-        ];
-        message = '导入好了：${parts.join('，')}';
+        var momentsNote = '';
+        if (_preview.legacyMoments.isNotEmpty) {
+          final ownerId = r.characterIds.isNotEmpty
+              ? r.characterIds.first
+              : CharacterStore.I.activeId;
+          if (XiApi.I.loggedIn) {
+            try {
+              final res = await XiApi.I.restoreAll({
+                'data': {
+                  'moments': [
+                    for (final m in _preview.legacyMoments)
+                      {...m, 'characterId': ownerId},
+                  ],
+                },
+              });
+              final restored = res['restored'];
+              final n = restored is Map ? (restored['moments'] ?? 0) : 0;
+              momentsNote = '，动态恢复 $n 条';
+            } catch (_) {
+              momentsNote =
+                  '，动态 ${_preview.legacyMoments.length} 条这次没恢复，连上后再导入一次';
+            }
+          } else {
+            momentsNote = '，动态 ${_preview.legacyMoments.length} 条等引擎连上后再导入一次';
+          }
+        }
+        final who = r.characterNames.isNotEmpty
+            ? '「${r.characterNames.first}」'
+            : '「${CharacterStore.I.profile.name}」';
+        final action = r.charactersAdded > 0
+            ? '已新建'
+            : r.charactersUpdated > 0
+                ? '已更新'
+                : '已记到';
+        final where = r.switchedToName != null
+            ? '，现在陪你的是$who'
+            : r.characterNames.isNotEmpty
+                ? '，在全部角色里，当前仍是「${CharacterStore.I.profile.name}」'
+                : '';
+        message = '导入好了：$action$who，记忆新增 ${r.memoriesAdded} 条'
+            '（文件里共 ${_preview.memories.length} 条）$momentsNote$where'
+            '${r.warnings.isEmpty ? '' : '；${r.warnings.join('；')}'}';
       }
       if (mounted) Navigator.pop(context, message);
     } catch (_) {
@@ -150,15 +184,20 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
         engineDone = true;
       }
     }
+    if (local != null) {
+      unawaited(switchCharacter(CharacterStore.I.activeId));
+    }
     final parts = <String>[
       if (local != null)
-        '角色新增 ${local.charactersAdded}、更新 ${local.charactersUpdated}，'
-            '本机记忆 ${local.memories} 条${local.settings ? '，设置已恢复' : ''}',
+        '${local.characterNames.isEmpty ? '角色' : '「${local.characterNames.join('」「')}」'}'
+            '新增 ${local.charactersAdded}、更新 ${local.charactersUpdated}，'
+            '本机记忆新增 ${local.memories} 条${local.settings ? '，设置已恢复' : ''}，'
+            '现在陪你的是「${local.activeName}」',
       if (engineDone)
-        '引擎记忆 ${m['memories'] ?? 0} 条，朋友圈 ${m['moments'] ?? 0} 条，'
+        '引擎记忆 ${m['memories'] ?? 0} 条，动态 ${m['moments'] ?? 0} 条，'
             '人设${m['persona'] == true ? '已恢复' : '没改'}',
       if (!engineDone && XiBackup.hasEnginePart(backup))
-        '引擎还没连上，引擎里的记忆/朋友圈/人设还没恢复，连上后再导入一次',
+        '引擎还没连上，引擎里的记忆/动态/人设还没恢复，连上后再导入一次',
       if (local == null && !engineDone) '这个文件里没有可恢复的内容',
     ];
     return '恢复好了：${parts.join('；')}';
@@ -186,17 +225,38 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
     final data = (_preview.rawBackup!['data'] as Map?) ?? const {};
     final local = data['local'] as Map?;
     final chars = local?['characters'] as Map?;
-    final charCount = chars?['list'] is List ? (chars!['list'] as List).length : 0;
-    final localMems =
-        local?['localMemories'] is List ? (local!['localMemories'] as List).length : 0;
-    final engineMems = data['memories'] is List ? (data['memories'] as List).length : 0;
-    final moments = data['moments'] is List ? (data['moments'] as List).length : 0;
+    final charList = chars?['list'] is List ? chars!['list'] as List : const [];
+    final charCount = charList.length;
+    final charNames = charList
+        .whereType<Map>()
+        .map((e) => (e['name'] ?? '').toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final activeId = (chars?['activeId'] ?? '').toString();
+    final activeName = charList
+        .whereType<Map>()
+        .where((e) => (e['id'] ?? '').toString() == activeId)
+        .map((e) => (e['name'] ?? '').toString())
+        .firstOrNull;
+    final localMems = local?['localMemories'] is List
+        ? (local!['localMemories'] as List).length
+        : 0;
+    final engineMems =
+        data['memories'] is List ? (data['memories'] as List).length : 0;
+    final moments =
+        data['moments'] is List ? (data['moments'] as List).length : 0;
     return [
-      if (charCount > 0) _row(context, Icons.people_outline_rounded, '全部角色 $charCount 个（合并进来，不删现在的）'),
-      if (localMems > 0) _row(context, Icons.psychology_outlined, '本机记忆 $localMems 条'),
-      if (local?['settings'] is Map) _row(context, Icons.settings_outlined, '设置一份（权限开关不会跟着打开）'),
-      if (engineMems > 0) _row(context, Icons.cloud_outlined, '引擎记忆 $engineMems 条'),
-      if (moments > 0) _row(context, Icons.photo_library_outlined, '朋友圈 $moments 条'),
+      if (charCount > 0)
+        _row(context, Icons.people_outline_rounded,
+            '角色 ${charNames.isEmpty ? '$charCount 个' : '「${charNames.join('」「')}」'}（合并进来，不删现在的）${activeName == null || activeName.isEmpty ? '' : '，导入后切换到「$activeName」'}'),
+      if (localMems > 0)
+        _row(context, Icons.psychology_outlined, '本机记忆 $localMems 条'),
+      if (local?['settings'] is Map)
+        _row(context, Icons.settings_outlined, '设置一份（权限开关不会跟着打开）'),
+      if (engineMems > 0)
+        _row(context, Icons.cloud_outlined, '引擎记忆 $engineMems 条'),
+      if (moments > 0)
+        _row(context, Icons.photo_library_outlined, '动态 $moments 条'),
       if (data['persona'] is Map) _row(context, Icons.face_outlined, '当前人设一份'),
     ];
   }
@@ -256,19 +316,22 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
               Text(p.unsupported!,
                   style: TextStyle(fontSize: 14, height: 1.55, color: xi.text)),
               const SizedBox(height: 18),
-              TidePillButton(
-                  label: '知道了', onTap: () => Navigator.pop(context)),
+              TidePillButton(label: '知道了', onTap: () => Navigator.pop(context)),
             ] else ...[
               if (p.plainText != null) ...[
                 Row(children: [
-                  for (final (label, asMemory) in [('当人设导入', false), ('当记忆导入', true)])
+                  for (final (label, asMemory) in [
+                    ('当人设导入', false),
+                    ('当记忆导入', true)
+                  ])
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
-                        label: Text(label, style: const TextStyle(fontSize: 12)),
+                        label:
+                            Text(label, style: const TextStyle(fontSize: 12)),
                         selected: p.plainAsMemory == asMemory,
-                        onSelected: (_) => setState(
-                            () => _preview = p.reparsePlain(asMemory: asMemory)),
+                        onSelected: (_) => setState(() =>
+                            _preview = p.reparsePlain(asMemory: asMemory)),
                       ),
                     ),
                 ]),
@@ -296,12 +359,17 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ),
               ],
+              if (p.legacyMoments.isNotEmpty)
+                _row(context, Icons.photo_library_outlined,
+                    '动态 ${p.legacyMoments.length} 条，恢复到导入角色名下'),
               for (final w in p.warnings)
                 _row(context, Icons.warning_amber_rounded, w),
-              _row(context, Icons.lock_outline_rounded,
+              _row(
+                  context,
+                  Icons.lock_outline_rounded,
                   p.isFullBackup
                       ? '不含钥匙和密码；聊天记录不会自动导入'
-                      : '新建角色，不覆盖现在的；不带钥匙和密码'),
+                      : '新建或更新导入角色，不删现在的；不带钥匙和密码'),
               if (p.characters.isNotEmpty && !p.isFullBackup)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),

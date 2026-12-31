@@ -1,12 +1,14 @@
 import '../widgets/tr_text.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../api/engine_status.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
 import '../backup/import_export_ui.dart';
+import '../our_days/our_days_cache.dart';
 
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key});
@@ -16,8 +18,10 @@ class MemoryPage extends StatefulWidget {
 }
 
 class _MemoryPageState extends State<MemoryPage> {
-  bool _checking = true;
-  bool _online = false;
+  // 连接状态只认 EngineStatus；_stale 表示只显示本机记忆。
+  bool get _online => EngineStatus.I.isConnected;
+  bool _stale = true;
+  bool _fetching = false;
   bool _retrying = false;
   List<Map<String, dynamic>> _items = const [];
   String _filter = 'all';
@@ -26,6 +30,7 @@ class _MemoryPageState extends State<MemoryPage> {
   void initState() {
     super.initState();
     CharacterStore.I.addListener(_onCharacterChanged);
+    EngineStatus.I.addListener(_onEngineStatus);
     // 先同步显示内存里的本机记忆，文件/引擎确认在后台进行，不只转圈。
     _items = _localItems();
     _load();
@@ -35,9 +40,16 @@ class _MemoryPageState extends State<MemoryPage> {
     if (mounted) _load();
   }
 
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_fetching) _load();
+  }
+
   @override
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
+    EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }
 
@@ -54,12 +66,31 @@ class _MemoryPageState extends State<MemoryPage> {
           .toList();
 
   Future<void> _load() async {
+    if (_fetching) return;
+    _fetching = true;
+    try {
+      await _loadInner();
+    } finally {
+      _fetching = false;
+    }
+  }
+
+  Future<void> _loadInner() async {
     // 本机记忆先显示，离线/引擎未就绪不转圈、不清空。
     await LocalMemoryStore.load();
     final local = _localItems();
+    // 与我们的日子同一口径：离线先显示本机 + 上次缓存，不出现日子162记忆0
+    final cached = await OurDaysCache.load(CharacterStore.I.profile.id);
+    String norm(Object? t) =>
+        (t ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
+    final seen0 = local.map((e) => norm(e['text'])).toSet();
+    final initial = [
+      ...local,
+      ...cached.where((e) => seen0.add(norm(e['text']))),
+    ];
     if (mounted) {
       setState(() {
-        _items = local;
+        _items = initial;
       });
     }
     try {
@@ -78,20 +109,18 @@ class _MemoryPageState extends State<MemoryPage> {
           return owner == cid ||
               (owner.isEmpty && CharacterStore.I.isFirstCharacter);
         }).toList();
-        final texts = local.map((e) => e['text']).toSet();
-        _items = [
-          ...local,
-          ...remote.where((e) => !texts.contains((e['text'] ?? '').toString()))
-        ];
-        _online = true;
-        _checking = false;
+        String norm(Object? t) =>
+            (t ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
+        final texts = local.map((e) => norm(e['text'])).toSet();
+        _items = [...local, ...remote.where((e) => texts.add(norm(e['text'])))];
+        _stale = false;
+        OurDaysCache.save(cid, remote);
       });
     } catch (_) {
       if (mounted) {
         setState(() {
-          _items = local;
-          _online = false;
-          _checking = false;
+          _items = initial;
+          _stale = true;
         });
       }
     }
@@ -241,7 +270,9 @@ class _MemoryPageState extends State<MemoryPage> {
             child: Row(
               children: [
                 TideCapsuleTag(
-                  _online ? '已连接' : (_checking ? '确认中 · 本机记忆' : '离线 · 本机记忆'),
+                  EngineStatus.I.isChecking
+                      ? '确认中 · 本机记忆'
+                      : EngineStatus.I.label(offlineSuffix: '本机记忆'),
                   filled: _online,
                   icon: _online
                       ? Icons.cloud_done_outlined
@@ -257,14 +288,17 @@ class _MemoryPageState extends State<MemoryPage> {
               ],
             ),
           ),
-          if (!_online)
+          if (EngineStatus.I.isOffline || (_online && _stale))
             TideCard(
               margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               child: Row(
                 children: [
                   Expanded(
-                    child: Text('引擎还没连上，先看本机记忆，记的也存在本机。',
+                    child: Text(
+                        _online
+                            ? '已连接，但记忆刚才没拉到，先看本机记忆。'
+                            : '引擎还没连上，先看本机记忆，记的也存在本机。',
                         style: TextStyle(
                             fontSize: 13, height: 1.4, color: xi.text)),
                   ),

@@ -194,7 +194,7 @@ void main() {
 
     // 默认折叠：只有一个高级入口，五段渠道不展开、不占长页面
     await tester.scrollUntilVisible(find.text('高级：更多服务与登录'), 300,
-        scrollable: find.byType(Scrollable).first);
+        scrollable: find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first);
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('高级：更多服务与登录'), findsWidgets);
     expect(find.textContaining('官方 / 订阅 / 常用服务'), findsWidgets);
@@ -219,7 +219,7 @@ void main() {
       '添加本地模型'
     ]) {
       await tester.scrollUntilVisible(find.text(t), 300,
-          scrollable: find.byType(Scrollable).first);
+          scrollable: find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first);
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text(t), findsWidgets, reason: '$t 展开后应可达');
       if (t == 'ChatGPT（订阅）') {

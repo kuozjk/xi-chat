@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';
 import '../api/xi_auto_login.dart';
+import '../api/engine_status.dart';
 import '../backup/import_export_ui.dart';
 import '../backup/xi_backup.dart';
 import '../character/character.dart';
@@ -48,6 +49,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    EngineStatus.I.addListener(_onEngineStatus);
     _loadProactive();
     _loadTrailing();
     _refreshEngineStatus();
@@ -57,21 +59,34 @@ class _SettingsPageState extends State<SettingsPage> {
         const Duration(seconds: 3), (_) => _refreshEngineStatus());
   }
 
+  void _onEngineStatus() {
+    if (!mounted) return;
+    setState(() {});
+    // 刚连上而主动关心/模型/权限还是未知：补拉，不停在离线旧态。
+    if (EngineStatus.I.isConnected && _proactive == null) {
+      _loadProactive();
+      _loadTrailing();
+    }
+  }
+
   @override
   void dispose() {
     _enginePoll?.cancel();
+    EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }
 
   Future<void> _loadTrailing() async {
-    try { await XiAutoLogin.ensure(); } catch (_) {}
+    try {
+      await XiAutoLogin.ensure();
+    } catch (_) {}
     try {
       final j = await XiApi.I.currentModel();
       final sel = j['selected'];
       if (mounted && sel is Map) {
         final m = (sel['model'] ?? sel['provider'] ?? '').toString();
-        setState(() => _modelLabel =
-            m.length > 20 ? '${m.substring(0, 20)}…' : m);
+        setState(
+            () => _modelLabel = m.length > 20 ? '${m.substring(0, 20)}…' : m);
       }
     } catch (_) {}
     try {
@@ -95,10 +110,13 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!mounted) return;
       final s = (st ?? '').split('\n').first.trim();
       if (s.isNotEmpty && s != _engineState) setState(() => _engineState = s);
+      // 进程已就绪但还没连上：主动登录连接，别只报「运行中」让各页离线。
+      if ((s.contains('已就绪') || s.contains('已启动')) &&
+          !EngineStatus.I.isConnected) {
+        XiAutoLogin.ensure();
+      }
     } catch (_) {}
   }
-
-
 
   String _err(Object e) => e is XiApiException
       ? e.message
@@ -120,8 +138,8 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _proactiveBusy = true);
     try {
       final tz = await XiAudio.deviceTimeZone();
-      final j = await XiApi.I.setProactiveCfg(
-          {'on': v, if (tz.isNotEmpty) 'timeZone': tz});
+      final j = await XiApi.I
+          .setProactiveCfg({'on': v, if (tz.isNotEmpty) 'timeZone': tz});
       final p = j['proactive'];
       if (mounted) {
         setState(() => _proactive = p is Map && p['on'] == true);
@@ -177,7 +195,8 @@ class _SettingsPageState extends State<SettingsPage> {
     await XiAutoLogin.ensure();
     if (!XiApi.I.loggedIn) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('先连上引擎（输一次暗号）再备份')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('先连上引擎（输一次暗号）再备份')));
       }
       return;
     }
@@ -193,8 +212,8 @@ class _SettingsPageState extends State<SettingsPage> {
       });
       if (!mounted) return;
       final count = j['count'] ?? 0;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok == true ? '备份好了（$count 条消息）' : '没保存')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ok == true ? '备份好了（$count 条消息）' : '没保存')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -263,7 +282,6 @@ class _SettingsPageState extends State<SettingsPage> {
     Future<void>.delayed(const Duration(seconds: 2), _refreshBattery);
   }
 
-
   String _themeLabel() {
     switch (ThemeController.I.mode) {
       case ThemeMode.light:
@@ -275,14 +293,15 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-
   Widget _ic(BuildContext context, IconData icon) => TideIconCircle(
       child: Icon(icon, size: XiIconSize.sm, color: context.xi.primary));
 
-  Widget _line(BuildContext context) => Divider(
-      height: 1, color: context.xi.line, indent: 58, endIndent: 14);
+  Widget _line(BuildContext context) =>
+      Divider(height: 1, color: context.xi.line, indent: 58, endIndent: 14);
 
-  Widget _cardNav(BuildContext context, IconData icon, String title, String? subtitle, VoidCallback onTap, {String? trailing}) =>
+  Widget _cardNav(BuildContext context, IconData icon, String title,
+          String? subtitle, VoidCallback onTap,
+          {String? trailing}) =>
       TideListTile(
         leading: _ic(context, icon),
         title: title,
@@ -291,10 +310,20 @@ class _SettingsPageState extends State<SettingsPage> {
         onTap: onTap,
       );
 
+  /// 本机引擎进程状态（原生状态文件）和连接状态（EngineStatus）是两回事，
+  /// 分开标：进程在跑不等于已连上，免得和动态/权限页的离线对不上。
   String get _engineTrailing {
     final s = _engineState;
-    if (s.contains('已就绪') || s.contains('已启动')) return '运行中';
-    if (s.contains('启动') || s.contains('准备') || s.contains('解包') ||
+    if (s.contains('已就绪') || s.contains('已启动')) {
+      return switch (EngineStatus.I.connection) {
+        EngineConnection.connected => '运行中 · 已连接',
+        EngineConnection.checking => '运行中 · 连接中',
+        EngineConnection.offline => '运行中 · 还没连上',
+      };
+    }
+    if (s.contains('启动') ||
+        s.contains('准备') ||
+        s.contains('解包') ||
         s.contains('铺设')) {
       return '启动中';
     }
@@ -302,8 +331,9 @@ class _SettingsPageState extends State<SettingsPage> {
     return '查看';
   }
 
-  // 与语音/外观页一致：TideListTile（标题 XiType.body、副标题 caption）
-  // + 裸 Switch，不用 SwitchListTile 的默认大字号/大行高。
+  // 与语音/外观/通知页一致：TideListTile + XiSwitch（XiControl 一档，
+  // 47×29）。不用原生 Switch（52×32，真机上开关行明显偏大），
+  // 也不用 SwitchListTile 的默认大字号/大行高。
   Widget _switch(BuildContext context, IconData icon, String title,
       String subtitle, bool value, ValueChanged<bool>? onChanged) {
     final tile = TideListTile(
@@ -311,11 +341,7 @@ class _SettingsPageState extends State<SettingsPage> {
       title: title,
       subtitle: subtitle,
       showChevron: false,
-      trailing: Switch(
-        value: value,
-        onChanged: onChanged,
-        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
+      trailing: XiSwitch(value: value, onChanged: onChanged),
       onTap: onChanged == null ? null : () => onChanged(!value),
     );
     // 离线不知道真假时整行压暗，和以前禁用态一个意思
@@ -325,7 +351,8 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(title: const Text('')),
       body: SafeArea(
@@ -342,7 +369,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       color: xi.text)),
             ),
             // 常用：一张卡装完，不再一个分组一项
-            TideSectionTitle('常用', padding: const EdgeInsets.fromLTRB(8, 10, 8, 6)),
+            TideSectionTitle('常用',
+                padding: const EdgeInsets.fromLTRB(8, 10, 8, 6)),
             TideCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
@@ -350,22 +378,33 @@ class _SettingsPageState extends State<SettingsPage> {
                   AnimatedBuilder(
                     animation: ThemeController.I,
                     builder: (_, __) => _cardNav(
-                        context, Icons.auto_awesome_outlined, '外观', null,
+                        context,
+                        Icons.auto_awesome_outlined,
+                        '外观',
+                        null,
                         () => Navigator.of(context).push(MaterialPageRoute(
                             builder: (_) => const AppearancePage())),
                         trailing: _themeLabel()),
                   ),
                   _line(context),
-                  _cardNav(context, Icons.diamond_outlined, '模型与渠道', null,
+                  _cardNav(
+                      context,
+                      Icons.diamond_outlined,
+                      '模型',
+                      null,
                       () => Navigator.of(context)
-                          .push(MaterialPageRoute(builder: (_) => const ModelPage()))
+                          .push(MaterialPageRoute(
+                              builder: (_) => const ModelPage()))
                           .then((_) => _loadTrailing()),
                       trailing: _modelLabel.isEmpty ? null : _modelLabel),
                   _line(context),
                   AnimatedBuilder(
                     animation: AppPrefs.I,
                     builder: (_, __) => _cardNav(
-                        context, Icons.graphic_eq_rounded, '语音', null,
+                        context,
+                        Icons.graphic_eq_rounded,
+                        '语音',
+                        null,
                         () => Navigator.of(context).push(MaterialPageRoute(
                             builder: (_) => const VoicePage())),
                         trailing: AppPrefs.I.ttsLabel),
@@ -395,7 +434,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
-            TideSectionTitle('陪伴习惯', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideSectionTitle('陪伴习惯',
+                padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
             TideCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: AnimatedBuilder(
@@ -407,25 +447,34 @@ class _SettingsPageState extends State<SettingsPage> {
                         context,
                         Icons.waving_hand_outlined,
                         '主动找你',
-                        _proactive == null
-                            ? '连上引擎后才能改'
-                            : '早、中、晚各一次；关了就不打扰',
+                        _proactive == null ? '连上引擎后才能改' : '早、中、晚各一次；关了就不打扰',
                         _proactive == true,
                         (_proactive == null || _proactiveBusy)
                             ? null
                             : (v) => _setProactive(v)),
                     _line(context),
-                    _switch(context, Icons.touch_app_outlined, '拍一拍',
-                        '双击聊天里对方的头像拍一拍', AppPrefs.I.patEnabled,
+                    _switch(
+                        context,
+                        Icons.touch_app_outlined,
+                        '拍一拍',
+                        '双击聊天里对方的头像拍一拍',
+                        AppPrefs.I.patEnabled,
                         (v) => AppPrefs.I.setPatEnabled(v)),
                     _line(context),
-                    _switch(context, Icons.view_agenda_outlined, '分条显示',
+                    _switch(
+                        context,
+                        Icons.view_agenda_outlined,
+                        '分条显示',
                         '长回复拆成几条慢慢发；关掉就整段显示',
                         AppPrefs.I.splitReplies,
                         (v) => AppPrefs.I.setSplitReplies(v)),
                     _line(context),
-                    _switch(context, Icons.mic_none_rounded, '发语音条',
-                        '说话时直接发录音，不转成文字', AppPrefs.I.voiceAsMessage,
+                    _switch(
+                        context,
+                        Icons.mic_none_rounded,
+                        '发语音条',
+                        '说话时直接发录音，不转成文字',
+                        AppPrefs.I.voiceAsMessage,
                         (v) => AppPrefs.I.setVoiceAsMessage(v)),
                     _line(context),
                     Padding(
@@ -442,7 +491,11 @@ class _SettingsPageState extends State<SettingsPage> {
                                     fontWeight: FontWeight.w500,
                                     color: xi.text)),
                           ),
-                          for (final (label, v) in [('快', 0.6), ('标准', 1.0), ('慢', 1.4)])
+                          for (final (label, v) in [
+                            ('快', 0.6),
+                            ('标准', 1.0),
+                            ('慢', 1.4)
+                          ])
                             Padding(
                               padding: const EdgeInsets.only(left: 6),
                               child: ChoiceChip(
@@ -465,12 +518,16 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ),
-            TideSectionTitle('权限与隐私', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideSectionTitle('权限与隐私',
+                padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
             TideCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
-                  _cardNav(context, Icons.verified_user_outlined, '权限',
+                  _cardNav(
+                      context,
+                      Icons.verified_user_outlined,
+                      '权限',
                       '只看看 / 先问我再动 / 放手干',
                       () => Navigator.of(context)
                           .push(MaterialPageRoute(
@@ -478,30 +535,43 @@ class _SettingsPageState extends State<SettingsPage> {
                           .then((_) => _loadTrailing()),
                       trailing: _permLabel.isEmpty ? null : _permLabel),
                   _line(context),
-                  _cardNav(context, Icons.lock_outline_rounded, '密码本',
+                  _cardNav(
+                      context,
+                      Icons.lock_outline_rounded,
+                      '密码本',
                       '默认关；打开后可帮你记网站密码',
                       () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const PasswordVaultPage()))),
                   _line(context),
-                  _cardNav(context, Icons.accessibility_new_rounded, '无障碍',
+                  _cardNav(
+                      context,
+                      Icons.accessibility_new_rounded,
+                      '无障碍',
                       '盲人模式、简单模式',
                       () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const AccessibilityPage()))),
                   _line(context),
-                  _cardNav(context, Icons.favorite_border_rounded, '关心我的日常',
+                  _cardNav(
+                      context,
+                      Icons.favorite_border_rounded,
+                      '关心我的日常',
                       '生活提醒、手机操控（默认关）',
                       () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const LifeAssistantPage()))),
                 ],
               ),
             ),
-            TideSectionTitle('引擎与后台', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideSectionTitle('引擎与后台',
+                padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
             TideCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
                   _cardNav(
-                      context, Icons.memory_rounded, '本机引擎', null,
+                      context,
+                      Icons.memory_rounded,
+                      '本机引擎',
+                      null,
                       () => Navigator.of(context)
                           .push(MaterialPageRoute(
                               builder: (_) => const EnginePage()))
@@ -526,13 +596,15 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
-            TideSectionTitle('数据与工具', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideSectionTitle('数据与工具',
+                padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
             TideCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
                   ExpansionTile(
-                    shape: const Border(), collapsedShape: const Border(),
+                    shape: const Border(),
+                    collapsedShape: const Border(),
                     dense: true,
                     tilePadding: const EdgeInsets.symmetric(horizontal: 14),
                     childrenPadding: EdgeInsets.zero,
@@ -546,13 +618,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         style: TextStyle(
                             fontSize: XiType.caption, color: xi.muted)),
                     children: [
-                      _cardNav(context, Icons.person_outline_rounded, '导出当前角色包',
+                      _cardNav(
+                          context,
+                          Icons.person_outline_rounded,
+                          '导出当前角色包',
                           '人设、记忆、头像和声音打包带走，不含钥匙和密码',
                           () => ImportExportUi.exportCharacterPack(
                               context, CharacterStore.I.profile)),
                       _line(context),
                       _cardNav(context, Icons.backup_outlined, '完整备份（不含钥匙）',
-                          '全部角色、本机记忆、设置、引擎记忆和朋友圈；聊天只留档', _fullBackup),
+                          '全部角色、本机记忆、设置、引擎记忆和动态；聊天只留档', _fullBackup),
                       _line(context),
                       _cardNav(context, Icons.save_alt_rounded, '只备份聊天记录',
                           '导出成 JSON 文件，存在自己选的位置', _backupChat),
@@ -566,7 +641,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       '选文件先预览：角色包、旧备份、旧人设/记忆都能导', _restoreBackup),
                   _line(context),
                   ExpansionTile(
-                    shape: const Border(), collapsedShape: const Border(),
+                    shape: const Border(),
+                    collapsedShape: const Border(),
                     dense: true,
                     tilePadding: const EdgeInsets.symmetric(horizontal: 14),
                     childrenPadding: EdgeInsets.zero,
@@ -580,15 +656,27 @@ class _SettingsPageState extends State<SettingsPage> {
                         style: TextStyle(
                             fontSize: XiType.caption, color: xi.muted)),
                     children: [
-                      _cardNav(context, Icons.folder_outlined, '文件', '看看工作区里有什么',
+                      _cardNav(
+                          context,
+                          Icons.folder_outlined,
+                          '文件',
+                          '看看工作区里有什么',
                           () => Navigator.of(context).push(MaterialPageRoute(
                               builder: (_) => const FilesPage()))),
                       _line(context),
-                      _cardNav(context, Icons.extension_outlined, '插件与技能', null,
+                      _cardNav(
+                          context,
+                          Icons.extension_outlined,
+                          '插件与技能',
+                          null,
                           () => Navigator.of(context).push(MaterialPageRoute(
                               builder: (_) => const PluginsPage()))),
                       _line(context),
-                      _cardNav(context, Icons.schedule_rounded, '定时任务', null,
+                      _cardNav(
+                          context,
+                          Icons.schedule_rounded,
+                          '定时任务',
+                          null,
                           () => Navigator.of(context).push(MaterialPageRoute(
                               builder: (_) => const TasksPage()))),
                     ],
@@ -596,13 +684,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
-            TideSectionTitle('关于', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            TideSectionTitle('关于',
+                padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
             TideCard(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: _cardNav(context, Icons.info_outline_rounded, '关于 XiCore',
+              child: _cardNav(
+                  context,
+                  Icons.info_outline_rounded,
+                  '关于 XiCore',
                   null,
-                  () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const AboutPage())),
+                  () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const AboutPage())),
                   trailing: kAppVersion),
             ),
           ],

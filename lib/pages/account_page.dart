@@ -210,7 +210,7 @@ class _AccountPageState extends State<AccountPage> {
                               MaterialPageRoute(
                                   builder: (_) => const ModelPage())),
                           child: const Text('先配模型')),
-                      TextButton(onPressed: _load, child: const Text('重新连接')),
+                      TextButton(onPressed: _load, child: const Text('重试连接')),
                     ]),
                   ),
                 )

@@ -146,8 +146,7 @@ void main() {
     final c = pack['character'] as Map;
     expect(c['avatar'], isNull);
     expect(c['avatarNote'], contains('没带上'));
-    final preview =
-        ImportParser.parse('x.json', utf8.encode(jsonEncode(pack)));
+    final preview = ImportParser.parse('x.json', utf8.encode(jsonEncode(pack)));
     expect(preview.warnings.join(), contains('没带上'));
     expect(preview.characters.single.avatarBytes, isNull);
   });
@@ -177,7 +176,13 @@ void main() {
             },
           ],
           'localMemories': [
-            {'id': 'm1', 'characterId': 'old2', 'text': '旧乙的记忆', 'createdAt': 1, 'updatedAt': 1},
+            {
+              'id': 'm1',
+              'characterId': 'old2',
+              'text': '旧乙的记忆',
+              'createdAt': 1,
+              'updatedAt': 1
+            },
           ],
         })));
     expect(p.formatLabel, '旧角色文件');
@@ -219,7 +224,13 @@ void main() {
     // fish-memory 形态：已删条目不复活，记到当前角色，重复导入不翻倍
     final fish = jsonEncode({
       'memories': [
-        {'id': 'a', 'text': '爱吃辣', 'at': '2026-12-01T00:00:00Z', 'category': '', 'tags': ['手动']},
+        {
+          'id': 'a',
+          'text': '爱吃辣',
+          'at': '2026-12-01T00:00:00Z',
+          'category': '',
+          'tags': ['手动']
+        },
         {'id': 'b', 'text': '已删的', 'deletedAt': '2026-12-02T00:00:00Z'},
         {'id': 'c', 'text': '怕冷'},
       ],
@@ -229,7 +240,8 @@ void main() {
     expect(p.memories.map((e) => e.text), ['爱吃辣', '怕冷']);
     r = await ImportApplier.apply(p);
     expect(r.memoriesAdded, 2);
-    r = await ImportApplier.apply(ImportParser.parse('ws.json', utf8.encode(fish)));
+    r = await ImportApplier.apply(
+        ImportParser.parse('ws.json', utf8.encode(fish)));
     expect(r.memoriesAdded, 0);
     expect(LocalMemoryStore.forCharacter('char_cur').length, 2);
   });
@@ -242,12 +254,21 @@ void main() {
           'app': 'xi-chat',
           'version': 2,
           'data': {
-            'chat': [{'role': 'user', 'text': 'hi'}],
-            'memories': [{'text': '引擎记忆'}],
+            'chat': [
+              {'role': 'user', 'text': 'hi'}
+            ],
+            'memories': [
+              {'text': '引擎记忆'}
+            ],
             'moments': [],
             'persona': {'name': '甲', 'text': '人设'},
             'local': {
-              'characters': {'activeId': 'c1', 'list': [{'id': 'c1', 'name': '甲', 'personaText': '人设'}]},
+              'characters': {
+                'activeId': 'c1',
+                'list': [
+                  {'id': 'c1', 'name': '甲', 'personaText': '人设'}
+                ]
+              },
               'localMemories': [],
               'settings': {'ttsSpeed': 1.1},
             },
@@ -265,21 +286,74 @@ void main() {
           'version': 1,
           'data': {
             'chat': [],
-            'memories': [{'text': '旧记忆'}],
-            'moments': [{'id': 'm', 'text': '动态'}],
+            'memories': [
+              {'text': '旧记忆'}
+            ],
+            'moments': [
+              {'id': 'm', 'text': '动态'}
+            ],
             'persona': {'name': '甲', 'text': '人设'},
           },
         })));
-    expect(p.isFullBackup, isTrue);
+    expect(p.isFullBackup, isFalse);
     expect(p.formatLabel, '旧版备份');
+    expect(p.characters.single.name, '甲');
+    expect(p.memories.single.ownerIndex, 0);
+    expect(p.legacyMoments.length, 1);
 
     p = ImportParser.parse(
         'xi-chat-backup.json',
         utf8.encode(jsonEncode({
-          'data': {'chat': [{'role': 'user', 'text': 'hi'}]},
+          'data': {
+            'chat': [
+              {'role': 'user', 'text': 'hi'}
+            ]
+          },
         })));
     expect(p.canImport, isFalse);
     expect(p.unsupported, contains('只有聊天记录'));
+  });
+
+  test('旧版备份结构（合成数据）：建角色、162条记忆归她、切换明确、重复导入只更新', () async {
+    final bytes = utf8.encode(jsonEncode({
+      'ok': true,
+      'app': 'xi-chat',
+      'version': 1,
+      'data': {
+        'chat': [
+          {'role': 'user', 'text': '合成聊天'}
+        ],
+        'memories': [
+          for (var i = 0; i < 162; i++) {'id': 'm$i', 'text': '合成记忆 $i'}
+        ],
+        'moments': [
+          {'id': 'p1', 'text': '合成动态一'},
+          {'id': 'p2', 'text': '合成动态二'},
+        ],
+        'persona': {'name': '小满', 'text': '你是小满，温柔活泼，陪哥聊天。'},
+      },
+    }));
+    var p = ImportParser.parse('xiaoxi-导入备份.json', bytes);
+    expect(p.characters.single.name, '小满');
+    expect(p.memories.length, 162);
+    expect(p.legacyMoments.length, 2);
+    var r = await ImportApplier.apply(p);
+    expect(r.charactersAdded, 1);
+    expect(r.memoriesAdded, 162);
+    expect(r.switchedToName, '小满');
+    expect(CharacterStore.I.profile.name, '小满');
+    expect(CharacterStore.I.profile.composedPersona(), contains('温柔活泼'));
+    expect(CharacterStore.I.characters.length, 2);
+    expect(LocalMemoryStore.forCharacter(r.characterIds.single).length, 162);
+    expect(LocalMemoryStore.forCharacter('char_cur'), isEmpty);
+
+    p = ImportParser.parse('xiaoxi-导入备份.json', bytes);
+    r = await ImportApplier.apply(p);
+    expect(r.charactersAdded, 0);
+    expect(r.charactersUpdated, 1);
+    expect(r.memoriesAdded, 0);
+    expect(CharacterStore.I.characters.length, 2);
+    expect(CharacterStore.I.profile.name, '小满');
   });
 
   test('纯文本：人设识别名字/称呼，记忆识别条目，可改判，钥匙去掉', () async {
@@ -293,8 +367,8 @@ void main() {
     expect(p.characters.single.personaText.contains('sk-'), isFalse);
     expect(p.warnings.join(), contains('像钥匙'));
 
-    p = ImportParser.parse('记忆.txt',
-        utf8.encode('- 喜欢热美式\n- 不吃香菜\n1. 怕冷\n# 标题不算\n'));
+    p = ImportParser.parse(
+        '记忆.txt', utf8.encode('- 喜欢热美式\n- 不吃香菜\n1. 怕冷\n# 标题不算\n'));
     expect(p.formatLabel, '文本记忆');
     expect(p.memories.map((e) => e.text), ['喜欢热美式', '不吃香菜', '怕冷']);
 
@@ -305,8 +379,7 @@ void main() {
     expect(back.memories.length, 3);
 
     // 文件名就是名字
-    p = ImportParser.parse('阿澈.md',
-        utf8.encode('你是阿澈，安静倾听，多听少说，先接住情绪再说事。'));
+    p = ImportParser.parse('阿澈.md', utf8.encode('你是阿澈，安静倾听，多听少说，先接住情绪再说事。'));
     expect(p.characters.single.name, '阿澈');
   });
 
@@ -315,7 +388,8 @@ void main() {
     expect(p.canImport, isFalse);
     expect(p.unsupported, contains('压缩包'));
 
-    p = ImportParser.parse('xi-chat.html', utf8.encode('<html><body>hi</body></html>'));
+    p = ImportParser.parse(
+        'xi-chat.html', utf8.encode('<html><body>hi</body></html>'));
     expect(p.canImport, isFalse);
     expect(p.unsupported, contains('网页'));
 
@@ -362,11 +436,17 @@ void main() {
             body: Builder(
                 builder: (ctx) => Center(
                     child: ElevatedButton(
-                        onPressed: () => showGlassSheet<String>(
-                            context: ctx,
-                            isScrollControlled: true,
-                            builder: (_) => ImportPreviewSheet(
-                                preview: preview, fileName: '小满-角色包.json')),
+                        onPressed: () async {
+                          final message = await showGlassSheet<String>(
+                              context: ctx,
+                              isScrollControlled: true,
+                              builder: (_) => ImportPreviewSheet(
+                                  preview: preview, fileName: '小满-角色包.json'));
+                          if (message != null && ctx.mounted) {
+                            ScaffoldMessenger.of(ctx)
+                                .showSnackBar(SnackBar(content: Text(message)));
+                          }
+                        },
                         child: const Text('打开预览'))))))));
     await tester.tap(find.text('打开预览'));
     await tester.pump(const Duration(milliseconds: 600));
@@ -393,11 +473,55 @@ void main() {
         })));
     await shotSheet(tester, preview, 'import-preview-pack.png');
     expect(find.text('导入预览'), findsOneWidget);
-    expect(find.textContaining('新角色「小满」'), findsOneWidget);
+    expect(find.textContaining('新角色「小满」'), findsWidgets);
     expect(find.text('就导入'), findsOneWidget);
     expect(find.textContaining('JSON'), findsNothing);
     expect(find.textContaining('http'), findsNothing);
     expect(find.textContaining('DSH'), findsNothing);
+  });
+
+  testWidgets('旧版备份预览与导入后角色页：名字和162条看得见', (tester) async {
+    final preview = ImportParser.parse(
+        'xiaoxi-导入备份.json',
+        utf8.encode(jsonEncode({
+          'ok': true,
+          'version': 1,
+          'data': {
+            'memories': [
+              for (var i = 0; i < 162; i++) {'text': '合成记忆 $i'}
+            ],
+            'moments': [
+              {'id': 'p1', 'text': '合成动态一'},
+              {'id': 'p2', 'text': '合成动态二'},
+            ],
+            'persona': {'name': '小满', 'text': '你是小满，温柔活泼，陪哥聊天。'},
+          },
+        })));
+    await shotSheet(tester, preview, 'import-preview-legacy-backup.png');
+    expect(find.textContaining('新角色「小满」'), findsWidgets);
+    expect(find.textContaining('记忆 162 条'), findsOneWidget);
+    expect(find.textContaining('动态 2 条'), findsOneWidget);
+    expect(find.textContaining('导入后切换到「小满」'), findsOneWidget);
+    await tester.ensureVisible(find.text('就导入'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('就导入'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump(const Duration(milliseconds: 100));
+      if (find.textContaining('导入好了').evaluate().isNotEmpty) break;
+    }
+    expect(CharacterStore.I.profile.name, '小满');
+    expect(find.textContaining('导入好了'), findsOneWidget);
+    expect(find.textContaining('现在陪你的是「小满」'), findsOneWidget);
+
+    await tester.pumpWidget(app(const CharactersPage()));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('小满'), findsOneWidget);
+    expect(find.textContaining('记忆 162 条'), findsOneWidget);
+    expect(find.text('当前角色'), findsWidgets);
+    await expectGoldenFile(find.byType(CharactersPage),
+        'goldens/characters-after-legacy-import.png');
   });
 
   testWidgets('导入预览弹层：不支持明确说清，不给导入按钮', (tester) async {

@@ -263,7 +263,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
               const SizedBox(height: 8),
               TideCapsuleTag(
                 _bootFailed
-                    ? '未连接'
+                    ? '还没连上'
                     : (!_ready
                         ? '正在连接…'
                         : (_recording

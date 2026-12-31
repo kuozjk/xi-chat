@@ -10,10 +10,9 @@ import '../theme/app_prefs.dart';
 /// - 恢复是合并：不删现有内容；权限类开关不跟着备份打开。
 class XiBackup {
   /// 备份文件说明，写进文件也给界面文案对齐用。
-  static const note =
-      '含全部角色、本机记忆、设置、引擎记忆、朋友圈和当前人设；'
+  static const note = '含全部角色、本机记忆、设置、引擎记忆、动态和当前人设；'
       '当前会话聊天记录只做留档、不自动导入。'
-      '不含 API Key、密码本、账号凭据、头像和附件文件。'
+      '不含钥匙、密码本、账号凭据、头像和附件文件。'
       '恢复是合并，不删现有内容；手机操控等权限开关不会跟着备份打开。';
 
   static Map<String, dynamic> localPart() => {
@@ -21,8 +20,7 @@ class XiBackup {
           'activeId': CharacterStore.I.activeId,
           'list': CharacterStore.I.characters.map((c) => c.toJson()).toList(),
         },
-        'localMemories':
-            LocalMemoryStore.items.map((e) => e.toJson()).toList(),
+        'localMemories': LocalMemoryStore.items.map((e) => e.toJson()).toList(),
         'settings': AppPrefs.I.exportSettings(),
       };
 
@@ -53,7 +51,8 @@ class XiBackup {
       final out = <String, dynamic>{};
       for (final e in v.entries) {
         final k = e.key.toString();
-        if (RegExp(r'(api[-_]?key|secret|password|passwd|token|cookie|credential)',
+        if (RegExp(
+                r'(api[-_]?key|secret|password|passwd|token|cookie|credential)',
                 caseSensitive: false)
             .hasMatch(k)) {
           continue;
@@ -67,13 +66,21 @@ class XiBackup {
   }
 
   /// 恢复本机部分，返回各计数；没有本机部分（旧版备份）返回 null。
-  static Future<({int charactersAdded, int charactersUpdated, int memories, bool settings})?>
-      restoreLocal(Map<String, dynamic> backup) async {
+  static Future<
+      ({
+        int charactersAdded,
+        int charactersUpdated,
+        int memories,
+        bool settings,
+        String activeName,
+        List<String> characterNames
+      })?> restoreLocal(Map<String, dynamic> backup) async {
     final data = backup['data'];
     if (data is! Map) return null;
     final local = data['local'];
     if (local is! Map) return null;
     var added = 0, updated = 0, memories = 0;
+    var characterNames = <String>[];
     var settings = false;
     final chars = local['characters'];
     if (chars is Map && chars['list'] is List) {
@@ -85,6 +92,7 @@ class XiBackup {
           .mergeBackup(incoming, (chars['activeId'] ?? '').toString());
       added = r.$1;
       updated = r.$2;
+      characterNames = incoming.map((c) => c.name).toList();
     }
     final mems = local['localMemories'];
     if (mems is List) {
@@ -102,7 +110,9 @@ class XiBackup {
       charactersAdded: added,
       charactersUpdated: updated,
       memories: memories,
-      settings: settings
+      settings: settings,
+      activeName: CharacterStore.I.profile.name,
+      characterNames: characterNames
     );
   }
 

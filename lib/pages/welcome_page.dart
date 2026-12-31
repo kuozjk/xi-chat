@@ -409,7 +409,7 @@ class _WelcomePageState extends State<WelcomePage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('填 API Key / 自定义渠道',
+                      const Text('填钥匙 / 自定义服务',
                           style: TextStyle(
                               fontSize: 15, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 2),
@@ -550,7 +550,7 @@ class _WelcomePageState extends State<WelcomePage> {
                       const Text('XiCore',
                           style: TextStyle(
                               fontSize: 17, fontWeight: FontWeight.w700)),
-                      Text('潮汐陪伴',
+                      Text(XiBrand.tagline,
                           style: TextStyle(fontSize: 11, color: xi.muted)),
                     ],
                   ),

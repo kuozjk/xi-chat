@@ -564,7 +564,7 @@ class MainActivity : FlutterActivity() {
                                 android.app.Notification.Builder(this, chanId)
                             else android.app.Notification.Builder(this)
                             val n = b.setContentTitle(title).setContentText(text)
-                                .setSmallIcon(R.drawable.ic_launcher).setContentIntent(pi)
+                                .setSmallIcon(R.drawable.ic_stat_tide_x).setContentIntent(pi)
                                 .setAutoCancel(true).build()
                             nm.notify(notifyId, n)
                             result.success(true)
