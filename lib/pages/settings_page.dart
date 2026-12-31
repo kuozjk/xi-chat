@@ -18,6 +18,7 @@ import 'notification_page.dart';
 import 'life_assistant_page.dart';
 import 'password_vault_page.dart';
 import 'model_page.dart';
+import 'account_page.dart';
 import 'tasks_page.dart';
 import 'permission_page.dart';
 import 'files_page.dart';
@@ -401,6 +402,14 @@ class _SettingsPageState extends State<SettingsPage> {
                               builder: (_) => const ModelPage()))
                           .then((_) => _loadTrailing()),
                       trailing: _modelLabel.isEmpty ? null : _modelLabel),
+                  _line(context),
+                  _cardNav(
+                      context,
+                      Icons.account_circle_outlined,
+                      '账号',
+                      '余额、用量和你的钥匙',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const AccountPage()))),
                   _line(context),
                   AnimatedBuilder(
                     animation: AppPrefs.I,

@@ -255,6 +255,17 @@ class XiApi {
                 .reportOffline(err.message, requestStartedAt: startedAt);
           }
         case XiErrorKind.notReady:
+          // 404 是引擎亲自答的话（这个接口/资源没有），带 cookie 时
+          // 证明引擎在且认会话，不能把整机打成离线——登录后同步
+          // 人设等附带请求 404 曾把已连接打回离线且不自愈。
+          // 502/503/504 是网关/引擎没起来，仍判离线；没带 cookie
+          // 的 404 可能连的根本不是引擎，也判离线。
+          if (err.statusCode == 404 && sentCookie != null) {
+            EngineStatus.I.reportConnected();
+          } else {
+            EngineStatus.I
+                .reportOffline(err.message, requestStartedAt: startedAt);
+          }
         case XiErrorKind.network:
           EngineStatus.I
               .reportOffline(err.message, requestStartedAt: startedAt);

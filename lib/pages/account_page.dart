@@ -7,9 +7,13 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import 'model_page.dart';
+import '../api/local_model_store.dart';
+import '../api/model_provider.dart';
 
 class AccountPage extends StatefulWidget {
-  const AccountPage({super.key});
+  final Map<String, dynamic>? initialData;
+  final ModelConfig? initialConfig;
+  const AccountPage({super.key, this.initialData, this.initialConfig});
 
   @override
   State<AccountPage> createState() => _AccountPageState();
@@ -21,6 +25,7 @@ class _AccountPageState extends State<AccountPage> {
   bool _waiting = false;
   Timer? _poll;
   Map<String, dynamic>? _data;
+  ModelConfig? _config;
 
   @override
   void dispose() {
@@ -31,10 +36,18 @@ class _AccountPageState extends State<AccountPage> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _data = widget.initialData;
+    _config = widget.initialConfig;
+    if (_data != null) {
+      _loading = false;
+    } else {
+      _load();
+    }
   }
 
   Future<void> _load() async {
+    final loaded = await LocalModelStore.load();
+    if (mounted && loaded != null) _config = loaded.$1;
     await XiAutoLogin.ensure();
     try {
       final j = await XiApi.I.account();
@@ -76,17 +89,48 @@ class _AccountPageState extends State<AccountPage> {
     return v is Map ? (v['contact'] ?? '').toString() : '';
   }
 
-  String get _balance {
+  List<(String, String)> get _balanceRows {
     final b = _data?['balance'];
     final v = b is Map ? b['value'] : null;
+    final rows = <(String, String)>[];
     if (v is List) {
-      return v
-          .whereType<Map>()
-          .map((e) => '${e['currency'] ?? ''} ${e['balance'] ?? ''}'.trim())
-          .where((s) => s.isNotEmpty)
-          .join(' / ');
+      for (final e in v.whereType<Map>()) {
+        final cur = (e['currency'] ?? '').toString();
+        String money(Object? x) => x == null ? '' : '$cur $x'.trim();
+        if (e['topped_up_balance'] != null) rows.add(('充值余额', money(e['topped_up_balance'])));
+        if (e['granted_balance'] != null) rows.add(('赠送余额', money(e['granted_balance'])));
+        if (rows.isEmpty && e['balance'] != null) rows.add(('余额', money(e['balance'])));
+      }
     }
-    return '';
+    return rows;
+  }
+
+  String get _maskedKey {
+    final k = _config?.apiKey.trim() ?? '';
+    if (k.isEmpty) return '';
+    return k.length <= 8 ? '••••' : '${k.substring(0, 3)}…${k.substring(k.length - 4)}';
+  }
+
+  Future<void> _deleteKey() async {
+    final c = _config;
+    if (c == null || c.apiKey.isEmpty) return;
+    final yes = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.key_off_outlined,
+        danger: true,
+        title: const Text('删掉这把钥匙？'),
+        content: const Text('删完这个模型就不能用了，要重新填钥匙。账号余额不受影响。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删掉')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    c.apiKey = '';
+    await LocalModelStore.save(c, pendingSync: true);
+    if (mounted) setState(() {});
   }
 
   Future<void> _startLogin() async {
@@ -250,18 +294,19 @@ class _AccountPageState extends State<AccountPage> {
                               trailingText: _contact,
                             ),
                           ],
-                          if (_signedIn && _balance.isNotEmpty) ...[
-                            Divider(height: 1, color: xi.line),
-                            TideListTile(
-                              leading: TideIconCircle(
-                                  child: Icon(
-                                      Icons.account_balance_wallet_outlined,
-                                      size: 18,
-                                      color: xi.primary)),
-                              title: '余额',
-                              trailingText: _balance,
-                            ),
-                          ],
+                          if (_signedIn)
+                            for (final row in _balanceRows) ...[
+                              Divider(height: 1, color: xi.line),
+                              TideListTile(
+                                leading: TideIconCircle(
+                                    child: Icon(
+                                        Icons.account_balance_wallet_outlined,
+                                        size: 18,
+                                        color: xi.primary)),
+                                title: row.$1,
+                                trailingText: row.$2,
+                              ),
+                            ],
                         ],
                       ),
                     ),
@@ -324,6 +369,40 @@ class _AccountPageState extends State<AccountPage> {
                           ),
                         ),
                     ],
+                    const SizedBox(height: 14),
+                    TideSectionTitle('你的钥匙',
+                        padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+                    TideCard(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(children: [
+                        TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.key_outlined,
+                                  size: 18, color: xi.primary)),
+                          title: _config == null
+                              ? '还没填钥匙'
+                              : '${providerOf(_config!.providerId).name} 钥匙',
+                          subtitle: _maskedKey.isEmpty
+                              ? '填了才能用这个模型，费用走你自己的账号'
+                              : '$_maskedKey · 只存本机加密区',
+                          trailingText: _maskedKey.isEmpty ? '去填' : '管理',
+                          onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => const ModelPage())),
+                        ),
+                        if (_maskedKey.isNotEmpty) ...[
+                          Divider(height: 1, color: xi.line),
+                          TideListTile(
+                            leading: TideIconCircle(
+                                child: Icon(Icons.key_off_outlined,
+                                    size: 18, color: xi.danger)),
+                            title: '删掉这把钥匙',
+                            subtitle: '删完要重新填才能用这个模型',
+                            onTap: _deleteKey,
+                          ),
+                        ],
+                      ]),
+                    ),
                     const SizedBox(height: 8),
                     Center(
                       child: TextButton(

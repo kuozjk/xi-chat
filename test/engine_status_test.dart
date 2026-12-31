@@ -93,6 +93,24 @@ void main() {
           reason: '接口报错≠引擎离线，那一页标注本机记录即可');
     });
 
+    test('单个接口 404 是引擎答话了，不误报离线', () async {
+      final server = await _serve((req) async {
+        await utf8.decoder.bind(req).join();
+        if (req.uri.path == '/api/login') {
+          req.response.headers.add('set-cookie', 'xi_session=abc; Path=/');
+          _json(req, {'ok': true});
+        } else {
+          _json(req, {'ok': false, 'error': 'not found'}, status: 404);
+        }
+        await req.response.close();
+      });
+      addTearDown(() => server.close(force: true));
+      expect(await XiApi.I.login('1234'), isTrue);
+      await expectLater(XiApi.I.moments(), throwsA(isA<XiApiException>()));
+      expect(EngineStatus.I.isConnected, isTrue,
+          reason: '登录后附带请求 404 不能把已连接打回离线');
+    });
+
     test('401 是未连接，成功请求翻回已连接', () async {
       var authed = false;
       final server = await _serve((req) async {
