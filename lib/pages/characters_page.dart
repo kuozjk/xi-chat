@@ -78,6 +78,8 @@ class CharactersPage extends StatelessWidget {
     final first = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => XiDialog(
+        icon: Icons.person_remove_outlined,
+        danger: true,
         title: Text('删除「${ch.name}」？'),
         content: const Text('角色档案会被删掉；它的记忆和聊天记录不会被删，之后也找不回这个角色。'),
         actions: [
@@ -94,6 +96,8 @@ class CharactersPage extends StatelessWidget {
     final second = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => XiDialog(
+        icon: Icons.warning_amber_rounded,
+        danger: true,
         title: const Text('再确认一次'),
         content: Text('真的删除「${ch.name}」吗？'),
         actions: [
@@ -149,12 +153,19 @@ class CharactersPage extends StatelessWidget {
       padding: EdgeInsets.zero,
       position: PopupMenuPosition.under,
       onSelected: (v) => _onMenu(context, ch, v),
+      // 切换行内已有胶囊、当前角色已有「编辑资料」胶囊，
+      // 菜单不再重复，只留复制/删除（非当前角色的编辑保留）。
       itemBuilder: (_) => [
         if (!isActive)
-          const PopupMenuItem(value: 'switch', child: Text('切换到这个角色')),
-        const PopupMenuItem(value: 'edit', child: Text('编辑资料')),
-        const PopupMenuItem(value: 'duplicate', child: Text('复制一份')),
-        const PopupMenuItem(value: 'delete', child: Text('删除角色')),
+          xiPopupMenuItem(
+              value: 'edit', icon: Icons.edit_outlined, label: '编辑资料'),
+        xiPopupMenuItem(
+            value: 'duplicate', icon: Icons.copy_outlined, label: '复制一份'),
+        xiPopupMenuItem(
+            value: 'delete',
+            icon: Icons.delete_outline_rounded,
+            label: '删除角色',
+            danger: true),
       ],
       child: Container(
         width: 38,
@@ -474,12 +485,34 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('新建角色',
-                style: TextStyle(
-                    fontSize: 18, fontWeight: FontWeight.w700, color: xi.text)),
-            const SizedBox(height: 4),
-            Text('先选一个模板打底，名字可以自己起，之后都能改。',
-                style: TextStyle(fontSize: 12, color: xi.muted)),
+            Row(children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(Icons.person_add_alt_1_outlined,
+                    size: 18, color: xi.onMine),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('新建角色',
+                        style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: xi.text)),
+                    const SizedBox(height: 2),
+                    Text('先选一个模板打底，名字可以自己起，之后都能改。',
+                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                  ],
+                ),
+              ),
+            ]),
             const SizedBox(height: 14),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final t in kCharacterTemplates)
@@ -499,11 +532,17 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(color: xi.line, width: 0.7),
                     ),
-                    child: Text(t.id == 'blank' ? '空白创建' : t.name,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: t.id == _tpl.id ? xi.onMine : xi.text)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      if (t.id == _tpl.id) ...[
+                        Icon(Icons.check_rounded, size: 15, color: xi.onMine),
+                        const SizedBox(width: 4),
+                      ],
+                      Text(t.id == 'blank' ? '空白创建' : t.name,
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: t.id == _tpl.id ? xi.onMine : xi.text)),
+                    ]),
                   ),
                 ),
             ]),
@@ -696,9 +735,8 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
         height: 42,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          gradient: selected
-              ? LinearGradient(colors: [xi.primary, xi.accent])
-              : null,
+          gradient:
+              selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
           color: selected ? null : xi.soft,
           borderRadius: BorderRadius.circular(999),
           border: Border.all(
@@ -762,10 +800,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
             ),
             const SizedBox(width: 8),
             TidePillButton(
-                label: '换头像',
-                small: true,
-                primary: false,
-                onTap: _pickAvatar),
+                label: '换头像', small: true, primary: false, onTap: _pickAvatar),
           ]),
         ),
         const SizedBox(height: 22),
@@ -790,8 +825,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
           ),
         ),
         const SizedBox(height: 22),
-        TideSectionTitle('声音',
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+        TideSectionTitle('声音', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
         TideCard(
           radius: 30,
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
@@ -815,8 +849,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
                 TextField(
                   controller: _voiceCtl,
                   onChanged: (v) => setState(() => _voiceId = v.trim()),
-                  decoration: const InputDecoration(
-                      hintText: '填自定义声音标识'),
+                  decoration: const InputDecoration(hintText: '填自定义声音标识'),
                 ),
               ],
             ],
@@ -824,8 +857,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
         ),
         const SizedBox(height: 18),
         TidePillButton(
-            label: _busy ? '保存中…' : '保存修改',
-            onTap: _busy ? null : _save),
+            label: _busy ? '保存中…' : '保存修改', onTap: _busy ? null : _save),
       ],
     );
   }

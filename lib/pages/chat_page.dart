@@ -566,15 +566,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
           PopupMenuButton<String>(
             tooltip: '目标操作',
+            // 点目标条本身就是看/改，菜单不再重复，只留完成/清除。
             onSelected: (v) {
-              if (v == 'edit') _goalDialog();
               if (v == 'complete') _goalAction('complete');
               if (v == 'clear') _goalAction('clear');
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'edit', child: Text('看/改目标')),
-              PopupMenuItem(value: 'complete', child: Text('标记完成')),
-              PopupMenuItem(value: 'clear', child: Text('清除目标')),
+            itemBuilder: (_) => [
+              xiPopupMenuItem(
+                  value: 'complete',
+                  icon: Icons.check_circle_outline_rounded,
+                  label: '标记完成'),
+              xiPopupMenuItem(
+                  value: 'clear',
+                  icon: Icons.delete_outline_rounded,
+                  label: '清除目标',
+                  danger: true),
             ],
           ),
         ],
@@ -2107,40 +2113,97 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+
+  /// 高级功能：先出方案/自动目标/上下文收在这里，带人话说明，
+  /// 日常菜单只留权限/导出/刷新。开着的状态在行内标明。
+  Future<void> _advancedMenu() async {
+    final xi = context.xi;
+    Widget row(IconData icon, String title, String sub, String action,
+        {String? state}) {
+      return TideListTile(
+        leading: TideIconCircle(
+            size: 36, child: Icon(icon, size: XiIconSize.md, color: xi.primary)),
+        title: title,
+        subtitle: sub,
+        trailing: state == null ? null : TideCapsuleTag(state, small: true, filled: true),
+        onTap: () => Navigator.pop(context, action),
+      );
+    }
+
+    final action = await showGlassSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('高级功能',
+                  style: TextStyle(
+                      fontSize: XiType.title,
+                      fontWeight: FontWeight.w700,
+                      color: xi.text)),
+              const SizedBox(height: 2),
+              Text('平时用不上，需要时再开',
+                  style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+              const SizedBox(height: XiSpace.md),
+              row(Icons.fact_check_outlined, '先出方案',
+                  '先给方案，你批了才动手', 'plan',
+                  state: _planActive ? '开着' : null),
+              row(Icons.flag_outlined, '自动目标',
+                  '设个目标，让它自己接着做', 'goal',
+                  state: _goal != null ? '进行中' : null),
+              row(Icons.compress_rounded, '上下文与压缩',
+                  '聊天太长时整理记忆，省额度', 'compact'),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'plan') _togglePlan();
+    if (action == 'goal') _goalDialog();
+    if (action == 'compact') _compactDialog();
+  }
+
   void _showAttachMenu() {
+    // 只留相册/文件；「语音转文字」开关和设置页重复，删掉只留设置一处。
+    final xi = context.xi;
     showGlassSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(Icons.photo_outlined, color: ctx.xi.text),
-              title: const Text('相册'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickAttachment('image');
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.insert_drive_file_outlined, color: ctx.xi.text),
-              title: const Text('文件'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _pickAttachment('file');
-              },
-            ),
-            Divider(height: 1, color: ctx.xi.line),
-            SwitchListTile(
-              title: const Text('语音转文字'),
-              subtitle: const Text('关着时按住说话直接发语音条'),
-              value: !AppPrefs.I.voiceAsMessage,
-              onChanged: (v) {
-                AppPrefs.I.setVoiceAsMessage(!v);
-                Navigator.pop(ctx);
-              },
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
+                    child: Icon(Icons.photo_outlined,
+                        size: XiIconSize.md, color: xi.primary)),
+                title: '相册',
+                subtitle: '发一张图片',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickAttachment('image');
+                },
+              ),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
+                    child: Icon(Icons.insert_drive_file_outlined,
+                        size: XiIconSize.md, color: xi.primary)),
+                title: '文件',
+                subtitle: '发一个文件',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickAttachment('file');
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2188,6 +2251,53 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (typing) return ('正在输入…', xi.primary, Icons.more_horiz_rounded);
     if (XiApi.I.loggedIn) return ('已连接', XiBrand.mint, Icons.circle);
     return ('未连接', xi.muted, Icons.circle_outlined);
+  }
+
+  /// 右上菜单项：圆底图标 + 统一字号/间距，状态用胶囊标在右侧。
+  PopupMenuItem<String> _topMenuItem(
+    String value,
+    IconData icon,
+    String label, {
+    String? state,
+    bool stateOn = false,
+  }) {
+    final xi = context.xi;
+    return PopupMenuItem<String>(
+      value: value,
+      height: 52,
+      padding: const EdgeInsets.symmetric(horizontal: XiSpace.md),
+      child: Row(
+        children: [
+          TideIconCircle(
+            size: 32,
+            child: Icon(icon, size: XiIconSize.sm, color: xi.primary),
+          ),
+          const SizedBox(width: XiSpace.md),
+          Expanded(
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: XiType.body,
+                    fontWeight: FontWeight.w500,
+                    color: xi.text)),
+          ),
+          if (state != null)
+            Container(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: XiSpace.sm, vertical: 2),
+              decoration: BoxDecoration(
+                color: stateOn ? xi.primary : xi.soft,
+                borderRadius: BorderRadius.circular(XiRadius.capsule),
+                border: Border.all(color: xi.line, width: 0.7),
+              ),
+              child: Text(state,
+                  style: TextStyle(
+                      fontSize: XiType.caption,
+                      fontWeight: FontWeight.w600,
+                      color: stateOn ? xi.onMine : xi.muted)),
+            ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -2310,10 +2420,40 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ),
           PopupMenuButton<String>(
             tooltip: '更多',
+            // 深色玻璃：深海半透明底 + 玻璃描边 + 统一圆角/间距，
+            // 与弹窗、卡片同一套 tokens，不再是默认素菜单。
+            color: Theme.of(context).brightness == Brightness.dark
+                ? XiBrand.deepSea2.withValues(alpha: 0.94)
+                : XiBrand.glassFillLight,
+            surfaceTintColor: Colors.transparent,
+            shadowColor: XiBrand.deepSea3.withValues(alpha: 0.45),
+            elevation: 14,
+            offset: const Offset(0, XiSpace.sm),
+            menuPadding: const EdgeInsets.symmetric(vertical: XiSpace.sm),
+            constraints: const BoxConstraints(minWidth: 236, maxWidth: 280),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(XiRadius.bubble),
+              side: BorderSide(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? XiBrand.glassBorder
+                    : XiBrand.glassBorderLight,
+                width: 1,
+              ),
+            ),
+            icon: Container(
+              width: 38,
+              height: 38,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: context.xi.soft,
+                shape: BoxShape.circle,
+                border: Border.all(color: context.xi.line, width: 0.7),
+              ),
+              child: Icon(Icons.more_vert_rounded,
+                  size: XiIconSize.lg, color: context.xi.text),
+            ),
             onSelected: (v) {
-              if (v == 'plan') _togglePlan();
-              if (v == 'goal') _goalDialog();
-              if (v == 'compact') _compactDialog();
+              if (v == 'advanced') _advancedMenu();
               if (v == 'perm') {
                 Navigator.of(context)
                     .push(MaterialPageRoute(builder: (_) => const PermissionPage()))
@@ -2322,18 +2462,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               if (v == 'export') _exportChat();
               if (v == 'refresh') _reload();
             },
+            // 日常只留权限/导出/刷新；先出方案、自动目标、上下文
+            // 普通人看不懂，收进「高级功能」，开着时胶囊标出来不藏状态。
             itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'plan',
-                child: Text(_planActive ? '先出方案：开（点掉落）' : '先出方案：关（点开）'),
-              ),
-              PopupMenuItem(
-                  value: 'goal',
-                  child: Text(_goal == null ? '自动目标（自己接着做）…' : '自动目标…')),
-              const PopupMenuItem(value: 'compact', child: Text('上下文与压缩…')),
-              const PopupMenuItem(value: 'perm', child: Text('权限')),
-              const PopupMenuItem(value: 'export', child: Text('导出聊天记录')),
-              const PopupMenuItem(value: 'refresh', child: Text('刷新')),
+              _topMenuItem('perm', Icons.verified_user_outlined, '权限'),
+              _topMenuItem('export', Icons.save_alt_rounded, '导出聊天记录'),
+              _topMenuItem('refresh', Icons.refresh_rounded, '刷新'),
+              const PopupMenuDivider(height: XiSpace.sm),
+              _topMenuItem('advanced', Icons.tune_rounded, '高级功能…',
+                  state: (_planActive || _goal != null) ? '有开着的' : null,
+                  stateOn: _planActive || _goal != null),
             ],
           ),
         ],
@@ -2689,13 +2827,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     showGlassSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Column(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (hasText)
-              ListTile(
-                leading: Icon(Icons.copy_rounded, color: ctx.xi.text),
-                title: const Text('复制'),
+              TideListTile(
+                leading: TideIconCircle(size: 36, child: Icon(Icons.copy_rounded, size: XiIconSize.md, color: context.xi.primary)),
+                title: '复制',
                 onTap: () {
                   Navigator.pop(ctx);
                   Clipboard.setData(ClipboardData(text: m.text));
@@ -2704,18 +2844,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 },
               ),
             if (hasText)
-              ListTile(
-                leading: Icon(Icons.format_quote_rounded, color: ctx.xi.text),
-                title: const Text('引用'),
+              TideListTile(
+                leading: TideIconCircle(size: 36, child: Icon(Icons.format_quote_rounded, size: XiIconSize.md, color: context.xi.primary)),
+                title: '引用',
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() => _quote = m);
                 },
               ),
             if (hasText && m.role == 'user')
-              ListTile(
-                leading: Icon(Icons.edit_note_rounded, color: ctx.xi.text),
-                title: const Text('填回输入框（改一改再发）'),
+              TideListTile(
+                leading: TideIconCircle(size: 36, child: Icon(Icons.edit_note_rounded, size: XiIconSize.md, color: context.xi.primary)),
+                title: '填回输入框（改一改再发）',
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() {
@@ -2726,24 +2866,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 },
               ),
             if (imgs.isNotEmpty)
-              ListTile(
-                leading: Icon(Icons.download_rounded, color: ctx.xi.text),
-                title: const Text('保存图片'),
+              TideListTile(
+                leading: TideIconCircle(size: 36, child: Icon(Icons.download_rounded, size: XiIconSize.md, color: context.xi.primary)),
+                title: '保存图片',
                 onTap: () {
                   Navigator.pop(ctx);
                   _saveImage(imgs.first);
                 },
               ),
             if (hasText && m.role != 'user')
-              ListTile(
-                leading: Icon(Icons.volume_up_outlined, color: ctx.xi.text),
-                title: const Text('朗读'),
+              TideListTile(
+                leading: TideIconCircle(size: 36, child: Icon(Icons.volume_up_outlined, size: XiIconSize.md, color: context.xi.primary)),
+                title: '朗读',
                 onTap: () {
                   Navigator.pop(ctx);
                   _readAloud(m);
                 },
               ),
           ],
+          ),
         ),
       ),
     );

@@ -505,6 +505,7 @@ class _ChatsTabState extends State<_ChatsTab> {
     final next = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => XiDialog(
+        icon: Icons.edit_outlined,
         title: const Text('改个名字'),
         content: TextField(controller: ctl, autofocus: true),
         actions: [
@@ -1011,6 +1012,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     final text = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => XiDialog(
+        icon: Icons.dynamic_feed_outlined,
         title: const Text('发一条朋友圈'),
         content: TextField(
           controller: ctl,
@@ -1057,6 +1059,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     final text = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => XiDialog(
+        icon: Icons.mode_comment_outlined,
         title: const Text('说点什么'),
         content: TextField(controller: ctl, autofocus: true),
         actions: [
@@ -1115,9 +1118,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                           color: xi.text)),
                   const Spacer(),
                   _RoundIconButton(
-                      icon: Icons.edit_outlined,
-                      tip: '我发动态',
-                      onTap: _myMoment),
+                      icon: Icons.edit_outlined, tip: '我发动态', onTap: _myMoment),
                   const SizedBox(width: 8),
                   _RoundIconButton(
                       icon: Icons.auto_awesome_outlined,

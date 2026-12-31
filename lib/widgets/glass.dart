@@ -1,4 +1,3 @@
-
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../theme/tokens.dart';
@@ -71,7 +70,9 @@ class _GlassBgPainter extends CustomPainter {
       blob(0.05, 0.55, w * 0.5, const Color(0x2E2E7FA8));
       blob(0.9, 0.95, w * 0.55, const Color(0x263ED6A5));
       for (var i = 0; i < 3; i++) {
-        canvas.drawCircle(Offset(w * 1.05, -h * 0.02), w * (0.3 + i * 0.15),
+        canvas.drawCircle(
+            Offset(w * 1.05, -h * 0.02),
+            w * (0.3 + i * 0.15),
             Paint()
               ..style = PaintingStyle.stroke
               ..strokeWidth = 1
@@ -85,7 +86,6 @@ class _GlassBgPainter extends CustomPainter {
       blob(0.78, 0.76, w * 0.44, const Color(0x38A9CBE8));
       blob(0.15, 0.90, w * 0.36, const Color(0x2EFFFFFF));
     }
-
   }
 
   @override
@@ -114,10 +114,10 @@ class GlassBlur extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final xi = context.xi;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final r = borderRadius ?? BorderRadius.circular(24);
-    final disable = MediaQuery.of(context).disableAnimations || AppPrefs.I.reduceMotion;
+    final disable =
+        MediaQuery.of(context).disableAnimations || AppPrefs.I.reduceMotion;
     final deco = decoration ??
         BoxDecoration(
           gradient: LinearGradient(
@@ -173,7 +173,24 @@ Future<T?> showGlassDialog<T>({
     context: context,
     barrierDismissible: barrierDismissible,
     barrierColor: XiBrand.scrim,
-    builder: (ctx) => builder(ctx),
+    builder: (ctx) {
+      final disable =
+          MediaQuery.of(ctx).disableAnimations || AppPrefs.I.reduceMotion;
+      if (disable) return builder(ctx);
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+                child: const ColoredBox(color: Colors.transparent),
+              ),
+            ),
+          ),
+          builder(ctx),
+        ],
+      );
+    },
   );
 }
 
@@ -193,17 +210,39 @@ Future<T?> showGlassSheet<T>({
     barrierColor: XiBrand.scrim,
     builder: (ctx) {
       final dark = Theme.of(ctx).brightness == Brightness.dark;
-      final disable = MediaQuery.of(ctx).disableAnimations;
       final body = GlassBlur(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
         blur: 8,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: dark
+                ? const [Color(0xF2163550), Color(0xF20A1E33)]
+                : const [Color(0xF7FFFFFF), Color(0xE8F1F7FB)],
+          ),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          border: Border.all(
+              color: dark ? const Color(0x40FFFFFF) : XiBrand.glassBorderLight),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? 0.45 : 0.12),
+                blurRadius: 32,
+                offset: const Offset(0, -8)),
+            if (dark)
+              BoxShadow(
+                  color: XiBrand.cyan.withValues(alpha: 0.12),
+                  blurRadius: 36,
+                  offset: const Offset(0, -6)),
+          ],
+        ),
         padding: const EdgeInsets.only(top: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 40,
-              height: 4,
+              width: 44,
+              height: 4.5,
               margin: const EdgeInsets.only(bottom: 6),
               decoration: BoxDecoration(
                 color: dark ? const Color(0x55FFFFFF) : const Color(0xFFB9D5DC),
@@ -226,7 +265,16 @@ class XiDialog extends StatelessWidget {
   final Widget? content;
   final List<Widget>? actions;
   final IconData? icon;
-  const XiDialog({super.key, this.title, this.content, this.actions, this.icon});
+
+  /// 删除/退出等危险确认：图标块转红渐变，和普通弹窗一眼分开。
+  final bool danger;
+  const XiDialog(
+      {super.key,
+      this.title,
+      this.content,
+      this.actions,
+      this.icon,
+      this.danger = false});
 
   @override
   Widget build(BuildContext context) {
@@ -268,7 +316,9 @@ class XiDialog extends StatelessWidget {
           children: [
             // 顶部细高光线
             Positioned(
-              top: 0, left: 28, right: 28,
+              top: 0,
+              left: 28,
+              right: 28,
               child: Container(
                 height: 1.2,
                 decoration: BoxDecoration(
@@ -290,14 +340,21 @@ class XiDialog extends StatelessWidget {
                   if (title != null)
                     Row(children: [
                       Container(
-                        width: 36, height: 36,
+                        width: 36,
+                        height: 36,
                         decoration: BoxDecoration(
-                          gradient: const LinearGradient(colors: [
-                            XiBrand.cyan, XiBrand.mint]),
+                          gradient: LinearGradient(
+                              colors: danger
+                                  ? const [
+                                      Color(0xFFF08C84),
+                                      XiBrand.dangerDeep
+                                    ]
+                                  : const [XiBrand.cyan, XiBrand.mint]),
                           borderRadius: BorderRadius.circular(14),
                         ),
                         child: Icon(icon ?? Icons.auto_awesome_outlined,
-                            size: 18, color: XiBrand.onCyan),
+                            size: 18,
+                            color: danger ? Colors.white : XiBrand.onCyan),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -318,7 +375,10 @@ class XiDialog extends StatelessWidget {
                       child: SingleChildScrollView(
                         child: DefaultTextStyle(
                           style: TextStyle(
-                              fontSize: 14, height: 1.55, fontFamily: ff, color: xi.text),
+                              fontSize: 14,
+                              height: 1.55,
+                              fontFamily: ff,
+                              color: xi.text),
                           child: content!,
                         ),
                       ),
@@ -336,9 +396,11 @@ class XiDialog extends StatelessWidget {
                                 : const Color(0xFFEAF1F7),
                             shape: const StadiumBorder(),
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 18, vertical: 13),
+                                horizontal: 16, vertical: 11),
                             textStyle: TextStyle(
-                                fontSize: 14, fontFamily: ff, fontWeight: FontWeight.w600),
+                                fontSize: 14,
+                                fontFamily: ff,
+                                fontWeight: FontWeight.w600),
                           ),
                         ),
                         filledButtonTheme: FilledButtonThemeData(
@@ -347,9 +409,11 @@ class XiDialog extends StatelessWidget {
                             foregroundColor: xi.onMine,
                             shape: const StadiumBorder(),
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 18, vertical: 13),
+                                horizontal: 16, vertical: 11),
                             textStyle: TextStyle(
-                                fontSize: 14, fontFamily: ff, fontWeight: FontWeight.w700),
+                                fontSize: 14,
+                                fontFamily: ff,
+                                fontWeight: FontWeight.w700),
                           ),
                         ),
                       ),
@@ -368,6 +432,88 @@ class XiDialog extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// 菜单行（PopupMenu / 下拉共用）：图标小方块 + 13 号字，危险项转红。
+/// 以前各菜单只有纯文字、字号还大，和弹窗的图标标题对不上。
+class XiMenuRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool danger;
+  const XiMenuRow(
+      {super.key,
+      required this.icon,
+      required this.label,
+      this.danger = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    final fg = danger ? xi.danger : xi.text;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 30,
+          height: 30,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: danger ? xi.danger.withValues(alpha: 0.14) : xi.soft,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: xi.line, width: 0.7),
+          ),
+          child: Icon(icon, size: 16, color: danger ? xi.danger : xi.primary),
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Text(label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: XiType.bodySmall,
+                  fontWeight: FontWeight.w600,
+                  color: fg)),
+        ),
+      ],
+    );
+  }
+}
+
+/// 带图标的弹出菜单项：行高 46、左右 12，和 XiMenuRow 一套。
+PopupMenuItem<T> xiPopupMenuItem<T>({
+  required T value,
+  required IconData icon,
+  required String label,
+  bool danger = false,
+  bool enabled = true,
+}) {
+  return PopupMenuItem<T>(
+    value: value,
+    enabled: enabled,
+    height: 46,
+    padding: const EdgeInsets.symmetric(horizontal: 12),
+    child: XiMenuRow(icon: icon, label: label, danger: danger),
+  );
+}
+
+/// 紧凑开关：原生 Switch 52×32 在胶囊行/弹窗里偏大，缩到约 47×29，
+/// 颜色/拇指图标走主题 switchTheme，全应用一处定义。
+class XiSwitch extends StatelessWidget {
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  const XiSwitch({super.key, required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 47,
+      height: 29,
+      child: Transform.scale(
+        scale: 0.9,
+        child: Switch(value: value, onChanged: onChanged),
       ),
     );
   }

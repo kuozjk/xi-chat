@@ -31,6 +31,6 @@ void main() {
     expect(find.text('接口地址'), findsNothing);
     await tester.tap(find.text('通义千问'));
     await tester.pump();
-    expect(find.text('Qwen3.8 Max'), findsWidgets);
+    expect(find.text('Qwen3.8-Max'), findsWidgets);
   });
 }

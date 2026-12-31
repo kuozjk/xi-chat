@@ -24,18 +24,19 @@ class ModelProviderPreset {
   String displayNameOf(String modelId) => optionOf(modelId)?.displayName ?? modelId;
 }
 
-// 真实模型数据核于 2026-12-30 各家官方文档；填钥匙后以 /models 拉取为准。
+// 真实模型数据核于 2026-12-31 各家官方文档；填钥匙后以 /models 拉取为准。
 const List<ModelProviderPreset> kModelProviders = [
   ModelProviderPreset(id:'deepseek',keyUrl:'https://platform.deepseek.com/api_keys',name:'DeepSeek',baseUrl:'https://api.deepseek.com',defaultModel:'deepseek-flash',models:[
     ModelOption('deepseek-flash','DeepSeek V4.1 Flash',['none','low','high','max'],'high'),
     ModelOption('deepseek-v4-pro','DeepSeek V4 Pro',['none','low','high','max'],'high'),
   ]),
-  ModelProviderPreset(id:'qwen',keyUrl:'https://bailian.console.aliyun.com/',name:'通义千问',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',defaultModel:'qwen3.8-max',models:[
-    ModelOption('qwen3.8-max','Qwen3.8 Max',['none','low','medium','xhigh'],'xhigh'),
-    ModelOption('qwen3.8-flash','Qwen3.8 Flash',['none','low','medium','xhigh'],'xhigh'),
+  ModelProviderPreset(id:'qwen',keyUrl:'https://bailian.console.aliyun.com/',name:'通义千问',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',defaultModel:'qwen4-max',models:[
+    ModelOption('qwen4-max','Qwen4-Max',['none','low','high','xhigh'],'high'),
+    ModelOption('qwen3.8-max','Qwen3.8-Max',['none','low','medium','xhigh'],'xhigh'),
+    ModelOption('qwen3.8-flash','Qwen3.8-Flash',['none','low','medium','xhigh'],'xhigh'),
   ]),
   ModelProviderPreset(id:'doubao',keyUrl:'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',name:'豆包',baseUrl:'https://ark.cn-beijing.volces.com/api/v3',defaultModel:'doubao-seed-2-2-turbo-261215',models:[
-    ModelOption('doubao-seed-2-2-turbo-261215','Doubao Seed 2.2 Turbo',['none','minimal','low','medium','high'],'high'),
+    ModelOption('doubao-seed-2-2-turbo-261215','Doubao Seed 2.2 Turbo',['none','low','high','max'],'high'),
     ModelOption('doubao-seed-2-1-pro-260915','Doubao Seed 2.1 Pro',['none','minimal','low','medium','high'],'high'),
     ModelOption('doubao-seed-2-1-lite-260915','Doubao Seed 2.1 Lite',['none','minimal','low','medium','high'],'high'),
   ]),
@@ -44,14 +45,14 @@ const List<ModelProviderPreset> kModelProviders = [
     ModelOption('kimi-k3.1-pro','Kimi K3.1 Pro',['low','high','max'],'max'),
     ModelOption('kimi-k3','Kimi K3',['low','high','max'],'max'),
   ]),
-  ModelProviderPreset(id:'glm',keyUrl:'https://open.bigmodel.cn/usercenter/apikeys',name:'智谱 GLM',baseUrl:'https://open.bigmodel.cn/api/paas/v4',defaultModel:'glm-4.7-flash',models:[
-    ModelOption('glm-4.7-flash','GLM-4.7 Flash',['none','high'],'high'),
-    ModelOption('glm-4.7','GLM-4.7',['none','high'],'high'),
-    ModelOption('glm-5.3-flash','GLM-5.3 Flash',['high'],'high'),
+  ModelProviderPreset(id:'glm',keyUrl:'https://open.bigmodel.cn/usercenter/apikeys',name:'智谱 GLM',baseUrl:'https://open.bigmodel.cn/api/paas/v4',defaultModel:'glm-5.3-flash',models:[
+    ModelOption('glm-5.4','GLM-5.4',['low','high','max'],'max'),
+    ModelOption('glm-5.3','GLM-5.3',['low','high','max'],'max'),
+    ModelOption('glm-5.3-flash','GLM-5.3-Flash',['low','high','max'],'max'),
   ]),
   ModelProviderPreset(id:'openai',keyUrl:'https://platform.openai.com/api-keys',name:'OpenAI',baseUrl:'https://api.openai.com/v1',defaultModel:'gpt-6.2-sol',models:[
     ModelOption('gpt-6.2-sol','GPT-6.2 Sol',['low','medium','high','xhigh','max'],'medium'),
-    ModelOption('gpt-6.3-astra','GPT-6.3 Astra',['low','medium','high','xhigh','max'],'medium'),
+    ModelOption('gpt-6.3-astra','GPT-6.3 Astra',['low','medium','high','xhigh'],'medium'),
     ModelOption('gpt-6.1-terra','GPT-6.1 Terra',['none','low','medium','high','xhigh','max'],'medium'),
     ModelOption('gpt-6-luna','GPT-6 Luna',['none','low','medium','high','xhigh','max'],'medium'),
   ]),
@@ -61,10 +62,11 @@ const List<ModelProviderPreset> kModelProviders = [
     ModelOption('claude-fable-5-2','Claude Fable 5.2',['low','medium','high','xhigh','max'],'high'),
     ModelOption('claude-haiku-5-5','Claude Haiku 5.5',['low','medium','high','xhigh','max'],'medium'),
   ]),
-  ModelProviderPreset(id:'gemini',keyUrl:'https://aistudio.google.com/apikey',name:'Google Gemini',baseUrl:'https://generativelanguage.googleapis.com/v1beta/openai/',defaultModel:'gemini-helium',models:[
+  ModelProviderPreset(id:'gemini',keyUrl:'https://aistudio.google.com/apikey',name:'Google Gemini',baseUrl:'https://generativelanguage.googleapis.com/v1beta/openai',defaultModel:'gemini-helium',models:[
     ModelOption('gemini-helium','Gemini Helium',['minimal','low','medium','high','xhigh'],'high'),
-    ModelOption('gemini-4-neon','Gemini 4 Neon',['low','medium','high','xhigh'],'high'),
-    ModelOption('gemini-4-carbon','Gemini 4 Carbon',['low','medium','high'],'medium'),
+    ModelOption('gemini-4-neon','Gemini Neon',['low','medium','high','xhigh'],'high'),
+    ModelOption('gemini-4-carbon','Gemini Carbon',['low','medium','high'],'medium'),
+    ModelOption('gemini-3.5-flash-lite','Gemini 3.5 Flash-Lite',['minimal','low','medium','high'],'minimal'),
   ]),
   ModelProviderPreset(id:'custom',name:'自定义（OpenAI 兼容）',baseUrl:'',defaultModel:''),
 ];
@@ -74,11 +76,14 @@ ModelProviderPreset providerOf(String id) => kModelProviders.firstWhere((p) => p
 String effortLabel(String e) => switch(e){
   ''=>'跟随默认','none'=>'不思考','minimal'=>'极低','low'=>'低','medium'=>'中','high'=>'高','xhigh'=>'很高','max'=>'最高',_=>e};
 
-List<(String,String)> effortChoicesFor(String providerId, String modelId) {
-  final opt = providerOf(providerId).optionOf(modelId);
-  if (opt == null) return kEffortChoices;
-  return [('', '跟随默认（${effortLabel(opt.defaultEffort)}）'), for (final e in opt.efforts) (e, effortLabel(e))];
+List<(String,String)> effortChoicesForOption(ModelOption? opt) {
+  if (opt == null || opt.efforts.isEmpty) return const [('', '跟随默认')];
+  final def = opt.defaultEffort.isEmpty ? '跟随默认' : '跟随默认（${effortLabel(opt.defaultEffort)}）';
+  return [('', def), for (final e in opt.efforts) (e, effortLabel(e))];
 }
+
+List<(String,String)> effortChoicesFor(String providerId, String modelId) =>
+    effortChoicesForOption(providerOf(providerId).optionOf(modelId));
 
 /// 用户填写的一套模型配置。apiKey 只在本机使用，不进日志、不进备份明文导出。
 class ModelConfig {
@@ -138,11 +143,3 @@ String resolveEffort({
   }
   return '';
 }
-
-/// 离线可选思考等级（通用档位，引擎同步时原样带上）。
-const List<(String, String)> kEffortChoices = [
-  ('', '跟随默认'),
-  ('low', '低'),
-  ('medium', '中'),
-  ('high', '高'),
-];

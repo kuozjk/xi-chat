@@ -293,7 +293,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
 
   Widget _ic(BuildContext context, IconData icon) => TideIconCircle(
-      child: Icon(icon, size: 16, color: context.xi.primary));
+      child: Icon(icon, size: XiIconSize.sm, color: context.xi.primary));
 
   Widget _line(BuildContext context) => Divider(
       height: 1, color: context.xi.line, indent: 58, endIndent: 14);
@@ -318,15 +318,25 @@ class _SettingsPageState extends State<SettingsPage> {
     return '查看';
   }
 
+  // 与语音/外观页一致：TideListTile（标题 XiType.body、副标题 caption）
+  // + 裸 Switch，不用 SwitchListTile 的默认大字号/大行高。
   Widget _switch(BuildContext context, IconData icon, String title,
-          String subtitle, bool value, ValueChanged<bool>? onChanged) =>
-      SwitchListTile(
-        secondary: _ic(context, icon),
-        title: Text(title),
-        subtitle: Text(subtitle),
+      String subtitle, bool value, ValueChanged<bool>? onChanged) {
+    final tile = TideListTile(
+      leading: _ic(context, icon),
+      title: title,
+      subtitle: subtitle,
+      showChevron: false,
+      trailing: Switch(
         value: value,
         onChanged: onChanged,
-      );
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      onTap: onChanged == null ? null : () => onChanged(!value),
+    );
+    // 离线不知道真假时整行压暗，和以前禁用态一个意思
+    return onChanged == null ? Opacity(opacity: 0.55, child: tile) : tile;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -343,7 +353,9 @@ class _SettingsPageState extends State<SettingsPage> {
               padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
               child: Text('设置',
                   style: TextStyle(
-                      fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+                      fontSize: XiType.pageTitle,
+                      fontWeight: FontWeight.w700,
+                      color: xi.text)),
             ),
             // 常用：一张卡装完，不再一个分组一项
             TideSectionTitle('常用', padding: const EdgeInsets.fromLTRB(8, 10, 8, 6)),
@@ -433,15 +445,16 @@ class _SettingsPageState extends State<SettingsPage> {
                         (v) => AppPrefs.I.setVoiceAsMessage(v)),
                     _line(context),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 11),
                       child: Row(
                         children: [
                           _ic(context, Icons.speed_rounded),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: XiSpace.md),
                           Expanded(
                             child: Text('回复节奏',
                                 style: TextStyle(
-                                    fontSize: 14,
+                                    fontSize: XiType.body,
                                     fontWeight: FontWeight.w500,
                                     color: xi.text)),
                           ),
@@ -449,7 +462,12 @@ class _SettingsPageState extends State<SettingsPage> {
                             Padding(
                               padding: const EdgeInsets.only(left: 6),
                               child: ChoiceChip(
-                                label: Text(label),
+                                label: Text(label,
+                                    style: const TextStyle(
+                                        fontSize: XiType.label)),
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
                                 showCheckmark: false,
                                 selected:
                                     (AppPrefs.I.replyPace - v).abs() < 0.01,
@@ -519,11 +537,18 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   ExpansionTile(
                     shape: const Border(), collapsedShape: const Border(),
+                    dense: true,
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                    childrenPadding: EdgeInsets.zero,
                     leading: _ic(context, Icons.backup_outlined),
-                    title: const Text('导出备份',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    title: Text('导出备份',
+                        style: TextStyle(
+                            fontSize: XiType.body,
+                            fontWeight: FontWeight.w500,
+                            color: xi.text)),
                     subtitle: Text('完整备份、聊天记录、网页版',
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted)),
                     children: [
                       _cardNav(context, Icons.backup_outlined, '完整备份（不含 Key）',
                           '聊天、记忆、朋友圈、人设打包成 JSON；不含密钥、密码本', _fullBackup),
@@ -541,11 +566,18 @@ class _SettingsPageState extends State<SettingsPage> {
                   _line(context),
                   ExpansionTile(
                     shape: const Border(), collapsedShape: const Border(),
+                    dense: true,
+                    tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+                    childrenPadding: EdgeInsets.zero,
                     leading: _ic(context, Icons.build_outlined),
-                    title: const Text('文件、插件与任务',
-                        style: TextStyle(fontWeight: FontWeight.w600)),
+                    title: Text('文件、插件与任务',
+                        style: TextStyle(
+                            fontSize: XiType.body,
+                            fontWeight: FontWeight.w500,
+                            color: xi.text)),
                     subtitle: Text('普通聊天用不到，需要时再展开',
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted)),
                     children: [
                       _cardNav(context, Icons.folder_outlined, '文件', '看看工作区里有什么',
                           () => Navigator.of(context).push(MaterialPageRoute(

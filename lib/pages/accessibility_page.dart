@@ -33,14 +33,14 @@ class AccessibilityPage extends StatelessWidget {
                       title: '盲人模式',
                       subtitle: '新回复和需要你点头的事，自动读出来',
                       showChevron: false,
-                      trailing: Switch(
+                      trailing: XiSwitch(
                         value: prefs.blindMode,
                         onChanged: prefs.setBlindMode,
                       ),
                     ),
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: XiSpace.lg),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: XiSpace.lg),
                       child: Divider(height: 1, color: xi.line),
                     ),
                     TideListTile(
@@ -50,7 +50,7 @@ class AccessibilityPage extends StatelessWidget {
                       title: '简单模式',
                       subtitle: '字放大一档，界面更简洁',
                       showChevron: false,
-                      trailing: Switch(
+                      trailing: XiSwitch(
                         value: prefs.simpleMode,
                         onChanged: prefs.setSimpleMode,
                       ),

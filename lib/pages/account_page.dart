@@ -57,7 +57,9 @@ class _AccountPageState extends State<AccountPage> {
   bool get _signedIn {
     final st = _data?['state'];
     final status = st is Map ? (st['status'] ?? '').toString() : '';
-    return status.isNotEmpty && status != 'signed-out' && status != 'unauthenticated';
+    return status.isNotEmpty &&
+        status != 'signed-out' &&
+        status != 'unauthenticated';
   }
 
   String get _name {
@@ -104,8 +106,8 @@ class _AccountPageState extends State<AccountPage> {
       await XiAudio.openUrl(url);
       if (!mounted) return;
       setState(() => _waiting = true);
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('已在浏览器打开登录页，登录完这里会自动更新')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已在浏览器打开登录页，登录完这里会自动更新')));
       _poll?.cancel();
       _poll = Timer.periodic(const Duration(seconds: 3), (t) async {
         try {
@@ -136,11 +138,17 @@ class _AccountPageState extends State<AccountPage> {
     final yes = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => XiDialog(
+        icon: Icons.logout_rounded,
+        danger: true,
         title: const Text('退出账号？'),
         content: const Text('退完这里就不能用了，要重新登录。'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('不退了')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('退出')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('不退了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('退出')),
         ],
       ),
     );
@@ -161,10 +169,12 @@ class _AccountPageState extends State<AccountPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    final links = _data?['state'] is Map ? (_data!['state'] as Map)['links'] : null;
+    final links =
+        _data?['state'] is Map ? (_data!['state'] as Map)['links'] : null;
     final usage = links is Map ? (links['usageUrl'] ?? '').toString() : '';
     final topup = links is Map ? (links['topUpUrl'] ?? '').toString() : '';
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       appBar: AppBar(title: const Text('账号')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -173,9 +183,15 @@ class _AccountPageState extends State<AccountPage> {
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text('账号这会儿读不到：$_err\n不用等引擎，可以先填自己的模型钥匙。', textAlign: TextAlign.center, style: TextStyle(color: xi.muted)),
+                      Text('账号这会儿读不到：$_err\n不用等引擎，可以先填自己的模型钥匙。',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: xi.muted)),
                       const SizedBox(height: 14),
-                      FilledButton(onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ModelPage())), child: const Text('先配模型')),
+                      FilledButton(
+                          onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) => const ModelPage())),
+                          child: const Text('先配模型')),
                       TextButton(onPressed: _load, child: const Text('重新连接')),
                     ]),
                   ),
@@ -222,7 +238,8 @@ class _AccountPageState extends State<AccountPage> {
                               leading: TideIconCircle(
                                   child: Icon(
                                       Icons.account_balance_wallet_outlined,
-                                      size: 18, color: xi.primary)),
+                                      size: 18,
+                                      color: xi.primary)),
                               title: '余额',
                               trailingText: _balance,
                             ),

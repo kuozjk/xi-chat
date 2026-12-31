@@ -216,6 +216,13 @@ ThemeData xiTheme(bool dark) {
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
+      titleTextStyle: TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: p.text,
+          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+      iconTheme: IconThemeData(color: p.text, size: 22),
+      actionsIconTheme: IconThemeData(color: p.muted, size: 20),
       systemOverlayStyle: dark
           ? const SystemUiOverlayStyle(
               statusBarColor: Colors.transparent,
@@ -237,27 +244,54 @@ ThemeData xiTheme(bool dark) {
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.card),
-          side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
+          side: BorderSide(
+              color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF),
+              width: 1)),
     ),
     chipTheme: ChipThemeData(
       shape: const StadiumBorder(),
       backgroundColor: p.surface,
       selectedColor: p.primary,
-      labelStyle: TextStyle(fontSize: 12, color: p.text, fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
-      secondaryLabelStyle: TextStyle(fontSize: 12, color: p.onMine, fontWeight: FontWeight.w600, fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
-      side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF)),
+      labelStyle: TextStyle(
+          fontSize: 12,
+          color: p.text,
+          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+      secondaryLabelStyle: TextStyle(
+          fontSize: 12,
+          color: p.onMine,
+          fontWeight: FontWeight.w600,
+          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+      side: BorderSide(
+          color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF)),
       showCheckmark: false,
+      checkmarkColor: p.onMine,
+      labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      elevation: 0,
+      pressElevation: 0,
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor:
-          dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF),
+      backgroundColor: dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.card),
-          side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF), width: 1)),
-      titleTextStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.text, fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
-      contentTextStyle: TextStyle(fontSize: 14, height: 1.5, color: p.text, fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+          side: BorderSide(
+              color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF),
+              width: 1)),
+      titleTextStyle: TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: p.text,
+          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+      contentTextStyle: TextStyle(
+          fontSize: 14,
+          height: 1.5,
+          color: p.text,
+          fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+      iconColor: p.primary,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+      actionsPadding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: Colors.transparent,
@@ -265,41 +299,109 @@ ThemeData xiTheme(bool dark) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(XiRadius.sheet))),
+          borderRadius:
+              BorderRadius.vertical(top: Radius.circular(XiRadius.sheet))),
+      // 拖动条由 showGlassSheet 自带，主题再开会双条
+      showDragHandle: false,
+      dragHandleColor: dark ? const Color(0x55FFFFFF) : const Color(0xFFB9D5DC),
+      dragHandleSize: const Size(44, 4.5),
+      constraints: const BoxConstraints(maxWidth: 640),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: dark ? const Color(0xF00A1E33) : const Color(0xF0183A44),
-      contentTextStyle: const TextStyle(fontSize: 13, color: Colors.white, fontFamilyFallback: ['Noto Sans CJK SC', 'sans-serif']),
+      contentTextStyle: const TextStyle(
+          fontSize: 13,
+          color: Colors.white,
+          fontFamilyFallback: ['Noto Sans CJK SC', 'sans-serif']),
       actionTextColor: const Color(0xFF8FE0EC),
       elevation: 0,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.bubble),
           side: const BorderSide(color: Color(0x33FFFFFF), width: 1)),
+      insetPadding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+      closeIconColor: const Color(0xFF9FB4C8),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: p.surface,
       hintStyle: TextStyle(color: p.muted, fontSize: 13),
+      labelStyle: TextStyle(color: p.muted, fontSize: 13),
+      floatingLabelStyle: TextStyle(
+          color: p.primary, fontSize: 12, fontWeight: FontWeight.w600),
+      helperStyle: TextStyle(color: p.muted, fontSize: 11),
+      errorStyle: TextStyle(color: p.danger, fontSize: 11),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(XiRadius.inner),
-          borderSide: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
+          borderSide: BorderSide(
+              color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF),
+              width: 1)),
       enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(XiRadius.inner),
-          borderSide: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
+          borderSide: BorderSide(
+              color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF),
+              width: 1)),
       focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(XiRadius.inner),
           borderSide: BorderSide(color: p.primary, width: 1.4)),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF),
+      color: dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 6,
+      shadowColor: Colors.black.withValues(alpha: dark ? 0.35 : 0.14),
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.bubble),
-          side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
-      textStyle: TextStyle(fontSize: 14, color: p.text),
+          side: BorderSide(
+              color: dark ? const Color(0x40FFFFFF) : const Color(0xF0FFFFFF),
+              width: 1)),
+      textStyle: TextStyle(
+          fontSize: XiType.bodySmall,
+          fontWeight: FontWeight.w600,
+          color: p.text),
+      labelTextStyle: WidgetStatePropertyAll(TextStyle(
+          fontSize: XiType.bodySmall,
+          fontWeight: FontWeight.w600,
+          color: p.text)),
+      iconColor: p.primary,
+      iconSize: 18,
+      menuPadding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+      position: PopupMenuPosition.under,
+    ),
+    // MenuAnchor / DropdownMenu 的菜单面与 PopupMenu 同一套深色玻璃
+    menuTheme: MenuThemeData(
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(
+            dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF)),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(6),
+        shadowColor: WidgetStatePropertyAll(
+            Colors.black.withValues(alpha: dark ? 0.35 : 0.14)),
+        padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(vertical: 6, horizontal: 4)),
+        shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(XiRadius.bubble),
+            side: BorderSide(
+                color:
+                    dark ? const Color(0x40FFFFFF) : const Color(0xF0FFFFFF)))),
+      ),
+    ),
+    menuButtonTheme: MenuButtonThemeData(
+      style: ButtonStyle(
+        textStyle: WidgetStatePropertyAll(TextStyle(
+            fontSize: XiType.bodySmall,
+            fontWeight: FontWeight.w600,
+            color: p.text)),
+        foregroundColor: WidgetStatePropertyAll(p.text),
+        iconColor: WidgetStatePropertyAll(p.primary),
+        iconSize: const WidgetStatePropertyAll(18),
+        padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
+        minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+        shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+      ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -315,33 +417,81 @@ ThemeData xiTheme(bool dark) {
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
         shape: WidgetStatePropertyAll(const StadiumBorder()),
-        backgroundColor: WidgetStateProperty.resolveWith((s) =>
-            s.contains(WidgetState.selected) ? p.primary : p.surface),
-        foregroundColor: WidgetStateProperty.resolveWith((s) =>
-            s.contains(WidgetState.selected) ? p.onMine : p.text),
-        side: WidgetStatePropertyAll(BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF))),
+        backgroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? p.primary : p.surface),
+        foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.selected) ? p.onMine : p.text),
+        side: WidgetStatePropertyAll(BorderSide(
+            color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF))),
+        textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: XiType.bodySmall, fontWeight: FontWeight.w600)),
+        padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
+        iconSize: const WidgetStatePropertyAll(16),
       ),
     ),
     timePickerTheme: TimePickerThemeData(
-      backgroundColor: p.surface,
+      backgroundColor: dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF),
       elevation: 0,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.card),
           side: BorderSide(
-              color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF))),
+              color: dark ? const Color(0x40FFFFFF) : const Color(0xF2FFFFFF))),
       dialBackgroundColor: p.soft,
       dialHandColor: p.primary,
+      dialTextColor: p.text,
       hourMinuteColor: p.soft,
       hourMinuteTextColor: p.text,
+      hourMinuteTextStyle:
+          const TextStyle(fontSize: 34, fontWeight: FontWeight.w700),
       dayPeriodColor: p.soft,
       dayPeriodTextColor: p.text,
+      dayPeriodBorderSide: BorderSide(color: p.line),
       entryModeIconColor: p.primary,
       helpTextStyle: TextStyle(color: p.muted, fontSize: 12),
+      cancelButtonStyle: TextButton.styleFrom(foregroundColor: p.muted),
+      confirmButtonStyle: TextButton.styleFrom(
+          foregroundColor: p.primary,
+          textStyle: const TextStyle(fontWeight: FontWeight.w700)),
+    ),
+    datePickerTheme: DatePickerThemeData(
+      backgroundColor: dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF),
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(XiRadius.card),
+          side: BorderSide(
+              color: dark ? const Color(0x40FFFFFF) : const Color(0xF2FFFFFF))),
+      headerBackgroundColor: Colors.transparent,
+      headerForegroundColor: p.text,
+      headerHeadlineStyle:
+          const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+      headerHelpStyle: TextStyle(color: p.muted, fontSize: 12),
+      weekdayStyle: TextStyle(color: p.muted, fontSize: 12),
+      dayStyle: TextStyle(color: p.text, fontSize: 13),
+      yearStyle: TextStyle(color: p.text, fontSize: 13),
+      todayForegroundColor: WidgetStatePropertyAll(p.primary),
+      todayBorder: BorderSide(color: p.primary),
+      rangePickerBackgroundColor:
+          dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF),
+      cancelButtonStyle: TextButton.styleFrom(foregroundColor: p.muted),
+      confirmButtonStyle: TextButton.styleFrom(
+          foregroundColor: p.primary,
+          textStyle: const TextStyle(fontWeight: FontWeight.w700)),
     ),
     listTileTheme: ListTileThemeData(
       iconColor: p.muted,
       textColor: p.text,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(XiRadius.bubble)),
+      titleTextStyle: TextStyle(
+          fontSize: XiType.body, fontWeight: FontWeight.w500, color: p.text),
+      subtitleTextStyle:
+          TextStyle(fontSize: XiType.caption, height: 1.4, color: p.muted),
+      leadingAndTrailingTextStyle:
+          TextStyle(fontSize: XiType.bodySmall, color: p.muted),
+      minTileHeight: 48,
+      horizontalTitleGap: 12,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(XiRadius.bubble)),
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
     ),
     expansionTileTheme: ExpansionTileThemeData(
@@ -349,18 +499,25 @@ ThemeData xiTheme(bool dark) {
       collapsedIconColor: p.muted,
       textColor: p.text,
       collapsedTextColor: p.text,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(XiRadius.bubble)),
-      collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(XiRadius.bubble)),
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(XiRadius.bubble)),
+      collapsedShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(XiRadius.bubble)),
     ),
     dropdownMenuTheme: DropdownMenuThemeData(
-      textStyle: TextStyle(fontSize: 14, color: p.text),
+      textStyle: TextStyle(fontSize: XiType.bodySmall, color: p.text),
       menuStyle: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(
             dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF)),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         shape: WidgetStatePropertyAll(RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(XiRadius.bubble),
-            side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF)))),
+            side: BorderSide(
+                color:
+                    dark ? const Color(0x40FFFFFF) : const Color(0xF0FFFFFF)))),
+        padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(vertical: 6, horizontal: 4)),
+        elevation: const WidgetStatePropertyAll(6),
       ),
     ),
     splashColor: Colors.transparent,
@@ -370,9 +527,53 @@ ThemeData xiTheme(bool dark) {
     splashFactory: NoSplash.splashFactory,
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((s) =>
-          s.contains(WidgetState.selected) ? Colors.white : null),
-      trackColor: WidgetStateProperty.resolveWith((s) =>
-          s.contains(WidgetState.selected) ? p.accent : p.soft),
+          s.contains(WidgetState.selected)
+              ? Colors.white
+              : (dark ? const Color(0xFFC7D6E4) : Colors.white)),
+      trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? p.accent : p.soft),
+      trackOutlineColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.selected)
+              ? Colors.transparent
+              : (dark ? const Color(0x40FFFFFF) : p.line)),
+      trackOutlineWidth: const WidgetStatePropertyAll(1),
+      thumbIcon: WidgetStateProperty.resolveWith((s) => Icon(
+          s.contains(WidgetState.selected)
+              ? Icons.check_rounded
+              : Icons.close_rounded,
+          size: 14,
+          color: s.contains(WidgetState.selected) ? p.accent : p.muted)),
+      overlayColor: WidgetStatePropertyAll(p.primary.withValues(alpha: 0.12)),
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: p.primary,
+      inactiveTrackColor: p.soft,
+      thumbColor: p.primary,
+      overlayColor: p.primary.withValues(alpha: 0.14),
+      trackHeight: 4,
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+      valueIndicatorColor: dark ? XiBrand.deepSea2 : p.primary,
+      valueIndicatorTextStyle:
+          const TextStyle(fontSize: 12, color: Colors.white),
+      showValueIndicator: ShowValueIndicator.onDrag,
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.selected) ? p.primary : Colors.transparent),
+      checkColor: WidgetStatePropertyAll(p.onMine),
+      side: BorderSide(
+          color: dark ? const Color(0x59FFFFFF) : p.line, width: 1.4),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? p.primary : p.muted),
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.compact,
     ),
   );
 }

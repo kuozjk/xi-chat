@@ -1514,7 +1514,7 @@ async function handleModel(plugin, req, res, url) {
   const model = String(body.model || '').trim()
   if (!provider || !model) throw new HttpError(400, '需要 provider 和 model')
   const request = { sessionId, provider, model }
-  if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim()) request.reasoningEffort = body.reasoningEffort.trim()
+  if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim()) request.reasoningEffort = body.reasoningEffort.trim() === 'none' ? 'off' : body.reasoningEffort.trim()
   const value = await plugin.ctx.sessionController.selectModel(request)
   sendJson(res, 200, { ok: true, selected: value?.selected || null })
 }
@@ -2826,7 +2826,8 @@ async function handleChannelAdd(plugin, req, res) {
     id = prefix + Math.random().toString(36).slice(2, 8)
   }
   let models = []
-  if (Array.isArray(body.models)) models = body.models.map((x) => String(x || '').trim()).filter(Boolean)
+  const modelMeta = new Map()
+  if (Array.isArray(body.models)) models = body.models.map((x) => { const id = String(typeof x === 'string' ? x : (x?.id || '')).trim(); if (id && x && typeof x === 'object') modelMeta.set(id, x); return id }).filter(Boolean)
   if (!models.length && typeof body.modelIds === 'string') {
     models = body.modelIds.split(/[\n,，、]+/).map((x) => x.trim()).filter(Boolean)
   }
@@ -2848,7 +2849,8 @@ async function handleChannelAdd(plugin, req, res) {
     displayName: name,
     api,
     baseURL,
-    models: models.map((m) => ({ id: m, name: m })),
+    models: models.map((m) => { const meta = modelMeta.get(m) || {}; const list = Array.isArray(meta.reasoningEfforts) ? meta.reasoningEfforts.map(String).filter(Boolean) : []; const efforts = {}; for (const e of list) efforts[e === 'none' ? 'off' : e] = e; return { id: m, name: String(meta.name || m), ...(list.length ? { reasoningEfforts: efforts } : {}) } }),
+    ...(api === 'anthropic-messages' ? { compat: { forceAdaptiveThinking: true } } : api === 'openai-completions' ? { compat: { supportsReasoningEffort: true } } : {}),
     ...(usedRef ? { apiKeyEnv: usedRef } : {}),
   }
   await svc.update('llm-pi-ai', { providers: { [id]: cfg } }, piRev)
@@ -2894,7 +2896,7 @@ async function handleChannelDefault(plugin, req, res) {
   if (typeof body.rememberLastSelection === 'boolean') patch.rememberLastSelection = body.rememberLastSelection
   if (typeof body.provider === 'string' && body.provider.trim()) patch.provider = body.provider.trim()
   if (typeof body.model === 'string' && body.model.trim()) patch.model = body.model.trim()
-  if (typeof body.reasoningEffort === 'string') patch.reasoningEffort = body.reasoningEffort
+  if (typeof body.reasoningEffort === 'string') patch.reasoningEffort = body.reasoningEffort === 'none' ? 'off' : body.reasoningEffort
   if (!Object.keys(patch).length) throw new HttpError(400, '没有要改的')
   await svc.update('agent-default-model', patch, def?.revision ?? 0)
   sendJson(res, 200, { ok: true, ...cur, ...patch })

@@ -61,7 +61,9 @@ class _MemoryPageState extends State<MemoryPage> {
         _items = local;
       });
     }
-    try { await XiAutoLogin.ensure().timeout(const Duration(seconds: 2)); } catch (_) {}
+    try {
+      await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
+    } catch (_) {}
     try {
       final j = await XiApi.I.memory();
       if (!mounted) return;
@@ -106,6 +108,7 @@ class _MemoryPageState extends State<MemoryPage> {
       context: context,
       builder: (ctx) => XiDialog(
         icon: Icons.delete_outline,
+        danger: true,
         title: const Text('忘了这条？'),
         content: Text((m['text'] ?? '').toString()),
         actions: [
@@ -151,7 +154,8 @@ class _MemoryPageState extends State<MemoryPage> {
     final res = await showGlassDialog<String>(
       context: context,
       builder: (ctx) => XiDialog(
-        icon: editing == null ? Icons.bookmark_add_outlined : Icons.edit_outlined,
+        icon:
+            editing == null ? Icons.bookmark_add_outlined : Icons.edit_outlined,
         title: Text(editing == null ? '让角色记住一件事' : '改这条记忆'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -223,153 +227,148 @@ class _MemoryPageState extends State<MemoryPage> {
         ],
       ),
       body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                  child: Row(
-                    children: [
-                      TideCapsuleTag(
-                        _online ? '已连接' : (_checking ? '确认中 · 本机记忆' : '离线 · 本机记忆'),
-                        filled: _online,
-                        icon: _online
-                            ? Icons.cloud_done_outlined
-                            : Icons.cloud_off_outlined,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text('当前角色 · ${CharacterStore.I.profile.name}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 12, color: xi.muted)),
-                      ),
-                    ],
-                  ),
+                TideCapsuleTag(
+                  _online ? '已连接' : (_checking ? '确认中 · 本机记忆' : '离线 · 本机记忆'),
+                  filled: _online,
+                  icon: _online
+                      ? Icons.cloud_done_outlined
+                      : Icons.cloud_off_outlined,
                 ),
-                if (!_online)
-                  TideCard(
-                    margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text('引擎还没连上，先看本机记忆，记的也存在本机。',
-                              style: TextStyle(
-                                  fontSize: 13, height: 1.4, color: xi.text)),
-                        ),
-                        const SizedBox(width: 10),
-                        TidePillButton(
-                          label: _retrying ? '重试中…' : '重试',
-                          small: true,
-                          onTap: _retrying ? null : _retry,
-                        ),
-                      ],
-                    ),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                  child: Row(
-                    children: [
-                      for (final f in [
-                        ('all', '全部'),
-                        ('auto', '自己记的'),
-                        ('manual', '我让记的'),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(f.$2,
-                                style: const TextStyle(fontSize: 12)),
-                            selected: _filter == f.$1,
-                            onSelected: (_) => setState(() => _filter = f.$1),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: shown.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(_items.isEmpty ? '本机还没有记忆' : '这一类还没有',
-                                  style: TextStyle(color: xi.muted)),
-                              const SizedBox(height: 12),
-                              TidePillButton(
-                                label: '让角色记住一件事',
-                                small: true,
-                                onTap: () => _edit(),
-                              ),
-                            ],
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                          itemCount: shown.length,
-                          itemBuilder: (_, i) {
-                            final m = shown[i];
-                            final date = _date(m['at']);
-                            return TideCard(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 12),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text((m['text'] ?? '').toString(),
-                                            style: TextStyle(
-                                                fontSize: 14,
-                                                height: 1.45,
-                                                color: xi.text)),
-                                        if (date.isNotEmpty ||
-                                            (m['category'] ?? '')
-                                                .toString()
-                                                .isNotEmpty)
-                                          Padding(
-                                            padding:
-                                                const EdgeInsets.only(top: 4),
-                                            child: Text(
-                                                [
-                                                  if ((m['category'] ?? '')
-                                                      .toString()
-                                                      .isNotEmpty)
-                                                    (m['category']).toString(),
-                                                  if (date.isNotEmpty) date
-                                                ].join(' · '),
-                                                style: TextStyle(
-                                                    fontSize: 11,
-                                                    color: xi.muted)),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (m['local'] == true)
-                                    IconButton(
-                                      tooltip: '改这条记忆',
-                                      onPressed: () => _edit(editing: m),
-                                      icon: Icon(Icons.edit_outlined,
-                                          size: 20, color: xi.muted),
-                                    ),
-                                  IconButton(
-                                    tooltip: '忘了这条',
-                                    onPressed: () => _delete(m),
-                                    icon: Icon(Icons.delete_outline,
-                                        size: 20, color: xi.muted),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
+                  child: Text('当前角色 · ${CharacterStore.I.profile.name}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: xi.muted)),
                 ),
               ],
             ),
+          ),
+          if (!_online)
+            TideCard(
+              margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text('引擎还没连上，先看本机记忆，记的也存在本机。',
+                        style: TextStyle(
+                            fontSize: 13, height: 1.4, color: xi.text)),
+                  ),
+                  const SizedBox(width: 10),
+                  TidePillButton(
+                    label: _retrying ? '重试中…' : '重试',
+                    small: true,
+                    onTap: _retrying ? null : _retry,
+                  ),
+                ],
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
+              children: [
+                for (final f in [
+                  ('all', '全部'),
+                  ('auto', '自己记的'),
+                  ('manual', '我让记的'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(f.$2, style: const TextStyle(fontSize: 12)),
+                      selected: _filter == f.$1,
+                      onSelected: (_) => setState(() => _filter = f.$1),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: shown.isEmpty
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(_items.isEmpty ? '本机还没有记忆' : '这一类还没有',
+                            style: TextStyle(color: xi.muted)),
+                        const SizedBox(height: 12),
+                        TidePillButton(
+                          label: '让角色记住一件事',
+                          small: true,
+                          onTap: () => _edit(),
+                        ),
+                      ],
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    itemCount: shown.length,
+                    itemBuilder: (_, i) {
+                      final m = shown[i];
+                      final date = _date(m['at']);
+                      return TideCard(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text((m['text'] ?? '').toString(),
+                                      style: TextStyle(
+                                          fontSize: 14,
+                                          height: 1.45,
+                                          color: xi.text)),
+                                  if (date.isNotEmpty ||
+                                      (m['category'] ?? '')
+                                          .toString()
+                                          .isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text(
+                                          [
+                                            if ((m['category'] ?? '')
+                                                .toString()
+                                                .isNotEmpty)
+                                              (m['category']).toString(),
+                                            if (date.isNotEmpty) date
+                                          ].join(' · '),
+                                          style: TextStyle(
+                                              fontSize: 11, color: xi.muted)),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            if (m['local'] == true)
+                              IconButton(
+                                tooltip: '改这条记忆',
+                                onPressed: () => _edit(editing: m),
+                                icon: Icon(Icons.edit_outlined,
+                                    size: 20, color: xi.muted),
+                              ),
+                            IconButton(
+                              tooltip: '忘了这条',
+                              onPressed: () => _delete(m),
+                              icon: Icon(Icons.delete_outline,
+                                  size: 20, color: xi.muted),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     ));
   }
 }

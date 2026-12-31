@@ -90,6 +90,9 @@ void main() {
     expect(find.text('连上引擎后才能改'), findsOneWidget);
     final sw = tester.widgetList<Switch>(find.byType(Switch)).first;
     expect(sw.onChanged, isNull);
+    // 开关行与其它页统一：TideListTile + 裸 Switch，不再用大字号 SwitchListTile
+    expect(find.byType(SwitchListTile), findsNothing);
+    expect(find.byType(Switch), findsNWidgets(4));
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings.png');
     await disposePage(tester);
   });

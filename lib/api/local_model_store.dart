@@ -31,8 +31,35 @@ class LocalModelStore {
 
   static String _apiStyle(ModelConfig c) {
     if (c.providerId == 'anthropic') return 'anthropic-messages';
-    if (c.providerId == 'gemini') return 'openai-completions';
+    if (c.providerId == 'gemini') return 'google-generative-ai';
     return 'openai-completions';
+  }
+
+  /// 解析 /models：显示名和思考档位只认接口元数据或已核预置，未知不套通用档位。
+  static ModelOption parseFetchedModel(String providerId, Map e) {
+    final id = (e['id'] ?? '').toString().trim();
+    final known = providerOf(providerId).optionOf(id);
+    final display = (e['display_name'] ?? e['displayName'] ?? e['name'] ?? '').toString().trim();
+    List<String> efforts = const [];
+    var def = '';
+    final effort = e['effort'];
+    if (effort is Map && effort['supported_levels'] is List) {
+      efforts = [for (final v in effort['supported_levels'] as List) v.toString()];
+      if (providerId == 'deepseek' && efforts.isNotEmpty) efforts = ['none', ...efforts];
+      def = (effort['default_level'] ?? '').toString();
+    }
+    final caps = e['capabilities'];
+    if (efforts.isEmpty && caps is Map && caps['effort'] is Map) {
+      final m = caps['effort'] as Map;
+      efforts = [for (final k in ['low','medium','high','xhigh','max'])
+        if (m[k] is Map && (m[k] as Map)['supported'] == true) k];
+      def = known?.defaultEffort ?? '';
+    }
+    if (efforts.isEmpty && known != null) {
+      efforts = known.efforts;
+      def = known.defaultEffort;
+    }
+    return ModelOption(id, display.isNotEmpty ? display : (known?.displayName ?? id), efforts, def);
   }
 
   /// 填钥匙后向服务商 /models 拉真实模型列表（id + 显示名）。
@@ -59,15 +86,11 @@ class LocalModelStore {
       final j = jsonDecode(body);
       final data = (j is Map ? j['data'] : null);
       if (data is! List) return (<ModelOption>[], '模型列表格式看不懂，先用预置真实模型');
-      final preset = providerOf(c.providerId);
       final out = <ModelOption>[];
       for (final e in data) {
         if (e is! Map) continue;
-        final id = (e['id'] ?? '').toString().trim();
-        if (id.isEmpty) continue;
-        final known = preset.optionOf(id);
-        final display = (e['display_name'] ?? e['displayName'] ?? '').toString().trim();
-        out.add(ModelOption(id, display.isNotEmpty ? display : (known?.displayName ?? id), known?.efforts ?? const ['low','medium','high'], known?.defaultEffort ?? 'medium'));
+        final m = parseFetchedModel(c.providerId, e);
+        if (m.id.isNotEmpty) out.add(m);
       }
       if (out.isEmpty) return (<ModelOption>[], '没拉到模型，先用预置真实模型');
       return (out, '已拉到 ${out.length} 个真实模型');
@@ -125,14 +148,27 @@ class LocalModelStore {
       'category': 'custom',
       'name': preset.name,
       'api': _apiStyle(c),
-      'baseURL': c.baseUrl.trim(),
+      'baseURL': c.providerId == 'gemini' ? c.baseUrl.trim().replaceAll('/v1beta/openai', '/v1beta') : c.baseUrl.trim(),
       'apiKey': c.apiKey.trim(),
-      'modelIds': c.model.trim(),
+      'models': [
+        {
+          'id': c.model.trim(),
+          'name': preset.optionOf(c.model.trim())?.displayName ?? c.model.trim(),
+          'reasoningEfforts': preset.optionOf(c.model.trim())?.efforts ??
+              (c.reasoningEffort.isEmpty ? const <String>[] : [c.reasoningEffort]),
+          'defaultEffort': preset.optionOf(c.model.trim())?.defaultEffort ?? '',
+        }
+      ],
     });
     final id = (added['id'] ?? '').toString();
     if (id.isEmpty) return false;
     await XiApi.I.setModel(id, c.model.trim(),
         reasoningEffort: c.reasoningEffort.isEmpty ? null : c.reasoningEffort);
+    await XiApi.I.channelDefault({
+      'provider': id,
+      'model': c.model.trim(),
+      'reasoningEffort': c.reasoningEffort,
+    });
     await save(c, pendingSync: false);
     return true;
   }

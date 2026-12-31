@@ -46,7 +46,11 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: theme.copyWith(
-            textTheme: theme.textTheme.apply(fontFamily: 'NotoSansCJK')),
+            textTheme: theme.textTheme.apply(fontFamily: 'NotoSansCJK'),
+            // M3 菜单项走 labelTextStyle，不给字体截图就是豆腐块
+            popupMenuTheme: theme.popupMenuTheme.copyWith(
+                labelTextStyle: const WidgetStatePropertyAll(
+                    TextStyle(fontFamily: 'NotoSansCJK')))),
         home: const ChatPage()));
     await tester.pump(const Duration(milliseconds: 600));
     // 顶栏真实状态胶囊：未登录不假在线
@@ -54,6 +58,28 @@ void main() {
     expect(find.text('在线'), findsNothing);
     expect(find.text('说点什么…'), findsOneWidget);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/chat.png');
+    // 右上菜单：日常只留权限/导出/刷新，高级项收进「高级功能」
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    for (final t in ['权限', '导出聊天记录', '刷新', '高级功能…']) {
+      expect(find.text(t), findsOneWidget);
+    }
+    for (final t in ['先出方案', '自动目标', '上下文与压缩']) {
+      expect(find.text(t), findsNothing);
+    }
+    expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/chat-menu.png');
+    // 高级功能弹层：三项带说明都在
+    await tester.tap(find.text('高级功能…'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    for (final t in ['高级功能', '先出方案', '自动目标', '上下文与压缩']) {
+      expect(find.text(t), findsOneWidget);
+    }
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/chat-advanced-menu.png');
+    await tester.tapAt(const Offset(20, 400));
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
     tester.takeException();

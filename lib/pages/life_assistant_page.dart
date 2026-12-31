@@ -90,8 +90,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   }
 
   // 同一提醒只留一份，按时间再按名字排
-  List<Map<String, dynamic>> _sortedReminders(
-      List<Map<String, dynamic>> src) {
+  List<Map<String, dynamic>> _sortedReminders(List<Map<String, dynamic>> src) {
     final seen = <String>{};
     final out = <Map<String, dynamic>>[];
     for (final e in src) {
@@ -104,7 +103,9 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     out.sort((a, b) {
       final t = _minutesOf(a).compareTo(_minutesOf(b));
       if (t != 0) return t;
-      return (a['title'] ?? '').toString().compareTo((b['title'] ?? '').toString());
+      return (a['title'] ?? '')
+          .toString()
+          .compareTo((b['title'] ?? '').toString());
     });
     return out;
   }
@@ -147,11 +148,14 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
       context: context,
       builder: (ctx) => XiDialog(
         icon: Icons.notifications_off_outlined,
+        danger: true,
         title: const Text('删掉这个提醒？'),
         content: Text('${_timeText(m)} · ${m['title']}，删了就不再提醒。'),
         actions: [
           TidePillButton(
-              label: '算了', primary: false, onTap: () => Navigator.pop(ctx, false)),
+              label: '算了',
+              primary: false,
+              onTap: () => Navigator.pop(ctx, false)),
           TidePillButton(
               label: '删掉', danger: true, onTap: () => Navigator.pop(ctx, true)),
         ],
@@ -282,7 +286,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
       final j = await XiApi.I.setProactiveCfg(body);
       if (!mounted) return;
       final p = j['proactive'];
-      setState(() => _proactive = p is Map ? Map<String, dynamic>.from(p) : null);
+      setState(
+          () => _proactive = p is Map ? Map<String, dynamic>.from(p) : null);
     } catch (e) {
       _snack('没改成：${e is XiApiException ? e.message : '引擎还没连上'}');
     } finally {
@@ -294,8 +299,10 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
 
   Future<void> _loadA11y() async {
     try {
-      await _ch.invokeMethod('setPhoneBlocklist', {'list': AppPrefs.I.sensitiveApps});
-      await _ch.invokeMethod('setPhoneControl', {'on': AppPrefs.I.phoneControl});
+      await _ch.invokeMethod(
+          'setPhoneBlocklist', {'list': AppPrefs.I.sensitiveApps});
+      await _ch
+          .invokeMethod('setPhoneControl', {'on': AppPrefs.I.phoneControl});
     } catch (_) {}
     bool? on;
     try {
@@ -369,7 +376,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 ),
                 const SizedBox(height: XiSpace.xs),
                 Text('默认全关，开哪项由你定；数据只在这台手机上',
-                    style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                    style:
+                        TextStyle(fontSize: XiType.caption, color: xi.muted)),
               ],
             ),
           ),
@@ -381,7 +389,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   }
 
   Widget _sectionTitle(String text) => TideSectionTitle(text,
-      padding: const EdgeInsets.fromLTRB(XiSpace.sm, 0, XiSpace.sm, XiSpace.sm));
+      padding:
+          const EdgeInsets.fromLTRB(XiSpace.sm, 0, XiSpace.sm, XiSpace.sm));
 
   Widget _switchRow({
     required IconData icon,
@@ -417,7 +426,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
             ),
           ),
           const SizedBox(width: XiSpace.sm),
-          Switch(value: value, onChanged: onChanged),
+          XiSwitch(value: value, onChanged: onChanged),
         ],
       ),
     );
@@ -453,15 +462,15 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                   Padding(
                     padding: const EdgeInsets.all(XiSpace.lg),
                     child: Text('正在看本机提醒…',
-                        style:
-                            TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted)),
                   )
                 else if (_items.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(XiSpace.lg),
                     child: Text('还没有提醒，加一个吧',
-                        style:
-                            TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted)),
                   )
                 else
                   for (var i = 0; i < _items.length; i++) ...[
@@ -547,15 +556,18 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                     ),
                   ),
                   const SizedBox(width: XiSpace.md),
-                  TideCapsuleTag(
-                      !known ? '确认中' : (on ? '已开' : '已关'),
+                  TideCapsuleTag(!known ? '确认中' : (on ? '已开' : '已关'),
                       filled: on),
                 ],
               ),
               const SizedBox(height: XiSpace.md),
               _choiceRow(
                 label: '关心程度',
-                options: const [('low', '少一点'), ('normal', '正常'), ('high', '多一点')],
+                options: const [
+                  ('low', '少一点'),
+                  ('normal', '正常'),
+                  ('high', '多一点')
+                ],
                 selected: known ? level : '',
                 enabled: editable,
                 onPick: (v) => _saveProactive({'careLevel': v}),
@@ -659,14 +671,15 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title,
-                    style: TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+                    style:
+                        TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
                 Text(subtitle,
                     style:
                         TextStyle(fontSize: XiType.caption, color: xi.muted)),
               ],
             ),
           ),
-          Switch(value: value, onChanged: onChanged),
+          XiSwitch(value: value, onChanged: onChanged),
         ],
       ),
     );
@@ -713,11 +726,11 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     );
   }
 
-  Widget _permissionRow(String text, VoidCallback onOpen, VoidCallback onRefresh) {
+  Widget _permissionRow(
+      String text, VoidCallback onOpen, VoidCallback onRefresh) {
     final xi = context.xi;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+      padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -726,7 +739,9 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
           const SizedBox(height: XiSpace.sm),
           Row(
             children: [
-              Expanded(child: TidePillButton(label: '去开启', small: true, onTap: onOpen)),
+              Expanded(
+                  child:
+                      TidePillButton(label: '去开启', small: true, onTap: onOpen)),
               const SizedBox(width: XiSpace.sm),
               Expanded(
                 child: TidePillButton(
@@ -746,7 +761,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     final xi = context.xi;
     if (_usageGranted == null) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+        padding:
+            const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
         child: Text('正在确认权限…',
             style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
       );
@@ -757,7 +773,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     }
     if (_usage.isEmpty) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+        padding:
+            const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
         child: Text('今天还没记到时长',
             style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
       );
@@ -775,8 +792,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                     child: Text((u['app'] ?? '').toString(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style:
-                            TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+                        style: TextStyle(
+                            fontSize: XiType.bodySmall, color: xi.text)),
                   ),
                   TideCapsuleTag('${u['minutes'] ?? 0} 分钟', small: true),
                 ],
@@ -791,7 +808,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     final xi = context.xi;
     if (_notifGranted == null) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+        padding:
+            const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
         child: Text('正在确认权限…',
             style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
       );
@@ -836,7 +854,10 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
             children: [
               Expanded(
                 child: TidePillButton(
-                    label: '刷新', small: true, primary: false, onTap: _loadNotif),
+                    label: '刷新',
+                    small: true,
+                    primary: false,
+                    onTap: _loadNotif),
               ),
               const SizedBox(width: XiSpace.sm),
               Expanded(
@@ -880,8 +901,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                             : _a11yOn!
                                 ? '无障碍服务已开，动手前会弹审批'
                                 : '还没开无障碍服务，开了才能看屏幕点按',
-                        style:
-                            TextStyle(fontSize: XiType.caption, color: xi.muted),
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted),
                       ),
                     ),
                     const SizedBox(width: XiSpace.md),
@@ -1026,8 +1047,8 @@ class _AddReminderDialogState extends State<_AddReminderDialog> {
                 small: true,
                 primary: false,
                 onTap: () async {
-                  final t =
-                      await showTimePicker(context: context, initialTime: _time);
+                  final t = await showTimePicker(
+                      context: context, initialTime: _time);
                   if (t != null && mounted) setState(() => _time = t);
                 },
               ),
@@ -1038,10 +1059,12 @@ class _AddReminderDialogState extends State<_AddReminderDialog> {
             children: [
               Expanded(
                 child: Text('每天重复',
-                    style: TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+                    style:
+                        TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
               ),
-              Switch(
-                  value: _repeat, onChanged: (v) => setState(() => _repeat = v)),
+              XiSwitch(
+                  value: _repeat,
+                  onChanged: (v) => setState(() => _repeat = v)),
             ],
           ),
           if (_error.isNotEmpty)
@@ -1075,7 +1098,10 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
   void initState() {
     super.initState();
     _ctl = TextEditingController(
-        text: widget.initial.split(',').where((e) => e.trim().isNotEmpty).join('\n'));
+        text: widget.initial
+            .split(',')
+            .where((e) => e.trim().isNotEmpty)
+            .join('\n'));
   }
 
   @override

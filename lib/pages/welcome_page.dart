@@ -51,11 +51,16 @@ class _WelcomePageState extends State<WelcomePage> {
       final ok = await showGlassDialog<bool>(
         context: context,
         builder: (ctx) => XiDialog(
+          icon: Icons.verified_user_outlined,
           title: const Text('确认一下'),
           content: const Text('这个模板是伴侶向的内容，只适合成年人。确认你已经成年并愿意继续吗？'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('我已成年，继续')),
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('算了')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('我已成年，继续')),
           ],
         ),
       );
@@ -196,16 +201,22 @@ class _WelcomePageState extends State<WelcomePage> {
               ],
             ),
             const Spacer(),
-            Text(t.relation, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: xi.text)),
+            Text(t.relation,
+                style: TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w700, color: xi.text)),
             const SizedBox(height: 4),
-            Text(t.desc, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: xi.muted)),
+            Text(t.desc,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: xi.muted)),
           ],
         ),
       ),
     );
   }
 
-  Widget _chips<T>(List<(T, String)> options, T selected, ValueChanged<T> onTap) {
+  Widget _chips<T>(
+      List<(T, String)> options, T selected, ValueChanged<T> onTap) {
     final xi = context.xi;
     return Wrap(
       spacing: 8,
@@ -222,12 +233,14 @@ class _WelcomePageState extends State<WelcomePage> {
                     : null,
                 color: o.$1 == selected ? null : xi.surface,
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: o.$1 == selected ? xi.primary : xi.line, width: 0.8),
+                border: Border.all(
+                    color: o.$1 == selected ? xi.primary : xi.line, width: 0.8),
               ),
               child: Text(o.$2,
                   style: TextStyle(
                       fontSize: 13,
-                      fontWeight: o.$1 == selected ? FontWeight.w600 : FontWeight.w400,
+                      fontWeight:
+                          o.$1 == selected ? FontWeight.w600 : FontWeight.w400,
                       color: o.$1 == selected ? xi.onMine : xi.text)),
             ),
           ),
@@ -242,20 +255,28 @@ class _WelcomePageState extends State<WelcomePage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('创建角色',
-              style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+              style: TextStyle(
+                  fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
           const SizedBox(height: 6),
           Text('选择一个模板，开始定制你的专属伙伴',
               style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 18),
-          GridView(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 2, mainAxisSpacing: 10, crossAxisSpacing: 10, mainAxisExtent: 104 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6)),
+          GridView(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                mainAxisExtent: 104 *
+                    MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6)),
             children: [
               for (var i = 0; i < kCharacterTemplates.length; i++)
                 _tplCard(context, i),
             ],
           ),
           const SizedBox(height: 16),
-          Text('怎么称呼你？',
-              style: TextStyle(fontSize: 13, color: xi.muted)),
+          Text('怎么称呼你？', style: TextStyle(fontSize: 13, color: xi.muted)),
           const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
@@ -270,7 +291,8 @@ class _WelcomePageState extends State<WelcomePage> {
                 border: InputBorder.none,
                 hintText: '你（可以自己填）',
                 hintStyle: TextStyle(fontSize: 14, color: xi.muted),
-                suffixIcon: Icon(Icons.edit_outlined, size: 18, color: xi.primary),
+                suffixIcon:
+                    Icon(Icons.edit_outlined, size: 18, color: xi.primary),
               ),
             ),
           ),
@@ -288,8 +310,8 @@ class _WelcomePageState extends State<WelcomePage> {
               style: TextStyle(fontSize: 12, color: xi.muted)),
           const SizedBox(height: 18),
           TideCard(
-            onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const AccountPage())),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const AccountPage())),
             child: Row(
               children: [
                 TideIconCircle(child: Icon(Icons.key_rounded, size: 16)),
@@ -299,7 +321,8 @@ class _WelcomePageState extends State<WelcomePage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text('用 DeepSeek 账号登录',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 2),
                       Text('在浏览器里登录，密码不经过 App',
                           style: TextStyle(fontSize: 11, color: xi.muted)),
@@ -312,8 +335,8 @@ class _WelcomePageState extends State<WelcomePage> {
           ),
           const SizedBox(height: 10),
           TideCard(
-            onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ModelPage())),
+            onTap: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const ModelPage())),
             child: Row(
               children: [
                 TideIconCircle(child: Icon(Icons.tune_rounded, size: 16)),
@@ -323,7 +346,8 @@ class _WelcomePageState extends State<WelcomePage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text('填 API Key / 自定义渠道',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 2),
                       Text('官方、订阅、自定义、本地都能接',
                           style: TextStyle(fontSize: 11, color: xi.muted)),
@@ -346,7 +370,8 @@ class _WelcomePageState extends State<WelcomePage> {
         const Text('偏好一次选完',
             style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
-        Text('之后都能在「我」和「设置」里改', style: TextStyle(fontSize: 12, color: xi.muted)),
+        Text('之后都能在「我」和「设置」里改',
+            style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 18),
         Text('TA 叫什么名字', style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 6),
@@ -358,7 +383,8 @@ class _WelcomePageState extends State<WelcomePage> {
         const SizedBox(height: 18),
         Text('朗读', style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 8),
-        _chips<String>(kVoiceOptions, _voiceId, (v) => setState(() => _voiceId = v)),
+        _chips<String>(
+            kVoiceOptions, _voiceId, (v) => setState(() => _voiceId = v)),
         const SizedBox(height: 18),
         Text('默认权限', style: TextStyle(fontSize: 12, color: xi.muted)),
         const SizedBox(height: 8),
@@ -370,20 +396,22 @@ class _WelcomePageState extends State<WelcomePage> {
               GestureDetector(
                 onTap: () => setState(() => _perm = i),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     gradient: i == _perm
                         ? LinearGradient(colors: [xi.primary, xi.accent])
                         : null,
                     color: i == _perm ? null : xi.surface,
                     borderRadius: BorderRadius.circular(24),
-                    border:
-                        Border.all(color: i == _perm ? xi.primary : xi.line, width: 0.8),
+                    border: Border.all(
+                        color: i == _perm ? xi.primary : xi.line, width: 0.8),
                   ),
                   child: Text(_perms[i].$2,
                       style: TextStyle(
                           fontSize: 13,
-                          fontWeight: i == _perm ? FontWeight.w600 : FontWeight.w400,
+                          fontWeight:
+                              i == _perm ? FontWeight.w600 : FontWeight.w400,
                           color: i == _perm ? xi.onMine : xi.text)),
                 ),
               ),
@@ -395,9 +423,12 @@ class _WelcomePageState extends State<WelcomePage> {
         TideCard(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           child: SwitchListTile(
+            dense: true,
+            visualDensity: VisualDensity.compact,
             contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-            title: const Text('新消息提醒', style: TextStyle(fontSize: 15)),
-            subtitle: Text('通知栏提醒，可以之后再改', style: TextStyle(fontSize: 11, color: xi.muted)),
+            title: const Text('新消息提醒', style: TextStyle(fontSize: 14)),
+            subtitle: Text('通知栏提醒，可以之后再改',
+                style: TextStyle(fontSize: 11, color: xi.muted)),
             value: _notifyOn,
             onChanged: (v) => setState(() => _notifyOn = v),
           ),
@@ -409,7 +440,8 @@ class _WelcomePageState extends State<WelcomePage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         child: Column(
@@ -420,14 +452,21 @@ class _WelcomePageState extends State<WelcomePage> {
                 children: [
                   TideIconCircle(
                       size: 36,
-                      child: Text(initialOf(_nameCtl.text.trim().isEmpty ? '角' : _nameCtl.text.trim()),
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
+                      child: Text(
+                          initialOf(_nameCtl.text.trim().isEmpty
+                              ? '角'
+                              : _nameCtl.text.trim()),
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700))),
                   const SizedBox(width: 10),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('XiCore', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-                      Text('潮汐陪伴', style: TextStyle(fontSize: 11, color: xi.muted)),
+                      const Text('XiCore',
+                          style: TextStyle(
+                              fontSize: 17, fontWeight: FontWeight.w700)),
+                      Text('潮汐陪伴',
+                          style: TextStyle(fontSize: 11, color: xi.muted)),
                     ],
                   ),
                 ],
@@ -439,7 +478,11 @@ class _WelcomePageState extends State<WelcomePage> {
                 child: _stepBody(),
               ),
             ),
-            Row(mainAxisAlignment: MainAxisAlignment.center, children: [_dots(), TextButton(onPressed: _busy ? null : _skip, child: const Text('跳过'))]),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              _dots(),
+              TextButton(
+                  onPressed: _busy ? null : _skip, child: const Text('跳过'))
+            ]),
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
               child: SizedBox(

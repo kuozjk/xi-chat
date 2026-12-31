@@ -49,8 +49,8 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
     }
     if (!ok) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('没验证通过，密码本先不打开')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('没验证通过，密码本先不打开')));
         Navigator.of(context).maybePop();
       }
       return;
@@ -99,8 +99,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
 
   void _snack(String s) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(s)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
     }
   }
 
@@ -149,8 +148,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                                     ? Icons.visibility_outlined
                                     : Icons.visibility_off_outlined,
                                 size: XiIconSize.md),
-                            onPressed: () =>
-                                setLocal(() => obscure = !obscure),
+                            onPressed: () => setLocal(() => obscure = !obscure),
                           )
                         : null,
                   ),
@@ -174,15 +172,14 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                 if (error != null) ...[
                   const SizedBox(height: XiSpace.sm),
                   Text(error!,
-                      style: TextStyle(
-                          fontSize: XiType.label, color: xi.danger)),
+                      style:
+                          TextStyle(fontSize: XiType.label, color: xi.danger)),
                 ],
               ],
             ),
             actions: [
               TextButton(
-                  onPressed:
-                      saving ? null : () => Navigator.pop(ctx, false),
+                  onPressed: saving ? null : () => Navigator.pop(ctx, false),
                   child: const Text('算了')),
               FilledButton(
                 onPressed: saving
@@ -286,8 +283,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                           color: xi.muted)),
                   const SizedBox(height: XiSpace.xs),
                   Text(username,
-                      style: TextStyle(
-                          fontSize: XiType.body, color: xi.text)),
+                      style: TextStyle(fontSize: XiType.body, color: xi.text)),
                   const SizedBox(height: XiSpace.md),
                 ],
                 Text('密码',
@@ -319,18 +315,14 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                     ),
                   ],
                 ),
-                Text(
-                    revealed == null
-                        ? '默认藏着，点眼睛才看，15 秒后自动藏回去'
-                        : '15 秒后自动藏回去',
-                    style: TextStyle(
-                        fontSize: XiType.caption, color: xi.muted)),
+                Text(revealed == null ? '默认藏着，点眼睛才看，15 秒后自动藏回去' : '15 秒后自动藏回去',
+                    style:
+                        TextStyle(fontSize: XiType.caption, color: xi.muted)),
               ],
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('关闭')),
+                  onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
               TextButton(
                 onPressed: () async {
                   Navigator.pop(ctx);
@@ -355,6 +347,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
       context: context,
       builder: (ctx) => XiDialog(
         icon: Icons.delete_outline_rounded,
+        danger: true,
         title: const Text('删掉这条密码？'),
         content: Text(
             '${m['site'] ?? ''}${(m['username'] ?? '').toString().isEmpty ? '' : ' · ${m['username']}'}，删了找不回。'),
@@ -410,8 +403,8 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                   ),
                   const SizedBox(height: XiSpace.xs),
                   Text('只存本机，不发给模型；复制后 30 秒自动清剪贴板',
-                      style: TextStyle(
-                          fontSize: XiType.caption, color: xi.muted)),
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
                   const SizedBox(height: XiSpace.md),
                   Row(
                     children: [
@@ -456,8 +449,8 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                 child: Column(
                   children: [
                     Text('密码本没打开',
-                        style: TextStyle(
-                            fontSize: XiType.body, color: xi.text)),
+                        style:
+                            TextStyle(fontSize: XiType.body, color: xi.text)),
                     const SizedBox(height: XiSpace.md),
                     TidePillButton(
                         label: '重试',
@@ -478,12 +471,11 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                         size: XiIconSize.lg, color: xi.muted),
                     const SizedBox(height: XiSpace.sm),
                     Text(_items.isEmpty ? '还没存密码' : '没搜到，换个词试试',
-                        style: TextStyle(
-                            fontSize: XiType.body, color: xi.muted)),
+                        style:
+                            TextStyle(fontSize: XiType.body, color: xi.muted)),
                     if (_items.isEmpty) ...[
                       const SizedBox(height: XiSpace.md),
-                      TidePillButton(
-                          label: '记第一条', small: true, onTap: _add),
+                      TidePillButton(label: '记第一条', small: true, onTap: _add),
                     ],
                   ],
                 ),
@@ -512,13 +504,14 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                 padding: const EdgeInsets.symmetric(
                     horizontal: XiSpace.lg, vertical: XiSpace.xs),
                 child: SwitchListTile(
+                  dense: true,
+                  visualDensity: VisualDensity.compact,
                   contentPadding: EdgeInsets.zero,
                   title: Text('允许角色帮我记密码',
-                      style: TextStyle(
-                          fontSize: XiType.body, color: xi.text)),
+                      style: TextStyle(fontSize: XiType.body, color: xi.text)),
                   subtitle: Text('关着时只能自己在这里添加',
-                      style: TextStyle(
-                          fontSize: XiType.caption, color: xi.muted)),
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
                   value: AppPrefs.I.allowPasswords,
                   onChanged: (v) => AppPrefs.I.setAllowPasswords(v),
                 ),
@@ -558,12 +551,11 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                           fontWeight: FontWeight.w600,
                           color: xi.text)),
                   const SizedBox(height: 2),
-                  Text(
-                      username.isEmpty ? '••••••••' : '$username · ••••••••',
+                  Text(username.isEmpty ? '••••••••' : '$username · ••••••••',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: XiType.caption, color: xi.muted)),
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
                 ],
               ),
             ),

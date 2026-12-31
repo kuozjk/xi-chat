@@ -36,15 +36,15 @@ class _NotificationPageState extends State<NotificationPage> {
   Future<void> _try(String name, String label) async {
     final ok = await XiAudio.playEffect(name);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok ? '试听：$label' : '这台手机没放出声音')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ok ? '试听：$label' : '这台手机没放出声音')));
     }
   }
 
   String _hh(int h) => '${h.toString().padLeft(2, '0')}:00';
 
   Future<void> _pickHour(String title, int current, ValueChanged<int> onPick) {
-    return showDialog<void>(
+    return showGlassDialog<void>(
       context: context,
       builder: (ctx) {
         final xi = ctx.xi;
@@ -62,8 +62,8 @@ class _NotificationPageState extends State<NotificationPage> {
                     Navigator.pop(ctx);
                   },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     decoration: BoxDecoration(
                       gradient: h == current
                           ? LinearGradient(colors: [xi.primary, xi.accent])
@@ -130,7 +130,7 @@ class _NotificationPageState extends State<NotificationPage> {
               small: true,
               primary: false,
               onTap: () => _try(effect, title)),
-          Switch(value: value, onChanged: onChanged),
+          XiSwitch(value: value, onChanged: onChanged),
         ],
       ),
     );
@@ -264,7 +264,7 @@ class _NotificationPageState extends State<NotificationPage> {
                               ],
                             ),
                           ),
-                          Switch(value: p.dndOn, onChanged: p.setDndOn),
+                          XiSwitch(value: p.dndOn, onChanged: p.setDndOn),
                         ],
                       ),
                     ),

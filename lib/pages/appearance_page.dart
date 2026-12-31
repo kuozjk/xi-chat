@@ -22,8 +22,7 @@ class AppearancePage extends StatelessWidget {
   ];
   static const _fontSizes = [(1.0, '标准'), (1.15, '大'), (1.3, '特大')];
 
-  String _themeLabel(ThemeMode m) =>
-      _themes.firstWhere((t) => t.$1 == m).$2;
+  String _themeLabel(ThemeMode m) => _themes.firstWhere((t) => t.$1 == m).$2;
   String _fontLabel(double s) => _fontSizes
       .firstWhere((f) => (f.$1 - s).abs() < 0.01,
           orElse: () => _fontSizes.first)
@@ -87,9 +86,8 @@ class AppearancePage extends StatelessWidget {
                             fontWeight: options[i].$1 == selected
                                 ? FontWeight.w600
                                 : FontWeight.w400,
-                            color: options[i].$1 == selected
-                                ? xi.onMine
-                                : xi.text,
+                            color:
+                                options[i].$1 == selected ? xi.onMine : xi.text,
                           ),
                         ),
                       ),
@@ -108,9 +106,8 @@ class AppearancePage extends StatelessWidget {
   Widget _preview(BuildContext context, ThemeController tc, AppPrefs prefs) {
     final xi = context.xi;
     // 简单模式会把字号至少抬到 1.25，预览按实际生效值画
-    final effective = prefs.simpleMode && prefs.textScale < 1.25
-        ? 1.25
-        : prefs.textScale;
+    final effective =
+        prefs.simpleMode && prefs.textScale < 1.25 ? 1.25 : prefs.textScale;
     final bubbleSize = XiType.body * effective;
     Widget bubble(String text, bool mine) => Align(
           alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
@@ -119,9 +116,8 @@ class AppearancePage extends StatelessWidget {
             padding: const EdgeInsets.symmetric(
                 horizontal: XiSpace.md, vertical: XiSpace.sm),
             decoration: BoxDecoration(
-              gradient: mine
-                  ? LinearGradient(colors: [xi.mine, xi.primary])
-                  : null,
+              gradient:
+                  mine ? LinearGradient(colors: [xi.mine, xi.primary]) : null,
               color: mine ? null : xi.soft,
               borderRadius: BorderRadius.circular(XiRadius.bubble),
               border: mine ? null : Border.all(color: xi.line),
@@ -216,9 +212,7 @@ class AppearancePage extends StatelessWidget {
                   children: [
                     _capsuleRow<double>(
                       context,
-                      options: [
-                        for (final s in _fontSizes) (s.$1, s.$2, null)
-                      ],
+                      options: [for (final s in _fontSizes) (s.$1, s.$2, null)],
                       selected: _fontSizes
                           .firstWhere(
                               (s) => (s.$1 - prefs.textScale).abs() < 0.01,
@@ -250,7 +244,7 @@ class AppearancePage extends StatelessWidget {
                   title: '减少动画',
                   subtitle: '启动不等、长回复不分条慢慢出',
                   showChevron: false,
-                  trailing: Switch(
+                  trailing: XiSwitch(
                     value: prefs.reduceMotion,
                     onChanged: prefs.setReduceMotion,
                   ),

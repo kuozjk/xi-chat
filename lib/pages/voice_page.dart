@@ -29,7 +29,9 @@ class _VoicePageState extends State<VoicePage> {
 
   Future<void> _load() async {
     if (mounted) setState(() => _loading = true);
-    try { await XiAutoLogin.ensure().timeout(const Duration(seconds: 2)); } catch (_) {}
+    try {
+      await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
+    } catch (_) {}
     if (!mounted) return;
     if (!XiApi.I.loggedIn) {
       setState(() {
@@ -71,8 +73,8 @@ class _VoicePageState extends State<VoicePage> {
     }
     final p = AppPrefs.I;
     if (p.ttsMode != 'system' && _offline) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('引擎还没连上，这个声音暂时试听不了')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('引擎还没连上，这个声音暂时试听不了')));
       return;
     }
     setState(() => _playing = true);
@@ -87,7 +89,8 @@ class _VoicePageState extends State<VoicePage> {
       final att = j['attachment'];
       final id = att is Map ? (att['id'] ?? '').toString() : '';
       if (id.isEmpty) throw Exception('没有返回语音');
-      await XiAudio.play('${XiApi.base}/api/att?id=$id', cookie: XiApi.I.cookie);
+      await XiAudio.play('${XiApi.base}/api/att?id=$id',
+          cookie: XiApi.I.cookie);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -100,9 +103,11 @@ class _VoicePageState extends State<VoicePage> {
 
   Future<void> _configure(String kind, String provider) async {
     final cur = _svc(kind);
-    final baseCtl = TextEditingController(text: (cur['baseURL'] ?? '').toString());
+    final baseCtl =
+        TextEditingController(text: (cur['baseURL'] ?? '').toString());
     final modelCtl = TextEditingController(
-        text: (cur['model'] ?? (kind == 'tts' ? 'tts-1' : 'whisper-1')).toString());
+        text: (cur['model'] ?? (kind == 'tts' ? 'tts-1' : 'whisper-1'))
+            .toString());
     final voiceCtl = TextEditingController(
         text: (cur['voice'] ?? (kind == 'tts' ? 'alloy' : '')).toString());
     final keyCtl = TextEditingController();
@@ -311,7 +316,7 @@ class _VoicePageState extends State<VoicePage> {
           child: Icon(icon, size: XiIconSize.sm, color: context.xi.primary)),
       title: title,
       subtitle: subtitle,
-      trailing: Switch(value: value, onChanged: (v) => onChanged(v)),
+      trailing: XiSwitch(value: value, onChanged: (v) => onChanged(v)),
       onTap: () => onChanged(!value),
     );
   }
@@ -320,8 +325,7 @@ class _VoicePageState extends State<VoicePage> {
     return TideCard(
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
       child: Row(children: [
-        TideCapsuleTag(
-            _loading ? '连接中…' : '离线 · 本机设置',
+        TideCapsuleTag(_loading ? '连接中…' : '离线 · 本机设置',
             icon: _loading
                 ? Icons.hourglass_empty_rounded
                 : Icons.cloud_off_outlined),
@@ -336,7 +340,8 @@ class _VoicePageState extends State<VoicePage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       appBar: AppBar(title: const Text('语音')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
@@ -374,9 +379,7 @@ class _VoicePageState extends State<VoicePage> {
                         ? '正在确认…'
                         : (_offline
                             ? '引擎未连接，连上后可用'
-                            : (breezeOk
-                                ? '更自然，本机语音服务'
-                                : '这台主机还没配置语音服务')),
+                            : (breezeOk ? '更自然，本机语音服务' : '这台主机还没配置语音服务')),
                     selected: p.ttsMode == 'breeze',
                     enabled: !_loading && !_offline && breezeOk,
                     onTap: () => p.setTtsMode('breeze'),
@@ -522,14 +525,14 @@ class _VoicePageState extends State<VoicePage> {
                   _switchTile(Icons.record_voice_over_outlined, '自动朗读回复',
                       '角色用声音回复', p.callAutoRead, p.setCallAutoRead),
                   _div(),
-                  _switchTile(Icons.front_hand_outlined, '插话打断',
-                      '你一开口，角色就停下听', p.callBargeIn, p.setCallBargeIn),
+                  _switchTile(Icons.front_hand_outlined, '插话打断', '你一开口，角色就停下听',
+                      p.callBargeIn, p.setCallBargeIn),
                   _div(),
                   _switchTile(Icons.chat_bubble_outline_rounded, '口语回答',
                       '回得短一点，像聊天', p.callSpeakShort, p.setCallSpeakShort),
                   _div(),
-                  _switchTile(Icons.volume_up_outlined, '默认免提',
-                      '通话默认外放', p.callHandsFree, p.setCallHandsFree),
+                  _switchTile(Icons.volume_up_outlined, '默认免提', '通话默认外放',
+                      p.callHandsFree, p.setCallHandsFree),
                   _div(),
                   _switchTile(Icons.notifications_none_rounded, '思考提示音',
                       '角色思考时轻响一下', p.callThinkTone, p.setCallThinkTone),

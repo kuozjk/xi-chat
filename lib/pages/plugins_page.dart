@@ -91,7 +91,9 @@ class _PluginsPageState extends State<PluginsPage> {
       final ea = a['enabled'] == true ? 0 : 1;
       final eb = b['enabled'] == true ? 0 : 1;
       if (ea != eb) return ea - eb;
-      return (a['name'] ?? '').toString().compareTo((b['name'] ?? '').toString());
+      return (a['name'] ?? '')
+          .toString()
+          .compareTo((b['name'] ?? '').toString());
     });
     return out;
   }
@@ -122,8 +124,7 @@ class _PluginsPageState extends State<PluginsPage> {
       if (!mounted) return;
       setState(() => p['enabled'] = before);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              '没改成：${e is XiApiException ? e.message : '引擎还没连上'}')));
+          content: Text('没改成：${e is XiApiException ? e.message : '引擎还没连上'}')));
     } finally {
       if (mounted) setState(() => _toggling.remove(name));
     }
@@ -279,7 +280,7 @@ class _PluginsPageState extends State<PluginsPage> {
       // 核心组件和离线时压暗不可点，不再点一个必失败的开关
       trailing: Opacity(
         opacity: core || !_online ? 0.45 : 1,
-        child: Switch(
+        child: XiSwitch(
           value: p['enabled'] == true,
           onChanged: core || !_online || _toggling.contains(name)
               ? null
