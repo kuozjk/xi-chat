@@ -261,11 +261,14 @@ void main() {
     await pump(
         tester,
         CharacterEditPage(character: CharacterStore.I.profile));
-    final voiceTitle = find.text('这个角色用什么声音');
+    // 声音已收敛到声音设置一处权威：编辑页只显示当前声音并指路，
+    // 不再重复放「自定义声音」选项（旧标题「这个角色用什么声音」已改）。
+    final voiceTitle = find.text('这个角色的声音');
     await tester.scrollUntilVisible(voiceTitle, 300,
         scrollable: find.byType(Scrollable).first);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('自定义声音'), findsOneWidget);
+    expect(find.textContaining('声音只在声音设置里改'), findsOneWidget);
+    expect(find.text('去声音设置'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await shot(tester, 'character-voice-plain');
     await tester.pump(const Duration(seconds: 31));
