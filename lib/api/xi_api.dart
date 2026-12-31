@@ -75,7 +75,15 @@ class XiApi {
 
   static const bool isRelease = bool.fromEnvironment('dart.vm.product');
   static String _base = EngineConfig.localBase;
-  static bool get isLocalEngine => EngineConfig.isLocalBase(_base);
+  static bool _baseForTest = false;
+  static bool get isLocalEngine => _baseForTest || EngineConfig.isLocalBase(_base);
+
+  /// 仅测试用：假引擎绑随机端口避免并行测试抢 3083，
+  /// 仍按本机引擎对待（免暗号自动登录）。传 null 恢复默认。
+  static void debugSetBaseForTest(String? url) {
+    _baseForTest = url != null;
+    _base = url ?? EngineConfig.localBase;
+  }
   static bool get requiresPin => EngineConfig.requiresPin(_base);
   static String get base => _base;
   final HttpClient _http = HttpClient();

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'golden_helper.dart';
+import 'package:xi_chat/api/xi_api.dart';
 import 'package:xi_chat/character/character.dart';
 import 'package:xi_chat/our_days/our_days_cache.dart';
 import 'package:xi_chat/pages/our_days_page.dart';
@@ -162,7 +163,8 @@ void main() {
   testWidgets('our days online merges current character only', (tester) async {
     HttpServer? server;
     await tester.runAsync(() async {
-      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 3083);
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      XiApi.debugSetBaseForTest('http://127.0.0.1:${server!.port}');
       server!.listen((req) async {
         req.response.headers.contentType = ContentType.json;
         if (req.uri.path == '/api/memory') {
@@ -190,7 +192,10 @@ void main() {
         await req.response.close();
       });
     });
-    addTearDown(() => server?.close(force: true));
+    addTearDown(() {
+      XiApi.debugSetBaseForTest(null);
+      server?.close(force: true);
+    });
 
     await pump(tester);
     expect(find.text('已连接'), findsOneWidget);
