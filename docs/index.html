@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>汐 · XiCore — 更像真人的聊天客户端</title>
+<meta name="description" content="陪你说说话，也帮你把事办了。像真人一样的聊天，角色由你自己创建，模型用你自己的钥匙。">
+<style>
+:root{color-scheme:light dark;--bg:#eef6f5;--card:rgba(255,255,255,.72);--ink:#17323a;--muted:#5b737a;--accent:#0e8f86;--line:rgba(23,50,58,.12)}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1b20;--card:rgba(255,255,255,.06);--ink:#e8f4f2;--muted:#a7c0c2;--accent:#35c9bb;--line:rgba(255,255,255,.14)}}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(900px 500px at 80% -10%,rgba(53,201,187,.35),transparent),var(--bg);color:var(--ink);line-height:1.7}
+main{max-width:960px;margin:0 auto;padding:72px 24px 64px}
+.eyebrow{color:var(--accent);font-weight:700;letter-spacing:.18em}
+h1{font-size:clamp(44px,8vw,84px);line-height:1.08;margin:12px 0}
+.lead{font-size:clamp(18px,3vw,24px);color:var(--muted);max-width:42em}
+.actions{display:flex;gap:12px;flex-wrap:wrap;margin:32px 0 56px}
+a.btn{display:inline-block;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:700;border:1px solid var(--line);color:var(--ink);background:var(--card)}
+a.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;backdrop-filter:blur(12px)}
+.card h2{margin:0 0 8px;font-size:20px}.card p{margin:0;color:var(--muted)}
+footer{margin-top:56px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);padding-top:20px}
+footer a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<p class="eyebrow">XI-CHAT · XICORE</p>
+<h1>汐<br>更像真人的聊天客户端</h1>
+<p class="lead">陪你说说话，也帮你把事办了。像真人一样的聊天，角色由你自己创建，模型用你自己的钥匙。</p>
+<div class="actions">
+<a class="btn primary" href="https://github.com/kuozjk/xi-chat">在 GitHub 查看源码</a>
+<a class="btn" href="https://github.com/kuozjk/xi-chat/blob/main/README.md">功能一览</a>
+</div>
+<section class="grid">
+<article class="card"><h2>像真人一样聊</h2><p>流式回复、长回复分条逐条出现、「对方正在输入…」，还有动态情绪、主动找你、拍一拍与角色动态。</p></article>
+<article class="card"><h2>语音与通话</h2><p>按住说话转文字或直接发语音条，支持朗读与语音通话，免提、静音一应俱全。</p></article>
+<article class="card"><h2>权限在你手里</h2><p>「只看看 / 先问我再动 / 放手干」三档权限，审批弹窗、计划模式与审批记录，让它动手前先问你。</p></article>
+<article class="card"><h2>人设与记忆</h2><p>角色由你自己创建，人设可查看与编辑，记忆可查看与删除。</p></article>
+<article class="card"><h2>自带引擎</h2><p>APK 内带基础运行环境与种子环境，首次自动解包，release 包默认连自带引擎并自动拉起。</p></article>
+<article class="card"><h2>开源 · MIT</h2><p>Flutter 构建，源码与构建方式都在仓库里，模型用你自己的钥匙。</p></article>
+</section>
+<footer>不是微信官方应用；回复由你配置的模型生成，不代表真实人物。· <a href="https://github.com/kuozjk/xi-chat">kuozjk/xi-chat</a></footer>
+</main>
+</body>
+</html>
