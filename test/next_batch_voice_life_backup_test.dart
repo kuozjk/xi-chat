@@ -267,8 +267,14 @@ void main() {
   testWidgets('语音页小白版：日常无术语，一步选声音+试听+语速', (tester) async {
     await tester.runAsync(() => AppPrefs.I.setTtsMode('system'));
     await pump(tester, const VoicePage());
-    expect(find.text('朗读服务'), findsOneWidget);
+    // 语音页已按小白版改成大白话：标题是「角色的声音」，
+    // 说明里讲清哪种只能朗读、哪种能发语音条，不再用「朗读服务」术语。
+    expect(find.text('角色的声音'), findsOneWidget);
+    expect(find.text('朗读服务'), findsNothing);
+    expect(find.textContaining('只能朗读'), findsWidgets);
+    expect(find.textContaining('能发语音条'), findsWidgets);
     expect(find.text('手机自带声音'), findsOneWidget);
+    expect(find.text('DeepSeek 声音'), findsOneWidget);
     expect(find.text('自然声音'), findsNothing);
     expect(find.text('自定义声音'), findsOneWidget);
     expect(find.text('试听'), findsOneWidget);

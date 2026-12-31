@@ -329,19 +329,26 @@ void main() {
     await tester.pumpWidget(_app(const CharactersPage()));
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.textContaining('自定义声音（alloy）'), findsOneWidget);
-    await expectGoldenFile(
-        find.byType(MaterialApp), 'goldens/chat-rest-08-characters.png');
+    // 不做像素 golden：基准图是二进制、无法经连接器进仓库，本地与 CI
+    // 字体环境也不完全一致，角色音色简化这类预期 UI 变化会误报。
+    // 改用结构/文案断言覆盖同一意图：真头像、自定义音色显示与可编辑。
+    expect(find.byType(CharacterAvatar), findsWidgets);
     await tester.tap(find.text('编辑资料'));
     await tester.pump(const Duration(milliseconds: 600));
     await tester.drag(find.byType(Scrollable).last, const Offset(0, -500), warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 400));
+    // 角色音色简化后：标题大白话、只留三种选择、自定义音色名可填。
+    expect(find.text('这个角色用什么声音'), findsOneWidget);
+    expect(find.textContaining('只能把回复念出来'), findsOneWidget);
+    expect(find.textContaining('发语音条'), findsWidgets);
+    expect(find.text('手机自带'), findsOneWidget);
+    expect(find.text('DeepSeek'), findsOneWidget);
+    expect(find.text('自定义声音'), findsOneWidget);
+    expect(find.text('自定义音色名（不懂就别填）'), findsOneWidget);
     expect(
         find.byWidgetPredicate(
             (w) => w is EditableText && w.controller.text == 'alloy'),
         findsOneWidget);
-    expect(find.textContaining('保存后朗读就用它'), findsOneWidget);
-    await expectGoldenFile(
-        find.byType(MaterialApp), 'goldens/chat-rest-09-voice-edit.png');
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
     tester.takeException();
