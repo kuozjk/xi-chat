@@ -76,6 +76,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _engineWaiting = false;
   Timer? _engineRetry;
   bool _busy = false;
+  bool _stepsExpanded = false;
+  bool _stopping = false;
+  bool _retrying = false;
   Map<String, String>? _mood;
 
   @override
@@ -158,7 +161,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _liveTimer?.cancel();
     _draftTimer?.cancel();
     _engineRetry?.cancel();
-    try { XiPaths.file(_draftName).writeAsString(_controller.text); } catch (_) {}
+    if (_draftReady) {
+      try { XiPaths.file(_draftName).writeAsString(_controller.text); } catch (_) {}
+    }
     _controller.removeListener(_onDraftChanged);
     XiAudio.stop();
     _sub?.cancel();
@@ -227,8 +232,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
             color: Theme.of(context).brightness == Brightness.dark
-                ? const Color(0x33FFFFFF)
-                : const Color(0xE6FFFFFF)),
+                ? XiBrand.glassBorder
+                : XiBrand.glassFillLight),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -326,7 +331,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final ok = await showGlassDialog<bool>(
         context: context,
         builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setS) => AlertDialog(
+          builder: (ctx, setS) => XiDialog(
             title: const Text('设一个自动目标'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
@@ -383,7 +388,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final phase = (g['phase'] ?? '').toString();
     await showGlassDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('自动目标'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -434,7 +439,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     await showGlassDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
+        builder: (ctx, setS) => XiDialog(
           title: const Text('上下文与压缩'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -519,8 +524,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
             color: Theme.of(context).brightness == Brightness.dark
-                ? const Color(0x33FFFFFF)
-                : const Color(0xE6FFFFFF)),
+                ? XiBrand.glassBorder
+                : XiBrand.glassFillLight),
       ),
       child: Row(
         children: [
@@ -630,8 +635,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  void _markDraftReady() {
+    if (_draftReady || _sessionId.isEmpty) return;
+    _draftReady = true;
+    Future<void>.delayed(Duration.zero, _restoreDraft);
+  }
+
   Future<void> _start() async {
     await _ensureCharacterSession();
+    _markDraftReady();
     await _reload();
     await _sub?.cancel();
     _sub = XiApi.I.events().listen(_onEvent);
@@ -668,21 +680,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _retryLast() async {
     final t = _failedUserText;
-    if (t == null || t.trim().isEmpty) return;
+    if (t == null || t.trim().isEmpty || _retrying || _busy || _status == 'thinking') return;
+    setState(() => _retrying = true);
     try {
       await XiApi.I.send(t.trim());
-      _failedUserText = null;
-      if (mounted) {
-        setState(() {
-          _status = 'thinking';
-          _steps.clear();
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _failedUserText = null;
+        _failedHint = '';
+        _turnFailed = false;
+        _status = 'thinking';
+        _steps.clear();
+        _stepsExpanded = false;
+      });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('还是没发出去：$e')));
+        final fe = _friendlyError('$e');
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('还是没发出去：${fe.$1} · ${fe.$2}')));
       }
+    } finally {
+      if (mounted) setState(() => _retrying = false);
     }
   }
 
@@ -769,7 +787,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final picked = await showGlassDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('要你点头'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -838,10 +856,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           CharacterStore.I.registerSession(sid);
         }
       }
-      if (!_draftReady && _sessionId.isNotEmpty) {
-        _draftReady = true;
-        Future<void>.delayed(Duration.zero, _restoreDraft);
-      }
+      _markDraftReady();
       final list = (page['messages'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
@@ -1174,7 +1189,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
       });
       if (role == 'assistant' && !live) _maybeStartReveal(id);
-      if (role == 'assistant' && text.trim().isNotEmpty && AppPrefs.I.blindMode) {
+      if (role == 'assistant' && !live && text.trim().isNotEmpty && AppPrefs.I.blindMode) {
         _readAloud(_Msg(
             id: id,
             role: role,
@@ -1296,9 +1311,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _stop() async {
+    if (_stopping || _status != 'thinking') return;
+    setState(() => _stopping = true);
     try {
       await XiApi.I.cancel();
-    } catch (_) {}
+      if (!mounted) return;
+      // 取消已被引擎接受：本地先回空闲，status 事件随后对齐，不卡在正在输入
+      setState(() {
+        _status = 'idle';
+        _stepsExpanded = false;
+      });
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已停下')));
+    } catch (e) {
+      if (mounted) {
+        final fe = _friendlyError('$e');
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('没停下来：${fe.$1}')));
+      }
+    } finally {
+      if (mounted) setState(() => _stopping = false);
+    }
   }
 
   Future<void> _exportChat() async {
@@ -1455,7 +1488,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         Padding(
                           padding: const EdgeInsets.only(top: 2),
                           child: Text(reason,
-                              style: TextStyle(fontSize: 11.5, color: xi.muted)),
+                              style: TextStyle(fontSize: 11, color: xi.muted)),
                         ),
                     ],
                   ),
@@ -1474,15 +1507,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 border: Border.all(
                     color: Theme.of(context).brightness == Brightness.dark
                         ? const Color(0x3DFFFFFF)
-                        : const Color(0xE6FFFFFF),
+                        : XiBrand.glassFillLight,
                     width: 1),
               ),
               child: Text('等你点头…',
                   style: TextStyle(
                       fontSize: 11,
                       color: Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xFFFFC48F)
-                          : const Color(0xFFB2571F))),
+                          ? XiBrand.warningSoft
+                          : XiBrand.warning)),
             ),
             const SizedBox(height: 10),
             Row(
@@ -1562,129 +1595,81 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final active = _status == 'thinking';
     final done = _steps.where((s) => s['done'] == true).length;
     final total = _steps.length;
-    var pct = total == 0 ? 0.0 : done / total;
-    if (active && pct >= 1.0) pct = 0.99;
     Map<String, dynamic>? cur;
     for (final s in _steps) {
-      if (s['done'] != true) {
-        cur = s;
-        break;
-      }
+      if (s['done'] != true) { cur = s; break; }
     }
-    final curLabel = cur != null
-        ? _stepLabel(cur)
-        : (total > 0 ? _stepLabel(_steps.last) : '');
-    final cardTitle = active ? '正在帮你处理…' : '这一步做完了';
+    final curLabel = cur != null ? _stepLabel(cur) : (total > 0 ? _stepLabel(_steps.last) : '');
+    final title = active ? '正在帮你处理' : '处理完了';
+    final sub = active
+        ? (done >= total ? '正在收尾…' : '第 ${done + 1}/$total 步${curLabel.isEmpty ? '' : ' · $curLabel'}')
+        : '共 $total 步 · 已完成';
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: TideCard(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                SizedBox(
-                  width: 36,
-                  height: 36,
-                  child: Stack(
-                    alignment: Alignment.center,
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _stepsExpanded = !_stepsExpanded),
+              child: Row(
+                children: [
+                  if (active)
+                    SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.4, color: xi.primary))
+                  else
+                    Icon(Icons.check_circle_rounded, size: 18, color: xi.primary),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: xi.text)),
+                        Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: xi.muted)),
+                      ],
+                    ),
+                  ),
+                  TideCapsuleTag('$done/$total'),
+                  Icon(_stepsExpanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                      size: 20, color: xi.muted),
+                ],
+              ),
+            ),
+            if (_stepsExpanded) ...[
+              const SizedBox(height: 8),
+              for (final s in _steps)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Row(
                     children: [
-                      SizedBox(
-                        width: 36,
-                        height: 36,
-                        child: CircularProgressIndicator(
-                          value: pct,
-                          strokeWidth: 3,
-                          backgroundColor: xi.soft,
-                          color: xi.primary,
-                        ),
+                      Icon(
+                        s['done'] == true
+                            ? (s['ok'] == false ? Icons.cancel_outlined : Icons.check_rounded)
+                            : Icons.circle,
+                        size: 13,
+                        color: s['done'] == true
+                            ? (s['ok'] == false ? xi.danger : xi.primary)
+                            : xi.muted,
                       ),
-                      Text('${(pct * 100).round()}%',
-                          style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w600,
-                              color: xi.primary)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(_stepLabel(s), maxLines: 1, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12, color: xi.muted)),
+                      ),
                     ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(cardTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: xi.text)),
-                      if (total > 0)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                              active
-                                  ? (done >= total
-                                      ? '正在收尾…'
-                                      : '第 ${done + 1}/$total 步${curLabel.isEmpty ? '' : ' · $curLabel'}')
-                                  : '共 $total 步 · 已完成',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 11, color: xi.muted)),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: pct,
-                minHeight: 5,
-                backgroundColor: xi.soft,
-                color: xi.primary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            for (final s in _steps.skip(_steps.length > 3 ? _steps.length - 3 : 0))
-              Padding(
-                padding: const EdgeInsets.only(top: 3),
-                child: Row(
-                  children: [
-                    Icon(
-                      s['done'] == true
-                          ? (s['ok'] == false
-                              ? Icons.cancel_outlined
-                              : Icons.check_rounded)
-                          : Icons.circle,
-                      size: 13,
-                      color: s['done'] == true
-                          ? (s['ok'] == false ? xi.danger : xi.primary)
-                          : xi.muted,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        _stepLabel(s),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: xi.muted),
-                      ),
-                    ),
-                  ],
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _showSteps,
+                  child: const Text('看过程', style: TextStyle(fontSize: 11)),
                 ),
               ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: GestureDetector(
-                onTap: _showSteps,
-                child: Text('看过程 ›',
-                    style: TextStyle(fontSize: 11, color: xi.primary)),
-              ),
-            ),
+            ],
           ],
         ),
       ),
@@ -1744,7 +1729,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   child: const Text('换模型', style: TextStyle(fontSize: 12)),
                 ),
                 const SizedBox(width: 4),
-                TidePillButton(label: '重试', small: true, onTap: _retryLast),
+                TidePillButton(label: _retrying ? '重试中…' : '重试', small: true, onTap: _retrying ? null : _retryLast),
               ],
             ),
           ],
@@ -1770,8 +1755,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
                 color: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0x33FFFFFF)
-                    : const Color(0xE6FFFFFF),
+                    ? XiBrand.glassBorder
+                    : XiBrand.glassFillLight,
                 width: 1),
           ),
           child: Text('此刻 · ${parts.join(' · ')}',
@@ -1888,7 +1873,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       padding: const EdgeInsets.only(left: 14, right: 6),
       child: Row(
         children: [
-          Icon(Icons.lock_open_outlined, size: 15, color: context.xi.muted),
+          Icon(Icons.lock_open_outlined, size: 16, color: context.xi.muted),
           const SizedBox(width: 6),
           Expanded(
             child: Text('这个聊天里已放行，后面不用再点头',
@@ -1910,7 +1895,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       child: Row(
         children: [
-          Icon(Icons.wifi_off_outlined, size: 15, color: context.xi.muted),
+          Icon(Icons.wifi_off_outlined, size: 16, color: context.xi.muted),
           const SizedBox(width: 6),
           Expanded(
             child: Text('连不上${CharacterStore.I.profile.name}了，正在重连…',
@@ -1942,7 +1927,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         child: Row(
           children: [
-            Icon(Icons.shield_outlined, size: 15, color: context.xi.primary),
+            Icon(Icons.shield_outlined, size: 16, color: context.xi.primary),
             const SizedBox(width: 6),
             Expanded(
               child: Text(text,
@@ -2193,6 +2178,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  /// 顶栏状态胶囊：离线/等待引擎优先于 loggedIn，不假在线。
+  (String, Color, IconData) _statusCapsule(bool typing) {
+    final xi = context.xi;
+    if (_recording) return ('正在听…', xi.danger, Icons.mic_rounded);
+    if (_offline) return ('离线 · 重连中', xi.danger, Icons.wifi_off_rounded);
+    if (_engineWaiting) return ('引擎启动中', xi.muted, Icons.hourglass_top_rounded);
+    if (_stopping) return ('正在停下…', xi.muted, Icons.stop_circle_outlined);
+    if (typing) return ('正在输入…', xi.primary, Icons.more_horiz_rounded);
+    if (XiApi.I.loggedIn) return ('已连接', XiBrand.mint, Icons.circle);
+    return ('未连接', xi.muted, Icons.circle_outlined);
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_needPin || _engineWaiting) return _pinView();
@@ -2236,7 +2233,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
-        titleSpacing: 0,
+        // 有返回键时贴着返回键；作为根页面时留左边距，头像不贴边裁切。
+        titleSpacing: Navigator.of(context).canPop() ? 0 : 16,
         title: GestureDetector(
           onDoubleTap: _patPat,
           child: Row(
@@ -2266,7 +2264,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       width: 11,
                       height: 11,
                       decoration: BoxDecoration(
-                        color: XiApi.I.loggedIn ? const Color(0xFF3DDC97) : const Color(0xFFB0B7C3),
+                        color: _statusCapsule(typing).$2,
                         shape: BoxShape.circle,
                         border: Border.all(color: context.xi.bg, width: 2),
                       ),
@@ -2285,13 +2283,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                             fontWeight: FontWeight.w600, fontSize: 17)),
-                    Text(
-                        _recording
-                            ? '正在听…'
-                            : (typing ? '对方正在输入…' : (XiApi.I.loggedIn ? '在线' : '未连接')),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: context.xi.muted)),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TideCapsuleTag(_statusCapsule(typing).$1,
+                          icon: _statusCapsule(typing).$3),
+                    ),
                   ],
                 ),
               ),
@@ -2302,7 +2298,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (thinking)
             IconButton(
               tooltip: '停下',
-              onPressed: _stop,
+              onPressed: _stopping ? null : _stop,
               icon: Icon(Icons.stop_circle_outlined, color: context.xi.danger),
             ),
           IconButton(
@@ -2588,14 +2584,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final shown = text ?? m.text;
     final radius = mine
         ? const BorderRadius.only(
-            topLeft: Radius.circular(18),
-            topRight: Radius.circular(18),
-            bottomLeft: Radius.circular(18),
+            topLeft: Radius.circular(20),
+            topRight: Radius.circular(20),
+            bottomLeft: Radius.circular(20),
             bottomRight: Radius.circular(8))
         : const BorderRadius.only(
-            topLeft: Radius.circular(18),
-            topRight: Radius.circular(18),
-            bottomRight: Radius.circular(18),
+            topLeft: Radius.circular(20),
+            topRight: Radius.circular(20),
+            bottomRight: Radius.circular(20),
             bottomLeft: Radius.circular(8));
     return Row(
       mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
@@ -2640,19 +2636,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             end: Alignment.bottomRight,
                             colors: Theme.of(context).brightness == Brightness.dark
                                 ? const [Color(0x40FFFFFF), Color(0x1EFFFFFF)]
-                                : const [Color(0xE6FFFFFF), Color(0xC4FFFFFF)],
+                                : const [XiBrand.glassFillLight, Color(0xC4FFFFFF)],
                           ),
                     borderRadius: radius,
                     border: Border.all(
                         color: Theme.of(context).brightness == Brightness.dark
-                            ? const Color(0x33FFFFFF)
-                            : const Color(0xE6FFFFFF),
+                            ? XiBrand.glassBorder
+                            : XiBrand.glassFillLight,
                         width: 1),
                     boxShadow: [
                       BoxShadow(
                         color: (Theme.of(context).brightness == Brightness.dark
                                 ? Colors.black
-                                : const Color(0xFF0F3C48))
+                                : XiBrand.deepSea3)
                             .withValues(alpha: 0.07),
                         blurRadius: 12,
                         offset: const Offset(0, 3),
@@ -2906,7 +2902,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Widget _msgText(String text, bool mine) {
     final xi = context.xi;
     return TideMarkdown(text,
-        mine: mine, color: mine ? xi.onMine : xi.text, fontSize: 15.5);
+        mine: mine, color: mine ? xi.onMine : xi.text, fontSize: 15);
   }
 
   Widget _attView(Map<String, dynamic> a, bool mine) {
@@ -3029,7 +3025,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final c in [context.xi.muted, const Color(0xFF9AA6B8), const Color(0xFFB7C3D4)])
+            for (final c in [context.xi.muted, XiBrand.mist3, XiBrand.mist3])
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2.5),
                 child: Container(

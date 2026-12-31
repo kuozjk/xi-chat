@@ -18,6 +18,8 @@ class VoicePage extends StatefulWidget {
 class _VoicePageState extends State<VoicePage> {
   Map<String, dynamic>? _vc;
   bool _playing = false;
+  bool _loading = true;
+  bool _offline = false;
 
   @override
   void initState() {
@@ -26,13 +28,31 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   Future<void> _load() async {
-    await XiAutoLogin.ensure();
-    if (!mounted || !XiApi.I.loggedIn) return;
+    if (mounted) setState(() => _loading = true);
+    try { await XiAutoLogin.ensure().timeout(const Duration(seconds: 2)); } catch (_) {}
+    if (!mounted) return;
+    if (!XiApi.I.loggedIn) {
+      setState(() {
+        _loading = false;
+        _offline = true;
+      });
+      return;
+    }
     try {
       final j = await XiApi.I.voice();
       if (!mounted) return;
-      setState(() => _vc = j);
-    } catch (_) {}
+      setState(() {
+        _vc = j;
+        _loading = false;
+        _offline = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _offline = true;
+      });
+    }
   }
 
   Map<String, dynamic> _svc(String kind) {
@@ -40,13 +60,8 @@ class _VoicePageState extends State<VoicePage> {
     return m is Map ? Map<String, dynamic>.from(m) : <String, dynamic>{};
   }
 
-  String get _ttsLabel {
-    final m = AppPrefs.I.ttsMode;
-    if (m == 'system') return '手机自带';
-    if (m == 'breeze') return '温柔版A';
-    if (m == 'deepseek') return 'DeepSeek 声音';
-    return '自定义语音';
-  }
+  String _human(Object e) =>
+      e.toString().replaceFirst('Exception: ', '').trim();
 
   Future<void> _preview() async {
     if (_playing) {
@@ -55,6 +70,11 @@ class _VoicePageState extends State<VoicePage> {
       return;
     }
     final p = AppPrefs.I;
+    if (p.ttsMode != 'system' && _offline) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('引擎还没连上，这个声音暂时试听不了')));
+      return;
+    }
     setState(() => _playing = true);
     try {
       if (p.ttsMode == 'system') {
@@ -71,7 +91,7 @@ class _VoicePageState extends State<VoicePage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('试听没成：$e')));
+            .showSnackBar(SnackBar(content: Text('试听没成：${_human(e)}')));
       }
     } finally {
       if (mounted) setState(() => _playing = false);
@@ -88,12 +108,27 @@ class _VoicePageState extends State<VoicePage> {
     final keyCtl = TextEditingController();
     bool busy = false;
     String status = '';
+    bool statusOk = false;
     await showGlassDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
+        void fail(String m) => setS(() {
+              busy = false;
+              status = m;
+              statusOk = false;
+            });
         Future<void> save() async {
-          if (baseCtl.text.trim().isEmpty) {
-            setS(() => status = '先填地址');
+          final base = baseCtl.text.trim();
+          if (base.isEmpty) {
+            fail('先填服务地址');
+            return;
+          }
+          if (!base.startsWith('http://') && !base.startsWith('https://')) {
+            fail('地址要以 http:// 或 https:// 开头');
+            return;
+          }
+          if (modelCtl.text.trim().isEmpty) {
+            fail('先填模型名');
             return;
           }
           setS(() {
@@ -104,7 +139,7 @@ class _VoicePageState extends State<VoicePage> {
             await XiApi.I.voiceSave({
               'kind': kind,
               'provider': provider,
-              'baseURL': baseCtl.text.trim(),
+              'baseURL': base,
               'model': modelCtl.text.trim(),
               'voice': voiceCtl.text.trim(),
               'apiKey': keyCtl.text.trim(),
@@ -122,14 +157,16 @@ class _VoicePageState extends State<VoicePage> {
                   .showSnackBar(const SnackBar(content: Text('语音服务存好了')));
             }
           } catch (e) {
-            setS(() {
-              busy = false;
-              status = '$e';
-            });
+            fail(_human(e));
           }
         }
 
         Future<void> test() async {
+          final base = baseCtl.text.trim();
+          if (base.isEmpty) {
+            fail('先填服务地址再测');
+            return;
+          }
           setS(() {
             busy = true;
             status = '';
@@ -138,66 +175,87 @@ class _VoicePageState extends State<VoicePage> {
             final j = await XiApi.I.voiceTest({
               'kind': kind,
               'provider': provider,
-              'baseURL': baseCtl.text.trim(),
+              'baseURL': base,
               'apiKey': keyCtl.text.trim(),
             });
             setS(() {
               busy = false;
               status = (j['message'] ?? '连上了').toString();
+              statusOk = true;
             });
           } catch (e) {
-            setS(() {
-              busy = false;
-              status = '$e';
-            });
+            fail(_human(e));
           }
         }
 
-        return AlertDialog(
+        Widget field(String label, TextEditingController ctl, String hint,
+            {bool obscure = false}) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label,
+                  style: TextStyle(
+                      fontSize: XiType.label,
+                      fontWeight: FontWeight.w600,
+                      color: ctx.xi.muted)),
+              const SizedBox(height: XiSpace.xs),
+              TextField(
+                  controller: ctl,
+                  obscureText: obscure,
+                  decoration: InputDecoration(hintText: hint)),
+            ],
+          );
+        }
+
+        return XiDialog(
+          icon: kind == 'tts'
+              ? Icons.record_voice_over_outlined
+              : Icons.hearing_outlined,
           title: Text(kind == 'tts' ? '自定义朗读服务' : '自定义识别服务'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('OpenAI 兼容接口，Key 只存在本机凭据里。',
-                    style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
-                const SizedBox(height: 8),
-                TextField(
-                    controller: baseCtl,
-                    decoration: const InputDecoration(
-                        hintText: 'Base URL，如 https://api.openai.com/v1')),
-                const SizedBox(height: 8),
-                TextField(
-                    controller: modelCtl,
-                    decoration: InputDecoration(
-                        hintText: kind == 'tts' ? '模型，如 tts-1' : '模型，如 whisper-1')),
-                const SizedBox(height: 8),
-                if (kind == 'tts') ...[
-                  TextField(
-                      controller: voiceCtl,
-                      decoration: const InputDecoration(hintText: '音色，如 alloy')),
-                  const SizedBox(height: 8),
-                ],
-                TextField(
-                    controller: keyCtl,
-                    obscureText: true,
-                    decoration: const InputDecoration(hintText: 'API Key（留空保留原来的）')),
-                if (status.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(status,
-                        style: TextStyle(fontSize: 12, color: ctx.xi.primary)),
-                  ),
-              ],
-            ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Key 只存在本机，不进聊天和备份。',
+                  style:
+                      TextStyle(fontSize: XiType.label, color: ctx.xi.muted)),
+              const SizedBox(height: XiSpace.md),
+              field('服务地址', baseCtl, '如 https://api.openai.com/v1'),
+              const SizedBox(height: XiSpace.md),
+              if (kind == 'tts')
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: field('模型', modelCtl, '如 tts-1')),
+                    const SizedBox(width: XiSpace.md),
+                    Expanded(child: field('音色', voiceCtl, '如 alloy')),
+                  ],
+                )
+              else
+                field('模型', modelCtl, '如 whisper-1'),
+              const SizedBox(height: XiSpace.md),
+              field('API Key', keyCtl, '留空保留原来的', obscure: true),
+              const SizedBox(height: XiSpace.md),
+              TidePillButton(
+                  label: busy ? '等等…' : '测连接',
+                  primary: false,
+                  small: true,
+                  onTap: busy ? null : test),
+              if (status.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: XiSpace.sm),
+                  child: Text(status,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: XiType.label,
+                          color: statusOk ? XiBrand.mint : ctx.xi.danger)),
+                ),
+            ],
           ),
           actions: [
             TextButton(
                 onPressed: busy ? null : () => Navigator.pop(ctx),
                 child: const Text('算了')),
-            TextButton(
-                onPressed: busy ? null : test, child: const Text('测连接')),
             FilledButton(
                 onPressed: busy ? null : save,
                 child: Text(busy ? '等等…' : '保存')),
@@ -205,6 +263,10 @@ class _VoicePageState extends State<VoicePage> {
         );
       }),
     );
+    baseCtl.dispose();
+    modelCtl.dispose();
+    voiceCtl.dispose();
+    keyCtl.dispose();
   }
 
   Widget _tile({
@@ -217,30 +279,57 @@ class _VoicePageState extends State<VoicePage> {
     bool enabled = true,
   }) {
     final xi = context.xi;
-    return TideListTile(
-      leading: TideIconCircle(
-          child: Icon(icon,
-              size: 16, color: enabled ? xi.primary : xi.muted)),
-      title: title,
-      subtitle: subtitle,
-      trailing: trailing ??
-          (selected
-              ? Icon(Icons.check_circle_rounded, color: xi.primary, size: 18)
-              : null),
-      onTap: enabled ? onTap : null,
+    return Opacity(
+      opacity: enabled ? 1 : 0.45,
+      child: TideListTile(
+        showChevron: false,
+        leading: TideIconCircle(
+            child: Icon(icon, size: XiIconSize.sm, color: xi.primary)),
+        title: title,
+        subtitle: subtitle,
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (trailing != null) trailing,
+          if (selected) ...[
+            if (trailing != null) const SizedBox(width: XiSpace.sm),
+            Icon(Icons.check_circle_rounded,
+                color: xi.primary, size: XiIconSize.md),
+          ],
+        ]),
+        onTap: enabled ? onTap : null,
+      ),
     );
   }
 
-  Widget _div() => Divider(height: 1, color: context.xi.line, indent: 58, endIndent: 14);
+  Widget _div() =>
+      Divider(height: 1, color: context.xi.line, indent: 58, endIndent: 14);
 
-  Widget _switchTile(String title, String subtitle, bool value, Future<void> Function(bool) onChanged) {
+  Widget _switchTile(IconData icon, String title, String subtitle, bool value,
+      Future<void> Function(bool) onChanged) {
     return TideListTile(
+      showChevron: false,
       leading: TideIconCircle(
-          child: Icon(Icons.tune_rounded, size: 16, color: context.xi.primary)),
+          child: Icon(icon, size: XiIconSize.sm, color: context.xi.primary)),
       title: title,
       subtitle: subtitle,
       trailing: Switch(value: value, onChanged: (v) => onChanged(v)),
       onTap: () => onChanged(!value),
+    );
+  }
+
+  Widget _statusBanner() {
+    return TideCard(
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+      child: Row(children: [
+        TideCapsuleTag(
+            _loading ? '连接中…' : '离线 · 本机设置',
+            icon: _loading
+                ? Icons.hourglass_empty_rounded
+                : Icons.cloud_off_outlined),
+        const Spacer(),
+        if (_offline && !_loading)
+          TidePillButton(
+              label: '重试', primary: false, small: true, onTap: _load),
+      ]),
     );
   }
 
@@ -256,45 +345,56 @@ class _VoicePageState extends State<VoicePage> {
           final tts = _svc('tts');
           final asr = _svc('asr');
           final breezeOk = _vc?['breezeConfigured'] == true;
+          final speedOn = p.ttsMode == 'openai';
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: const EdgeInsets.fromLTRB(
+                XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
             children: [
-              TideSectionTitle('朗读的声音', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+              if (_loading || _offline) ...[
+                _statusBanner(),
+                const SizedBox(height: XiSpace.md),
+              ],
+              TideSectionTitle('朗读',
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   _tile(
                     icon: Icons.phone_android_rounded,
                     title: '手机自带声音',
-                    subtitle: '用系统朗读，不联网',
+                    subtitle: '系统朗读，不联网',
                     selected: p.ttsMode == 'system',
                     onTap: () => p.setTtsMode('system'),
                   ),
                   _div(),
                   _tile(
                     icon: Icons.graphic_eq_rounded,
-                    title: '温柔版A（Breeze）',
-                    subtitle: _vc == null
-                        ? '读取中…'
-                        : (breezeOk ? '更自然的声音（本机语音服务）' : '这台主机还没配置语音服务'),
+                    title: '自然声音（Breeze）',
+                    subtitle: _loading
+                        ? '正在确认…'
+                        : (_offline
+                            ? '引擎未连接，连上后可用'
+                            : (breezeOk
+                                ? '更自然，本机语音服务'
+                                : '这台主机还没配置语音服务')),
                     selected: p.ttsMode == 'breeze',
-                    enabled: _vc == null || breezeOk,
+                    enabled: !_loading && !_offline && breezeOk,
                     onTap: () => p.setTtsMode('breeze'),
                   ),
                   _div(),
                   _tile(
                     icon: Icons.auto_awesome_rounded,
                     title: 'DeepSeek 声音',
-                    subtitle: '用 DeepSeek 账号或 API Key 朗读',
+                    subtitle: 'DeepSeek 账号或 Key',
                     selected: p.ttsMode == 'deepseek',
                     onTap: () => p.setTtsMode('deepseek'),
                   ),
                   _div(),
                   _tile(
                     icon: Icons.settings_voice_rounded,
-                    title: '自定义服务（OpenAI 兼容）',
+                    title: '自定义服务',
                     subtitle: (tts['baseURL'] ?? '').toString().isEmpty
-                        ? '点右边设置地址、音色和 Key'
+                        ? 'OpenAI 兼容，点设置填地址和 Key'
                         : '${tts['baseURL']} · ${tts['voice'] ?? ''}',
                     selected: p.ttsMode == 'openai',
                     onTap: () {
@@ -303,43 +403,34 @@ class _VoicePageState extends State<VoicePage> {
                         _configure('tts', 'openai');
                       }
                     },
-                    trailing: TextButton(
-                      onPressed: () => _configure('tts', 'openai'),
-                      child: const Text('设置', style: TextStyle(fontSize: 12)),
-                    ),
+                    trailing: TidePillButton(
+                        label: '设置',
+                        primary: false,
+                        small: true,
+                        onTap: () => _configure('tts', 'openai')),
                   ),
-                ]),
-              ),
-              const SizedBox(height: 12),
-              TideSectionTitle('音色与语速', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text('当前：$_ttsLabel',
-                              style: TextStyle(fontSize: 13, color: xi.text)),
-                        ),
-                        TextButton(
-                          onPressed: _preview,
-                          child: Text(_playing ? '停止' : '试听',
-                              style: TextStyle(
-                                  color: xi.primary,
-                                  fontWeight: FontWeight.w600)),
-                        ),
-                      ],
-                    ),
-                    if (p.ttsMode == 'openai')
-                      Text(
-                          '音色：${(tts['voice'] ?? '').toString().isEmpty ? 'alloy（默认）' : tts['voice']}',
-                          style: TextStyle(fontSize: 12, color: xi.muted)),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Text('语速', style: TextStyle(fontSize: 12, color: xi.muted)),
+                  _div(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+                    child: Row(children: [
+                      Expanded(
+                        child: Text('试听当前声音',
+                            style: TextStyle(
+                                fontSize: XiType.bodySmall, color: xi.text)),
+                      ),
+                      TidePillButton(
+                          label: _playing ? '停止' : '试听',
+                          small: true,
+                          onTap: _preview),
+                    ]),
+                  ),
+                  if (speedOn)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                      child: Row(children: [
+                        Text('语速',
+                            style: TextStyle(
+                                fontSize: XiType.label, color: xi.muted)),
                         Expanded(
                           child: Slider(
                             value: p.ttsSpeed,
@@ -351,40 +442,31 @@ class _VoicePageState extends State<VoicePage> {
                           ),
                         ),
                         Text('${p.ttsSpeed.toStringAsFixed(1)}x',
-                            style: TextStyle(fontSize: 12, color: xi.text)),
-                      ],
+                            style: TextStyle(
+                                fontSize: XiType.label, color: xi.text)),
+                      ]),
                     ),
-                    Text('语速对自定义朗读服务生效；手机自带和温柔版A使用各自默认语速。',
-                        style: TextStyle(fontSize: 11, color: xi.muted)),
-                  ],
-                ),
+                ]),
               ),
-              const SizedBox(height: 12),
-              TideSectionTitle('语音输入', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+              const SizedBox(height: XiSpace.md),
+              TideSectionTitle('听写',
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   _tile(
                     icon: Icons.auto_mode_rounded,
                     title: '自动',
-                    subtitle: '默认用本机 DeepSeek 识别',
-                    selected: p.asrMode == 'auto',
+                    subtitle: '本机 DeepSeek 识别',
+                    selected: p.asrMode != 'openai',
                     onTap: () => p.setAsrMode('auto'),
                   ),
                   _div(),
                   _tile(
-                    icon: Icons.auto_awesome_rounded,
-                    title: 'DeepSeek',
-                    subtitle: '用 DeepSeek 账号或 API Key 识别',
-                    selected: p.asrMode == 'deepseek',
-                    onTap: () => p.setAsrMode('deepseek'),
-                  ),
-                  _div(),
-                  _tile(
                     icon: Icons.cloud_outlined,
-                    title: '自定义服务（OpenAI 兼容）',
+                    title: '自定义服务',
                     subtitle: (asr['baseURL'] ?? '').toString().isEmpty
-                        ? '点右边设置地址、模型和 Key'
+                        ? 'OpenAI 兼容，点设置填地址和 Key'
                         : '${asr['baseURL']} · ${asr['model'] ?? ''}',
                     selected: p.asrMode == 'openai',
                     onTap: () {
@@ -393,59 +475,65 @@ class _VoicePageState extends State<VoicePage> {
                         _configure('asr', 'openai');
                       }
                     },
-                    trailing: TextButton(
-                      onPressed: () => _configure('asr', 'openai'),
-                      child: const Text('设置', style: TextStyle(fontSize: 12)),
-                    ),
+                    trailing: TidePillButton(
+                        label: '设置',
+                        primary: false,
+                        small: true,
+                        onTap: () => _configure('asr', 'openai')),
                   ),
                   _div(),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
-                    child: Row(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text('听写语言',
-                            style: TextStyle(fontSize: 13, color: xi.text)),
-                        const Spacer(),
-                        DropdownButton<String>(
-                          value: const ['', 'zh', 'en', 'ja'].contains(p.asrLang)
-                              ? p.asrLang
-                              : '',
-                          underline: const SizedBox.shrink(),
-                          items: const [
-                            DropdownMenuItem(value: '', child: Text('自动', style: TextStyle(fontSize: 12))),
-                            DropdownMenuItem(value: 'zh', child: Text('中文', style: TextStyle(fontSize: 12))),
-                            DropdownMenuItem(value: 'en', child: Text('English', style: TextStyle(fontSize: 12))),
-                            DropdownMenuItem(value: 'ja', child: Text('日本語', style: TextStyle(fontSize: 12))),
+                            style: TextStyle(
+                                fontSize: XiType.bodySmall, color: xi.text)),
+                        const SizedBox(height: XiSpace.sm),
+                        Wrap(
+                          spacing: XiSpace.sm,
+                          runSpacing: XiSpace.sm,
+                          children: [
+                            for (final e in const [
+                              ('', '自动'),
+                              ('zh', '中文'),
+                              ('en', 'English'),
+                              ('ja', '日本語'),
+                            ])
+                              ChoiceChip(
+                                label: Text(e.$2),
+                                selected: p.asrLang == e.$1,
+                                onSelected: (_) => p.setAsrLang(e.$1),
+                              ),
                           ],
-                          onChanged: (v) => p.setAsrLang(v ?? ''),
                         ),
                       ],
                     ),
                   ),
                 ]),
               ),
-              const SizedBox(height: 12),
-              TideSectionTitle('语音通话', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+              const SizedBox(height: XiSpace.md),
+              TideSectionTitle('通话',
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
-                  _switchTile('自动朗读回复', '角色用声音回你的话', p.callAutoRead, p.setCallAutoRead),
+                  _switchTile(Icons.record_voice_over_outlined, '自动朗读回复',
+                      '角色用声音回复', p.callAutoRead, p.setCallAutoRead),
                   _div(),
-                  _switchTile('插话打断', '角色说话时你一开口就停下来听', p.callBargeIn, p.setCallBargeIn),
+                  _switchTile(Icons.front_hand_outlined, '插话打断',
+                      '你一开口，角色就停下听', p.callBargeIn, p.setCallBargeIn),
                   _div(),
-                  _switchTile('口语回答', '通话里回得短一点、像在聊天', p.callSpeakShort, p.setCallSpeakShort),
+                  _switchTile(Icons.chat_bubble_outline_rounded, '口语回答',
+                      '回得短一点，像聊天', p.callSpeakShort, p.setCallSpeakShort),
                   _div(),
-                  _switchTile('默认免提', '打开通话默认外放', p.callHandsFree, p.setCallHandsFree),
+                  _switchTile(Icons.volume_up_outlined, '默认免提',
+                      '通话默认外放', p.callHandsFree, p.setCallHandsFree),
                   _div(),
-                  _switchTile('思考提示音', '角色正在想的时候轻轻响一下', p.callThinkTone, p.setCallThinkTone),
+                  _switchTile(Icons.notifications_none_rounded, '思考提示音',
+                      '角色思考时轻响一下', p.callThinkTone, p.setCallThinkTone),
                 ]),
-              ),
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text(
-                    '朗读和识别服务的 Key 都只存在本机凭据里，不进聊天、记忆和备份。说语音直接按住输入框左边的麦克风；要不要转文字在「＋」菜单里。',
-                    style: TextStyle(fontSize: 11, height: 1.4, color: xi.muted)),
               ),
             ],
           );

@@ -421,6 +421,12 @@ class MainActivity : FlutterActivity() {
                             result.error("save_failed", e.message, null)
                         }
                     }
+                    "checkNotifyPermission" -> {
+                        result.success(
+                            Build.VERSION.SDK_INT < 33 ||
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                        )
+                    }
                     "requestNotifyPermission" -> {
                         if (Build.VERSION.SDK_INT < 33 ||
                             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -834,6 +840,25 @@ class MainActivity : FlutterActivity() {
                                 }
                             }
                             result.success(ok)
+                        } catch (e: Exception) {
+                            result.error("vault_failed", e.message, null)
+                        }
+                    }
+                    "vaultReveal" -> {
+                        // 点开一条才取明文；页面已过设备验证且开着防截屏
+                        try {
+                            val id = call.argument<String>("id") ?: ""
+                            val arr = xiVaultRead(this)
+                            var found: String? = null
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                if (o.optString("id") == id) {
+                                    found = o.optString("password")
+                                    break
+                                }
+                            }
+                            if (found == null) result.error("vault_failed", "没找到这条", null)
+                            else result.success(found)
                         } catch (e: Exception) {
                             result.error("vault_failed", e.message, null)
                         }

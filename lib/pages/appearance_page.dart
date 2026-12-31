@@ -1,31 +1,166 @@
 import '../widgets/tr_text.dart';
-import '../api/xi_api.dart';
-import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 
+/// 外观：预览 + 主题 / 语言 / 对话字号 / 动效，一页选完，没有子页。
+/// 字号与动效只在这里一份（旧的「字号与动效」死页已删）。
 class AppearancePage extends StatelessWidget {
   const AppearancePage({super.key});
 
-  Widget _chip(BuildContext context, String label, bool selected, VoidCallback onTap) {
+  static const _themes = [
+    (ThemeMode.system, '跟随系统', Icons.brightness_auto_outlined),
+    (ThemeMode.light, '浅色', Icons.light_mode_outlined),
+    (ThemeMode.dark, '深色科技', Icons.dark_mode_outlined),
+  ];
+  static const _languages = [
+    ('zh_CN', '简体中文'),
+    ('zh_TW', '繁體中文'),
+    ('en', 'English'),
+  ];
+  static const _fontSizes = [(1.0, '标准'), (1.15, '大'), (1.3, '特大')];
+
+  String _themeLabel(ThemeMode m) =>
+      _themes.firstWhere((t) => t.$1 == m).$2;
+  String _fontLabel(double s) => _fontSizes
+      .firstWhere((f) => (f.$1 - s).abs() < 0.01,
+          orElse: () => _fontSizes.first)
+      .$2;
+
+  /// 一行等宽胶囊单选：选中渐变，未选中玻璃底。
+  Widget _capsuleRow<T>(
+    BuildContext context, {
+    required List<(T, String, IconData?)> options,
+    required T selected,
+    required ValueChanged<T> onPick,
+    double height = 44,
+    double Function(T value)? labelSize,
+  }) {
     final xi = context.xi;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-        decoration: BoxDecoration(
-          gradient: selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
-          color: selected ? null : xi.soft,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                color: selected ? Colors.white : xi.text)),
+    return Row(
+      children: [
+        for (var i = 0; i < options.length; i++) ...[
+          if (i > 0) const SizedBox(width: XiSpace.sm),
+          Expanded(
+            child: Semantics(
+              button: true,
+              selected: options[i].$1 == selected,
+              label: options[i].$2,
+              child: InkWell(
+                onTap: () => onPick(options[i].$1),
+                borderRadius: BorderRadius.circular(XiRadius.capsule),
+                child: Container(
+                  height: height,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    gradient: options[i].$1 == selected
+                        ? LinearGradient(colors: [xi.primary, xi.accent])
+                        : null,
+                    color: options[i].$1 == selected ? null : xi.soft,
+                    borderRadius: BorderRadius.circular(XiRadius.capsule),
+                    border: options[i].$1 == selected
+                        ? null
+                        : Border.all(color: xi.line),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (options[i].$3 != null) ...[
+                        Icon(options[i].$3,
+                            size: XiIconSize.sm,
+                            color: options[i].$1 == selected
+                                ? xi.onMine
+                                : xi.primary),
+                        const SizedBox(width: XiSpace.xs),
+                      ],
+                      Flexible(
+                        child: Text(
+                          options[i].$2,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: labelSize?.call(options[i].$1) ??
+                                XiType.bodySmall,
+                            fontWeight: options[i].$1 == selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: options[i].$1 == selected
+                                ? xi.onMine
+                                : xi.text,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// 顶部预览：当前主题/字号下聊天气泡长什么样，改了立刻变。
+  Widget _preview(BuildContext context, ThemeController tc, AppPrefs prefs) {
+    final xi = context.xi;
+    // 简单模式会把字号至少抬到 1.25，预览按实际生效值画
+    final effective = prefs.simpleMode && prefs.textScale < 1.25
+        ? 1.25
+        : prefs.textScale;
+    final bubbleSize = XiType.body * effective;
+    Widget bubble(String text, bool mine) => Align(
+          alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 260),
+            padding: const EdgeInsets.symmetric(
+                horizontal: XiSpace.md, vertical: XiSpace.sm),
+            decoration: BoxDecoration(
+              gradient: mine
+                  ? LinearGradient(colors: [xi.mine, xi.primary])
+                  : null,
+              color: mine ? null : xi.soft,
+              borderRadius: BorderRadius.circular(XiRadius.bubble),
+              border: mine ? null : Border.all(color: xi.line),
+            ),
+            // 预览字号自己算，不再被全局缩放叠一层
+            child: Text(
+              text,
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(
+                fontSize: bubbleSize,
+                height: 1.4,
+                color: mine ? xi.onMine : xi.text,
+              ),
+            ),
+          ),
+        );
+    return TideCard(
+      padding: const EdgeInsets.all(XiSpace.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text('预览',
+                  style: TextStyle(
+                      fontSize: XiType.label,
+                      fontWeight: FontWeight.w600,
+                      color: xi.muted)),
+              const Spacer(),
+              TideCapsuleTag(_themeLabel(tc.mode)),
+              const SizedBox(width: XiSpace.sm),
+              TideCapsuleTag('字号 · ${_fontLabel(prefs.textScale)}'),
+            ],
+          ),
+          const SizedBox(height: XiSpace.md),
+          bubble('这样看起来舒服吗？', false),
+          const SizedBox(height: XiSpace.sm),
+          bubble('舒服，就这样。', true),
+        ],
       ),
     );
   }
@@ -33,7 +168,8 @@ class AppearancePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       appBar: AppBar(title: const Text('外观')),
       body: AnimatedBuilder(
         animation: Listenable.merge([ThemeController.I, AppPrefs.I]),
@@ -41,148 +177,83 @@ class AppearancePage extends StatelessWidget {
           final tc = ThemeController.I;
           final prefs = AppPrefs.I;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: const EdgeInsets.fromLTRB(
+                XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
             children: [
-              TideSectionTitle('语言', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+              _preview(context, tc, prefs),
+              const TideSectionTitle('主题',
+                  padding: EdgeInsets.fromLTRB(
+                      XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),
               TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    for (final l in [
-                      ('zh_CN', '简体中文', Icons.translate_rounded),
-                      ('zh_TW', '繁體中文', Icons.translate_rounded),
-                      ('en', 'English', Icons.translate_rounded),
-                    ])
-                      TideListTile(
-                        leading: TideIconCircle(child: Icon(l.$3, size: 16)),
-                        title: l.$2,
-                        trailing: prefs.language == l.$1
-                            ? Icon(Icons.check_circle_rounded,
-                                color: xi.primary, size: 18)
-                            : null,
-                        onTap: () async {
-                          await prefs.setLanguage(l.$1);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('语言改好了')));
-                          }
-                        },
-                      ),
-                  ],
+                padding: const EdgeInsets.all(XiSpace.md),
+                child: _capsuleRow<ThemeMode>(
+                  context,
+                  options: [for (final t in _themes) (t.$1, t.$2, t.$3)],
+                  selected: tc.mode,
+                  onPick: tc.set,
                 ),
               ),
-              TideSectionTitle('主题', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              const TideSectionTitle('语言',
+                  padding: EdgeInsets.fromLTRB(
+                      XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),
               TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    for (final m in [
-                      (ThemeMode.system, '跟随系统', Icons.brightness_auto_outlined),
-                      (ThemeMode.light, '浅色', Icons.light_mode_outlined),
-                      (ThemeMode.dark, '深色', Icons.dark_mode_outlined),
-                    ])
-                      TideListTile(
-                        leading: TideIconCircle(child: Icon(m.$3, size: 16)),
-                        title: m.$2,
-                        trailing: tc.mode == m.$1
-                            ? Icon(Icons.check_circle_rounded,
-                                color: xi.primary, size: 18)
-                            : null,
-                        onTap: () => tc.set(m.$1),
-                      ),
-                  ],
+                padding: const EdgeInsets.all(XiSpace.md),
+                child: _capsuleRow<String>(
+                  context,
+                  options: [for (final l in _languages) (l.$1, l.$2, null)],
+                  selected: prefs.language,
+                  // 选完界面立刻变，不再弹「语言改好了」
+                  onPick: prefs.setLanguage,
                 ),
               ),
-              TideSectionTitle('对话字号', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              const TideSectionTitle('对话字号',
+                  padding: EdgeInsets.fromLTRB(
+                      XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),
               TideCard(
-                padding: const EdgeInsets.all(14),
-                child: Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final s in [(1.0, '标准'), (1.15, '大'), (1.3, '特大')])
-                      _chip(context, s.$2, (prefs.textScale - s.$1).abs() < 0.01,
-                          () => prefs.setTextScale(s.$1)),
-                  ],
-                ),
-              ),
-              TideSectionTitle('回复', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.all(XiSpace.md),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    TideListTile(
-                      leading: TideIconCircle(child: Icon(Icons.call_split_rounded, size: 16)),
-                      title: '分条显示',
-                      subtitle: '长回复拆成几条慢慢发',
-                      trailing: Switch(
-                        value: prefs.splitReplies,
-                        onChanged: (v) => prefs.setSplitReplies(v),
-                      ),
-                    ),
-                    Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
-                    TideListTile(
-                      leading: TideIconCircle(child: Icon(Icons.animation_rounded, size: 16)),
-                      title: '减少动画',
-                      subtitle: '关掉分条揭晓和页面动效',
-                      trailing: Switch(
-                        value: prefs.reduceMotion,
-                        onChanged: (v) => prefs.setReduceMotion(v),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              TideSectionTitle('省 token', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        for (final m in [
-                          ('save', '省流'),
-                          ('balance', '平衡'),
-                          ('quality', '质量'),
-                        ])
-                          _chip(context, m.$2, prefs.tokenMode == m.$1, () async {
-                            await prefs.setTokenMode(m.$1);
-                            try {
-                              await XiAutoLogin.ensure();
-                              final cur = await XiApi.I.currentModel();
-                              final sel = cur['selected'];
-                              if (sel is Map) {
-                                final provider = (sel['provider'] ?? '').toString();
-                                final model = (sel['model'] ?? '').toString();
-                                if (provider.isNotEmpty && model.isNotEmpty) {
-                                  final effort = m.$1 == 'save'
-                                      ? 'low'
-                                      : (m.$1 == 'quality' ? 'high' : null);
-                                  await XiApi.I.setModel(provider, model,
-                                      reasoningEffort: effort);
-                                }
-                              }
-                            } catch (_) {}
-                          }),
+                    _capsuleRow<double>(
+                      context,
+                      options: [
+                        for (final s in _fontSizes) (s.$1, s.$2, null)
                       ],
+                      selected: _fontSizes
+                          .firstWhere(
+                              (s) => (s.$1 - prefs.textScale).abs() < 0.01,
+                              orElse: () => _fontSizes.first)
+                          .$1,
+                      onPick: prefs.setTextScale,
+                      height: 48,
+                      // 胶囊里的字按档位大小画，一眼看出差别
+                      labelSize: (v) => XiType.bodySmall * v,
                     ),
-                    const SizedBox(height: 6),
-                    Text('省流：当前聊天思考档位调低；平衡：用你现在的设置；质量：思考档位调高。',
-                        style: TextStyle(fontSize: 11, color: xi.muted)),
+                    if (prefs.simpleMode) ...[
+                      const SizedBox(height: XiSpace.sm),
+                      Text('简单模式开着，字号至少放大一档；在无障碍里关。',
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted)),
+                    ],
                   ],
                 ),
               ),
-              TideSectionTitle('回复节奏', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              const TideSectionTitle('动效',
+                  padding: EdgeInsets.fromLTRB(
+                      XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),
               TideCard(
-                padding: const EdgeInsets.all(14),
-                child: Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final p in [(0.6, '快'), (1.0, '标准'), (1.4, '慢')])
-                      _chip(context, p.$2, (prefs.replyPace - p.$1).abs() < 0.05,
-                          () => prefs.setReplyPace(p.$1)),
-                  ],
+                padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+                child: TideListTile(
+                  leading: TideIconCircle(
+                      child: const Icon(Icons.animation_rounded,
+                          size: XiIconSize.sm)),
+                  title: '减少动画',
+                  subtitle: '启动不等、长回复不分条慢慢出',
+                  showChevron: false,
+                  trailing: Switch(
+                    value: prefs.reduceMotion,
+                    onChanged: prefs.setReduceMotion,
+                  ),
                 ),
               ),
             ],

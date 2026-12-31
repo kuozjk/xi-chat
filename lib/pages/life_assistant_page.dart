@@ -7,7 +7,9 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 
-/// 关心我的日常：默认关；打开后可以加生活提醒（到点通知 + 潮汐铃）。
+/// 关心我的日常：生活提醒 / 日常感知 / 主动关心 / 手机操控。
+/// 四块各自独立开关，不再被「生活提醒」一个开关误藏；
+/// 默认全关，数据只在本机（主动关心走本机引擎）。
 class LifeAssistantPage extends StatefulWidget {
   const LifeAssistantPage({super.key});
 
@@ -15,407 +17,463 @@ class LifeAssistantPage extends StatefulWidget {
   State<LifeAssistantPage> createState() => _LifeAssistantPageState();
 }
 
-class _LifeAssistantPageState extends State<LifeAssistantPage> {
+class _LifeAssistantPageState extends State<LifeAssistantPage>
+    with WidgetsBindingObserver {
   static const _ch = MethodChannel('xi/audio');
-  List<Map<String, dynamic>> _items = [];
-  bool _loading = true;
+
+  List<Map<String, dynamic>> _items = const [];
+  bool _remindersChecked = false;
+  final Set<Object> _deleting = {};
+
   Map<String, dynamic>? _proactive;
-  bool _a11yOn = false;
-  bool _usageGranted = true;
-  List<Map<String, dynamic>> _usage = [];
-  bool _notifGranted = false;
-  List<Map<String, dynamic>> _notifItems = [];
+  bool _proactiveChecked = false;
+  bool _proactiveBusy = false;
+
+  bool? _a11yOn;
+
+  bool? _usageGranted;
+  List<Map<String, dynamic>> _usage = const [];
+
+  bool? _notifGranted;
+  List<Map<String, dynamic>> _notifItems = const [];
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final r = await _ch.invokeMethod<List>('reminderList');
-      if (!mounted) return;
-      setState(() {
-        _items = (r ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        _loading = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
-    }
-    await _loadUsage();
-    await _loadNotif();
+    WidgetsBinding.instance.addObserver(this);
+    _loadReminders();
+    _loadUsage();
+    _loadNotif();
     _loadProactive();
     _loadA11y();
   }
 
-  Future<void> _loadNotif() async {
-    if (!AppPrefs.I.notifyDigest) return;
-    try {
-      final ok = await _ch.invokeMethod<bool>('notifAccessGranted');
-      if (!mounted) return;
-      setState(() => _notifGranted = ok == true);
-      if (ok == true) {
-        final raw = await _ch.invokeMethod<String>('notifRecent');
-        final list = raw == null ? const [] : jsonDecode(raw) as List;
-        if (!mounted) return;
-        setState(() {
-          _notifItems = list
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
-        });
-      }
-    } catch (_) {}
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
-  Future<void> _openNotifSettings() async {
-    try {
-      await _ch.invokeMethod('openNotifAccess');
-    } catch (_) {}
-  }
-
-  Future<void> _loadUsage() async {
-    if (!AppPrefs.I.usageStats) return;
-    try {
-      final ok = await _ch.invokeMethod<bool>('usageGranted');
-      if (!mounted) return;
-      setState(() => _usageGranted = ok == true);
-      if (ok == true) {
-        final r = await _ch.invokeMethod<List>('usageToday');
-        if (!mounted) return;
-        setState(() {
-          _usage = (r ?? const [])
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
-        });
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _openUsageSettings() async {
-    try {
-      await _ch.invokeMethod('openUsageSettings');
-    } catch (_) {}
-  }
-
-  Future<void> _add() async {
-    final ctl = TextEditingController();
-    TimeOfDay tod = const TimeOfDay(hour: 8, minute: 0);
-    bool repeat = true;
-    final ok = await showGlassDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          title: const Text('加一个生活提醒'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: ctl,
-                autofocus: true,
-                decoration: const InputDecoration(hintText: '比如：喝水 / 吃药 / 早点睡'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  const Text('时间'),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: () async {
-                      final t = await showTimePicker(context: ctx, initialTime: tod);
-                      if (t != null) setS(() => tod = t);
-                    },
-                    child: Text('${tod.hour.toString().padLeft(2, '0')}:${tod.minute.toString().padLeft(2, '0')}'),
-                  ),
-                ],
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('每天重复', style: TextStyle(fontSize: 14)),
-                value: repeat,
-                onChanged: (v) => setS(() => repeat = v),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
-            FilledButton(
-              onPressed: () {
-                final t = ctl.text.trim();
-                if (t.isEmpty) return;
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('加上'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (ok != true) return;
-    try {
-      await _ch.invokeMethod('reminderAdd', {
-        'title': ctl.text.trim(),
-        'hour': tod.hour,
-        'minute': tod.minute,
-        'repeat': repeat,
-      });
-      await _load();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没加上：$e')));
-      }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 从系统设置回来立刻刷新权限真假，不再停在旧状态
+    if (state == AppLifecycleState.resumed) {
+      _loadUsage();
+      _loadNotif();
+      _loadA11y();
     }
   }
 
-  Future<void> _remove(Map<String, dynamic> m) async {
-    try {
-      await _ch.invokeMethod('reminderDelete', {'id': m['id']});
-      await _load();
-    } catch (_) {}
+  void _snack(String s) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+    }
   }
 
-  Future<void> _loadA11y() async {
+  // ---------- 生活提醒 ----------
+
+  Future<void> _loadReminders() async {
+    List<Map<String, dynamic>> items = const [];
     try {
-      await _ch.invokeMethod('setPhoneBlocklist', {'list': AppPrefs.I.sensitiveApps});
-      await _ch.invokeMethod('setPhoneControl', {'on': AppPrefs.I.phoneControl});
+      final r = await _ch.invokeMethod<List>('reminderList');
+      items = _sortedReminders((r ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => (e['title'] ?? '').toString().trim().isNotEmpty)
+          .toList());
     } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _items = items;
+      _remindersChecked = true;
+    });
+  }
+
+  // 同一提醒只留一份，按时间再按名字排
+  List<Map<String, dynamic>> _sortedReminders(
+      List<Map<String, dynamic>> src) {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final e in src) {
+      final id = (e['id'] ?? '').toString();
+      final key = id.isNotEmpty
+          ? id
+          : '${e['title']}|${e['hour']}|${e['minute']}|${e['repeat']}';
+      if (seen.add(key)) out.add(e);
+    }
+    out.sort((a, b) {
+      final t = _minutesOf(a).compareTo(_minutesOf(b));
+      if (t != 0) return t;
+      return (a['title'] ?? '').toString().compareTo((b['title'] ?? '').toString());
+    });
+    return out;
+  }
+
+  int _minutesOf(Map<String, dynamic> m) =>
+      ((m['hour'] as num?)?.toInt() ?? 8) * 60 +
+      ((m['minute'] as num?)?.toInt() ?? 0);
+
+  String _timeText(Map<String, dynamic> m) {
+    final h = ((m['hour'] as num?)?.toInt() ?? 8).toString().padLeft(2, '0');
+    final min =
+        ((m['minute'] as num?)?.toInt() ?? 0).toString().padLeft(2, '0');
+    return '$h:$min';
+  }
+
+  Future<void> _addReminder() async {
+    final draft = await showGlassDialog<_ReminderDraft>(
+      context: context,
+      builder: (_) => const _AddReminderDialog(),
+    );
+    if (draft == null || !mounted) return;
     try {
-      final on = await _ch.invokeMethod<bool>('isAccessibilityEnabled');
-      if (mounted) setState(() => _a11yOn = on == true);
+      await _ch.invokeMethod('reminderAdd', {
+        'title': draft.title,
+        'hour': draft.time.hour,
+        'minute': draft.time.minute,
+        'repeat': draft.repeat,
+      });
+      await _loadReminders();
+      _snack('加上了，到点会提醒你');
+    } catch (_) {
+      _snack('没加上，稍等一下再试');
+    }
+  }
+
+  Future<void> _removeReminder(Map<String, dynamic> m) async {
+    final id = m['id'];
+    if (id == null || _deleting.contains(id)) return;
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.notifications_off_outlined,
+        title: const Text('删掉这个提醒？'),
+        content: Text('${_timeText(m)} · ${m['title']}，删了就不再提醒。'),
+        actions: [
+          TidePillButton(
+              label: '算了', primary: false, onTap: () => Navigator.pop(ctx, false)),
+          TidePillButton(
+              label: '删掉', danger: true, onTap: () => Navigator.pop(ctx, true)),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _deleting.add(id));
+    try {
+      await _ch.invokeMethod('reminderDelete', {'id': id});
+      await _loadReminders();
+    } catch (_) {
+      _snack('没删掉，稍等一下再试');
+    } finally {
+      if (mounted) setState(() => _deleting.remove(id));
+    }
+  }
+
+  // ---------- 日常感知 ----------
+
+  Future<void> _loadUsage() async {
+    if (!AppPrefs.I.usageStats) return;
+    bool? granted;
+    List<Map<String, dynamic>> usage = const [];
+    try {
+      granted = await _ch.invokeMethod<bool>('usageGranted') == true;
+      if (granted) {
+        final r = await _ch.invokeMethod<List>('usageToday');
+        usage = _sortedUsage((r ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .where((e) => (e['app'] ?? '').toString().trim().isNotEmpty)
+            .toList());
+      }
     } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _usageGranted = granted;
+      if (granted == true) _usage = usage;
+    });
+  }
+
+  List<Map<String, dynamic>> _sortedUsage(List<Map<String, dynamic>> src) {
+    final byApp = <String, Map<String, dynamic>>{};
+    for (final e in src) {
+      final app = (e['app'] ?? '').toString();
+      final old = byApp[app];
+      if (old == null ||
+          ((e['minutes'] as num?) ?? 0) > ((old['minutes'] as num?) ?? 0)) {
+        byApp[app] = e;
+      }
+    }
+    final out = byApp.values.toList()
+      ..sort((a, b) =>
+          ((b['minutes'] as num?) ?? 0).compareTo((a['minutes'] as num?) ?? 0));
+    return out;
+  }
+
+  Future<void> _loadNotif() async {
+    if (!AppPrefs.I.notifyDigest) return;
+    bool? granted;
+    List<Map<String, dynamic>> items = const [];
+    try {
+      granted = await _ch.invokeMethod<bool>('notifAccessGranted') == true;
+      if (granted) {
+        final raw = await _ch.invokeMethod<String>('notifRecent');
+        final list = raw == null ? const [] : jsonDecode(raw) as List;
+        items = _dedupNotif(list
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList());
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _notifGranted = granted;
+      if (granted == true) _notifItems = items;
+    });
+  }
+
+  List<Map<String, dynamic>> _dedupNotif(List<Map<String, dynamic>> src) {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final e in src) {
+      final key = '${e['app']}|${e['title']}|${e['text']}';
+      if (seen.add(key)) out.add(e);
+      if (out.length >= 10) break;
+    }
+    return out;
   }
 
   Future<void> _clearNotif() async {
     try {
       await _ch.invokeMethod('notifClear');
-      if (mounted) setState(() => _notifItems = []);
-    } catch (_) {}
+      if (mounted) setState(() => _notifItems = const []);
+    } catch (_) {
+      _snack('没清掉，稍等一下再试');
+    }
   }
 
-  Widget _phoneSection(BuildContext context) {
-    final xi = context.xi;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TideSectionTitle('手机操控', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-        TideCard(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                        _a11yOn
-                            ? '无障碍服务已开：角色能看屏幕、按编号点、输入文字、打开应用；需要你点头的操作会弹审批卡'
-                            : '还没开无障碍服务：开了以后角色才能帮你看屏幕、点按、输入',
-                        style: TextStyle(
-                            fontSize: 12, height: 1.4, color: _a11yOn ? xi.text : xi.muted)),
-                  ),
-                  const SizedBox(width: 8),
-                  TidePillButton(
-                      label: _a11yOn ? '查看' : '去开启',
-                      small: true,
-                      primary: !_a11yOn,
-                      onTap: () async {
-                        try {
-                          await _ch.invokeMethod('openAccessibilitySettings');
-                        } catch (_) {}
-                      }),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('允许角色看屏幕和操作手机（默认关，开了才生效）',
-                        style: TextStyle(fontSize: 12, color: xi.text)),
-                  ),
-                  Switch(
-                    value: AppPrefs.I.phoneControl,
-                    onChanged: (v) async {
-                      await AppPrefs.I.setPhoneControl(v);
-                      try {
-                        await _ch.invokeMethod('setPhoneControl', {'on': v});
-                      } catch (_) {}
-                      if (mounted) setState(() {});
-                    },
-                  ),
-                ],
-              ),
-              Text('读屏拿到的只有屏幕文字和控件，不会截图、不读密码框；在「权限」页选「先问我再动」后，每次动手都要你批准。',
-                  style: TextStyle(fontSize: 11, height: 1.4, color: xi.muted)),
-              const SizedBox(height: 6),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: _editBlocklist,
-                  child: const Text('敏感 App 黑名单', style: TextStyle(fontSize: 12)),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
+  Future<void> _openNative(String method) async {
+    try {
+      await _ch.invokeMethod(method);
+    } catch (_) {
+      _snack('打不开系统设置，手动去系统设置里找 XiCore');
+    }
   }
 
-  Future<void> _editBlocklist() async {
-    final ctl = TextEditingController(text: AppPrefs.I.sensitiveApps);
-    await showGlassDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('敏感 App 黑名单'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('这些包名开头/完全匹配的应用，角色不会读屏、点按、输入或打开。每行或逗号分隔一个包名。',
-                style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
-            const SizedBox(height: 8),
-            TextField(
-              controller: ctl,
-              maxLines: 4,
-              decoration: const InputDecoration(hintText: 'com.android.settings'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
-          FilledButton(
-            onPressed: () async {
-              final text = ctl.text
-                  .split(RegExp(r'[\n,，]+'))
-                  .map((e) => e.trim())
-                  .where((e) => e.isNotEmpty)
-                  .join(',');
-              await AppPrefs.I.setSensitiveApps(text);
-              try {
-                await _ch.invokeMethod('setPhoneBlocklist', {'list': text});
-              } catch (_) {}
-              if (ctx.mounted) Navigator.pop(ctx);
-              if (mounted) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('敏感名单存好了')));
-              }
-            },
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    );
-  }
+  // ---------- 主动关心 ----------
 
   Future<void> _loadProactive() async {
+    Map<String, dynamic>? cfg;
     try {
       final j = await XiApi.I.proactive();
-      if (!mounted) return;
       final p = j['proactive'];
-      setState(() => _proactive = p is Map ? Map<String, dynamic>.from(p) : null);
+      cfg = p is Map ? Map<String, dynamic>.from(p) : null;
     } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _proactive = cfg;
+      _proactiveChecked = true;
+    });
   }
 
   Future<void> _saveProactive(Map<String, dynamic> body) async {
+    if (_proactiveBusy) return;
+    setState(() => _proactiveBusy = true);
     try {
       final j = await XiApi.I.setProactiveCfg(body);
       if (!mounted) return;
       final p = j['proactive'];
       setState(() => _proactive = p is Map ? Map<String, dynamic>.from(p) : null);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没改成：$e')));
-      }
+      _snack('没改成：${e is XiApiException ? e.message : '引擎还没连上'}');
+    } finally {
+      if (mounted) setState(() => _proactiveBusy = false);
     }
   }
 
-  Widget _proactiveSection(BuildContext context) {
+  // ---------- 手机操控 ----------
+
+  Future<void> _loadA11y() async {
+    try {
+      await _ch.invokeMethod('setPhoneBlocklist', {'list': AppPrefs.I.sensitiveApps});
+      await _ch.invokeMethod('setPhoneControl', {'on': AppPrefs.I.phoneControl});
+    } catch (_) {}
+    bool? on;
+    try {
+      on = await _ch.invokeMethod<bool>('isAccessibilityEnabled') == true;
+    } catch (_) {}
+    if (mounted) setState(() => _a11yOn = on);
+  }
+
+  Future<void> _editBlocklist() async {
+    final saved = await showGlassDialog<bool>(
+      context: context,
+      builder: (_) => _BlocklistDialog(initial: AppPrefs.I.sensitiveApps),
+    );
+    if (saved == true) _snack('敏感名单存好了');
+  }
+
+  // ---------- 界面 ----------
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassRoot(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('关心我的日常')),
+        body: AnimatedBuilder(
+          animation: AppPrefs.I,
+          builder: (context, _) {
+            final p = AppPrefs.I;
+            final enabled = [
+              p.lifeReminders,
+              p.usageStats,
+              p.notifyDigest,
+              p.phoneControl,
+            ].where((v) => v).length;
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(
+                  XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
+              children: [
+                _header(context, enabled),
+                const SizedBox(height: XiSpace.lg),
+                _reminderSection(context),
+                const SizedBox(height: XiSpace.lg),
+                _proactiveSection(context),
+                const SizedBox(height: XiSpace.lg),
+                _senseSection(context),
+                const SizedBox(height: XiSpace.lg),
+                _phoneSection(context),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _header(BuildContext context, int enabled) {
     final xi = context.xi;
-    final cfg = _proactive ?? const <String, dynamic>{};
-    final on = cfg['on'] == true;
-    final level = (cfg['careLevel'] ?? 'normal').toString();
-    final dailyMax = (cfg['dailyMax'] as num?)?.toInt() ?? 2;
-    final quiet = cfg['quietToday'] == true;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TideSectionTitle('主动找你', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-        TideCard(
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('开关在首页「我」页；这里调角色多关心你一点（23:30–7:30 休息时间不会主动发）',
-                  style: TextStyle(fontSize: 11, color: xi.muted)),
-              const SizedBox(height: 8),
-              Text('关心程度', style: TextStyle(fontSize: 12, color: xi.muted)),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final l in [('low', '少一点'), ('normal', '正常'), ('high', '多一点')])
-                    ChoiceChip(
-                      label: Text(l.$2, style: const TextStyle(fontSize: 12)),
-                      selected: level == l.$1,
-                      onSelected: on ? (_) => _saveProactive({'careLevel': l.$1}) : null,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text('每天最多主动发几条', style: TextStyle(fontSize: 12, color: xi.muted)),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final n in [1, 2, 3])
-                    ChoiceChip(
-                      label: Text('$n 条', style: const TextStyle(fontSize: 12)),
-                      selected: dailyMax == n,
-                      onSelected: on ? (_) => _saveProactive({'dailyMax': n}) : null,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('今天别管我（今天不发主动消息，明天自动恢复）',
-                        style: TextStyle(fontSize: 12, color: xi.text)),
-                  ),
-                  Switch(
-                    value: quiet,
-                    onChanged: (v) => _saveProactive({'quietToday': v}),
-                  ),
-                ],
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('角色有自己的生活（主动找你时提一句它在做的事）',
-                        style: TextStyle(fontSize: 12, color: xi.text)),
-                  ),
-                  Switch(
-                    value: cfg['selfLife'] == true,
-                    onChanged: on
-                        ? (v) => _saveProactive({'selfLife': v})
-                        : null,
-                  ),
-                ],
-              ),
-              if (!on)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text('现在是关的，先在首页「我」页打开主动找你',
-                      style: TextStyle(fontSize: 11, color: xi.muted)),
+    return TideCard(
+      padding: const EdgeInsets.all(XiSpace.lg),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  enabled == 0 ? '都关着，不打扰你' : '开了 $enabled 项关心',
+                  style: TextStyle(
+                      fontSize: XiType.emphasis,
+                      fontWeight: FontWeight.w600,
+                      color: xi.text),
                 ),
+                const SizedBox(height: XiSpace.xs),
+                Text('默认全关，开哪项由你定；数据只在这台手机上',
+                    style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+              ],
+            ),
+          ),
+          const SizedBox(width: XiSpace.md),
+          const TideCapsuleTag('本机', filled: true),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String text) => TideSectionTitle(text,
+      padding: const EdgeInsets.fromLTRB(XiSpace.sm, 0, XiSpace.sm, XiSpace.sm));
+
+  Widget _switchRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+          horizontal: XiSpace.lg, vertical: XiSpace.md),
+      child: Row(
+        children: [
+          TideIconCircle(
+            child: Icon(icon, size: XiIconSize.sm, color: xi.primary),
+          ),
+          const SizedBox(width: XiSpace.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: TextStyle(
+                        fontSize: XiType.body,
+                        fontWeight: FontWeight.w500,
+                        color: xi.text)),
+                const SizedBox(height: XiSpace.xs),
+                Text(subtitle,
+                    style:
+                        TextStyle(fontSize: XiType.caption, color: xi.muted)),
+              ],
+            ),
+          ),
+          const SizedBox(width: XiSpace.sm),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+
+  Widget _divider() => const Divider(
+      height: 1, indent: XiSpace.lg + 34 + XiSpace.md, endIndent: XiSpace.lg);
+
+  // 生活提醒：开关 + 清单 + 加一个，一张卡说清
+  Widget _reminderSection(BuildContext context) {
+    final xi = context.xi;
+    final on = AppPrefs.I.lifeReminders;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionTitle('生活提醒'),
+        TideCard(
+          padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+          child: Column(
+            children: [
+              _switchRow(
+                icon: Icons.notifications_none_rounded,
+                title: '到点提醒我',
+                subtitle: on
+                    ? (_items.isEmpty ? '还没有提醒' : '共 ${_items.length} 个提醒')
+                    : '喝水、吃药、早睡，到点响铃',
+                value: on,
+                onChanged: (v) => AppPrefs.I.setLifeReminders(v),
+              ),
+              if (on) ...[
+                _divider(),
+                if (!_remindersChecked)
+                  Padding(
+                    padding: const EdgeInsets.all(XiSpace.lg),
+                    child: Text('正在看本机提醒…',
+                        style:
+                            TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                  )
+                else if (_items.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(XiSpace.lg),
+                    child: Text('还没有提醒，加一个吧',
+                        style:
+                            TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                  )
+                else
+                  for (var i = 0; i < _items.length; i++) ...[
+                    if (i > 0) _divider(),
+                    _reminderRow(_items[i]),
+                  ],
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                      XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.md),
+                  child: TidePillButton(label: '加一个提醒', onTap: _addReminder),
+                ),
+              ],
             ],
           ),
         ),
@@ -423,217 +481,654 @@ class _LifeAssistantPageState extends State<LifeAssistantPage> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _reminderRow(Map<String, dynamic> m) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
-      appBar: AppBar(title: const Text('关心我的日常')),
-      body: AnimatedBuilder(
-        animation: AppPrefs.I,
-        builder: (context, _) {
-          final on = AppPrefs.I.lifeReminders;
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+          horizontal: XiSpace.lg, vertical: XiSpace.md),
+      child: Row(
+        children: [
+          TideCapsuleTag(_timeText(m), small: true),
+          const SizedBox(width: XiSpace.md),
+          Expanded(
+            child: Text((m['title'] ?? '').toString(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: XiType.body,
+                    fontWeight: FontWeight.w500,
+                    color: xi.text)),
+          ),
+          const SizedBox(width: XiSpace.sm),
+          Text(m['repeat'] == true ? '每天' : '一次',
+              style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+          IconButton(
+            tooltip: '删掉',
+            visualDensity: VisualDensity.compact,
+            onPressed:
+                _deleting.contains(m['id']) ? null : () => _removeReminder(m),
+            icon: Icon(Icons.delete_outline,
+                size: XiIconSize.md, color: xi.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 主动关心：开关在设置页，这里只调程度；不知道真假时不假装
+  Widget _proactiveSection(BuildContext context) {
+    final xi = context.xi;
+    final cfg = _proactive;
+    final known = _proactiveChecked && cfg != null;
+    final on = cfg?['on'] == true;
+    final level = (cfg?['careLevel'] ?? 'normal').toString();
+    final dailyMax = (cfg?['dailyMax'] as num?)?.toInt() ?? 2;
+    final editable = known && on && !_proactiveBusy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionTitle('主动关心'),
+        TideCard(
+          padding: const EdgeInsets.all(XiSpace.lg),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                  title: const Text('生活提醒', style: TextStyle(fontSize: 15)),
-                  subtitle: Text('到点提醒你喝水、吃药、早睡…（默认关）',
-                      style: TextStyle(fontSize: 11, color: xi.muted)),
-                  value: on,
-                  onChanged: (v) => AppPrefs.I.setLifeReminders(v),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text('提醒用系统通知 + 自己的潮汐铃；到点会响，手机关机或重启不影响（开机后会重新排好）。只在这台手机上，不联网、不上传。',
-                    style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
-              ),
-              const SizedBox(height: 8),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                  title: const Text('应用使用时长', style: TextStyle(fontSize: 15)),
-                  subtitle: Text('只看哪个 App 用了多久（默认关）', style: TextStyle(fontSize: 11, color: xi.muted)),
-                  value: AppPrefs.I.usageStats,
-                  onChanged: (v) {
-                    AppPrefs.I.setUsageStats(v);
-                    if (v) _loadUsage();
-                  },
-                ),
-              ),
-              if (AppPrefs.I.usageStats) ...[
-                const SizedBox(height: 8),
-                if (!_usageGranted)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('需要系统「使用情况访问权限」才能看时长：在系统设置里找到 XiCore 并允许就行。',
-                            style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            TidePillButton(label: '去开启', small: true, onTap: _openUsageSettings),
-                            const SizedBox(width: 8),
-                            TextButton(onPressed: _loadUsage, child: const Text('已开启，刷新')),
-                          ],
-                        ),
-                      ],
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      !known
+                          ? '连上引擎后才能调'
+                          : on
+                              ? '23:30–7:30 不主动发'
+                              : '现在关着，去设置页打开「主动找你」',
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted),
                     ),
-                  )
-                else ...[
-                  TideSectionTitle('今天的屏幕时间', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-                  if (_usage.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text('今天还没记到时长', style: TextStyle(fontSize: 12, color: xi.muted)),
-                    )
-                  else
-                    for (final u in _usage)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text((u['app'] ?? '').toString(),
-                                  style: TextStyle(fontSize: 13, color: xi.text)),
-                            ),
-                            Text('${u['minutes'] ?? 0} 分钟',
-                                style: TextStyle(fontSize: 12, color: xi.muted)),
-                          ],
-                        ),
-                      ),
+                  ),
+                  const SizedBox(width: XiSpace.md),
+                  TideCapsuleTag(
+                      !known ? '确认中' : (on ? '已开' : '已关'),
+                      filled: on),
                 ],
+              ),
+              const SizedBox(height: XiSpace.md),
+              _choiceRow(
+                label: '关心程度',
+                options: const [('low', '少一点'), ('normal', '正常'), ('high', '多一点')],
+                selected: known ? level : '',
+                enabled: editable,
+                onPick: (v) => _saveProactive({'careLevel': v}),
+              ),
+              const SizedBox(height: XiSpace.md),
+              _choiceRow(
+                label: '每天最多',
+                options: const [('1', '1 条'), ('2', '2 条'), ('3', '3 条')],
+                selected: known ? '$dailyMax' : '',
+                enabled: editable,
+                onPick: (v) => _saveProactive({'dailyMax': int.parse(v)}),
+              ),
+              const SizedBox(height: XiSpace.sm),
+              _miniSwitch(
+                title: '今天别管我',
+                subtitle: '今天不发，明天自动恢复',
+                value: cfg?['quietToday'] == true,
+                onChanged: known && !_proactiveBusy
+                    ? (v) => _saveProactive({'quietToday': v})
+                    : null,
+              ),
+              _miniSwitch(
+                title: '角色有自己的生活',
+                subtitle: '主动找你时提一句它在做的事',
+                value: cfg?['selfLife'] == true,
+                onChanged:
+                    editable ? (v) => _saveProactive({'selfLife': v}) : null,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _choiceRow({
+    required String label,
+    required List<(String, String)> options,
+    required String selected,
+    required bool enabled,
+    required ValueChanged<String> onPick,
+  }) {
+    final xi = context.xi;
+    return Row(
+      children: [
+        SizedBox(
+          width: 64,
+          child: Text(label,
+              style: TextStyle(fontSize: XiType.label, color: xi.muted)),
+        ),
+        for (final o in options) ...[
+          _capsuleChoice(o.$2, o.$1 == selected, enabled, () => onPick(o.$1)),
+          const SizedBox(width: XiSpace.sm),
+        ],
+      ],
+    );
+  }
+
+  Widget _capsuleChoice(
+      String label, bool selected, bool enabled, VoidCallback onTap) {
+    final xi = context.xi;
+    return Opacity(
+      opacity: enabled ? 1 : 0.45,
+      child: InkWell(
+        onTap: enabled && !selected ? onTap : null,
+        borderRadius: BorderRadius.circular(XiRadius.capsule),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+              horizontal: XiSpace.md, vertical: XiSpace.sm),
+          decoration: BoxDecoration(
+            gradient: selected
+                ? LinearGradient(colors: [xi.primary, xi.accent])
+                : null,
+            color: selected ? null : xi.soft,
+            borderRadius: BorderRadius.circular(XiRadius.capsule),
+            border: selected ? null : Border.all(color: xi.line, width: 0.7),
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: XiType.label,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? xi.onMine : xi.text)),
+        ),
+      ),
+    );
+  }
+
+  Widget _miniSwitch({
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+                Text(subtitle,
+                    style:
+                        TextStyle(fontSize: XiType.caption, color: xi.muted)),
               ],
-              const SizedBox(height: 8),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: SwitchListTile(
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                  title: const Text('通知摘要', style: TextStyle(fontSize: 15)),
-                  subtitle: Text('看看最近的通知（验证码/银行/支付会跳过，默认关）',
-                      style: TextStyle(fontSize: 11, color: xi.muted)),
-                  value: AppPrefs.I.notifyDigest,
-                  onChanged: (v) {
-                    AppPrefs.I.setNotifyDigest(v);
-                    if (v) _loadNotif();
-                  },
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+
+  // 日常感知：使用时长 + 通知摘要，一张分组卡
+  Widget _senseSection(BuildContext context) {
+    final p = AppPrefs.I;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionTitle('日常感知'),
+        TideCard(
+          padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+          child: Column(
+            children: [
+              _switchRow(
+                icon: Icons.bar_chart_rounded,
+                title: '应用使用时长',
+                subtitle: '只看哪个 App 用了多久',
+                value: p.usageStats,
+                onChanged: (v) async {
+                  await p.setUsageStats(v);
+                  if (v) _loadUsage();
+                },
+              ),
+              if (p.usageStats) _usageDetail(context),
+              _divider(),
+              _switchRow(
+                icon: Icons.markunread_mailbox_outlined,
+                title: '通知摘要',
+                subtitle: '验证码、银行、支付会自动跳过',
+                value: p.notifyDigest,
+                onChanged: (v) async {
+                  await p.setNotifyDigest(v);
+                  if (v) _loadNotif();
+                },
+              ),
+              if (p.notifyDigest) _notifDetail(context),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _permissionRow(String text, VoidCallback onOpen, VoidCallback onRefresh) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(text,
+              style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+          const SizedBox(height: XiSpace.sm),
+          Row(
+            children: [
+              Expanded(child: TidePillButton(label: '去开启', small: true, onTap: onOpen)),
+              const SizedBox(width: XiSpace.sm),
+              Expanded(
+                child: TidePillButton(
+                    label: '已开启，刷新',
+                    small: true,
+                    primary: false,
+                    onTap: onRefresh),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _usageDetail(BuildContext context) {
+    final xi = context.xi;
+    if (_usageGranted == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+        child: Text('正在确认权限…',
+            style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+      );
+    }
+    if (_usageGranted != true) {
+      return _permissionRow('需要系统「使用情况访问权限」，在系统设置里允许 XiCore。',
+          () => _openNative('openUsageSettings'), _loadUsage);
+    }
+    if (_usage.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+        child: Text('今天还没记到时长',
+            style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+      child: Column(
+        children: [
+          for (final u in _usage.take(5))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text((u['app'] ?? '').toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+                  ),
+                  TideCapsuleTag('${u['minutes'] ?? 0} 分钟', small: true),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _notifDetail(BuildContext context) {
+    final xi = context.xi;
+    if (_notifGranted == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+        child: Text('正在确认权限…',
+            style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+      );
+    }
+    if (_notifGranted != true) {
+      return _permissionRow('需要系统「通知使用权」，在系统设置里打开 XiCore。',
+          () => _openNative('openNotifAccess'), _loadNotif);
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(XiSpace.lg, 0, XiSpace.lg, XiSpace.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_notifItems.isEmpty)
+            Text('最近没有记录到通知',
+                style: TextStyle(fontSize: XiType.caption, color: xi.muted))
+          else
+            for (final n in _notifItems.take(5))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('${n['app'] ?? ''} · ${n['title'] ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: XiType.label,
+                            fontWeight: FontWeight.w600,
+                            color: xi.text)),
+                    if ((n['text'] ?? '').toString().isNotEmpty)
+                      Text((n['text'] ?? '').toString(),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted)),
+                  ],
                 ),
               ),
-              if (AppPrefs.I.notifyDigest) ...[
-                const SizedBox(height: 8),
-                if (!_notifGranted)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('需要系统「通知使用权」才能读通知摘要：在系统设置里找到 XiCore 并打开。',
-                            style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            TidePillButton(label: '去开启', small: true, onTap: _openNotifSettings),
-                            const SizedBox(width: 8),
-                            TextButton(onPressed: _loadNotif, child: const Text('已开启，刷新')),
-                          ],
-                        ),
-                      ],
+          const SizedBox(height: XiSpace.sm),
+          Row(
+            children: [
+              Expanded(
+                child: TidePillButton(
+                    label: '刷新', small: true, primary: false, onTap: _loadNotif),
+              ),
+              const SizedBox(width: XiSpace.sm),
+              Expanded(
+                child: TidePillButton(
+                    label: '清空记录',
+                    small: true,
+                    primary: false,
+                    danger: true,
+                    onTap: _notifItems.isEmpty ? null : _clearNotif),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 手机操控：状态 + 开关 + 敏感名单，一张卡
+  Widget _phoneSection(BuildContext context) {
+    final xi = context.xi;
+    final p = AppPrefs.I;
+    final count =
+        p.sensitiveApps.split(',').where((e) => e.trim().isNotEmpty).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionTitle('手机操控'),
+        TideCard(
+          padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                    XiSpace.lg, XiSpace.md, XiSpace.lg, XiSpace.sm),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _a11yOn == null
+                            ? '正在确认无障碍服务…'
+                            : _a11yOn!
+                                ? '无障碍服务已开，动手前会弹审批'
+                                : '还没开无障碍服务，开了才能看屏幕点按',
+                        style:
+                            TextStyle(fontSize: XiType.caption, color: xi.muted),
+                      ),
                     ),
-                  )
-                else ...[
-                  TideSectionTitle('最近的通知', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-                  if (_notifItems.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Text('最近没有记录到通知', style: TextStyle(fontSize: 12, color: xi.muted)),
-                    )
-                  else
-                    for (final n in _notifItems.take(10))
-                      TideCard(
-                        margin: const EdgeInsets.only(bottom: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    const SizedBox(width: XiSpace.md),
+                    TidePillButton(
+                      label: _a11yOn == true ? '查看' : '去开启',
+                      small: true,
+                      primary: _a11yOn != true,
+                      onTap: () => _openNative('openAccessibilitySettings'),
+                    ),
+                  ],
+                ),
+              ),
+              _divider(),
+              _switchRow(
+                icon: Icons.touch_app_outlined,
+                title: '允许看屏幕和操作',
+                subtitle: '只读屏幕文字，不截图、不读密码框',
+                value: p.phoneControl,
+                onChanged: (v) async {
+                  await p.setPhoneControl(v);
+                  try {
+                    await _ch.invokeMethod('setPhoneControl', {'on': v});
+                  } catch (_) {}
+                },
+              ),
+              _divider(),
+              InkWell(
+                onTap: _editBlocklist,
+                borderRadius: BorderRadius.circular(XiRadius.small),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: XiSpace.lg, vertical: XiSpace.md),
+                  child: Row(
+                    children: [
+                      TideIconCircle(
+                        child: Icon(Icons.shield_outlined,
+                            size: XiIconSize.sm, color: xi.primary),
+                      ),
+                      const SizedBox(width: XiSpace.md),
+                      Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('${n['app'] ?? ''} · ${n['title'] ?? ''}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: xi.text)),
-                            if ((n['text'] ?? '').toString().isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 2),
-                                child: Text((n['text'] ?? '').toString(),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 12, color: xi.muted)),
-                              ),
+                            Text('敏感 App 名单',
+                                style: TextStyle(
+                                    fontSize: XiType.body,
+                                    fontWeight: FontWeight.w500,
+                                    color: xi.text)),
+                            const SizedBox(height: XiSpace.xs),
+                            Text('名单里的 App 不读、不点、不打开',
+                                style: TextStyle(
+                                    fontSize: XiType.caption, color: xi.muted)),
                           ],
                         ),
                       ),
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(onPressed: _loadNotif, child: const Text('刷新')),
+                      TideCapsuleTag('$count 个', small: true),
+                      Icon(Icons.chevron_right,
+                          size: XiIconSize.md, color: xi.muted),
+                    ],
                   ),
-                ],
-              ],
-              if (on) ...[
-                _phoneSection(context),
-                _proactiveSection(context),
-              TideSectionTitle('提醒清单', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-                if (_loading)
-                  const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
-                else if (_items.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Center(child: Text('还没有提醒，点下面加一个', style: TextStyle(color: xi.muted))),
-                  )
-                else
-                  for (final m in _items)
-                    TideCard(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text((m['title'] ?? '').toString(),
-                                    style: TextStyle(
-                                        fontSize: 14, fontWeight: FontWeight.w600, color: xi.text)),
-                                const SizedBox(height: 2),
-                                Text(
-                                    '${(m['hour'] as num?)?.toInt().toString().padLeft(2, '0') ?? '08'}:${(m['minute'] as num?)?.toInt().toString().padLeft(2, '0') ?? '00'}'
-                                    ' · ${m['repeat'] == true ? '每天' : '一次'}',
-                                    style: TextStyle(fontSize: 11, color: xi.muted)),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: '删掉',
-                            onPressed: () => _remove(m),
-                            icon: Icon(Icons.delete_outline, size: 19, color: xi.muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                const SizedBox(height: 4),
-                Center(
-                  child: TidePillButton(label: '加一个提醒', small: true, onTap: _add),
                 ),
-              ],
+              ),
             ],
-          );
-        },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ReminderDraft {
+  final String title;
+  final TimeOfDay time;
+  final bool repeat;
+  const _ReminderDraft(this.title, this.time, this.repeat);
+}
+
+/// 加提醒子页：标签在上，先校验，时间胶囊点开选。
+class _AddReminderDialog extends StatefulWidget {
+  const _AddReminderDialog();
+
+  @override
+  State<_AddReminderDialog> createState() => _AddReminderDialogState();
+}
+
+class _AddReminderDialogState extends State<_AddReminderDialog> {
+  final _title = TextEditingController();
+  TimeOfDay _time = const TimeOfDay(hour: 8, minute: 0);
+  bool _repeat = true;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final title = _title.text.trim();
+    if (title.isEmpty) {
+      setState(() => _error = '先写提醒什么');
+      return;
+    }
+    Navigator.pop(context, _ReminderDraft(title, _time, _repeat));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    final hh = _time.hour.toString().padLeft(2, '0');
+    final mm = _time.minute.toString().padLeft(2, '0');
+    return XiDialog(
+      icon: Icons.notifications_none_rounded,
+      title: const Text('加一个生活提醒'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('提醒什么',
+              style: TextStyle(
+                  fontSize: XiType.label,
+                  fontWeight: FontWeight.w600,
+                  color: xi.muted)),
+          const SizedBox(height: XiSpace.sm),
+          TextField(
+            controller: _title,
+            autofocus: true,
+            decoration: const InputDecoration(hintText: '比如：喝水 / 吃药 / 早点睡'),
+          ),
+          const SizedBox(height: XiSpace.md),
+          Row(
+            children: [
+              Expanded(
+                child: Text('时间',
+                    style: TextStyle(
+                        fontSize: XiType.label,
+                        fontWeight: FontWeight.w600,
+                        color: xi.muted)),
+              ),
+              TidePillButton(
+                label: '$hh:$mm',
+                small: true,
+                primary: false,
+                onTap: () async {
+                  final t =
+                      await showTimePicker(context: context, initialTime: _time);
+                  if (t != null && mounted) setState(() => _time = t);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: XiSpace.sm),
+          Row(
+            children: [
+              Expanded(
+                child: Text('每天重复',
+                    style: TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+              ),
+              Switch(
+                  value: _repeat, onChanged: (v) => setState(() => _repeat = v)),
+            ],
+          ),
+          if (_error.isNotEmpty)
+            Text(_error,
+                style: TextStyle(fontSize: XiType.caption, color: xi.danger)),
+        ],
       ),
-    ));
+      actions: [
+        TidePillButton(
+            label: '算了', primary: false, onTap: () => Navigator.pop(context)),
+        TidePillButton(label: '加上', onTap: _submit),
+      ],
+    );
+  }
+}
+
+/// 敏感名单子页：说明一句 + 名单框，保存前去重。
+class _BlocklistDialog extends StatefulWidget {
+  final String initial;
+  const _BlocklistDialog({required this.initial});
+
+  @override
+  State<_BlocklistDialog> createState() => _BlocklistDialogState();
+}
+
+class _BlocklistDialogState extends State<_BlocklistDialog> {
+  late final TextEditingController _ctl;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl = TextEditingController(
+        text: widget.initial.split(',').where((e) => e.trim().isNotEmpty).join('\n'));
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final seen = <String>{};
+    final list = _ctl.text
+        .split(RegExp(r'[\n,，]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty && seen.add(e))
+        .join(',');
+    await AppPrefs.I.setSensitiveApps(list);
+    try {
+      await const MethodChannel('xi/audio')
+          .invokeMethod('setPhoneBlocklist', {'list': list});
+    } catch (_) {}
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return XiDialog(
+      icon: Icons.shield_outlined,
+      title: const Text('敏感 App 名单'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('每行一个包名，名单里的 App 角色不会读屏、点按或打开。',
+              style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+          const SizedBox(height: XiSpace.md),
+          TextField(
+            controller: _ctl,
+            maxLines: 5,
+            decoration: const InputDecoration(hintText: 'com.android.settings'),
+          ),
+        ],
+      ),
+      actions: [
+        TidePillButton(
+            label: '算了',
+            primary: false,
+            onTap: _busy ? null : () => Navigator.pop(context, false)),
+        TidePillButton(
+            label: _busy ? '存着…' : '保存', onTap: _busy ? null : _save),
+      ],
+    );
   }
 }

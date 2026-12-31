@@ -4,66 +4,68 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 
-/// 无障碍：盲人模式 / 简单模式。两个开关都默认关，只在打开后生效。
+/// 无障碍：盲人模式 / 简单模式，一张卡两个开关，默认都关。
 class AccessibilityPage extends StatelessWidget {
   const AccessibilityPage({super.key});
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       appBar: AppBar(title: const Text('无障碍')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
         builder: (context, _) {
-          final blind = AppPrefs.I.blindMode;
-          final simple = AppPrefs.I.simpleMode;
+          final prefs = AppPrefs.I;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: const EdgeInsets.fromLTRB(
+                XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
             children: [
-              TideSectionTitle('读屏', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
               TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
                 child: Column(
                   children: [
                     TideListTile(
-                      leading: TideIconCircle(child: Icon(Icons.record_voice_over_outlined, size: 16)),
+                      leading: TideIconCircle(
+                          child: const Icon(Icons.record_voice_over_outlined,
+                              size: XiIconSize.sm)),
                       title: '盲人模式',
-                      subtitle: '回复自动朗读、审批请求朗读，语音优先',
+                      subtitle: '新回复和需要你点头的事，自动读出来',
+                      showChevron: false,
                       trailing: Switch(
-                        value: blind,
-                        onChanged: (v) => AppPrefs.I.setBlindMode(v),
+                        value: prefs.blindMode,
+                        onChanged: prefs.setBlindMode,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                child: Text('开着读屏软件（TalkBack）时也建议打开。打开后：新回复会自动读出来，需要你点头的事也会读出来并等你回答。关掉就和平时一样。',
-                    style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
-              ),
-              TideSectionTitle('看得清', padding: const EdgeInsets.fromLTRB(8, 16, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: XiSpace.lg),
+                      child: Divider(height: 1, color: xi.line),
+                    ),
                     TideListTile(
-                      leading: TideIconCircle(child: Icon(Icons.text_fields_rounded, size: 16)),
+                      leading: TideIconCircle(
+                          child: const Icon(Icons.text_fields_rounded,
+                              size: XiIconSize.sm)),
                       title: '简单模式',
-                      subtitle: '字号至少放大一档，界面更简洁',
+                      subtitle: '字放大一档，界面更简洁',
+                      showChevron: false,
                       trailing: Switch(
-                        value: simple,
-                        onChanged: (v) => AppPrefs.I.setSimpleMode(v),
+                        value: prefs.simpleMode,
+                        onChanged: prefs.setSimpleMode,
                       ),
                     ),
                   ],
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                child: Text('简单模式只影响字号和界面；平时是关的，不影响正常使用。',
-                    style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
+                padding: const EdgeInsets.fromLTRB(
+                    XiSpace.sm, XiSpace.md, XiSpace.sm, 0),
+                child: Text('开着读屏软件（TalkBack）时，建议打开盲人模式。',
+                    style: TextStyle(
+                        fontSize: XiType.caption,
+                        height: 1.5,
+                        color: xi.muted)),
               ),
             ],
           );

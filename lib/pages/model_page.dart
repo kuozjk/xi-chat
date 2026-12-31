@@ -162,9 +162,8 @@ class _ModelPageState extends State<ModelPage> {
     if (efforts.isEmpty) return '';
     final picked = await showGlassDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('想多久'),
-        contentPadding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -221,6 +220,7 @@ class _ModelPageState extends State<ModelPage> {
   }
 
   String _effortShort(String id) {
+    if (id.isEmpty) return '跟随默认';
     const map = {
       'off': '不想思考',
       'none': '不想思考',
@@ -248,14 +248,14 @@ class _ModelPageState extends State<ModelPage> {
           border: Border.all(
               color: selected
                   ? Colors.white.withValues(alpha: 0.5)
-                  : (dark ? const Color(0x33FFFFFF) : const Color(0xE6FFFFFF)),
+                  : (dark ? XiBrand.glassBorder : XiBrand.glassFillLight),
               width: 1),
         ),
         child: Text(label,
             style: TextStyle(
                 fontSize: 12,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                color: selected ? Colors.white : xi.text)),
+                color: selected ? xi.onMine : xi.text)),
       ),
     );
   }
@@ -283,7 +283,7 @@ class _ModelPageState extends State<ModelPage> {
           border: Border.all(
               color: selected
                   ? xi.primary
-                  : (dark ? const Color(0x33FFFFFF) : const Color(0xE6FFFFFF)),
+                  : (dark ? XiBrand.glassBorder : XiBrand.glassFillLight),
               width: selected ? 1.4 : 1),
         ),
         child: Column(
@@ -348,7 +348,6 @@ class _ModelPageState extends State<ModelPage> {
               .toList();
           if (models.isNotEmpty && !models.any((m) => (m['id'] ?? '').toString() == selModel)) {
             selModel = (models.first['id'] ?? '').toString();
-            selEffort = '';
           }
           List<String> efforts = const [];
           for (final m in models) {
@@ -363,10 +362,15 @@ class _ModelPageState extends State<ModelPage> {
               }
             }
           }
-          final effortChoices = efforts.isEmpty ? const <String>[] : <String>['off', ...efforts];
-          if (effortChoices.isNotEmpty && !effortChoices.contains(selEffort)) {
-            selEffort = effortChoices.first;
-          }
+          // ''=跟随模型默认排第一；off 只能用户手动选，绝不自动落到关思考
+          final effortChoices = efforts.isEmpty
+              ? const <String>[]
+              : <String>['', ...efforts.where((e) => e != 'off'), 'off'];
+          selEffort = resolveEffort(
+            choices: effortChoices,
+            saved: selEffort,
+            modelDefault: _findEffortDefault(selProvider, selModel) ?? '',
+          );
           return SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -392,7 +396,6 @@ class _ModelPageState extends State<ModelPage> {
                                   (x['id'] ?? '').toString() == selProvider,
                                   () => setS(() {
                                         selProvider = (x['id'] ?? '').toString();
-                                        selEffort = '';
                                       })),
                             ),
                         ],
@@ -412,7 +415,6 @@ class _ModelPageState extends State<ModelPage> {
                             _modelCard(ctx, m, (m['id'] ?? '').toString() == selModel,
                                 () => setS(() {
                                       selModel = (m['id'] ?? '').toString();
-                                      selEffort = '';
                                     })),
                         ],
                       ),
@@ -477,7 +479,7 @@ class _ModelPageState extends State<ModelPage> {
     await showGlassDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
+        builder: (ctx, setS) => XiDialog(
           title: const Text('DeepSeek API Key'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -614,7 +616,7 @@ class _ModelPageState extends State<ModelPage> {
             }
           }
 
-          return AlertDialog(
+          return XiDialog(
             title: Text(category == 'local' ? '添加本地模型' : '添加自定义渠道'),
             content: SizedBox(
               width: double.maxFinite,
@@ -737,7 +739,7 @@ class _ModelPageState extends State<ModelPage> {
   Future<void> _deleteChannel(Map<String, dynamic> c) async {
     final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: Text('删掉「${c['name'] ?? c['id']}」？'),
         content: Text('渠道和它的 Key 会一起删掉，不影响别的渠道。',
             style: TextStyle(fontSize: 13, color: ctx.xi.muted)),
@@ -908,7 +910,7 @@ class _ModelPageState extends State<ModelPage> {
             if (r.contains('enter the code')) return '把下面这个码填到页面里';
             return raw;
           }
-          return AlertDialog(
+          return XiDialog(
             title: Text(title),
             content: SizedBox(
               width: double.maxFinite,
@@ -969,8 +971,8 @@ class _ModelPageState extends State<ModelPage> {
                                       borderRadius: BorderRadius.circular(24),
                                       border: Border.all(
                                           color: Theme.of(ctx).brightness == Brightness.dark
-                                              ? const Color(0x33FFFFFF)
-                                              : const Color(0xE6FFFFFF)),
+                                              ? XiBrand.glassBorder
+                                              : XiBrand.glassFillLight),
                                     ),
                                     child: Row(
                                       children: [
@@ -1058,7 +1060,7 @@ class _ModelPageState extends State<ModelPage> {
                 ),
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(
-                    color: dark ? const Color(0x33FFFFFF) : const Color(0xE6FFFFFF)),
+                    color: dark ? XiBrand.glassBorder : XiBrand.glassFillLight),
               ),
               child: Row(
                 children: [
@@ -1085,7 +1087,7 @@ class _ModelPageState extends State<ModelPage> {
                         Text(p.$3.replaceFirst(RegExp(r'^https?://'), ''),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 9, color: xi.muted)),
+                            style: TextStyle(fontSize: 10, color: xi.muted)),
                       ],
                     ),
                   ),
@@ -1165,7 +1167,18 @@ class _ModelPageState extends State<ModelPage> {
       child: Scaffold(
         appBar: AppBar(title: const Text('模型')),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
+                Row(children: [
+                  const TideCapsuleTag('确认中 · 本机配置',
+                      icon: Icons.cloud_off_outlined),
+                  const SizedBox(width: 8),
+                  Expanded(
+                      child: Text('正在确认引擎连接，可以先在这里配模型。',
+                          style: TextStyle(fontSize: 12, color: xi.muted))),
+                ]),
+                const SizedBox(height: 14),
+                _OfflineModelForm(onSaved: _load),
+              ])
             : _error.isNotEmpty
                 ? ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 24), children: [
                     Text(_error, style: TextStyle(color: xi.muted)),
@@ -1194,8 +1207,8 @@ class _ModelPageState extends State<ModelPage> {
                           borderRadius: BorderRadius.circular(24),
                           border: Border.all(
                               color: Theme.of(context).brightness == Brightness.dark
-                                  ? const Color(0x33FFFFFF)
-                                  : const Color(0xE6FFFFFF)),
+                                  ? XiBrand.glassBorder
+                                  : XiBrand.glassFillLight),
                         ),
                         child: Row(
                           children: [
@@ -1236,7 +1249,7 @@ class _ModelPageState extends State<ModelPage> {
                                       style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: fixed ? FontWeight.w600 : FontWeight.w400,
-                                          color: fixed ? Colors.white : xi.text)),
+                                          color: fixed ? xi.onMine : xi.text)),
                                 ),
                               ),
                             ),
@@ -1288,7 +1301,7 @@ class _ModelPageState extends State<ModelPage> {
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       color: c['keyConfigured'] == true
-                                          ? const Color(0xFF3DCD92)
+                                          ? XiBrand.mint
                                           : xi.muted,
                                     ),
                                   ),
@@ -1478,7 +1491,10 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
   final _model = TextEditingController(text: kModelProviders.first.defaultModel);
   final _key = TextEditingController();
   bool _busy = false;
+  bool _advanced = false;
+  String _effort = '';
   String _msg = '';
+  List<ModelOption> _fetched = [];
 
   @override
   void initState() {
@@ -1491,6 +1507,7 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
         _base.text = c.baseUrl;
         _model.text = c.model;
         _key.text = c.apiKey;
+        _effort = c.reasoningEffort;
         _msg = loaded.$2 ? '已保存到本机，等引擎连上自动同步' : '已保存并同步到引擎';
       });
     });
@@ -1499,12 +1516,22 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
   @override
   void dispose() { _base.dispose(); _model.dispose(); _key.dispose(); super.dispose(); }
 
-  ModelConfig _config() => ModelConfig(providerId: _providerId, baseUrl: _base.text.trim(), model: _model.text.trim(), apiKey: _key.text.trim());
+  ModelConfig _config() => ModelConfig(providerId: _providerId, baseUrl: _base.text.trim(), model: _model.text.trim(), apiKey: _key.text.trim(), reasoningEffort: _effort);
 
   Future<void> _test() async {
-    setState(() { _busy = true; _msg = '正在测试连接…'; });
-    final msg = await LocalModelStore.testConnection(_config());
-    if (mounted) setState(() { _busy = false; _msg = msg; });
+    setState(() { _busy = true; _msg = '正在拉真实模型列表…'; });
+    final (models, msg) = await LocalModelStore.fetchModels(_config());
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (models.isNotEmpty) {
+        _fetched = models;
+        if (!models.any((m) => m.id == _model.text.trim())) _model.text = models.first.id;
+        _msg = '$msg，选一个保存';
+      } else {
+        _msg = msg;
+      }
+    });
   }
 
   Future<void> _save() async {
@@ -1524,35 +1551,126 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
     }
   }
 
+  Widget _capsule(String label, bool selected, VoidCallback onTap) {
+    final xi = context.xi;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        decoration: BoxDecoration(
+          gradient: selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
+          color: selected ? null : xi.soft,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: selected ? Colors.transparent : xi.line),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                color: selected ? xi.onMine : xi.text)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return TideCard(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('先配模型（不用等引擎）', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-      const SizedBox(height: 6),
-      Text('钥匙只加密存在这台手机，费用走你自己的模型账号。', style: TextStyle(fontSize: 12, color: context.xi.muted)),
+    final xi = context.xi;
+    final preset = providerOf(_providerId);
+    return TideCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('选模型', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 4),
+      Text('选一家、填你的钥匙，一步保存。钥匙只加密存在这台手机。',
+          style: TextStyle(fontSize: 12, color: xi.muted)),
       const SizedBox(height: 14),
-      DropdownButtonFormField<String>(
-        value: _providerId,
-        decoration: const InputDecoration(labelText: '服务商'),
-        items: [for (final p in kModelProviders) DropdownMenuItem(value: p.id, child: Text(p.name))],
-        onChanged: (v) {
-          if (v == null) return;
-          final p = providerOf(v);
-          setState(() { _providerId = v; _base.text = p.baseUrl; _model.text = p.defaultModel; });
-        },
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final p in kModelProviders)
+          _capsule(p.name, p.id == _providerId, () {
+            setState(() {
+              _providerId = p.id;
+              _base.text = p.baseUrl;
+              _model.text = p.defaultModel;
+              _fetched = []; _effort = '';
+              if (p.id == 'custom') _advanced = true;
+            });
+          }),
+      ]),
+      const SizedBox(height: 14),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+            color: xi.soft, borderRadius: BorderRadius.circular(24)),
+        child: Row(children: [
+          Icon(Icons.auto_awesome_rounded, size: 18, color: xi.primary),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_model.text.isEmpty ? '自定义模型' : preset.displayNameOf(_model.text.trim()),
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (_model.text.isNotEmpty)
+                  Text(_model.text.trim(), style: TextStyle(fontSize: 11, color: xi.muted)),
+              ])),
+          Text(preset.name, style: TextStyle(fontSize: 12, color: xi.muted)),
+        ]),
       ),
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final m in (_fetched.isNotEmpty ? _fetched : preset.models))
+          _capsule(m.displayName, m.id == _model.text.trim(), () => setState(() {
+                _model.text = m.id;
+                if (_effort.isNotEmpty && !m.efforts.contains(_effort)) _effort = '';
+              })),
+      ]),
+      if (preset.models.isNotEmpty)
+        Padding(padding: const EdgeInsets.only(top: 6),
+            child: Text(_fetched.isNotEmpty ? '上面是你钥匙能用的真实模型' : '预置真实模型，填钥匙点测试连接拉你能用的列表',
+                style: TextStyle(fontSize: 11, color: xi.muted))),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: TextField(
+            controller: _key,
+            obscureText: true,
+            decoration: const InputDecoration(
+                labelText: '你自己的钥匙', hintText: '粘贴 API Key'))),
+        if (preset.keyUrl.isNotEmpty) ...[
+          const SizedBox(width: 10),
+          _capsule('去拿钥匙 ↗', false, () => XiAudio.openUrl(preset.keyUrl)),
+        ],
+      ]),
+      const SizedBox(height: 14),
+      Text('思考深度', style: TextStyle(fontSize: 12, color: xi.muted)),
+      const SizedBox(height: 6),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final e in effortChoicesFor(_providerId, _model.text.trim()))
+          _capsule(e.$2, e.$1 == _effort, () => setState(() => _effort = e.$1)),
+      ]),
       const SizedBox(height: 10),
-      TextField(controller: _base, decoration: const InputDecoration(labelText: '接口地址')),
-      const SizedBox(height: 10),
-      TextField(controller: _model, decoration: const InputDecoration(labelText: '模型名')),
-      const SizedBox(height: 10),
-      TextField(controller: _key, obscureText: true, decoration: const InputDecoration(labelText: '你自己的钥匙')),
-      if (_msg.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_msg, style: TextStyle(color: context.xi.muted))),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton(
+          onPressed: () => setState(() => _advanced = !_advanced),
+          child: Text(_advanced ? '收起高级设置' : '高级设置（接口地址 / 模型名）'),
+        ),
+      ),
+      if (_advanced) ...[
+        TextField(controller: _base, decoration: const InputDecoration(labelText: '接口地址')),
+        const SizedBox(height: 10),
+        TextField(controller: _model, decoration: const InputDecoration(labelText: '模型名')),
+      ],
+      if (_msg.isNotEmpty)
+        Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(_msg, style: TextStyle(color: xi.muted))),
       const SizedBox(height: 14),
       Row(children: [
-        Expanded(child: OutlinedButton(onPressed: _busy ? null : _test, child: const Text('测试连接'))),
+        Expanded(
+            child: OutlinedButton(
+                onPressed: _busy ? null : _test, child: const Text('测试连接'))),
         const SizedBox(width: 10),
-        Expanded(child: FilledButton(onPressed: _busy ? null : _save, child: const Text('保存'))),
+        Expanded(
+            child: FilledButton(
+                onPressed: _busy ? null : _save, child: const Text('保存'))),
       ]),
     ]));
   }

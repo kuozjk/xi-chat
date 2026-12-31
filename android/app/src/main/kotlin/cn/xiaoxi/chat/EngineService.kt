@@ -137,8 +137,24 @@ class EngineService : Service() {
         return lib
     }
 
+    // 日志缓冲+轮转：以前逐行 appendText 开关文件且无限增长，引擎刷日志时拖卡整机
+    private val logBuf = StringBuilder()
+    private var logLastFlush = 0L
+    @Synchronized
     private fun log(line: String) {
-        try { File(filesDir, "engine.log").appendText(line + "\n") } catch (_: Exception) {}
+        logBuf.append(line).append('\n')
+        val now = System.currentTimeMillis()
+        if (logBuf.length < 8192 && now - logLastFlush < 2000) return
+        logLastFlush = now
+        try {
+            val f = File(filesDir, "engine.log")
+            if (f.length() > 512 * 1024) {
+                val tail = f.readText().takeLast(128 * 1024)
+                f.writeText(tail)
+            }
+            f.appendText(logBuf.toString())
+        } catch (_: Exception) {}
+        logBuf.setLength(0)
     }
 
     private fun webToken(): String {

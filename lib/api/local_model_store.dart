@@ -35,6 +35,51 @@ class LocalModelStore {
     return 'openai-completions';
   }
 
+  /// 填钥匙后向服务商 /models 拉真实模型列表（id + 显示名）。
+  static Future<(List<ModelOption>, String)> fetchModels(ModelConfig c) async {
+    final problems = c.validate().where((e) => !e.contains('模型名')).toList();
+    if (problems.isNotEmpty) return (<ModelOption>[], problems.join('；'));
+    final base = c.baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final url = c.providerId == 'anthropic' ? '$base/v1/models' : '$base/models';
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 12));
+      req.headers.set('accept', 'application/json');
+      if (c.providerId == 'anthropic') {
+        req.headers.set('x-api-key', c.apiKey.trim());
+        req.headers.set('anthropic-version', '2023-06-01');
+      } else {
+        req.headers.set('authorization', 'Bearer ${c.apiKey.trim()}');
+      }
+      final res = await req.close().timeout(const Duration(seconds: 12));
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode == 401 || res.statusCode == 403) return (<ModelOption>[], '钥匙不对或没权限，检查一下再试');
+      if (res.statusCode == 402) return (<ModelOption>[], '模型账号余额不足，请充值或换一把自己的钥匙');
+      if (res.statusCode != 200) return (<ModelOption>[], '这家没提供模型列表（${res.statusCode}），先用预置真实模型');
+      final j = jsonDecode(body);
+      final data = (j is Map ? j['data'] : null);
+      if (data is! List) return (<ModelOption>[], '模型列表格式看不懂，先用预置真实模型');
+      final preset = providerOf(c.providerId);
+      final out = <ModelOption>[];
+      for (final e in data) {
+        if (e is! Map) continue;
+        final id = (e['id'] ?? '').toString().trim();
+        if (id.isEmpty) continue;
+        final known = preset.optionOf(id);
+        final display = (e['display_name'] ?? e['displayName'] ?? '').toString().trim();
+        out.add(ModelOption(id, display.isNotEmpty ? display : (known?.displayName ?? id), known?.efforts ?? const ['low','medium','high'], known?.defaultEffort ?? 'medium'));
+      }
+      if (out.isEmpty) return (<ModelOption>[], '没拉到模型，先用预置真实模型');
+      return (out, '已拉到 ${out.length} 个真实模型');
+    } on SocketException {
+      return (<ModelOption>[], '连不上服务，检查网络和接口地址');
+    } catch (e) {
+      return (<ModelOption>[], '拉模型失败：$e');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// 直接向服务商拉模型列表验证地址+钥匙，不依赖本机引擎。
   static Future<String> testConnection(ModelConfig c) async {
     final problems = c.validate();
@@ -86,7 +131,8 @@ class LocalModelStore {
     });
     final id = (added['id'] ?? '').toString();
     if (id.isEmpty) return false;
-    await XiApi.I.setModel(id, c.model.trim());
+    await XiApi.I.setModel(id, c.model.trim(),
+        reasoningEffort: c.reasoningEffort.isEmpty ? null : c.reasoningEffort);
     await save(c, pendingSync: false);
     return true;
   }

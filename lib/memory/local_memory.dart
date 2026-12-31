@@ -56,6 +56,18 @@ class LocalMemoryStore {
     return item;
   }
 
+  static Future<void> update(String id, String text) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _items = [
+      for (final e in _items)
+        if (e.id == id)
+          LocalMemoryItem(id: e.id, characterId: e.characterId, text: text.trim(), createdAt: e.createdAt, updatedAt: now)
+        else
+          e,
+    ];
+    await _save();
+  }
+
   static Future<void> remove(String id) async {
     _items = _items.where((e) => e.id != id).toList();
     await _save();

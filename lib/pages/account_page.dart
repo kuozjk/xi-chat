@@ -135,7 +135,7 @@ class _AccountPageState extends State<AccountPage> {
   Future<void> _logout() async {
     final yes = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('退出账号？'),
         content: const Text('退完这里就不能用了，要重新登录。'),
         actions: [

@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:math' as math;
+import 'dart:math';
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
@@ -10,8 +10,9 @@ import '../xi_paths.dart';
 import 'home_page.dart';
 import 'welcome_page.dart';
 import '../widgets/glass.dart';
+import '../widgets/tide_x_badge.dart';
 
-/// 启动页：潮汐深海 + 鲸尾水花 + 进度。
+/// 启动页：潮汐深海 + 潮汐波纹X动态徽章 + 进度。
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
 
@@ -116,7 +117,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
               SafeArea(
                 child: Column(
                   children: [
-                    const Spacer(flex: 6),
+                    const Spacer(flex: 5),
                     AnimatedBuilder(
                       animation: _intro,
                       builder: (_, child) => Opacity(
@@ -129,16 +130,34 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          AnimatedBuilder(
+                            animation: Listenable.merge([_intro, _wave]),
+                            builder: (_, __) {
+                              final breathe = reduce ? 0.5 : 0.5 + 0.5 * sin(_wave.value * pi * 2);
+                              return Transform.scale(
+                                scale: reduce ? 1 : 0.88 + 0.12 * _ease.value,
+                                child: TideXBadge(
+                                  size: 104,
+                                  t: reduce ? 1 : _ease.value,
+                                  phase: reduce ? 0 : _wave.value,
+                                  breathe: breathe,
+                                ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 30),
                           Text(
                             'XiCore',
                             style: TextStyle(
                               color: xi.text,
-                              fontSize: 34,
+                              fontSize: 38,
                               fontWeight: FontWeight.w700,
-                              letterSpacing: 1.2,
+                              letterSpacing: 2.4,
                             ),
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 14),
+                          Container(width: 36, height: 3, decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), gradient: const LinearGradient(colors: [XiBrand.cyan, XiBrand.mint]))),
+                          const SizedBox(height: 14),
                           Text(
                             '陪你说说话，也帮你把事办了',
                             style: TextStyle(
@@ -154,7 +173,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                     AnimatedBuilder(
                       animation: _wave,
                       builder: (_, __) {
-                        final v = reduce ? 0.35 : 0.28 + 0.24 * (0.5 + 0.5 * math.sin(_wave.value * math.pi * 2));
+                        final v = reduce ? 0.7 : 0.15 + 0.7 * _ease.value;
                         return Center(
                           child: Container(
                             width: 132,
@@ -169,7 +188,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                               child: Container(
                                 decoration: BoxDecoration(
                                   gradient: const LinearGradient(
-                                    colors: [Color(0xFF7FD3E0), Color(0xFF9FE3ED)],
+                                    colors: [XiBrand.cyanSoft, XiBrand.cyanSoft],
                                   ),
                                   borderRadius: BorderRadius.circular(2),
                                 ),
@@ -179,11 +198,16 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
                         );
                       },
                     ),
-                    const SizedBox(height: 10),
-                    Text(
-                      _status,
-                      style: TextStyle(color: xi.muted, fontSize: 11),
-                    ),
+                    const SizedBox(height: 16),
+                    Center(child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), color: Colors.white.withValues(alpha: 0.06), border: Border.all(color: Colors.white.withValues(alpha: 0.10), width: 0.7)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Container(width: 6, height: 6, decoration: const BoxDecoration(shape: BoxShape.circle, color: XiBrand.mint)),
+                        const SizedBox(width: 8),
+                        Text(_status, style: TextStyle(color: xi.muted, fontSize: 11, letterSpacing: 0.3)),
+                      ]),
+                    )),
                     const Spacer(flex: 2),
                     Text(
                       '点一下跳过',
@@ -205,94 +229,27 @@ class _TideSplashPainter extends CustomPainter {
   final double t;
   final double wave;
   _TideSplashPainter({required this.t, required this.wave});
-
-  List<Offset> _qbez(Offset p0, Offset p1, Offset p2, int n) {
-    return [
-      for (var i = 0; i <= n; i++)
-        () {
-          final k = i / n;
-          return Offset(
-            (1 - k) * (1 - k) * p0.dx + 2 * (1 - k) * k * p1.dx + k * k * p2.dx,
-            (1 - k) * (1 - k) * p0.dy + 2 * (1 - k) * k * p1.dy + k * k * p2.dy,
-          );
-        }()
-    ];
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
     final u = size.width / 390;
     final cx = size.width / 2;
-    final cy = size.height * 0.33;
-    // 光晕
+    final cy = size.height * 0.36;
     final glow = Paint()
-      ..shader = RadialGradient(
-        colors: [const Color(0xFF5AC8DC).withValues(alpha: 0.35), Colors.transparent],
-      ).createShader(Rect.fromCircle(center: Offset(cx, cy), radius: 150 * u))
-      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 30 * u);
-    canvas.drawCircle(Offset(cx, cy), 130 * u, glow);
-
-    // 涟漪
-    final rippleBase = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2 * u;
+      ..shader = RadialGradient(colors: [XiBrand.cyan.withValues(alpha: 0.20 * t), Colors.transparent])
+          .createShader(Rect.fromCircle(center: Offset(cx, cy), radius: 190 * u));
+    canvas.drawCircle(Offset(cx, cy), 190 * u, glow);
     for (var i = 0; i < 3; i++) {
-      final phase = (wave + i / 3) % 1.0;
-      final rx = (88 + 62 * phase) * u;
-      rippleBase.color = const Color(0xFF5FBFD0).withValues(alpha: (1 - phase) * 0.28);
-      canvas.drawOval(
-        Rect.fromCenter(center: Offset(cx, cy + 100 * u), width: rx * 2, height: rx * 0.9),
-        rippleBase,
-      );
+      final r = (92 + i * 34) * u;
+      canvas.drawCircle(Offset(cx, cy), r, Paint()..style = PaintingStyle.stroke..strokeWidth = 0.7 * u
+        ..color = XiBrand.cyan.withValues(alpha: (0.14 - i * 0.04) * t));
     }
-
-    // 鲸尾
-    final tail = Paint()..color = const Color(0xFF5FBFD0).withValues(alpha: t);
-    canvas.save();
-    canvas.translate(0, (1 - t) * 16 * u);
-    final stemTop = Offset(cx, cy + 38 * u);
-    final left = [
-      ..._qbez(stemTop, Offset(cx - 46 * u, cy + 24 * u), Offset(cx - 78 * u, cy - 52 * u), 24),
-      ..._qbez(Offset(cx - 78 * u, cy - 52 * u), Offset(cx - 28 * u, cy - 30 * u), Offset(cx, cy + 10 * u), 24),
-    ];
-    final right = [
-      ..._qbez(stemTop, Offset(cx + 46 * u, cy + 24 * u), Offset(cx + 78 * u, cy - 52 * u), 24),
-      ..._qbez(Offset(cx + 78 * u, cy - 52 * u), Offset(cx + 28 * u, cy - 30 * u), Offset(cx, cy + 10 * u), 24),
-    ];
-    final pLeft = Path()..addPolygon(left, true);
-    final pRight = Path()..addPolygon(right, true);
-    canvas.drawPath(pLeft, tail);
-    canvas.drawPath(pRight, tail);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset(cx, cy + 42 * u), width: 18 * u, height: 68 * u),
-        Radius.circular(9 * u),
-      ),
-      tail,
-    );
-    canvas.restore();
-
-    // 海浪
-    final wavePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.3 * u
-      ..color = const Color(0xFF5FBFD0).withValues(alpha: 0.18);
-    for (var k = 0; k < 2; k++) {
-      final path = Path();
-      for (var i = 0; i <= 60; i++) {
-        final x = cx + (i - 30) * 2.4 * u;
-        final y = cy + (96 + k * 18) * u + 7 * u * math.sin(i / 60 * math.pi * 2 + k + wave * 2);
-        if (i == 0) {
-          path.moveTo(x, y);
-        } else {
-          path.lineTo(x, y);
-        }
-      }
-      canvas.drawPath(path, wavePaint);
+    // fine particles
+    final dot = Paint()..color = XiBrand.cyanSoft.withValues(alpha: 0.35 * t);
+    for (final o in [(-118,-70),(-88,52),(104,-96),(126,30),(-140,10),(82,88)]) {
+      canvas.drawCircle(Offset(cx + o.$1 * u, cy + o.$2 * u), 1.4 * u, dot);
     }
   }
-
   @override
-  bool shouldRepaint(covariant _TideSplashPainter old) =>
-      old.t != t || old.wave != wave;
+  bool shouldRepaint(covariant _TideSplashPainter old) => old.t != t || old.wave != wave;
 }
+

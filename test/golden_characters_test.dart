@@ -10,12 +10,13 @@ import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/xi_paths.dart';
 
 Widget app(Widget child) => MaterialApp(
-    theme: xiTheme(false)
-        .copyWith(textTheme: xiTheme(false).textTheme.apply(fontFamily: 'NotoSansCJK')),
+    theme: xiTheme(true).copyWith(
+        textTheme: xiTheme(true).textTheme.apply(fontFamily: 'NotoSansCJK')),
     home: child);
 
 Future<void> expectGolden(Finder finder, String name) async {
-  if (!File('test/goldens/$name').existsSync() && Platform.environment['UPDATE_GOLDENS'] != '1') {
+  if (!File('test/goldens/$name').existsSync() &&
+      Platform.environment['UPDATE_GOLDENS'] != '1') {
     markTestSkipped('golden 基准图未提交，跳过对比: $name');
     return;
   }
@@ -34,7 +35,8 @@ void main() {
       final file = File(path);
       if (!await file.exists()) continue;
       hasCjk = true;
-      loader.addFont(Future.value(ByteData.sublistView(await file.readAsBytes())));
+      loader.addFont(
+          Future.value(ByteData.sublistView(await file.readAsBytes())));
     }
     if (hasCjk) await loader.load();
     final flutterRoot = Platform.environment['FLUTTER_ROOT'];
@@ -73,13 +75,23 @@ void main() {
 
   testWidgets('多角色列表真实渲染', (tester) async {
     await shot(tester, const CharactersPage(), 'characters-list.png');
+    expect(find.text('正在陪伴'), findsOneWidget);
+    expect(find.text('其他角色'), findsOneWidget);
     expect(find.text('当前角色'), findsOneWidget);
+    expect(find.text('切换'), findsNWidgets(2));
+    expect(find.text('编辑资料'), findsOneWidget);
     expect(find.text('小满'), findsOneWidget);
     expect(find.text('＋ 新建角色'), findsOneWidget);
   });
 
-  testWidgets('我的角色页真实渲染', (tester) async {
+  testWidgets('我的角色合并为当前角色编辑页', (tester) async {
     await shot(tester, const MyXiPage(), 'my-character.png');
+    expect(find.text('编辑当前角色'), findsOneWidget);
+    expect(find.text('全部角色'), findsNothing);
+    expect(find.text('其他角色'), findsNothing);
+    expect(find.text('角色名字'), findsOneWidget);
+    expect(find.text('人设'), findsOneWidget);
+    expect(find.text('记忆'), findsOneWidget);
   });
 
   testWidgets('人设子页真实渲染', (tester) async {

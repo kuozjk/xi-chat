@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
 import '../widgets/tr_text.dart';
-import 'package:http/http.dart' as http;
 import '../api/xi_api.dart';
 import '../audio/xi_notify.dart';
 import '../api/xi_auto_login.dart';
@@ -10,22 +9,17 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../theme/theme_controller.dart';
 import '../character/character.dart';
-import 'about_page.dart';
 import 'characters_page.dart';
 import '../memory/local_memory.dart';
-import 'notification_page.dart';
 import 'our_days_page.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
-import 'appearance_page.dart';
-import 'voice_page.dart';
 import 'model_page.dart';
 import 'persona_page.dart';
 import 'memory_page.dart';
-import 'tasks_page.dart';
-import 'plugins_page.dart';
-import 'files_page.dart';
 import '../widgets/glass.dart';
+import '../chat/session_cache.dart';
+import '../moments/moments_cache.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -55,9 +49,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _checkOpenChat() async {
     try {
-      final open = await const MethodChannel('xi/audio').invokeMethod<bool>('consumeOpenChat');
+      final open = await const MethodChannel('xi/audio')
+          .invokeMethod<bool>('consumeOpenChat');
       if (open == true && mounted) {
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChatPage()));
+        Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const ChatPage()));
       }
     } catch (_) {}
   }
@@ -130,19 +126,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void _openChatFromBanner() {
     _bannerTimer?.cancel();
     setState(() => _bannerText = '');
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChatPage()));
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const ChatPage()));
   }
 
   @override
   Widget build(BuildContext context) {
     final simple = AppPrefs.I.simpleMode;
     final idx = _index.clamp(0, 2);
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       body: Stack(
         children: [
           IndexedStack(
             index: idx,
-children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
+            children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
           ),
           if (_bannerText.isNotEmpty)
             Positioned(
@@ -158,8 +156,8 @@ children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
                     borderRadius: BorderRadius.circular(24),
                     border: Border.all(
                         color: Theme.of(context).brightness == Brightness.dark
-                            ? const Color(0x33FFFFFF)
-                            : const Color(0xE6FFFFFF)),
+                            ? XiBrand.glassBorder
+                            : XiBrand.glassFillLight),
                     boxShadow: const [
                       BoxShadow(
                           color: Color(0x22000000),
@@ -173,7 +171,8 @@ children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
                           size: 16, color: context.xi.primary),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text('${CharacterStore.I.profile.name}：$_bannerText',
+                        child: Text(
+                            '${CharacterStore.I.profile.name}：$_bannerText',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -201,7 +200,8 @@ class _TideNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onChanged;
   final bool simple;
-  const _TideNavBar({required this.index, required this.onChanged, this.simple = false});
+  const _TideNavBar(
+      {required this.index, required this.onChanged, this.simple = false});
 
   @override
   Widget build(BuildContext context) {
@@ -222,68 +222,78 @@ class _TideNavBar extends StatelessWidget {
           child: SizedBox(
             height: 58,
             child: Row(
-            children: [
-              for (var i = 0; i < items.length; i++)
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () => onChanged(i),
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: index == i ? xi.soft : Colors.transparent,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Icon(index == i ? items[i].$2 : items[i].$1,
-                                    size: 21, color: index == i ? xi.primary : xi.muted),
-                                if (i == 0)
-                                  ValueListenableBuilder<int>(
-                                    valueListenable: XiNotify.unread,
-                                    builder: (_, n, __) => n <= 0
-                                        ? const SizedBox.shrink()
-                                        : Positioned(
-                                            right: -6,
-                                            top: -3,
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(
-                                                  horizontal: 4, vertical: 1),
-                                              decoration: BoxDecoration(
-                                                color: xi.danger,
-                                                borderRadius: BorderRadius.circular(8),
+              children: [
+                for (var i = 0; i < items.length; i++)
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: () => onChanged(i),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: index == i ? xi.soft : Colors.transparent,
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Icon(index == i ? items[i].$2 : items[i].$1,
+                                      size: 20,
+                                      color:
+                                          index == i ? xi.primary : xi.muted),
+                                  if (i == 0)
+                                    ValueListenableBuilder<int>(
+                                      valueListenable: XiNotify.unread,
+                                      builder: (_, n, __) => n <= 0
+                                          ? const SizedBox.shrink()
+                                          : Positioned(
+                                              right: -6,
+                                              top: -3,
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 4,
+                                                        vertical: 1),
+                                                decoration: BoxDecoration(
+                                                  color: xi.danger,
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                ),
+                                                child: Text(
+                                                    n > 99 ? '99+' : '$n',
+                                                    style: const TextStyle(
+                                                        fontSize: 10,
+                                                        height: 1.1,
+                                                        color: Colors.white,
+                                                        fontWeight:
+                                                            FontWeight.w600)),
                                               ),
-                                              child: Text(n > 99 ? '99+' : '$n',
-                                                  style: const TextStyle(
-                                                      fontSize: 9,
-                                                      height: 1.1,
-                                                      color: Colors.white,
-                                                      fontWeight: FontWeight.w600)),
                                             ),
-                                          ),
-                                  ),
-                              ],
-                            ),
-                            const SizedBox(height: 1),
-                            Text(items[i].$3,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: index == i ? xi.primary : xi.muted,
-                                  fontWeight: index == i ? FontWeight.w600 : FontWeight.w400,
-                                )),
-                          ],
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 1),
+                              Text(items[i].$3,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: index == i ? xi.primary : xi.muted,
+                                    fontWeight: index == i
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  )),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            ),
           ),
         ),
       ),
@@ -312,20 +322,20 @@ class _RoundIconButton extends StatelessWidget {
             button: true,
             label: tip.isEmpty ? null : tip,
             child: Container(
-          width: 36,
-          height: 36,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: xi.surface,
-            border: Border.all(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0x33FFFFFF)
-                    : const Color(0xF2FFFFFF),
-                width: 1),
-          ),
-          child: Icon(icon, size: 19, color: xi.text),
-        ),
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: xi.surface,
+                border: Border.all(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? XiBrand.glassBorder
+                        : XiBrand.glassBorderLight,
+                    width: 1),
+              ),
+              child: Icon(icon, size: 18, color: xi.text),
+            ),
           ),
         ),
       ),
@@ -348,7 +358,8 @@ class _TideAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         gradient: LinearGradient(colors: [xi.primary, xi.accent]),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
+        border:
+            Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
       ),
       child: Text(text,
           style: TextStyle(
@@ -402,19 +413,29 @@ class _ChatsTabState extends State<_ChatsTab> {
   }
 
   Future<void> _load() async {
-    await XiAutoLogin.ensure();
+    // 离线先显示本机缓存会话，不转圈不清空
+    final cached = await SessionCache.load(CharacterStore.I.profile.id);
+    if (mounted && cached.isNotEmpty && _items.isEmpty) {
+      setState(() {
+        _items = cached;
+        _loading = false;
+      });
+    }
+    try {
+      await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
+    } catch (_) {}
     if (!mounted) return;
     if (!XiApi.I.loggedIn) {
       setState(() {
         _loggedIn = false;
         _loading = false;
-        _items = const [];
       });
       _scheduleRetry();
       return;
     }
     try {
-      final j = await XiApi.I.sessionsRaw(characterId: CharacterStore.I.profile.id);
+      final j =
+          await XiApi.I.sessionsRaw(characterId: CharacterStore.I.profile.id);
       if (!mounted) return;
       final items = (j['items'] as List? ?? const [])
           .whereType<Map>()
@@ -426,6 +447,8 @@ class _ChatsTabState extends State<_ChatsTab> {
       final mine = items
           .where((e) => CharacterStore.I.ownsSession(e['sessionId'].toString()))
           .toList();
+      if (!mounted) return;
+      await SessionCache.save(CharacterStore.I.profile.id, mine);
       if (!mounted) return;
       setState(() {
         _loggedIn = true;
@@ -448,11 +471,13 @@ class _ChatsTabState extends State<_ChatsTab> {
     if (sessionId != null) {
       await CharacterStore.I.registerSession(sessionId);
       try {
-        await XiApi.I.setSession(sessionId, characterId: CharacterStore.I.profile.id);
+        await XiApi.I
+            .setSession(sessionId, characterId: CharacterStore.I.profile.id);
       } catch (_) {}
     }
     if (!mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChatPage()));
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const ChatPage()));
     _load();
   }
 
@@ -462,7 +487,8 @@ class _ChatsTabState extends State<_ChatsTab> {
       return;
     }
     try {
-      final id = await XiApi.I.newSession(characterId: CharacterStore.I.profile.id);
+      final id =
+          await XiApi.I.newSession(characterId: CharacterStore.I.profile.id);
       if (id != null) await CharacterStore.I.registerSession(id);
       if (!mounted) return;
       await _open(id);
@@ -478,11 +504,12 @@ class _ChatsTabState extends State<_ChatsTab> {
     final ctl = TextEditingController(text: title);
     final next = await showGlassDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('改个名字'),
         content: TextField(controller: ctl, autofocus: true),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
             child: const Text('好'),
@@ -520,7 +547,8 @@ class _ChatsTabState extends State<_ChatsTab> {
         ? '新聊天'
         : item['title'].toString();
     final sid = item['sessionId'].toString();
-    final preview = (item['preview'] ?? item['lastText'] ?? '').toString().trim();
+    final preview =
+        (item['preview'] ?? item['lastText'] ?? '').toString().trim();
     final avatarText = (item['title'] ?? '').toString().trim().isEmpty
         ? ch.initial
         : title.substring(0, 1);
@@ -552,7 +580,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                         style: TextStyle(fontSize: 11, color: xi.muted)),
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 4),
                 Text(
                   preview.isEmpty
                       ? (sid == _bound ? '正在聊这个' : '点开聊聊')
@@ -566,8 +594,8 @@ class _ChatsTabState extends State<_ChatsTab> {
           ),
           IconButton(
             tooltip: '改名字',
-            onPressed: () =>
-                _rename(item['sessionId'].toString(), (item['title'] ?? '').toString()),
+            onPressed: () => _rename(
+                item['sessionId'].toString(), (item['title'] ?? '').toString()),
             icon: Icon(Icons.more_horiz, size: 20, color: xi.muted),
           ),
         ],
@@ -581,9 +609,12 @@ class _ChatsTabState extends State<_ChatsTab> {
     final ch = CharacterStore.I.profile;
     final q = _query.trim().toLowerCase();
     final visible = _items
-        .where((it) => q.isEmpty || (it['title'] ?? '').toString().toLowerCase().contains(q))
+        .where((it) =>
+            q.isEmpty ||
+            (it['title'] ?? '').toString().toLowerCase().contains(q))
         .toList();
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
@@ -595,7 +626,10 @@ class _ChatsTabState extends State<_ChatsTab> {
               Row(
                 children: [
                   Text('XiCore',
-                      style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
+                      style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          color: xi.text)),
                   const Spacer(),
                   _RoundIconButton(icon: Icons.add, tip: '新建对话', onTap: _new),
                 ],
@@ -637,15 +671,16 @@ class _ChatsTabState extends State<_ChatsTab> {
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(
                           color: Theme.of(context).brightness == Brightness.dark
-                              ? const Color(0x33FFFFFF)
-                              : const Color(0xF2FFFFFF),
+                              ? XiBrand.glassBorder
+                              : XiBrand.glassBorderLight,
                           width: 1),
                     ),
                     child: Row(
                       children: [
-                        Icon(Icons.search, size: 19, color: xi.muted),
+                        Icon(Icons.search, size: 18, color: xi.muted),
                         const SizedBox(width: 8),
-                        Text('搜聊天…', style: TextStyle(fontSize: 14, color: xi.muted)),
+                        Text('搜聊天…',
+                            style: TextStyle(fontSize: 14, color: xi.muted)),
                       ],
                     ),
                   ),
@@ -654,7 +689,8 @@ class _ChatsTabState extends State<_ChatsTab> {
               TideCard(
                 color: xi.soft,
                 outline: false,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const CharactersPage()),
                 ),
@@ -672,8 +708,8 @@ class _ChatsTabState extends State<_ChatsTab> {
                             height: 13,
                             decoration: BoxDecoration(
                               color: (_loggedIn && !_loading)
-                              ? const Color(0xFF3DDC97)
-                              : const Color(0xFFB0B7C3),
+                                  ? XiBrand.mint
+                                  : XiBrand.mist3,
                               shape: BoxShape.circle,
                               border: Border.all(color: xi.soft, width: 2),
                             ),
@@ -689,25 +725,46 @@ class _ChatsTabState extends State<_ChatsTab> {
                           Text('当前角色 · ${ch.name}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: xi.text)),
+                              style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: xi.text)),
                           const SizedBox(height: 2),
-                          Text(
+                          const SizedBox(height: 4),
+                          Row(children: [
+                            TideCapsuleTag(
                               _loading
-                                  ? '正在连接引擎…'
-                                  : (_loggedIn ? '在线 · ${ch.relation}' : '未连接 · ${ch.relation}'),
-                              style: TextStyle(fontSize: 11, color: xi.muted)),
+                                  ? '确认中 · 本机数据'
+                                  : (_loggedIn ? '已连接' : '离线 · 本机数据'),
+                              filled: _loggedIn && !_loading,
+                              icon: _loggedIn
+                                  ? Icons.cloud_done_outlined
+                                  : Icons.cloud_off_outlined,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                                child: Text(ch.relation,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 11, color: xi.muted))),
+                          ]),
                         ],
                       ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 6),
                       decoration: BoxDecoration(
                         color: xi.surface,
                         borderRadius: BorderRadius.circular(24),
                         border: Border.all(color: xi.line, width: 0.7),
                       ),
                       child: Text('切换',
-                          style: TextStyle(fontSize: 11, color: xi.primary, fontWeight: FontWeight.w600)),
+                          style: TextStyle(
+                              fontSize: 11,
+                              color: xi.primary,
+                              fontWeight: FontWeight.w600)),
                     ),
                   ],
                 ),
@@ -715,18 +772,25 @@ class _ChatsTabState extends State<_ChatsTab> {
               const SizedBox(height: 14),
               Padding(
                 padding: const EdgeInsets.only(left: 8, bottom: 6),
-                child: Text('消息', style: TextStyle(fontSize: 12, color: xi.muted)),
+                child:
+                    Text('消息', style: TextStyle(fontSize: 12, color: xi.muted)),
               ),
-              if (_loading)
-                const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Column(children: [
-                    CircularProgressIndicator(),
-                    SizedBox(height: 12),
-                    Text('正在连接引擎…', style: TextStyle(fontSize: 12)),
+              if (!_loading && !_loggedIn)
+                TideCard(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(children: [
+                    Icon(Icons.cloud_off_outlined, size: 18, color: xi.muted),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Text('引擎未连接，先看本机聊天',
+                            style: TextStyle(fontSize: 12, color: xi.muted))),
+                    FilledButton.tonal(
+                        onPressed: _load, child: const Text('重试')),
                   ]),
-                )
-              else if (!_loggedIn)
+                ),
+              if (_loading && _items.isEmpty)
                 TideCard(
                   margin: const EdgeInsets.only(bottom: 10),
                   onTap: () => _open(null),
@@ -739,10 +803,45 @@ class _ChatsTabState extends State<_ChatsTab> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(ch.name,
-                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: xi.text)),
+                                style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: xi.text)),
                             const SizedBox(height: 2),
-                            Text(XiApi.I.lastError ?? (XiApi.isLocalEngine ? '本机引擎正在准备，点开看看' : '点开，输入暗号连接'),
-                                style: TextStyle(fontSize: 11, color: xi.muted)),
+                            Text('正在确认引擎连接，本机聊天先在这儿，点开看看',
+                                style:
+                                    TextStyle(fontSize: 11, color: xi.muted)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (!_loggedIn && visible.isEmpty)
+                TideCard(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  onTap: () => _open(null),
+                  child: Row(
+                    children: [
+                      _TideAvatar(size: 40, text: ch.initial),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(ch.name,
+                                style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: xi.text)),
+                            const SizedBox(height: 2),
+                            Text(
+                                XiApi.I.lastError ??
+                                    (XiApi.isLocalEngine
+                                        ? '本机引擎正在准备，点开看看'
+                                        : '点开，输入暗号连接'),
+                                style:
+                                    TextStyle(fontSize: 11, color: xi.muted)),
                           ],
                         ),
                       ),
@@ -758,8 +857,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                   ),
                 )
               else
-                for (final item in visible)
-                  _chatRow(context, item),
+                for (final item in visible) _chatRow(context, item),
             ],
           ),
         ),
@@ -778,6 +876,7 @@ class _DiscoverTab extends StatefulWidget {
 class _DiscoverTabState extends State<_DiscoverTab> {
   bool _loading = true;
   bool _busy = false;
+  bool _connected = false;
   String _err = '';
   List<Map<String, dynamic>> _items = const [];
 
@@ -789,7 +888,14 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 
   void _onCharacterChanged() {
-    if (mounted) _load();
+    if (!mounted) return;
+    setState(() {
+      _items = const [];
+      _loading = true;
+      _connected = false;
+      _err = '';
+    });
+    _load();
   }
 
   @override
@@ -806,32 +912,57 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     final cid = CharacterStore.I.profile.id;
     return items.where((m) {
       final owner = (m['characterId'] ?? '').toString();
-      return owner == cid || (owner.isEmpty && CharacterStore.I.isFirstCharacter);
+      return owner == cid ||
+          (owner.isEmpty && CharacterStore.I.isFirstCharacter);
     }).toList();
   }
 
   Future<void> _load() async {
-    await XiAutoLogin.ensure();
+    final cid = CharacterStore.I.profile.id;
+    // 离线先显示本机缓存动态（按角色隔离），不转圈不清空
+    final cached = _filterMoments(await MomentsCache.load(cid));
+    if (mounted && cid == CharacterStore.I.profile.id && cached.isNotEmpty) {
+      setState(() {
+        _items = cached;
+        _loading = false;
+      });
+    }
+    try {
+      await XiAutoLogin.ensure();
+    } catch (_) {}
+    if (!mounted || cid != CharacterStore.I.profile.id) return;
+    if (!XiApi.I.loggedIn) {
+      setState(() {
+        _loading = false;
+        _connected = false;
+        _err = '引擎未连接';
+      });
+      return;
+    }
     try {
       final j = await _fetchMoments();
+      if (!mounted || cid != CharacterStore.I.profile.id) return;
+      final items = _filterMoments((j['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList());
+      await MomentsCache.save(cid, items);
       if (!mounted) return;
       setState(() {
-        _items = _filterMoments((j['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList());
+        _items = items;
         _busy = j['busy'] == true;
         _loading = false;
+        _connected = true;
         _err = '';
       });
       if (_busy) _watch();
     } catch (e) {
-      if (mounted) {
+      if (mounted)
         setState(() {
           _loading = false;
+          _connected = false;
           _err = '$e';
         });
-      }
     }
   }
 
@@ -841,12 +972,17 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       try {
         final j = await _fetchMoments();
         if (!mounted) return;
+        final items = _filterMoments((j['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList());
+        await MomentsCache.save(CharacterStore.I.profile.id, items);
+        if (!mounted) return;
         setState(() {
-          _items = _filterMoments((j['items'] as List? ?? const [])
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList());
+          _items = items;
           _busy = j['busy'] == true;
+          _connected = true;
+          _err = '';
         });
         if (_busy) _watch();
       } catch (_) {}
@@ -855,7 +991,9 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   Future<void> _newMoment() async {
     try {
-      await XiApi.I.momentNew(characterId: CharacterStore.I.profile.id, characterName: CharacterStore.I.profile.name);
+      await XiApi.I.momentNew(
+          characterId: CharacterStore.I.profile.id,
+          characterName: CharacterStore.I.profile.name);
       if (mounted) {
         setState(() => _busy = true);
         _watch();
@@ -872,7 +1010,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     final ctl = TextEditingController();
     final text = await showGlassDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('发一条朋友圈'),
         content: TextField(
           controller: ctl,
@@ -881,7 +1019,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
           decoration: const InputDecoration(hintText: '说点什么…'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
           FilledButton(
               onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
               child: const Text('发')),
@@ -902,7 +1041,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   Future<void> _like(Map<String, dynamic> m) async {
     try {
-      await XiApi.I.momentLike((m['id'] ?? '').toString(), characterId: CharacterStore.I.profile.id);
+      await XiApi.I.momentLike((m['id'] ?? '').toString(),
+          characterId: CharacterStore.I.profile.id);
       await _load();
     } catch (e) {
       if (mounted) {
@@ -916,11 +1056,12 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     final ctl = TextEditingController();
     final text = await showGlassDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('说点什么'),
         content: TextField(controller: ctl, autofocus: true),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
             child: const Text('评论'),
@@ -930,7 +1071,9 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     );
     if (text == null || text.isEmpty) return;
     try {
-      await XiApi.I.momentComment((m['id'] ?? '').toString(), text, characterId: CharacterStore.I.profile.id, characterName: CharacterStore.I.profile.name);
+      await XiApi.I.momentComment((m['id'] ?? '').toString(), text,
+          characterId: CharacterStore.I.profile.id,
+          characterName: CharacterStore.I.profile.name);
       await _load();
     } catch (e) {
       if (mounted) {
@@ -954,7 +1097,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
@@ -966,130 +1110,183 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                 children: [
                   Text('动态',
                       style: TextStyle(
-                          fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                          color: xi.text)),
                   const Spacer(),
-                  _RoundIconButton(icon: Icons.add, tip: '发表新动态', onTap: _myMoment),
+                  _RoundIconButton(
+                      icon: Icons.edit_outlined,
+                      tip: '我发动态',
+                      onTap: _myMoment),
                   const SizedBox(width: 8),
                   _RoundIconButton(
-                      icon: Icons.edit_outlined, tip: '写动态', onTap: _busy ? null : _newMoment),
+                      icon: Icons.auto_awesome_outlined,
+                      tip: '让角色发一条',
+                      onTap: _busy ? null : _newMoment),
                   const SizedBox(width: 8),
-                  _RoundIconButton(icon: Icons.refresh_rounded, tip: '刷新', onTap: _load),
+                  _RoundIconButton(
+                      icon: Icons.refresh_rounded, tip: '刷新', onTap: _load),
                 ],
               ),
             ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 16, 8),
+              child: Row(children: [
+                TideCapsuleTag(
+                  _loading && _items.isEmpty
+                      ? '连接中'
+                      : (_connected ? '已连接' : '离线 · 本机动态'),
+                  filled: _connected,
+                  icon: _connected
+                      ? Icons.cloud_done_outlined
+                      : Icons.cloud_off_outlined,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                    child: Text('${ch.name}的动态',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: xi.muted))),
+              ]),
+            ),
             Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _err.isNotEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Text('这会儿读不到朋友圈：$_err',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: xi.muted)),
+              child: _loading && _items.isEmpty
+                  ? Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 12),
+                        Text('正在连接引擎…',
+                            style: TextStyle(fontSize: 12, color: xi.muted)),
+                      ]),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      children: [
+                        if (!_connected && !_loading)
+                          TideCard(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 10),
+                            child: Row(children: [
+                              Icon(Icons.cloud_off_outlined,
+                                  size: 18, color: xi.muted),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                  child: Text(
+                                      _items.isEmpty
+                                          ? '引擎未连接，本机还没有缓存动态'
+                                          : '引擎未连接，先看本机动态',
+                                      style: TextStyle(
+                                          fontSize: 12, color: xi.muted))),
+                              FilledButton.tonal(
+                                  onPressed: _load, child: const Text('重试')),
+                            ]),
                           ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                          cacheExtent: 600,
-                          itemCount: _items.length + 1,
-                          itemBuilder: (context, index) {
-                            if (index == 0) {
-                              return Column(children: [
-                                if (_busy)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 8, left: 4),
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Text('${ch.name}正在写一条新动态…',
-                                          style: TextStyle(fontSize: 12, color: xi.muted)),
-                                    ),
-                                  ),
-                                if (_items.isEmpty && !_busy)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 60),
-                                    child: Center(
-                                        child: Text('${ch.name}还没有发过动态',
-                                            style: TextStyle(color: xi.muted))),
-                                  ),
-                              ]);
-                            }
-                            final m = _items[index - 1];
-                            return TideCard(
-                                margin: const EdgeInsets.only(bottom: 10),
-                                padding: const EdgeInsets.all(14),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
+                        if (_busy)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8, left: 4),
+                            child: Text('${ch.name}正在写一条新动态…',
+                                style:
+                                    TextStyle(fontSize: 12, color: xi.muted)),
+                          ),
+                        if (_items.isEmpty && !_busy && _connected)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 60),
+                            child: Center(
+                                child: Text('${ch.name}还没有发过动态',
+                                    style: TextStyle(color: xi.muted))),
+                          ),
+                        for (final m in _items)
+                          TideCard(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 26,
-                                          height: 26,
-                                          alignment: Alignment.center,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: (m['by'] ?? '') == 'me' ? xi.accent : null,
-                                            gradient: (m['by'] ?? '') == 'me'
-                                                ? null
-                                                : const LinearGradient(colors: [
-                                                    Color(0xFF1B7D8F),
-                                                    Color(0xFF2E9FB5)
-                                                  ]),
-                                          ),
-                                          child: Text((m['by'] ?? '') == 'me' ? '我' : ch.initial,
-                                              style: const TextStyle(fontSize: 11, color: Colors.white)),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text((m['by'] ?? '') == 'me' ? '我' : ch.name,
-                                            style: TextStyle(
-                                                fontWeight: FontWeight.w600,
-                                                fontSize: 14,
-                                                color: xi.text)),
-                                        const Spacer(),
-                                        Text(_ago(m['time']),
-                                            style: TextStyle(
-                                                fontSize: 11, color: xi.muted)),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 10),
-                                    Text((m['text'] ?? '').toString(),
-                                        style: TextStyle(
-                                            fontSize: 15, height: 1.5, color: xi.text)),
-                                    const SizedBox(height: 6),
-                                    Row(
-                                      children: [
-                                        TextButton.icon(
-                                          onPressed: () => _like(m),
-                                          icon: Icon(
-                                              m['liked'] == true
-                                                  ? Icons.favorite
-                                                  : Icons.favorite_border,
-                                              size: 16),
-                                          label: Text(m['liked'] == true ? '已赞' : '赞'),
-                                        ),
-                                        TextButton.icon(
-                                          onPressed: () => _comment(m),
-                                          icon: const Icon(Icons.chat_bubble_outline,
-                                              size: 16),
-                                          label: const Text('评论'),
-                                        ),
-                                      ],
-                                    ),
-                                    for (final c in ((m['comments'] as List?) ?? const [])
-                                        .whereType<Map>())
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 2),
-                                        child: Text(
-                                            '${c['by'] == 'xi' ? ch.name : (c['by'] == 'me' ? '我' : '你')}：${(c['text'] ?? '').toString()}',
-                                            style: TextStyle(
-                                                fontSize: 13, height: 1.5, color: xi.text)),
+                                    Container(
+                                      width: 26,
+                                      height: 26,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: (m['by'] ?? '') == 'me'
+                                            ? xi.accent
+                                            : null,
+                                        gradient: (m['by'] ?? '') == 'me'
+                                            ? null
+                                            : const LinearGradient(colors: [
+                                                XiBrand.mineGradA,
+                                                XiBrand.mineGradB
+                                              ]),
                                       ),
+                                      child: Text(
+                                          (m['by'] ?? '') == 'me'
+                                              ? '我'
+                                              : ch.initial,
+                                          style: const TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.white)),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                        (m['by'] ?? '') == 'me' ? '我' : ch.name,
+                                        style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 14,
+                                            color: xi.text)),
+                                    const Spacer(),
+                                    Text(_ago(m['time']),
+                                        style: TextStyle(
+                                            fontSize: 11, color: xi.muted)),
                                   ],
                                 ),
-                            );
-                          },
-                        ),
+                                const SizedBox(height: 10),
+                                Text((m['text'] ?? '').toString(),
+                                    style: TextStyle(
+                                        fontSize: 15,
+                                        height: 1.5,
+                                        color: xi.text)),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    TextButton.icon(
+                                      onPressed: () => _like(m),
+                                      icon: Icon(
+                                          m['liked'] == true
+                                              ? Icons.favorite
+                                              : Icons.favorite_border,
+                                          size: 16),
+                                      label:
+                                          Text(m['liked'] == true ? '已赞' : '赞'),
+                                    ),
+                                    TextButton.icon(
+                                      onPressed: () => _comment(m),
+                                      icon: const Icon(
+                                          Icons.chat_bubble_outline,
+                                          size: 16),
+                                      label: const Text('评论'),
+                                    ),
+                                  ],
+                                ),
+                                for (final c
+                                    in ((m['comments'] as List?) ?? const [])
+                                        .whereType<Map>())
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Text(
+                                        '${c['by'] == 'xi' ? ch.name : (c['by'] == 'me' ? '我' : '你')}：${(c['text'] ?? '').toString()}',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            height: 1.5,
+                                            color: xi.text)),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
             ),
           ],
         ),
@@ -1105,74 +1302,174 @@ class _MeTab extends StatefulWidget {
   State<_MeTab> createState() => _MeTabState();
 }
 
-class _MeTabState extends State<_MeTab> {
+class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
   Map<String, String>? _mood;
   String _modelLabel = '';
   int _memCount = 0;
+  int? _daysCount;
+  bool _online = false;
+  bool _refreshing = false;
+  DateTime? _updatedAt;
+  Timer? _timer;
+  String _loadedCharacterId = '';
 
-  void _open(Widget page) {
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+  Future<void> _open(Widget page) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
+    if (mounted) _refresh();
   }
 
   @override
   void initState() {
     super.initState();
-    _loadMood();
-    _loadModel();
-    _loadMemCount();
+    WidgetsBinding.instance.addObserver(this);
+    CharacterStore.I.addListener(_onCharacter);
+    _refresh();
+    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
   }
 
-  Future<void> _loadMemCount() async {
+  @override
+  void dispose() {
+    _timer?.cancel();
+    CharacterStore.I.removeListener(_onCharacter);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  void _onCharacter() {
+    if (CharacterStore.I.profile.id != _loadedCharacterId) _refresh();
+  }
+
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    _refreshing = true;
+    final cid = CharacterStore.I.profile.id;
+    _loadedCharacterId = cid;
     try {
       await LocalMemoryStore.load();
-      if (!mounted) return;
-      setState(() => _memCount =
-          LocalMemoryStore.forCharacter(CharacterStore.I.profile.id).length);
-    } catch (_) {}
-  }
-
-  Future<void> _loadMood() async {
-    try {
-      await XiAutoLogin.ensure();
-      final j = await XiApi.I.mood();
-      if (!mounted) return;
-      setState(() => _mood = {
-            'mood': (j['mood'] ?? '').toString(),
-            'energy': (j['energy'] ?? '').toString(),
-            'doing': (j['doing'] ?? j['activity'] ?? '').toString(),
-          });
-    } catch (_) {}
-  }
-
-  Future<void> _loadModel() async {
-    try {
-      final j = await XiApi.I.currentModel();
-      final sel = j['selected'];
-      if (mounted && sel is Map) {
-        final p = (sel['provider'] ?? '').toString();
-        final m = (sel['model'] ?? '').toString();
-        setState(() => _modelLabel =
-            m.isEmpty ? p : (m.length > 18 ? '${m.substring(0, 18)}…' : m));
+      final local = LocalMemoryStore.forCharacter(cid);
+      var count = local.length;
+      int? days;
+      final localTs =
+          local.map((e) => e.createdAt).where((t) => t > 0).toList();
+      if (localTs.isNotEmpty) {
+        days = _togetherDays(localTs.reduce((a, b) => a < b ? a : b));
       }
-    } catch (_) {}
-  }
-
-  String _themeLabel() {
-    switch (ThemeController.I.mode) {
-      case ThemeMode.light:
-        return '浅色';
-      case ThemeMode.dark:
-        return '深色';
-      case ThemeMode.system:
-        return '跟随系统';
+      if (mounted && cid == CharacterStore.I.profile.id) {
+        setState(() {
+          _memCount = count;
+          _daysCount = days;
+        });
+      }
+      await XiAutoLogin.ensure();
+      final results = await Future.wait([
+        XiApi.I
+            .mood()
+            .then<Map<String, dynamic>?>((v) => v)
+            .catchError((_) => null),
+        XiApi.I
+            .currentModel()
+            .then<Map<String, dynamic>?>((v) => v)
+            .catchError((_) => null),
+        XiApi.I
+            .memory()
+            .then<Map<String, dynamic>?>((v) => v)
+            .catchError((_) => null),
+      ]);
+      if (!mounted || cid != CharacterStore.I.profile.id) return;
+      final moodJ = results[0], modelJ = results[1], memJ = results[2];
+      var online = false;
+      Map<String, String>? mood;
+      if (moodJ != null) {
+        online = true;
+        mood = {
+          'mood': (moodJ['mood'] ?? '').toString(),
+          'energy': (moodJ['energy'] ?? '').toString(),
+          'doing': (moodJ['doing'] ?? moodJ['activity'] ?? '').toString(),
+        };
+      }
+      var modelLabel = _modelLabel;
+      final sel = modelJ?['selected'];
+      if (modelJ != null) online = true;
+      if (sel is Map) {
+        final m = (sel['model'] ?? '').toString();
+        final provider = (sel['provider'] ?? '').toString();
+        modelLabel = m.isEmpty
+            ? provider
+            : (m.length > 18 ? '${m.substring(0, 18)}…' : m);
+      }
+      if (memJ != null) {
+        online = true;
+        final remote = (memJ['items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .where((e) {
+          final owner = (e['characterId'] ?? '').toString();
+          return owner == cid ||
+              (owner.isEmpty && CharacterStore.I.isFirstCharacter);
+        }).toList();
+        final texts = local.map((e) => e.text).toSet();
+        count = local.length +
+            remote
+                .where((e) => !texts.contains((e['text'] ?? '').toString()))
+                .length;
+        final ts = <int>[
+          ...localTs,
+          for (final e in remote) _memTs(e),
+        ].where((t) => t > 0).toList();
+        days = ts.isEmpty
+            ? null
+            : _togetherDays(ts.reduce((a, b) => a < b ? a : b));
+      }
+      setState(() {
+        if (mood != null) _mood = mood;
+        _modelLabel = modelLabel;
+        _memCount = count;
+        _daysCount = days;
+        _online = online;
+        _updatedAt = DateTime.now();
+      });
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          _online = false;
+          _updatedAt = DateTime.now();
+        });
+    } finally {
+      _refreshing = false;
     }
   }
 
-  Widget _divider(BuildContext context) => Divider(
-      height: 1,
-      color: context.xi.line,
-      indent: 58,
-      endIndent: 14);
+  // 和「我们的日子」同一口径：第一天就是在一起第 1 天。
+  int _togetherDays(int firstTs) {
+    final first = DateTime.fromMillisecondsSinceEpoch(firstTs);
+    final now = DateTime.now();
+    final diff = DateTime(now.year, now.month, now.day)
+        .difference(DateTime(first.year, first.month, first.day))
+        .inDays;
+    return diff < 0 ? 1 : diff + 1;
+  }
+
+  int _memTs(Map<String, dynamic> m) {
+    final v = m['at'] ?? m['createdAt'] ?? m['updatedAt'];
+    if (v is num) return v.toInt();
+    return DateTime.tryParse(v?.toString() ?? '')?.millisecondsSinceEpoch ?? 0;
+  }
+
+  String get _statusLabel {
+    final t = _updatedAt;
+    final time = t == null
+        ? ''
+        : ' · ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} 更新';
+    return _online ? '已连接$time' : '离线 · 本机数据$time';
+  }
+
+  Widget _divider(BuildContext context) =>
+      Divider(height: 1, color: context.xi.line, indent: 58, endIndent: 14);
 
   Widget _wave(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1226,199 +1523,221 @@ class _MeTabState extends State<_MeTab> {
     final mood = _mood?['mood'] ?? '';
     final energy = _mood?['energy'] ?? '';
     final doing = _mood?['doing'] ?? '';
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
         bottom: false,
         child: AnimatedBuilder(
-          animation: Listenable.merge([CharacterStore.I, AppPrefs.I, ThemeController.I]),
-          builder: (context, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-            children: [
-              Row(
+          animation: Listenable.merge(
+              [CharacterStore.I, AppPrefs.I, ThemeController.I]),
+          builder: (context, _) => RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
-                  Text('我的',
-                      style: TextStyle(
-                          fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: '设置',
-                    onPressed: () => _open(const SettingsPage()),
-                    icon: Icon(Icons.settings_outlined, color: xi.muted),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              GestureDetector(
-                onTap: () => _open(const SettingsPage()),
-                child: Container(
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24),
-                    gradient: const LinearGradient(
-                        colors: [Color(0xFF1B7D8F), Color(0xFF2E9FB5)]),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  Row(
                     children: [
-                      Row(
-                        children: [
-                          CharacterAvatar(character: ch, size: 60),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(ch.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                              fontSize: 20,
-                                              fontWeight: FontWeight.w700,
-                                              color: Colors.white)),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 3),
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(24),
-                                      ),
-                                      child: Text(ch.relation,
-                                          style: const TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w600,
-                                              color: Color(0xFF165868))),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                const Text('今天也在陪你',
-                                    style: TextStyle(
-                                        fontSize: 12, color: Color(0xFFD3F0F5))),
-                              ],
-                            ),
-                          ),
-                          const Icon(Icons.chevron_right, color: Color(0xFFD3F0F5)),
-                        ],
+                      Text('我的',
+                          style: TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w700,
+                              color: xi.text)),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: '设置',
+                        onPressed: () => _open(const SettingsPage()),
+                        icon: Icon(Icons.settings_outlined, color: xi.muted),
                       ),
-                      const SizedBox(height: 14),
-                      _wave(context),
-                      const SizedBox(height: 8),
-                      Text(
-                          [
-                            if (mood.isNotEmpty) '心情 $mood',
-                            if (energy.isNotEmpty) '精神 $energy',
-                          ].join(' · '),
-                          style: const TextStyle(
-                              fontSize: 11, color: Color(0xFFD3F0F5))),
                     ],
                   ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TideCard(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('此刻', style: TextStyle(fontSize: 12, color: xi.muted)),
-                    const SizedBox(height: 10),
-                    Row(
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: xi.surface,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: xi.line),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                                color: _online ? XiBrand.mint : XiBrand.warning,
+                                shape: BoxShape.circle)),
+                        const SizedBox(width: 8),
+                        Text(_statusLabel,
+                            style: TextStyle(fontSize: 12, color: xi.muted)),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                            onTap: _refresh,
+                            child: Text('刷新',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: xi.primary))),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  GestureDetector(
+                    onTap: () => _open(const CharactersPage()),
+                    child: Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(24),
+                        gradient: const LinearGradient(
+                            colors: [XiBrand.deepSea2, XiBrand.mineDeep]),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              CharacterAvatar(character: ch, size: 60),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(ch.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 20,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Colors.white)),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            borderRadius:
+                                                BorderRadius.circular(24),
+                                          ),
+                                          child: Text(ch.relation,
+                                              style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: XiBrand.mineDeep)),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    const Text('今天也在陪你',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: XiBrand.mist2)),
+                                  ],
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right,
+                                  color: XiBrand.mist2),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          _wave(context),
+                          const SizedBox(height: 8),
+                          Text(
+                              [
+                                if (mood.isNotEmpty) '心情 $mood',
+                                if (energy.isNotEmpty) '精神 $energy',
+                              ].join(' · '),
+                              style: const TextStyle(
+                                  fontSize: 11, color: XiBrand.mist2)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TideCard(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(child: _stat(context, xi.primary, '心情', mood)),
-                        Expanded(child: _stat(context, xi.accent, '精神', energy)),
-                        Expanded(child: _stat(context, const Color(0xFFFFB020), '正在', doing)),
+                        Text('此刻',
+                            style: TextStyle(fontSize: 12, color: xi.muted)),
+                        const SizedBox(height: 10),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                                child: _stat(context, xi.primary, '心情', mood)),
+                            Expanded(
+                                child: _stat(context, xi.accent, '精神', energy)),
+                            Expanded(
+                                child: _stat(
+                                    context, XiBrand.warning, '正在', doing)),
+                          ],
+                        ),
                       ],
                     ),
-                  ],
-                ),
-              ),
-              TideSectionTitle('常用', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.auto_awesome_outlined, size: 16)),
-                      title: '外观',
-                      trailingText: _themeLabel(),
-                      onTap: () => _open(const AppearancePage()),
-                    ),
-                    _divider(context),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.graphic_eq_rounded, size: 16)),
-                      title: '语音',
-                      trailingText: AppPrefs.I.ttsLabel,
-                      onTap: () => _open(const VoicePage()),
-                    ),
-                    _divider(context),
-                    TideListTile(
+                  ),
+                  const SizedBox(height: 12),
+                  TideCard(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: TideListTile(
                       leading: TideIconCircle(
                           child: Icon(Icons.diamond_outlined, size: 16)),
                       title: '模型',
                       trailingText: _modelLabel.isEmpty ? '管理' : _modelLabel,
                       onTap: () => _open(const ModelPage()),
                     ),
-                    _divider(context),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.notifications_none_rounded, size: 16)),
-                      title: '通知',
-                      trailingText: '声音 · 震动',
-                      onTap: () => _open(const NotificationPage()),
+                  ),
+                  TideSectionTitle('角色与记忆',
+                      padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                  TideCard(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.people_outline, size: 16)),
+                          title: '全部角色',
+                          trailingText:
+                              '${CharacterStore.I.characters.length} 个',
+                          onTap: () => _open(const CharactersPage()),
+                        ),
+                        _divider(context),
+                        TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.face_outlined, size: 16)),
+                          title: '人设',
+                          trailingText: ch.relation,
+                          onTap: () => _open(const PersonaPage()),
+                        ),
+                        _divider(context),
+                        TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.psychology_outlined, size: 16)),
+                          title: '记忆',
+                          trailingText: '$_memCount 条',
+                          onTap: () => _open(const MemoryPage()),
+                        ),
+                        _divider(context),
+                        TideListTile(
+                          leading: TideIconCircle(
+                              child: Icon(Icons.history_rounded, size: 16)),
+                          title: '我们的日子',
+                          trailingText:
+                              _daysCount == null ? '还没有' : '在一起 $_daysCount 天',
+                          onTap: () => _open(const OurDaysPage()),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-              TideSectionTitle('角色的事', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.people_outline, size: 16)),
-                      title: '全部角色',
-                      trailingText: '${CharacterStore.I.characters.length} 个',
-                      onTap: () => _open(const CharactersPage()),
-                    ),
-                    _divider(context),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.face_outlined, size: 16)),
-                      title: '人设',
-                      trailingText: ch.relation,
-                      onTap: () => _open(const PersonaPage()),
-                    ),
-                    _divider(context),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.psychology_outlined, size: 16)),
-                      title: '记忆',
-                      trailingText: _memCount > 0 ? '$_memCount 条' : '',
-                      onTap: () => _open(const MemoryPage()),
-                    ),
-                    _divider(context),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.history_rounded, size: 16)),
-                      title: '我们的日子',
-                      trailingText: '$_memCount 条回忆',
-                      onTap: () => _open(const OurDaysPage()),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+                  ),
+                ],
+              )),
         ),
       ),
     ));

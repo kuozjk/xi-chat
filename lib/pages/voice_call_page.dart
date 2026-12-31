@@ -9,6 +9,7 @@ import '../character/character.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
+import '../widgets/tide.dart';
 
 /// 简易语音通话：按住说话 → 识别发送 → 角色回复后朗读。
 class VoiceCallPage extends StatefulWidget {
@@ -27,14 +28,13 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   bool _muted = false;
   int _seconds = 0;
   Timer? _timer;
+  bool _ready = false;
+  bool _bootFailed = false;
   String _lastText = '';
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _seconds++);
-    });
     _boot();
   }
 
@@ -48,16 +48,36 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   }
 
   Future<void> _boot() async {
+    if (mounted) {
+      setState(() {
+        _ready = false;
+        _bootFailed = false;
+      });
+    }
     await XiAutoLogin.ensure();
+    if (!mounted) return;
+    if (!XiApi.I.loggedIn) {
+      setState(() => _bootFailed = true);
+      return;
+    }
     try {
       final hist = await XiApi.I.history(limit: 30);
       for (final m in hist) {
         final id = (m['id'] ?? '').toString();
         if (id.isNotEmpty) _known.add(id);
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _bootFailed = true);
+      return;
+    }
     if (!mounted) return;
+    _sub?.cancel();
     _sub = XiApi.I.events().listen(_onEvent);
+    setState(() => _ready = true);
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _ready) setState(() => _seconds++);
+    });
   }
 
   void _onEvent(Map<String, dynamic> ev) {
@@ -111,7 +131,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   }
 
   Future<void> _startRec() async {
-    if (_recording) return;
+    if (_recording || !_ready) return;
     if (AppPrefs.I.callBargeIn) XiAudio.stop();
     setState(() => _recording = true);
     final ok = await XiAudio.startRecord();
@@ -169,20 +189,22 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
               Row(
                 children: [
                   IconButton(
+                    tooltip: '收起',
                     onPressed: () => Navigator.of(context).pop(),
-                    icon: Icon(Icons.keyboard_arrow_down, color: xi.muted, size: 30),
+                    icon: Icon(Icons.keyboard_arrow_down_rounded,
+                        color: xi.muted, size: 26),
                   ),
                   const Spacer(),
-                  IconButton(
-                    tooltip: _muted ? '取消静音' : '静音（不朗读回复）',
-                    onPressed: () {
+                  GestureDetector(
+                    onTap: () {
                       final next = !_muted;
                       setState(() => _muted = next);
                       if (next) XiAudio.stop();
                     },
-                    icon: Icon(
-                        _muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                        color: _muted ? xi.primary : xi.muted),
+                    child: TideCapsuleTag(_muted ? '已静音' : '朗读开',
+                        icon: _muted
+                            ? Icons.voice_over_off_rounded
+                            : Icons.record_voice_over_rounded),
                   ),
                 ],
               ),
@@ -194,77 +216,125 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+                  border: Border.all(color: XiBrand.glassBorder, width: 1),
+                  boxShadow: [
+                    BoxShadow(
+                        color: xi.primary.withValues(alpha: 0.35),
+                        blurRadius: 32,
+                        offset: const Offset(0, 10)),
+                  ],
                 ),
                 child: Text(ch.initial,
-                    style: const TextStyle(
-                        fontSize: 44, color: Colors.white, fontWeight: FontWeight.w700)),
+                    style: TextStyle(
+                        fontSize: 44,
+                        color: xi.onMine,
+                        fontWeight: FontWeight.w700)),
               ),
               const SizedBox(height: 18),
-              Text(ch.name, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: xi.text)),
+              Text(ch.name, style: TextStyle(fontSize: XiType.pageTitle - 2, fontWeight: FontWeight.w700, color: xi.text)),
               const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  color: xi.soft,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Text(
-                  _recording ? '正在听…' : (_thinking ? '对方正在回你…' : '通话中 ${_mmss(_seconds)}'),
-                  style: TextStyle(fontSize: 12, color: xi.primary),
-                ),
+              TideCapsuleTag(
+                _bootFailed
+                    ? '未连接'
+                    : (!_ready
+                        ? '正在连接…'
+                        : (_recording
+                            ? '正在听…'
+                            : (_thinking
+                                ? '对方正在回你…'
+                                : '通话中 ${_mmss(_seconds)}'))),
+                icon: _bootFailed
+                    ? Icons.cloud_off_outlined
+                    : (_ready
+                        ? Icons.check_circle_outline_rounded
+                        : Icons.hourglass_empty_rounded),
               ),
+              if (_bootFailed) ...[
+                const SizedBox(height: XiSpace.md),
+                TidePillButton(
+                    label: '重试连接', primary: false, small: true, onTap: _boot),
+              ],
               const SizedBox(height: 20),
               if (_lastText.isNotEmpty)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   decoration: BoxDecoration(
                       color: xi.surface,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: xi.line, width: 0.6)),
+                      borderRadius: BorderRadius.circular(XiRadius.card),
+                      border: Border.all(color: xi.line, width: 1)),
                   child: Text(_lastText,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: xi.text)),
+                      style: TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
                 ),
               const Spacer(),
-              Text('按住说话，松开发送', style: TextStyle(fontSize: 12, color: xi.muted)),
-              const SizedBox(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _roundBtn(
+                  _labeled(
                     context,
-                    icon: Icons.volume_up_rounded,
-                    color: _speaker ? xi.primary : xi.muted,
-                    onTap: () {
-                      final next = !_speaker;
-                      setState(() => _speaker = next);
-                      XiAudio.setSpeaker(next);
-                    },
-                  ),
-                  const SizedBox(width: 28),
-                  GestureDetector(
-                    onLongPressStart: (_) => _startRec(),
-                    onLongPressEnd: (_) => _stopRec(),
-                    child: Container(
-                      width: 76,
-                      height: 76,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: _recording
-                            ? LinearGradient(colors: [xi.accent, xi.primary])
-                            : LinearGradient(colors: [xi.primary, xi.accent]),
-                      ),
-                      child: Icon(Icons.mic, color: Colors.white, size: 34),
+                    _speaker ? '免提开' : '免提',
+                    _roundBtn(
+                      context,
+                      icon: _speaker
+                          ? Icons.volume_up_rounded
+                          : Icons.volume_down_rounded,
+                      color: _speaker ? xi.primary : xi.muted,
+                      onTap: () {
+                        final next = !_speaker;
+                        setState(() => _speaker = next);
+                        XiAudio.setSpeaker(next);
+                      },
                     ),
                   ),
                   const SizedBox(width: 28),
-                  _roundBtn(
+                  _labeled(
                     context,
-                    icon: Icons.call_end_rounded,
-                    color: xi.danger,
-                    onTap: () => Navigator.of(context).pop(),
+                    _recording ? '松开发送' : (_ready ? '按住说话' : '连上后说话'),
+                    Opacity(
+                      opacity: _ready ? 1 : 0.45,
+                      child: GestureDetector(
+                        onLongPressStart: (_) => _startRec(),
+                        onLongPressEnd: (_) => _stopRec(),
+                        child: AnimatedContainer(
+                          duration: AppPrefs.I.reduceMotion
+                              ? Duration.zero
+                              : XiMotion.base,
+                          width: _recording ? 84 : 76,
+                          height: _recording ? 84 : 76,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: _recording
+                                ? LinearGradient(
+                                    colors: [xi.accent, xi.primary])
+                                : LinearGradient(
+                                    colors: [xi.primary, xi.accent]),
+                            boxShadow: [
+                              BoxShadow(
+                                  color: xi.primary
+                                      .withValues(alpha: _recording ? 0.55 : 0.3),
+                                  blurRadius: _recording ? 36 : 24,
+                                  offset: const Offset(0, 8)),
+                            ],
+                          ),
+                          child: Icon(Icons.mic_rounded,
+                              color: xi.onMine, size: 26),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 28),
+                  _labeled(
+                    context,
+                    '挂断',
+                    _roundBtn(
+                      context,
+                      icon: Icons.call_end_rounded,
+                      color: xi.danger,
+                      onTap: () => Navigator.of(context).pop(),
+                    ),
                   ),
                 ],
               ),
@@ -275,9 +345,19 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     ));
   }
 
+  Widget _labeled(BuildContext context, String label, Widget child) {
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      child,
+      const SizedBox(height: XiSpace.sm),
+      Text(label,
+          style:
+              TextStyle(fontSize: XiType.caption, color: context.xi.muted)),
+    ]);
+  }
+
   Widget _roundBtn(BuildContext context, {required IconData icon, required Color color, required VoidCallback onTap}) {
     final xi = context.xi;
-    final danger = color == const Color(0xFFD9534F) || color == xi.danger;
+    final danger = color == XiBrand.dangerDeep || color == xi.danger;
     return GestureDetector(
       onTap: onTap,
       child: Container(
@@ -290,11 +370,11 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
               ? null
               : Border.all(
                   color: Theme.of(context).brightness == Brightness.dark
-                      ? const Color(0x33FFFFFF)
-                      : const Color(0xF2FFFFFF),
+                      ? XiBrand.glassBorder
+                      : XiBrand.glassBorderLight,
                   width: 1),
         ),
-        child: Icon(icon, color: danger ? Colors.white : color, size: 26),
+        child: Icon(icon, color: danger ? Colors.white : color, size: XiIconSize.xl),
       ),
     );
   }

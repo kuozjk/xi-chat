@@ -9,6 +9,8 @@ import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 import '../xi_paths.dart';
+import 'memory_page.dart';
+import 'persona_page.dart';
 
 /// 角色头像：有图用图，没有用首字渐变圆。
 class CharacterAvatar extends StatelessWidget {
@@ -27,11 +29,13 @@ class CharacterAvatar extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        gradient: hasImage ? null : LinearGradient(colors: [xi.primary, xi.accent]),
+        gradient:
+            hasImage ? null : LinearGradient(colors: [xi.primary, xi.accent]),
         image: hasImage
             ? DecorationImage(image: FileImage(File(path)), fit: BoxFit.cover)
             : null,
-        border: Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
+        border:
+            Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
       ),
       child: hasImage
           ? null
@@ -54,45 +58,51 @@ class CharactersPage extends StatelessWidget {
       builder: (_) => const _CreateCharacterSheet(),
     );
     if (created != null && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已创建并切换到「${created.name}」')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('已创建并切换到「${created.name}」')));
     }
   }
 
   Future<void> _edit(BuildContext context, CharacterProfile ch) async {
-    await showGlassSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => _EditCharacterSheet(character: ch),
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => CharacterEditPage(character: ch)),
     );
   }
 
   Future<void> _delete(BuildContext context, CharacterProfile ch) async {
     if (CharacterStore.I.characters.length <= 1) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('至少保留一个角色')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('至少保留一个角色')));
       return;
     }
     final first = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: Text('删除「${ch.name}」？'),
         content: const Text('角色档案会被删掉；它的记忆和聊天记录不会被删，之后也找不回这个角色。'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('继续')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('继续')),
         ],
       ),
     );
     if (first != true || !context.mounted) return;
     final second = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('再确认一次'),
         content: Text('真的删除「${ch.name}」吗？'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('不删了')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认删除')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('不删了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认删除')),
         ],
       ),
     );
@@ -103,9 +113,215 @@ class CharactersPage extends StatelessWidget {
       await switchCharacter(CharacterStore.I.profile.id);
     }
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok ? '已删除「${ch.name}」' : '至少保留一个角色')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(ok ? '已删除「${ch.name}」' : '至少保留一个角色')));
     }
+  }
+
+  Future<void> _switch(BuildContext context, CharacterProfile ch) async {
+    if (CharacterStore.I.profile.id == ch.id) return;
+    await switchCharacter(ch.id);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('已切换到「${ch.name}」')));
+    }
+  }
+
+  Future<void> _onMenu(
+      BuildContext context, CharacterProfile ch, String v) async {
+    if (v == 'switch') await _switch(context, ch);
+    if (v == 'edit' && context.mounted) await _edit(context, ch);
+    if (v == 'duplicate') {
+      final copy = await CharacterStore.I.duplicate(ch.id);
+      if (copy != null && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('已复制为「${copy.name}」')));
+      }
+    }
+    if (v == 'delete' && context.mounted) await _delete(context, ch);
+  }
+
+  Widget _menuButton(BuildContext context, CharacterProfile ch,
+      {required bool isActive}) {
+    final xi = context.xi;
+    return PopupMenuButton<String>(
+      tooltip: '更多操作',
+      padding: EdgeInsets.zero,
+      position: PopupMenuPosition.under,
+      onSelected: (v) => _onMenu(context, ch, v),
+      itemBuilder: (_) => [
+        if (!isActive)
+          const PopupMenuItem(value: 'switch', child: Text('切换到这个角色')),
+        const PopupMenuItem(value: 'edit', child: Text('编辑资料')),
+        const PopupMenuItem(value: 'duplicate', child: Text('复制一份')),
+        const PopupMenuItem(value: 'delete', child: Text('删除角色')),
+      ],
+      child: Container(
+        width: 38,
+        height: 38,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: xi.soft,
+          shape: BoxShape.circle,
+          border: Border.all(color: xi.line, width: 0.7),
+        ),
+        child: Icon(Icons.more_horiz_rounded, size: 20, color: xi.muted),
+      ),
+    );
+  }
+
+  Widget _sectionHeader(BuildContext context, String title, String? trailing) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(title,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                    color: xi.muted)),
+          ),
+          if (trailing != null)
+            Text(trailing, style: TextStyle(fontSize: 12, color: xi.muted)),
+        ],
+      ),
+    );
+  }
+
+  String _metaOf(CharacterProfile ch) =>
+      '${ch.template.name} · ${voiceLabelOf(ch.voiceId)}';
+
+  Widget _activeCard(BuildContext context, CharacterProfile ch) {
+    final xi = context.xi;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? const [XiBrand.mineDeep, XiBrand.deepSea2]
+              : const [XiBrand.glassFillLight, Color(0xC7E8F3FA)],
+        ),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(
+            color: xi.primary.withValues(alpha: dark ? 0.55 : 0.35), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: xi.primary.withValues(alpha: dark ? 0.22 : 0.12),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CharacterAvatar(character: ch, size: 64),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 2),
+                    Text(ch.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 21,
+                            height: 1.15,
+                            fontWeight: FontWeight.w700,
+                            color: xi.text)),
+                    const SizedBox(height: 4),
+                    Text(_metaOf(ch),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                  ],
+                ),
+              ),
+              _menuButton(context, ch, isActive: true),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const TideCapsuleTag('当前角色',
+                  filled: true, icon: Icons.check_rounded),
+              const Spacer(),
+              TidePillButton(
+                label: '编辑资料',
+                small: true,
+                primary: false,
+                onTap: () => _edit(context, ch),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _otherRow(BuildContext context, CharacterProfile ch,
+      {required bool showDivider}) {
+    final xi = context.xi;
+    return Column(
+      children: [
+        InkWell(
+          onTap: () => _switch(context, ch),
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            child: Row(
+              children: [
+                CharacterAvatar(character: ch, size: 46),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(ch.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: xi.text)),
+                      const SizedBox(height: 4),
+                      Text(_metaOf(ch),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: xi.muted)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TidePillButton(
+                  label: '切换',
+                  small: true,
+                  primary: false,
+                  onTap: () => _switch(context, ch),
+                ),
+                const SizedBox(width: 6),
+                _menuButton(context, ch, isActive: false),
+              ],
+            ),
+          ),
+        ),
+        if (showDivider)
+          Padding(
+            padding: const EdgeInsets.only(left: 72, right: 16),
+            child: Divider(height: 1, color: xi.line),
+          ),
+      ],
+    );
   }
 
   @override
@@ -113,101 +329,99 @@ class CharactersPage extends StatelessWidget {
     final xi = context.xi;
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: const Text('我的角色')),
+        appBar: AppBar(title: const Text('全部角色')),
         body: AnimatedBuilder(
           animation: CharacterStore.I,
           builder: (context, _) {
             final chars = CharacterStore.I.characters;
-            final activeId = CharacterStore.I.profile.id;
+            final active = CharacterStore.I.profile;
+            final others = chars.where((c) => c.id != active.id).toList();
             return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text('选一个角色陪你，或新建一个',
-                          style: TextStyle(fontSize: 13, color: xi.muted)),
-                    ),
-                    TideCapsuleTag('共 ${chars.length} 个'),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                for (final ch in chars)
+                _sectionHeader(context, '正在陪伴', '共 ${chars.length} 个'),
+                _activeCard(context, active),
+                const SizedBox(height: 24),
+                _sectionHeader(context, '其他角色',
+                    others.isEmpty ? null : '${others.length} 个'),
+                if (others.isEmpty)
                   TideCard(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(14),
-                    radius: 24,
-                    onTap: ch.id == activeId
-                        ? null
-                        : () async {
-                            await switchCharacter(ch.id);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('已切换到「${ch.name}」')));
-                            }
-                          },
+                    radius: 30,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 18),
                     child: Row(
                       children: [
-                        CharacterAvatar(character: ch),
+                        Icon(Icons.people_outline_rounded,
+                            size: 22, color: xi.muted),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(ch.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                      color: xi.text)),
-                              const SizedBox(height: 6),
-                              Wrap(spacing: 6, runSpacing: 4, children: [
-                                if (ch.id == activeId)
-                                  const TideCapsuleTag('当前角色',
-                                      filled: true, icon: Icons.check_rounded),
-                                TideCapsuleTag(ch.template.name),
-                                TideCapsuleTag(voiceLabelOf(ch.voiceId),
-                                    icon: Icons.graphic_eq_rounded),
-                              ]),
-                            ],
-                          ),
-                        ),
-                        PopupMenuButton<String>(
-                          tooltip: '角色操作',
-                          onSelected: (v) async {
-                            if (v == 'switch') await switchCharacter(ch.id);
-                            if (v == 'edit' && context.mounted) await _edit(context, ch);
-                            if (v == 'duplicate') {
-                              final copy = await CharacterStore.I.duplicate(ch.id);
-                              if (copy != null && context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('已复制为「${copy.name}」')));
-                              }
-                            }
-                            if (v == 'delete' && context.mounted) {
-                              await _delete(context, ch);
-                            }
-                          },
-                          itemBuilder: (_) => [
-                            if (ch.id != activeId)
-                              const PopupMenuItem(value: 'switch', child: Text('切换到这个角色')),
-                            const PopupMenuItem(value: 'edit', child: Text('编辑（名字/头像/声音）')),
-                            const PopupMenuItem(value: 'duplicate', child: Text('复制一份')),
-                            const PopupMenuItem(value: 'delete', child: Text('删除')),
-                          ],
+                          child: Text('还没有其他角色，新建一个就能随时切换。',
+                              style: TextStyle(
+                                  fontSize: 13, height: 1.45, color: xi.muted)),
                         ),
                       ],
                     ),
+                  )
+                else
+                  TideCard(
+                    radius: 30,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < others.length; i++)
+                          _otherRow(context, others[i],
+                              showDivider: i != others.length - 1),
+                      ],
+                    ),
                   ),
-                const SizedBox(height: 4),
-                TidePillButton(
-                  label: '＋ 新建角色',
+                const SizedBox(height: 14),
+                TideCard(
+                  radius: 30,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
                   onTap: () => _create(context),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 46,
+                        height: 46,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          gradient:
+                              LinearGradient(colors: [xi.primary, xi.accent]),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.add_rounded,
+                            size: 24, color: Colors.white),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('＋ 新建角色',
+                                style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: xi.text)),
+                            const SizedBox(height: 4),
+                            Text('选模板打底，或从零创建',
+                                style:
+                                    TextStyle(fontSize: 12, color: xi.muted)),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 22, color: xi.muted),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 10),
-                Text('每个角色的人设、记忆、聊天、动态、头像和声音都分开存，切换不会弄丢原来的。',
-                    style: TextStyle(fontSize: 11, height: 1.5, color: xi.muted)),
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text('每个角色的人设、记忆、聊天和动态都分开保存，切换不会弄丢原来的。',
+                      style: TextStyle(
+                          fontSize: 11, height: 1.5, color: xi.muted)),
+                ),
               ],
             );
           },
@@ -240,9 +454,11 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
   Future<void> _submit() async {
     if (_busy) return;
     setState(() => _busy = true);
-    final name = _nameCtl.text.trim().isEmpty ? _tpl.name : _nameCtl.text.trim();
+    final name =
+        _nameCtl.text.trim().isEmpty ? _tpl.name : _nameCtl.text.trim();
     final created = await CharacterStore.I.createFromTemplate(_tpl,
-        name: name, callUser: _callCtl.text.trim().isEmpty ? '你' : _callCtl.text.trim());
+        name: name,
+        callUser: _callCtl.text.trim().isEmpty ? '你' : _callCtl.text.trim());
     await switchCharacter(created.id);
     if (mounted) Navigator.pop(context, created);
   }
@@ -251,14 +467,16 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 8, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.fromLTRB(
+          16, 8, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
             Text('新建角色',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: xi.text)),
+                style: TextStyle(
+                    fontSize: 18, fontWeight: FontWeight.w700, color: xi.text)),
             const SizedBox(height: 4),
             Text('先选一个模板打底，名字可以自己起，之后都能改。',
                 style: TextStyle(fontSize: 12, color: xi.muted)),
@@ -271,7 +489,8 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
                     if (!_nameEdited) _nameCtl.text = t.name;
                   }),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                     decoration: BoxDecoration(
                       gradient: t.id == _tpl.id
                           ? LinearGradient(colors: [xi.primary, xi.accent])
@@ -284,7 +503,7 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
                         style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: t.id == _tpl.id ? Colors.white : xi.text)),
+                            color: t.id == _tpl.id ? xi.onMine : xi.text)),
                   ),
                 ),
             ]),
@@ -294,15 +513,18 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
             TextField(
               controller: _nameCtl,
               onChanged: (_) => _nameEdited = true,
-              decoration: const InputDecoration(labelText: '角色名字', hintText: '给它起个名字'),
+              decoration:
+                  const InputDecoration(labelText: '角色名字', hintText: '给它起个名字'),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _callCtl,
-              decoration: const InputDecoration(labelText: '它怎么称呼你', hintText: '你'),
+              decoration:
+                  const InputDecoration(labelText: '它怎么称呼你', hintText: '你'),
             ),
             const SizedBox(height: 16),
-            TidePillButton(label: _busy ? '创建中…' : '创建并切换', onTap: _busy ? null : _submit),
+            TidePillButton(
+                label: _busy ? '创建中…' : '创建并切换', onTap: _busy ? null : _submit),
           ],
         ),
       ),
@@ -310,14 +532,87 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
   }
 }
 
-class _EditCharacterSheet extends StatefulWidget {
-  final CharacterProfile character;
-  const _EditCharacterSheet({required this.character});
+/// 当前角色编辑页：入口直达编辑，不再重复角色列表。
+class CharacterEditPage extends StatelessWidget {
+  final CharacterProfile? character;
+  const CharacterEditPage({super.key, this.character});
+
   @override
-  State<_EditCharacterSheet> createState() => _EditCharacterSheetState();
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return GlassRoot(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('编辑当前角色')),
+        body: AnimatedBuilder(
+          animation: CharacterStore.I,
+          builder: (context, _) {
+            final ch = character ?? CharacterStore.I.profile;
+            final isActive = CharacterStore.I.profile.id == ch.id;
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+              children: [
+                CharacterEditForm(
+                  key: ValueKey(ch.id),
+                  character: ch,
+                  onSaved: () => ScaffoldMessenger.of(context)
+                      .showSnackBar(const SnackBar(content: Text('已保存'))),
+                ),
+                const SizedBox(height: 22),
+                if (isActive) ...[
+                  TideSectionTitle('陪伴资料',
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+                  TideCard(
+                    radius: 30,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(children: [
+                      TideListTile(
+                        leading: TideIconCircle(
+                            child: const Icon(Icons.face_outlined, size: 16)),
+                        title: '人设',
+                        subtitle: '${ch.name}现在是什么样的人',
+                        onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                                builder: (_) => const PersonaPage())),
+                      ),
+                      Divider(
+                          height: 1, color: xi.line, indent: 58, endIndent: 14),
+                      TideListTile(
+                        leading: TideIconCircle(
+                            child: const Icon(Icons.psychology_outlined,
+                                size: 16)),
+                        title: '记忆',
+                        subtitle: '${ch.name}记着的事',
+                        onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                                builder: (_) => const MemoryPage())),
+                      ),
+                    ]),
+                  ),
+                ] else
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text('这是其他角色的资料；切换到它之后，才能编辑它的人设和记忆。',
+                        style: TextStyle(
+                            fontSize: 12, height: 1.5, color: xi.muted)),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }
 
-class _EditCharacterSheetState extends State<_EditCharacterSheet> {
+class CharacterEditForm extends StatefulWidget {
+  final CharacterProfile character;
+  final VoidCallback? onSaved;
+  const CharacterEditForm({super.key, required this.character, this.onSaved});
+  @override
+  State<CharacterEditForm> createState() => _CharacterEditFormState();
+}
+
+class _CharacterEditFormState extends State<CharacterEditForm> {
   late final _nameCtl = TextEditingController(text: widget.character.name);
   late final _callCtl = TextEditingController(text: widget.character.callUser);
   late final _voiceCtl = TextEditingController(text: widget.character.voiceId);
@@ -360,7 +655,8 @@ class _EditCharacterSheetState extends State<_EditCharacterSheet> {
     final ch = widget.character;
     if (_nameCtl.text.trim().isNotEmpty) ch.name = _nameCtl.text.trim();
     if (_callCtl.text.trim().isNotEmpty) ch.callUser = _callCtl.text.trim();
-    ch.voiceId = _voiceCtl.text.trim().isNotEmpty && !kVoiceOptions.any((v) => v.$1 == _voiceId)
+    ch.voiceId = _voiceCtl.text.trim().isNotEmpty &&
+            !kVoiceOptions.any((v) => v.$1 == _voiceId)
         ? _voiceCtl.text.trim()
         : _voiceId;
     await CharacterStore.I.save();
@@ -368,62 +664,169 @@ class _EditCharacterSheetState extends State<_EditCharacterSheet> {
         kVoiceOptions.any((v) => v.$1 == ch.voiceId)) {
       await AppPrefs.I.setTtsMode(ch.voiceId);
     }
-    if (mounted) Navigator.pop(context);
+    if (mounted) {
+      if (widget.onSaved != null) {
+        setState(() => _busy = false);
+        widget.onSaved!();
+      } else {
+        Navigator.pop(context);
+      }
+    }
+  }
+
+  Widget _label(BuildContext context, String text) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+      child: Text(text,
+          style: TextStyle(
+              fontSize: 12, fontWeight: FontWeight.w600, color: xi.muted)),
+    );
+  }
+
+  Widget _voiceCapsule(BuildContext context, (String, String) v) {
+    final xi = context.xi;
+    final selected = _voiceId == v.$1;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _voiceId = v.$1;
+        _voiceCtl.text = v.$1;
+      }),
+      child: Container(
+        height: 42,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          gradient: selected
+              ? LinearGradient(colors: [xi.primary, xi.accent])
+              : null,
+          color: selected ? null : xi.soft,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+              color: selected ? Colors.transparent : xi.line, width: 0.8),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (selected) ...[
+              const Icon(Icons.check_rounded, size: 16, color: Colors.white),
+              const SizedBox(width: 4),
+            ],
+            Flexible(
+              child: Text(v.$2,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? xi.onMine : xi.text)),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = widget.character;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16, 8, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(children: [
-              CharacterAvatar(character: ch, size: 56),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('编辑角色',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: xi.text)),
-                  const SizedBox(height: 4),
-                  TideCapsuleTag(ch.template.name),
-                ]),
-              ),
-              TidePillButton(label: '换头像', small: true, primary: false, onTap: _pickAvatar),
-            ]),
-            const SizedBox(height: 16),
-            TextField(controller: _nameCtl, decoration: const InputDecoration(labelText: '角色名字')),
-            const SizedBox(height: 10),
-            TextField(controller: _callCtl, decoration: const InputDecoration(labelText: '它怎么称呼你')),
-            const SizedBox(height: 16),
-            Text('这个角色的声音', style: TextStyle(fontSize: 12, color: xi.muted)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final v in kVoiceOptions)
-                GestureDetector(
-                  onTap: () => setState(() {
-                    _voiceId = v.$1;
-                    _voiceCtl.text = v.$1;
-                  }),
-                  child: TideCapsuleTag(v.$2, filled: _voiceId == v.$1),
-                ),
-            ]),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _voiceCtl,
-              onChanged: (v) => setState(() => _voiceId = v.trim()),
-              decoration: const InputDecoration(
-                  labelText: '声音标识（voiceId）', hintText: '选上面的，或填自定义标识'),
+    final showVoiceId =
+        _voiceId == 'openai' || !kVoiceOptions.any((v) => v.$1 == _voiceId);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 身份卡：只放头像、名字和换头像，一眼看清在改谁。
+        TideCard(
+          radius: 30,
+          padding: const EdgeInsets.fromLTRB(18, 18, 16, 18),
+          child: Row(children: [
+            CharacterAvatar(character: ch, size: 64),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(ch.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 20,
+                            height: 1.15,
+                            fontWeight: FontWeight.w700,
+                            color: xi.text)),
+                    const SizedBox(height: 8),
+                    TideCapsuleTag(ch.template.name),
+                  ]),
             ),
-            const SizedBox(height: 16),
-            TidePillButton(label: _busy ? '保存中…' : '保存', onTap: _busy ? null : _save),
-          ],
+            const SizedBox(width: 8),
+            TidePillButton(
+                label: '换头像',
+                small: true,
+                primary: false,
+                onTap: _pickAvatar),
+          ]),
         ),
-      ),
+        const SizedBox(height: 22),
+        TideSectionTitle('基本资料',
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+        TideCard(
+          radius: 30,
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _label(context, '角色名字'),
+              TextField(
+                  controller: _nameCtl,
+                  decoration: const InputDecoration(hintText: '给它起个名字')),
+              const SizedBox(height: 16),
+              _label(context, '它怎么称呼你'),
+              TextField(
+                  controller: _callCtl,
+                  decoration: const InputDecoration(hintText: '你')),
+            ],
+          ),
+        ),
+        const SizedBox(height: 22),
+        TideSectionTitle('声音',
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+        TideCard(
+          radius: 30,
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 3.4,
+                children: [
+                  for (final v in kVoiceOptions) _voiceCapsule(context, v),
+                ],
+              ),
+              if (showVoiceId) ...[
+                const SizedBox(height: 16),
+                _label(context, '声音标识'),
+                TextField(
+                  controller: _voiceCtl,
+                  onChanged: (v) => setState(() => _voiceId = v.trim()),
+                  decoration: const InputDecoration(
+                      hintText: '填自定义声音标识'),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        TidePillButton(
+            label: _busy ? '保存中…' : '保存修改',
+            onTap: _busy ? null : _save),
+      ],
     );
   }
 }

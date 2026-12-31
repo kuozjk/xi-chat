@@ -5,7 +5,7 @@ import 'character.dart';
 
 const kVoiceOptions = <(String, String)>[
   ('system', '手机自带'),
-  ('breeze', '温柔版A'),
+  ('breeze', '自然声音'),
   ('deepseek', 'DeepSeek 声音'),
   ('openai', '自定义语音'),
 ];

@@ -1,11 +1,16 @@
 import '../widgets/tr_text.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../character/character.dart';
+import '../memory/local_memory.dart';
+import '../our_days/our_days_cache.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import 'memory_page.dart';
 
-/// 我们的日子：用真实记忆条目按日期排成时间线（定稿 07）。
+/// 我们的日子：当前角色的真实回忆按日期分组排成时间线。
+/// 本机记忆和上次缓存先显示，离线不转圈；连上引擎再合并远端。
 class OurDaysPage extends StatefulWidget {
   const OurDaysPage({super.key});
 
@@ -14,46 +19,127 @@ class OurDaysPage extends StatefulWidget {
 }
 
 class _OurDaysPageState extends State<OurDaysPage> {
-  bool _loading = true;
-  String _err = '';
   List<Map<String, dynamic>> _items = const [];
+  bool _online = false;
+  bool _checked = false;
+  bool _busy = false;
+  String _loadedCharacterId = '';
 
   @override
   void initState() {
     super.initState();
-    _load();
+    CharacterStore.I.addListener(_onCharacterChanged);
+    _init();
   }
 
-  Future<void> _load() async {
-    await XiAutoLogin.ensure();
-    try {
-      final j = await XiApi.I.memory();
-      if (!mounted) return;
-      final items = (j['items'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
-      items.sort((a, b) => _ts(b).compareTo(_ts(a)));
-      setState(() {
-        _items = items;
-        _loading = false;
-        _err = '';
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _err = '$e';
-        });
-      }
+  @override
+  void dispose() {
+    CharacterStore.I.removeListener(_onCharacterChanged);
+    super.dispose();
+  }
+
+  void _onCharacterChanged() {
+    if (mounted && CharacterStore.I.profile.id != _loadedCharacterId) {
+      _init();
     }
   }
 
+  List<Map<String, dynamic>> _localItems(String cid) =>
+      LocalMemoryStore.forCharacter(cid)
+          .map((e) => {
+                'id': e.id,
+                'text': e.text,
+                'at': e.createdAt,
+                'category': '本机记忆',
+                'characterId': cid,
+                'local': true,
+              })
+          .toList();
+
+  Future<void> _init() async {
+    final cid = CharacterStore.I.profile.id;
+    _loadedCharacterId = cid;
+    await LocalMemoryStore.load();
+    final cached = await OurDaysCache.load(cid);
+    if (!mounted || cid != CharacterStore.I.profile.id) return;
+    setState(() {
+      _items = _merged(_localItems(cid), cached);
+      _online = false;
+      _checked = false;
+    });
+    await _load();
+  }
+
+  Future<void> _load() async {
+    if (_busy) return;
+    final cid = CharacterStore.I.profile.id;
+    _loadedCharacterId = cid;
+    setState(() => _busy = true);
+    await XiAutoLogin.ensure();
+    List<Map<String, dynamic>>? remote;
+    try {
+      final j = await XiApi.I.memory();
+      remote = (j['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) {
+        final owner = (e['characterId'] ?? '').toString();
+        return owner == cid ||
+            (owner.isEmpty && CharacterStore.I.isFirstCharacter);
+      }).toList();
+    } catch (_) {}
+    if (!mounted || cid != CharacterStore.I.profile.id) return;
+    setState(() {
+      if (remote != null) {
+        _items = _merged(_localItems(cid), remote);
+      }
+      _online = remote != null;
+      _checked = true;
+      _busy = false;
+    });
+    if (remote != null) OurDaysCache.save(cid, remote);
+  }
+
+  String _keyOf(Map<String, dynamic> m) =>
+      (m['text'] ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// 本机与远端同一条回忆只留一份，日期取更早的那次，
+  /// 免得同一件事在时间线里出现两遍、天数还算短了。
+  List<Map<String, dynamic>> _merged(
+      List<Map<String, dynamic>> local, List<Map<String, dynamic>> remote) {
+    final byText = <String, Map<String, dynamic>>{};
+    for (final e in [...remote, ...local]) {
+      final key = _keyOf(e);
+      if (key.isEmpty) continue;
+      final old = byText[key];
+      if (old == null) {
+        byText[key] = Map<String, dynamic>.from(e);
+        continue;
+      }
+      final merged = Map<String, dynamic>.from(old);
+      final oldTs = _ts(old);
+      final newTs = _ts(e);
+      if (newTs > 0 && (oldTs <= 0 || newTs < oldTs)) merged['at'] = e['at'];
+      if (e['local'] == true) merged['local'] = true;
+      byText[key] = merged;
+    }
+    final out = byText.values.toList()
+      ..sort((a, b) {
+        final t = _ts(b).compareTo(_ts(a));
+        if (t != 0) return t;
+        return _keyOf(a).compareTo(_keyOf(b));
+      });
+    return out;
+  }
+
   int _ts(Map<String, dynamic> m) {
-    final v = m['at'];
-    if (v is num) return v.toInt();
-    final d = DateTime.tryParse(v?.toString() ?? '');
-    return d?.millisecondsSinceEpoch ?? 0;
+    final v = m['at'] ?? m['createdAt'] ?? m['updatedAt'];
+    if (v is num) {
+      final n = v.toInt();
+      // 有的引擎给秒级时间戳，统一成毫秒再算日期。
+      return n > 0 && n < 100000000000 ? n * 1000 : n;
+    }
+    return DateTime.tryParse(v?.toString() ?? '')?.millisecondsSinceEpoch ?? 0;
   }
 
   String _dateLabel(int ts) {
@@ -69,210 +155,244 @@ class _OurDaysPageState extends State<OurDaysPage> {
     return '${d.year}年${d.month}月${d.day}日';
   }
 
+  String _fullDate(int ts) {
+    if (ts <= 0) return '以前记下的';
+    final d = DateTime.fromMillisecondsSinceEpoch(ts);
+    final hh = d.hour.toString().padLeft(2, '0');
+    final mm = d.minute.toString().padLeft(2, '0');
+    return '${d.year}年${d.month}月${d.day}日 $hh:$mm';
+  }
+
+  int? get _days {
+    final ts = _items.map(_ts).where((t) => t > 0).toList();
+    if (ts.isEmpty) return null;
+    final first =
+        DateTime.fromMillisecondsSinceEpoch(ts.reduce((a, b) => a < b ? a : b));
+    final now = DateTime.now();
+    final diff = DateTime(now.year, now.month, now.day)
+        .difference(DateTime(first.year, first.month, first.day))
+        .inDays;
+    // 第一天就是在一起第 1 天，不显示 0 天。
+    return diff < 0 ? 1 : diff + 1;
+  }
+
+  void _showDetail(Map<String, dynamic> m) {
+    final text = (m['text'] ?? '').toString().trim();
+    final category = (m['category'] ?? '').toString().trim();
+    showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.history_rounded,
+        title: const Text('这条回忆'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(spacing: XiSpace.sm, runSpacing: XiSpace.sm, children: [
+              TideCapsuleTag(_fullDate(_ts(m)), small: true),
+              TideCapsuleTag(m['local'] == true ? '本机记忆' : '引擎记忆', small: true),
+              if (category.isNotEmpty && category != '本机记忆')
+                TideCapsuleTag(category, small: true),
+            ]),
+            const SizedBox(height: XiSpace.md),
+            Text(text),
+          ],
+        ),
+        actions: [
+          TidePillButton(
+              label: '关闭', primary: false, onTap: () => Navigator.pop(ctx)),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    final tsList = _items.map(_ts).where((t) => t > 0).toList();
-    final days = tsList.isEmpty
-        ? null
-        : DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(tsList.reduce((a, b) => a < b ? a : b))).inDays;
-    return GlassRoot(child: Scaffold(
-      backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Row(
+    final offline = _checked && !_online;
+    final days = _days;
+    // 同一天的回忆归一组，日期只出现一次，不再每条重复一遍。
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final e in _items) {
+      groups.putIfAbsent(_dateLabel(_ts(e)), () => []).add(e);
+    }
+    return GlassRoot(
+        child: Scaffold(
+      appBar: AppBar(title: const Text('我们的日子')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+            XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
+        children: [
+          // 头部只留：在一起几天 + 几条回忆 + 状态；不再放假箭头和重复副标题
+          TideCard(
+            padding: const EdgeInsets.all(XiSpace.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: Icon(Icons.arrow_back_ios_new_rounded, size: 20, color: xi.text),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('和${CharacterStore.I.profile.name}在一起',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: XiType.label, color: xi.muted)),
+                          const SizedBox(height: XiSpace.xs),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(days == null ? '—' : '$days',
+                                  style: TextStyle(
+                                      fontSize: XiType.pageTitle,
+                                      fontWeight: FontWeight.w700,
+                                      color: xi.text)),
+                              const SizedBox(width: XiSpace.xs),
+                              Text('天',
+                                  style: TextStyle(
+                                      fontSize: XiType.body, color: xi.muted)),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    TideCapsuleTag('${_items.length} 条回忆'),
+                  ],
                 ),
-                const Spacer(),
+                const SizedBox(height: XiSpace.md),
+                Row(children: [
+                  TideCapsuleTag(
+                    !_checked
+                        ? '确认中'
+                        : _online
+                            ? '已连接'
+                            : '离线 · 本机回忆',
+                    filled: _online,
+                    icon: _online
+                        ? Icons.cloud_done_outlined
+                        : Icons.cloud_off_outlined,
+                  ),
+                  if (offline) ...[
+                    const Spacer(),
+                    TidePillButton(
+                      label: _busy ? '重试中…' : '重试',
+                      small: true,
+                      onTap: _busy ? null : _load,
+                    ),
+                  ],
+                ]),
               ],
             ),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CircularProgressIndicator())
-                  : _err.isNotEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Text('读不到：$_err',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: xi.muted)),
-                          ),
-                        )
-                      : ListView(
-                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-                          children: [
-                            Text('我们的日子',
-                                style: TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w700,
-                                    color: xi.text)),
-                            const SizedBox(height: 4),
-                            Text('只有你们俩知道的小事',
-                                style: TextStyle(fontSize: 13, color: xi.muted)),
-                            const SizedBox(height: 14),
-                            Container(
-                              padding: const EdgeInsets.all(18),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(24),
-                                gradient: const LinearGradient(colors: [
-                                  Color(0xFF1B7D8F),
-                                  Color(0xFF2E9FB5)
-                                ]),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Text('在一起',
-                                            style: TextStyle(
-                                                fontSize: 12,
-                                                color: Color(0xFFD3F0F5))),
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.baseline,
-                                          textBaseline: TextBaseline.alphabetic,
-                                          children: [
-                                            Text(
-                                                days == null ? '—' : '$days',
-                                                style: const TextStyle(
-                                                    fontSize: 32,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: Colors.white)),
-                                            const SizedBox(width: 4),
-                                            const Text('天',
-                                                style: TextStyle(
-                                                    fontSize: 14,
-                                                    color: Colors.white)),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text('${_items.length} 条回忆',
-                                          style: const TextStyle(
-                                              fontSize: 12,
-                                              color: Color(0xFFD3F0F5))),
-                                      const SizedBox(width: 4),
-                                      const Icon(Icons.chevron_right,
-                                          size: 18, color: Color(0xFFD3F0F5)),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            if (_items.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 40),
-                                child: Center(
-                                  child: Text('还没有记下的回忆',
-                                      style: TextStyle(color: xi.muted)),
-                                ),
-                              )
-                            else
-                              for (var i = 0; i < _items.length; i++)
-                                _timelineItem(context, _items[i], i == _items.length - 1),
-                          ],
-                        ),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: XiSpace.lg),
+          if (_items.isEmpty)
+            TideCard(
+              padding: const EdgeInsets.all(XiSpace.xl),
+              child: Column(children: [
+                Icon(Icons.history_rounded,
+                    size: XiIconSize.xl, color: xi.muted),
+                const SizedBox(height: XiSpace.md),
+                Text('还没有记下的回忆',
+                    style: TextStyle(
+                        fontSize: XiType.emphasis,
+                        fontWeight: FontWeight.w600,
+                        color: xi.text)),
+                const SizedBox(height: XiSpace.xs),
+                Text('聊着聊着记下的事，会按日子排在这里',
+                    textAlign: TextAlign.center,
+                    style:
+                        TextStyle(fontSize: XiType.bodySmall, color: xi.muted)),
+                const SizedBox(height: XiSpace.lg),
+                TidePillButton(
+                  label: '去记一件事',
+                  small: true,
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const MemoryPage()));
+                    if (mounted) _init();
+                  },
+                ),
+              ]),
+            )
+          else
+            for (final entry in groups.entries) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                    XiSpace.xs, XiSpace.sm, XiSpace.xs, XiSpace.sm),
+                child: Row(children: [
+                  Container(
+                    width: XiSpace.sm,
+                    height: XiSpace.sm,
+                    decoration: BoxDecoration(
+                        shape: BoxShape.circle, color: xi.primary),
+                  ),
+                  const SizedBox(width: XiSpace.sm),
+                  Text(entry.key,
+                      style: TextStyle(
+                          fontSize: XiType.label,
+                          fontWeight: FontWeight.w600,
+                          color: xi.muted)),
+                  const SizedBox(width: XiSpace.sm),
+                  Expanded(child: Divider(color: xi.line, height: 1)),
+                ]),
+              ),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+                child: Column(children: [
+                  for (var i = 0; i < entry.value.length; i++) ...[
+                    if (i > 0)
+                      Divider(
+                          height: 1,
+                          color: xi.line,
+                          indent: XiSpace.lg,
+                          endIndent: XiSpace.lg),
+                    _memoryRow(context, entry.value[i]),
+                  ],
+                ]),
+              ),
+              const SizedBox(height: XiSpace.sm),
+            ],
+        ],
       ),
     ));
   }
 
-  Widget _timelineItem(BuildContext context, Map<String, dynamic> m, bool last) {
+  Widget _memoryRow(BuildContext context, Map<String, dynamic> m) {
     final xi = context.xi;
-    final ts = _ts(m);
-    final text = (m['text'] ?? '').toString();
-    final cut = text.indexOf('\n');
-    final title = cut > 0 ? text.substring(0, cut) : (text.length > 18 ? '${text.substring(0, 18)}…' : text);
-    final quote = cut > 0 ? text.substring(cut + 1).trim() : '';
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            width: 26,
-            child: Column(
-              children: [
-                const SizedBox(height: 22),
-                Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: xi.primary,
-                    border: Border.all(color: xi.bg, width: 2),
-                  ),
-                ),
-                if (!last)
-                  Expanded(child: Container(width: 1.5, color: xi.line)),
-              ],
+    final text = (m['text'] ?? '').toString().trim();
+    // 列表只显示前两行，完整内容点开详情看，不再标题截断加引文重复一遍。
+    return InkWell(
+      onTap: () => _showDetail(m),
+      borderRadius: BorderRadius.circular(XiRadius.small),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+            horizontal: XiSpace.lg, vertical: XiSpace.md),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TideIconCircle(
+                child: Icon(Icons.auto_awesome_outlined,
+                    size: XiIconSize.xs, color: xi.primary)),
+            const SizedBox(width: XiSpace.md),
+            Expanded(
+              child: Text(text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: XiType.body, height: 1.45, color: xi.text)),
             ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12, bottom: 6, left: 2),
-                    child: Text(_dateLabel(ts),
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
-                  ),
-                  TideCard(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: TideIconCircle(
-                              child: Icon(Icons.auto_awesome, size: 14, color: xi.primary)),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(title,
-                                  style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: xi.text)),
-                              if (quote.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 3),
-                                  child: Text('“$quote”',
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          height: 1.4,
-                                          color: xi.muted)),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+            const SizedBox(width: XiSpace.sm),
+            Padding(
+              padding: const EdgeInsets.only(top: XiSpace.xs),
+              child: Icon(Icons.chevron_right_rounded,
+                  size: XiIconSize.md, color: xi.muted),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

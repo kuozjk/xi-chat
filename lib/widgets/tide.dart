@@ -36,18 +36,18 @@ class TideCard extends StatelessWidget {
                 end: Alignment.bottomRight,
                 colors: dark
                     ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
-                    : const [Color(0xE0FFFFFF), Color(0xB0FFFFFF)],
+                    : const [XiBrand.glassFillLight, Color(0xC4FFFFFF)],
               )
             : null,
         borderRadius: BorderRadius.circular(radius),
         border: outline
             ? Border.all(
-                color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF),
+                color: dark ? XiBrand.glassBorder : XiBrand.glassBorderLight,
                 width: 1)
             : null,
         boxShadow: [
           BoxShadow(
-            color: (dark ? Colors.black : const Color(0xFF0F3C48))
+            color: (dark ? Colors.black : XiBrand.deepSea3)
                 .withValues(alpha: dark ? 0.28 : 0.07),
             blurRadius: 16,
             offset: const Offset(0, 4),
@@ -127,7 +127,7 @@ class TidePillButton extends StatelessWidget {
     final h = small ? 32.0 : 44.0;
     final fg = danger
         ? xi.danger
-        : (primary ? Colors.white : xi.text);
+        : (primary ? xi.onMine : xi.text);
     final shape = StadiumBorder(
       side: primary ? BorderSide.none : BorderSide(color: xi.line),
     );
@@ -136,7 +136,7 @@ class TidePillButton extends StatelessWidget {
       style: TextStyle(fontSize: small ? 12 : 14, fontWeight: FontWeight.w600, color: fg),
     );
     if (primary) {
-      return SizedBox(
+      return Opacity(opacity: onTap == null ? 0.45 : 1, child: SizedBox(
         height: h,
         child: DecoratedBox(
           decoration: ShapeDecoration(
@@ -155,9 +155,9 @@ class TidePillButton extends StatelessWidget {
             ),
           ),
         ),
-      );
+      ));
     }
-    return SizedBox(
+    return Opacity(opacity: onTap == null ? 0.45 : 1, child: SizedBox(
       height: h,
       child: OutlinedButton(
         onPressed: onTap,
@@ -169,7 +169,7 @@ class TidePillButton extends StatelessWidget {
         ),
         child: child,
       ),
-    );
+    ));
   }
 }
 
@@ -200,6 +200,7 @@ class TideListTile extends StatelessWidget {
   final String? trailingText;
   final Widget? trailing;
   final VoidCallback? onTap;
+  final bool showChevron;
 
   const TideListTile({
     super.key,
@@ -209,6 +210,7 @@ class TideListTile extends StatelessWidget {
     this.trailingText,
     this.trailing,
     this.onTap,
+    this.showChevron = true,
   });
 
   @override
@@ -246,7 +248,7 @@ class TideListTile extends StatelessWidget {
                     style: TextStyle(fontSize: 12, color: xi.muted)),
               ),
             if (trailing != null) trailing!,
-            if (onTap != null)
+            if (onTap != null && showChevron)
               Icon(Icons.chevron_right, size: 18, color: xi.muted),
           ],
         ),
@@ -255,17 +257,21 @@ class TideListTile extends StatelessWidget {
   }
 }
 
-/// 胶囊标签（当前角色 / 模板名 / 状态）。
+/// 胶囊标签（当前角色 / 模板名 / 状态）。small 给弹窗里的附属信息用，
+/// 比标准档小一号，不抢标题和内容。
 class TideCapsuleTag extends StatelessWidget {
   final String label;
   final bool filled;
+  final bool small;
   final IconData? icon;
-  const TideCapsuleTag(this.label, {super.key, this.filled = false, this.icon});
+  const TideCapsuleTag(this.label,
+      {super.key, this.filled = false, this.small = false, this.icon});
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: EdgeInsets.symmetric(
+          horizontal: small ? XiSpace.sm : 10, vertical: small ? 2 : 4),
       decoration: BoxDecoration(
         gradient: filled ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
         color: filled ? null : xi.soft,
@@ -274,14 +280,16 @@ class TideCapsuleTag extends StatelessWidget {
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon != null) ...[
-          Icon(icon, size: 11, color: filled ? Colors.white : xi.primary),
+          Icon(icon,
+              size: small ? XiType.tiny : 11,
+              color: filled ? xi.onMine : xi.primary),
           const SizedBox(width: 4),
         ],
         Text(label,
             style: TextStyle(
-                fontSize: 11,
+                fontSize: small ? XiType.tiny : 11,
                 fontWeight: FontWeight.w600,
-                color: filled ? Colors.white : xi.primary)),
+                color: filled ? xi.onMine : xi.primary)),
       ]),
     );
   }

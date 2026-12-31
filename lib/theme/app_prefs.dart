@@ -24,7 +24,7 @@ class AppPrefs extends ChangeNotifier {
       case 'openai':
         return '自定义语音';
       default:
-        return '温柔版A';
+        return '自然声音';
     }
   }
   double _ttsSpeed = 1.0;

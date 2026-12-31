@@ -39,7 +39,7 @@ class TideMarkdown extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
           decoration: BoxDecoration(
             color: mine ? Colors.black26 : xi.soft,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(14),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -51,7 +51,7 @@ class TideMarkdown extends StatelessWidget {
                     b.lines.join('\n'),
                     style: TextStyle(
                       fontFamily: 'monospace',
-                      fontSize: 12.5,
+                      fontSize: 12,
                       height: 1.45,
                       color: mine ? xi.onMine : xi.text,
                     ),
@@ -69,7 +69,7 @@ class TideMarkdown extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(4),
                   child: Icon(Icons.copy_rounded,
-                      size: 15, color: mine ? Colors.white70 : xi.muted),
+                      size: 16, color: mine ? Colors.white70 : xi.muted),
                 ),
               ),
             ],

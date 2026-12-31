@@ -8,7 +8,7 @@ class ThemeController extends ChangeNotifier {
   static final ThemeController I = ThemeController._();
   ThemeController._();
 
-  ThemeMode _mode = ThemeMode.light;
+  ThemeMode _mode = ThemeMode.dark;
   ThemeMode get mode => _mode;
 
   File get _file => XiPaths.file('xi_theme.json');
@@ -16,12 +16,15 @@ class ThemeController extends ChangeNotifier {
   Future<void> load() async {
     try {
       final j = jsonDecode(await _file.readAsString()) as Map<String, dynamic>;
-      _mode = switch (j['mode']) {
-        'light' => ThemeMode.light,
-        'dark' => ThemeMode.dark,
-        'system' => ThemeMode.system,
-        _ => ThemeMode.light,
-      };
+      // B 套深色科技为默认：旧记录迁移一次到深色，
+      // 之后用户在外观页明确选的才保留（带 v3 标记）。
+      _mode = j['v'] == 3
+          ? switch (j['mode']) {
+              'dark' => ThemeMode.dark,
+              'system' => ThemeMode.system,
+              _ => ThemeMode.light,
+            }
+          : ThemeMode.dark;
       notifyListeners();
     } catch (_) {}
   }
@@ -35,7 +38,7 @@ class ThemeController extends ChangeNotifier {
         ThemeMode.dark => 'dark',
         _ => 'system',
       };
-      await _file.writeAsString(jsonEncode({'mode': name}));
+      await _file.writeAsString(jsonEncode({'mode': name, 'v': 3}));
     } catch (_) {}
   }
 }

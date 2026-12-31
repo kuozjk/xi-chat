@@ -1,6 +1,7 @@
 import '../widgets/tr_text.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../plugins/plugins_cache.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
@@ -13,140 +14,291 @@ class PluginsPage extends StatefulWidget {
 }
 
 class _PluginsPageState extends State<PluginsPage> {
-  bool _loading = true;
-  String _err = '';
   List<Map<String, dynamic>> _items = const [];
   List<Map<String, dynamic>> _skills = const [];
+  bool _online = false;
+  bool _checked = false;
   bool _busy = false;
+  final Set<String> _toggling = {};
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _init();
+  }
+
+  Future<void> _init() async {
+    final cache = await PluginsCache.load();
+    if (!mounted) return;
+    setState(() {
+      _items = _sortedPlugins(cache.plugins);
+      _skills = _sortedSkills(cache.skills);
+    });
+    await _load();
   }
 
   Future<void> _load() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     await XiAutoLogin.ensure();
-    try {
-      final j = await XiApi.I.plugins();
-      List<Map<String, dynamic>> skills = const [];
-      try {
-        final sj = await XiApi.I.skills();
-        skills = (sj['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-      } catch (_) {}
-      if (!mounted) return;
-      setState(() {
-        _items = (j['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        _skills = skills;
-        _loading = false;
-        _err = '';
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _err = '$e';
-        });
-      }
+    // 插件和技能各自拉：一个失败不拖垮另一个，失败的那份保留本机记录
+    List<Map<String, dynamic>>? plugins;
+    List<Map<String, dynamic>>? skills;
+    await Future.wait([
+      () async {
+        try {
+          final j = await XiApi.I.plugins();
+          plugins = _parse(j['items']);
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          final j = await XiApi.I.skills();
+          skills = _parse(j['items']);
+        } catch (_) {}
+      }(),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      if (plugins != null) _items = _sortedPlugins(plugins!);
+      if (skills != null) _skills = _sortedSkills(skills!);
+      _online = plugins != null;
+      _checked = true;
+      _busy = false;
+    });
+    if (plugins != null || skills != null) {
+      PluginsCache.save(plugins: _items, skills: _skills);
     }
   }
 
-  Future<void> _toggle(String name, bool enabled) async {
-    if (_busy) return;
-    setState(() => _busy = true);
+  List<Map<String, dynamic>> _parse(dynamic v) => (v as List? ?? const [])
+      .whereType<Map>()
+      .map((e) => Map<String, dynamic>.from(e))
+      .where((e) => (e['name'] ?? '').toString().isNotEmpty)
+      .toList();
+
+  // 同名只留一份；插件核心在前、开着的在前，再按名字排，不再乱序重复
+  List<Map<String, dynamic>> _sortedPlugins(List<Map<String, dynamic>> src) {
+    final seen = <String>{};
+    final out = [
+      for (final e in src)
+        if (seen.add((e['name'] ?? '').toString())) e,
+    ];
+    out.sort((a, b) {
+      final ca = a['protectedCore'] == true ? 0 : 1;
+      final cb = b['protectedCore'] == true ? 0 : 1;
+      if (ca != cb) return ca - cb;
+      final ea = a['enabled'] == true ? 0 : 1;
+      final eb = b['enabled'] == true ? 0 : 1;
+      if (ea != eb) return ea - eb;
+      return (a['name'] ?? '').toString().compareTo((b['name'] ?? '').toString());
+    });
+    return out;
+  }
+
+  List<Map<String, dynamic>> _sortedSkills(List<Map<String, dynamic>> src) {
+    final seen = <String>{};
+    final out = [
+      for (final e in src)
+        if (seen.add((e['name'] ?? '').toString())) e,
+    ];
+    out.sort((a, b) =>
+        (a['name'] ?? '').toString().compareTo((b['name'] ?? '').toString()));
+    return out;
+  }
+
+  Future<void> _toggle(Map<String, dynamic> p, bool enabled) async {
+    final name = (p['name'] ?? '').toString();
+    if (_toggling.contains(name)) return;
+    final before = p['enabled'] == true;
+    setState(() {
+      _toggling.add(name);
+      p['enabled'] = enabled;
+    });
     try {
       await XiApi.I.pluginToggle(name, enabled);
-      await _load();
+      PluginsCache.save(plugins: _items, skills: _skills);
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没改成：$e')));
-      }
+      if (!mounted) return;
+      setState(() => p['enabled'] = before);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              '没改成：${e is XiApiException ? e.message : '引擎还没连上'}')));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _toggling.remove(name));
     }
+  }
+
+  void _showSkill(Map<String, dynamic> sk) {
+    final desc = (sk['description'] ?? '').toString();
+    final when = (sk['whenToUse'] ?? '').toString();
+    showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.auto_awesome_outlined,
+        title: Text((sk['name'] ?? '').toString(),
+            overflow: TextOverflow.ellipsis),
+        content: Text([
+          if (desc.isNotEmpty) desc,
+          if (when.isNotEmpty) '什么时候用：$when',
+          '对话里会按需要自动调用，不用手动开关。',
+        ].join('\n\n')),
+        actions: [
+          TidePillButton(
+              label: '知道了', primary: false, onTap: () => Navigator.pop(ctx)),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
+    final enabled = _items.where((e) => e['enabled'] == true).length;
+    final offline = _checked && !_online;
+    return GlassRoot(
+        child: Scaffold(
       appBar: AppBar(title: const Text('插件与技能')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _err.isNotEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text('读不到：$_err', textAlign: TextAlign.center, style: TextStyle(color: xi.muted)),
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+            XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
+        children: [
+          // 头部只留：开着几个 + 技能几个 + 状态；离线才出现重试
+          TideCard(
+            padding: const EdgeInsets.all(XiSpace.lg),
+            child: Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    TideSectionTitle('插件', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-                    for (final p in _items)
-                      TideCard(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: EdgeInsets.zero,
-                        child: SwitchListTile(
-                          title: Text((p['name'] ?? '').toString()),
-                          subtitle: Text(
-                            [
-                              (p['version'] ?? '').toString(),
-                              if (p['official'] == true) '官方',
-                            ].where((s) => s.isNotEmpty).join(' · '),
-                            style: TextStyle(fontSize: 12, color: xi.muted),
-                          ),
-                          value: p['enabled'] == true,
-                          onChanged: p['protectedCore'] == true || _busy
-                              ? null
-                              : (v) => _toggle((p['name'] ?? '').toString(), v),
-                        ),
-                      ),
-                    if (_skills.isNotEmpty) ...[
-                      TideSectionTitle('技能（${_skills.length}）', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-                      for (final sk in _skills)
-                        TideCard(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: TideListTile(
-                            leading: TideIconCircle(
-                                child: Icon(Icons.auto_awesome_outlined,
-                                    size: 16, color: xi.primary)),
-                            title: (sk['name'] ?? '').toString(),
-                            subtitle: [
-                              (sk['description'] ?? '').toString(),
-                              (sk['whenToUse'] ?? '').toString(),
-                            ].where((t) => t.isNotEmpty).join(' · '),
-                            onTap: () => showGlassDialog<void>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                title: Text((sk['name'] ?? '').toString()),
-                                content: Text([
-                                  (sk['description'] ?? '').toString(),
-                                  if ((sk['whenToUse'] ?? '').toString().isNotEmpty)
-                                    '什么时候用：${sk['whenToUse']}',
-                                  '技能会在对话里按需要自动调用，不用手动开关。',
-                                ].where((t) => t.isNotEmpty).join('\n\n')),
-                                actions: [
-                                  FilledButton(
-                                      onPressed: () => Navigator.pop(ctx),
-                                      child: const Text('知道了')),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+                    Text(
+                      _items.isEmpty && _skills.isEmpty
+                          ? '还没有插件和技能'
+                          : '插件开着 $enabled/${_items.length} · 技能 ${_skills.length} 个',
+                      style: TextStyle(
+                          fontSize: XiType.emphasis,
+                          fontWeight: FontWeight.w600,
+                          color: xi.text),
+                    ),
+                    const SizedBox(height: XiSpace.xs),
+                    Text(
+                      offline ? '离线先看本机记录，连上才能开关' : '技能在对话里自动调用',
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted),
+                    ),
                   ],
                 ),
+              ),
+              const SizedBox(width: XiSpace.md),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  TideCapsuleTag(
+                      !_checked
+                          ? '确认中'
+                          : _online
+                              ? '已连接'
+                              : '离线 · 本机记录',
+                      filled: _online),
+                  if (offline) ...[
+                    const SizedBox(height: XiSpace.sm),
+                    TidePillButton(
+                        label: _busy ? '重试中…' : '重试',
+                        small: true,
+                        primary: false,
+                        onTap: _busy ? null : _load),
+                  ],
+                ],
+              ),
+            ]),
+          ),
+          TideSectionTitle('插件',
+              padding: const EdgeInsets.fromLTRB(
+                  XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),
+          _group(
+            xi,
+            emptyText: offline ? '本机还没有插件记录' : '还没有插件',
+            rows: [for (final p in _items) _pluginRow(xi, p)],
+          ),
+          TideSectionTitle('技能',
+              padding: const EdgeInsets.fromLTRB(
+                  XiSpace.sm, XiSpace.lg, XiSpace.sm, XiSpace.sm)),
+          _group(
+            xi,
+            emptyText: offline ? '本机还没有技能记录' : '还没有技能',
+            rows: [for (final sk in _skills) _skillRow(xi, sk)],
+          ),
+        ],
+      ),
     ));
+  }
+
+  // 一张分组卡细分隔线，不再每行一张卡碎成一堆
+  Widget _group(XiPalette xi,
+      {required String emptyText, required List<Widget> rows}) {
+    if (rows.isEmpty) {
+      return TideCard(
+        padding: const EdgeInsets.symmetric(
+            horizontal: XiSpace.xl, vertical: XiSpace.xl),
+        child: Text(emptyText,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: XiType.bodySmall, color: xi.muted)),
+      );
+    }
+    return TideCard(
+      padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+      child: Column(children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0)
+            Divider(
+                height: 1,
+                indent: XiSpace.lg + 34 + XiSpace.md,
+                endIndent: XiSpace.lg),
+          rows[i],
+        ],
+      ]),
+    );
+  }
+
+  Widget _pluginRow(XiPalette xi, Map<String, dynamic> p) {
+    final name = (p['name'] ?? '').toString();
+    final core = p['protectedCore'] == true;
+    final subtitle = [
+      (p['version'] ?? '').toString(),
+      if (p['official'] == true) '官方',
+      if (core) '核心组件，不能关',
+    ].where((s) => s.isNotEmpty).join(' · ');
+    return TideListTile(
+      leading: TideIconCircle(
+        child: Icon(Icons.extension_outlined,
+            size: XiIconSize.sm, color: xi.primary),
+      ),
+      title: name,
+      subtitle: subtitle.isEmpty ? null : subtitle,
+      showChevron: false,
+      // 核心组件和离线时压暗不可点，不再点一个必失败的开关
+      trailing: Opacity(
+        opacity: core || !_online ? 0.45 : 1,
+        child: Switch(
+          value: p['enabled'] == true,
+          onChanged: core || !_online || _toggling.contains(name)
+              ? null
+              : (v) => _toggle(p, v),
+        ),
+      ),
+    );
+  }
+
+  Widget _skillRow(XiPalette xi, Map<String, dynamic> sk) {
+    return TideListTile(
+      leading: TideIconCircle(
+        child: Icon(Icons.auto_awesome_outlined,
+            size: XiIconSize.sm, color: xi.accent),
+      ),
+      title: (sk['name'] ?? '').toString(),
+      // 列表只放说明，什么时候用进详情，不再两处重复一遍
+      subtitle: (sk['description'] ?? '').toString(),
+      onTap: () => _showSkill(sk),
+    );
   }
 }

@@ -6,7 +6,7 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 
-/// 通知设置：分类开关、权限、试听自己的音效。
+/// 通知设置：权限状态、三类提醒（开关+试听合一行）、免打扰。
 class NotificationPage extends StatefulWidget {
   const NotificationPage({super.key});
 
@@ -15,7 +15,7 @@ class NotificationPage extends StatefulWidget {
 }
 
 class _NotificationPageState extends State<NotificationPage> {
-  bool _perm = true;
+  bool? _perm; // null=确认中，不假报已允许
 
   @override
   void initState() {
@@ -24,10 +24,13 @@ class _NotificationPageState extends State<NotificationPage> {
   }
 
   Future<void> _checkPerm() async {
-    try {
-      final ok = await XiNotify.request();
-      if (mounted) setState(() => _perm = ok);
-    } catch (_) {}
+    final ok = await XiNotify.check();
+    if (mounted) setState(() => _perm = ok);
+  }
+
+  Future<void> _requestPerm() async {
+    final ok = await XiNotify.request();
+    if (mounted) setState(() => _perm = ok);
   }
 
   Future<void> _try(String name, String label) async {
@@ -38,159 +41,263 @@ class _NotificationPageState extends State<NotificationPage> {
     }
   }
 
+  String _hh(int h) => '${h.toString().padLeft(2, '0')}:00';
+
+  Future<void> _pickHour(String title, int current, ValueChanged<int> onPick) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final xi = ctx.xi;
+        return XiDialog(
+          icon: Icons.schedule_rounded,
+          title: Text(title),
+          content: Wrap(
+            spacing: XiSpace.sm,
+            runSpacing: XiSpace.sm,
+            children: [
+              for (var h = 0; h < 24; h++)
+                GestureDetector(
+                  onTap: () {
+                    onPick(h);
+                    Navigator.pop(ctx);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      gradient: h == current
+                          ? LinearGradient(colors: [xi.primary, xi.accent])
+                          : null,
+                      color: h == current ? null : xi.soft,
+                      borderRadius: BorderRadius.circular(XiRadius.capsule),
+                      border: h == current
+                          ? null
+                          : Border.all(color: xi.line, width: 0.7),
+                    ),
+                    child: Text(_hh(h),
+                        style: TextStyle(
+                            fontSize: XiType.label,
+                            fontWeight: FontWeight.w600,
+                            color: h == current ? xi.onMine : xi.text)),
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _row({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String effect,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+      child: Row(
+        children: [
+          TideIconCircle(child: Icon(icon, size: XiIconSize.sm)),
+          const SizedBox(width: XiSpace.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: TextStyle(
+                        fontSize: XiType.body,
+                        fontWeight: FontWeight.w500,
+                        color: xi.text)),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(subtitle,
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                ),
+              ],
+            ),
+          ),
+          TidePillButton(
+              label: '试听',
+              small: true,
+              primary: false,
+              onTap: () => _try(effect, title)),
+          Switch(value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+
+  Widget _divider() {
+    final xi = context.xi;
+    return Divider(height: 1, color: xi.line, indent: 58, endIndent: 14);
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
+    return GlassRoot(
+        child: Scaffold(
       appBar: AppBar(title: const Text('通知')),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
         builder: (context, _) {
           final p = AppPrefs.I;
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: const EdgeInsets.fromLTRB(
+                XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
             children: [
-              TideSectionTitle('通知权限', padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
               TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: TideListTile(
-                  leading: TideIconCircle(child: Icon(Icons.notifications_active_outlined, size: 16)),
-                  title: '系统通知权限',
-                  subtitle: _perm ? '已允许' : '没允许：收不到通知栏提醒',
-                  trailingText: _perm ? '' : '去开启',
-                  onTap: () async {
-                    final ok = await XiNotify.request();
-                    if (mounted) setState(() => _perm = ok);
-                  },
-                ),
-              ),
-              TideSectionTitle('提醒哪几类', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
                   children: [
-                    SwitchListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                      title: const Text('新消息', style: TextStyle(fontSize: 14)),
-                      subtitle: Text('角色回复你、主动找你', style: TextStyle(fontSize: 11, color: xi.muted)),
-                      value: p.notifyNew,
-                      onChanged: (v) => p.setNotifyNew(v),
-                    ),
-                    Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
-                    SwitchListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                      title: const Text('需要你点头', style: TextStyle(fontSize: 14)),
-                      subtitle: Text('审批/受阻提醒', style: TextStyle(fontSize: 11, color: xi.muted)),
-                      value: p.notifyAlert,
-                      onChanged: (v) => p.setNotifyAlert(v),
-                    ),
-                    Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
-                    SwitchListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                      title: const Text('生活提醒', style: TextStyle(fontSize: 14)),
-                      subtitle: Text('约定、纪念日、到点提醒', style: TextStyle(fontSize: 11, color: xi.muted)),
-                      value: p.notifyRemind,
-                      onChanged: (v) => p.setNotifyRemind(v),
-                    ),
-                  ],
-                ),
-              ),
-              TideSectionTitle('自己的音效', padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    TideListTile(
-                      leading: TideIconCircle(child: Icon(Icons.chat_bubble_outline, size: 16)),
-                      title: '新消息',
-                      subtitle: '柔和三音轻铃',
-                      trailingText: '试听',
-                      onTap: () => _try('msg', '新消息'),
-                    ),
-                    Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
-                    TideListTile(
-                      leading: TideIconCircle(child: Icon(Icons.front_hand_outlined, size: 16)),
-                      title: '需要你点头',
-                      subtitle: '木质轻敲两下',
-                      trailingText: '试听',
-                      onTap: () => _try('approval', '需要你点头'),
-                    ),
-                    Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
-                    TideListTile(
-                      leading: TideIconCircle(child: Icon(Icons.alarm_rounded, size: 16)),
-                      title: '生活提醒',
-                      subtitle: '潮汐铃',
-                      trailingText: '试听',
-                      onTap: () => _try('remind', '生活提醒'),
-                    ),
-                  ],
-                ),
-              ),
-              TideSectionTitle('免打扰', padding: const EdgeInsets.fromLTRB(8, 12, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  children: [
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.do_not_disturb_on_outlined,
-                              size: 16, color: xi.primary)),
-                      title: '免打扰时段',
-                      subtitle: '这段时间不弹新消息和生活提醒',
-                      trailing: Switch(
-                        value: p.dndOn,
-                        onChanged: (v) {
-                          p.setDndOn(v);
-                          setState(() {});
-                        },
-                      ),
-                      onTap: () => p.setDndOn(!p.dndOn),
-                    ),
-                    Divider(height: 1, color: xi.line, indent: 58, endIndent: 14),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
-                      child: Row(
+                    TideIconCircle(
+                        child: Icon(Icons.notifications_active_outlined,
+                            size: XiIconSize.sm)),
+                    const SizedBox(width: XiSpace.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('从', style: TextStyle(fontSize: 13, color: xi.text)),
-                          const SizedBox(width: 8),
-                          DropdownButton<int>(
-                            value: p.dndStart,
-                            underline: const SizedBox.shrink(),
-                            items: [
-                              for (var h = 0; h < 24; h++)
-                                DropdownMenuItem(
-                                    value: h,
-                                    child: Text('${h.toString().padLeft(2, '0')}:00',
-                                        style: const TextStyle(fontSize: 12))),
-                            ],
-                            onChanged: (v) => p.setDndStart(v ?? 23),
-                          ),
-                          const SizedBox(width: 12),
-                          Text('到', style: TextStyle(fontSize: 13, color: xi.text)),
-                          const SizedBox(width: 8),
-                          DropdownButton<int>(
-                            value: p.dndEnd,
-                            underline: const SizedBox.shrink(),
-                            items: [
-                              for (var h = 0; h < 24; h++)
-                                DropdownMenuItem(
-                                    value: h,
-                                    child: Text('${h.toString().padLeft(2, '0')}:00',
-                                        style: const TextStyle(fontSize: 12))),
-                            ],
-                            onChanged: (v) => p.setDndEnd(v ?? 7),
+                          Text('系统通知',
+                              style: TextStyle(
+                                  fontSize: XiType.body,
+                                  fontWeight: FontWeight.w500,
+                                  color: xi.text)),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                                _perm == null
+                                    ? '正在确认权限'
+                                    : _perm!
+                                        ? '通知栏提醒已开启'
+                                        : '没允许，收不到通知栏提醒',
+                                style: TextStyle(
+                                    fontSize: XiType.caption, color: xi.muted)),
                           ),
                         ],
                       ),
                     ),
+                    if (_perm == false)
+                      TidePillButton(
+                          label: '去开启', small: true, onTap: _requestPerm)
+                    else
+                      TideCapsuleTag(_perm == null ? '确认中' : '已允许',
+                          filled: _perm == true),
                   ],
                 ),
               ),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text('这些音效都是自己做的，全部走本机通知渠道，不联网。',
-                    style: TextStyle(fontSize: 12, color: xi.muted)),
+              const TideSectionTitle('提醒',
+                  padding: EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    _row(
+                      icon: Icons.chat_bubble_outline,
+                      title: '新消息',
+                      subtitle: '回复和主动找你 · 轻铃',
+                      effect: 'msg',
+                      value: p.notifyNew,
+                      onChanged: p.setNotifyNew,
+                    ),
+                    _divider(),
+                    _row(
+                      icon: Icons.front_hand_outlined,
+                      title: '需要你点头',
+                      subtitle: '审批、受阻 · 轻敲两下',
+                      effect: 'approval',
+                      value: p.notifyAlert,
+                      onChanged: p.setNotifyAlert,
+                    ),
+                    _divider(),
+                    _row(
+                      icon: Icons.alarm_rounded,
+                      title: '生活提醒',
+                      subtitle: '约定、纪念日 · 潮汐铃',
+                      effect: 'remind',
+                      value: p.notifyRemind,
+                      onChanged: p.setNotifyRemind,
+                    ),
+                  ],
+                ),
+              ),
+              const TideSectionTitle('免打扰',
+                  padding: EdgeInsets.fromLTRB(8, 14, 8, 6)),
+              TideCard(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+                      child: Row(
+                        children: [
+                          TideIconCircle(
+                              child: Icon(Icons.do_not_disturb_on_outlined,
+                                  size: XiIconSize.sm)),
+                          const SizedBox(width: XiSpace.md),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('免打扰时段',
+                                    style: TextStyle(
+                                        fontSize: XiType.body,
+                                        fontWeight: FontWeight.w500,
+                                        color: xi.text)),
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text('这段时间不弹新消息和生活提醒',
+                                      style: TextStyle(
+                                          fontSize: XiType.caption,
+                                          color: xi.muted)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Switch(value: p.dndOn, onChanged: p.setDndOn),
+                        ],
+                      ),
+                    ),
+                    if (p.dndOn) ...[
+                      _divider(),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                        child: Row(
+                          children: [
+                            TidePillButton(
+                                label: '从 ${_hh(p.dndStart)}',
+                                small: true,
+                                primary: false,
+                                onTap: () => _pickHour(
+                                    '免打扰从几点开始', p.dndStart, p.setDndStart)),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: XiSpace.sm),
+                              child: Icon(Icons.arrow_forward_rounded,
+                                  size: XiIconSize.sm, color: xi.muted),
+                            ),
+                            TidePillButton(
+                                label: '到 ${_hh(p.dndEnd)}',
+                                small: true,
+                                primary: false,
+                                onTap: () => _pickHour(
+                                    '免打扰到几点结束', p.dndEnd, p.setDndEnd)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ],
           );

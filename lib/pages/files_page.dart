@@ -1,6 +1,7 @@
 import '../widgets/tr_text.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
+import '../files/files_cache.dart';
 import '../picker/xi_picker.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -14,113 +15,188 @@ class FilesPage extends StatefulWidget {
 }
 
 class _FilesPageState extends State<FilesPage> {
-  final List<String> _stack = [''];
-  bool _loading = true;
-  String _err = '';
-  String _current = '';
+  // 目录栈：每层记请求路径 + 显示名，面包屑只显示名字不露完整路径
+  final List<({String path, String name})> _stack = [(path: '', name: '工作区')];
+  Map<String, List<Map<String, dynamic>>> _cache = {};
   List<Map<String, dynamic>> _items = const [];
+  bool _online = false;
+  bool _checked = false;
+  bool _busy = false;
+  bool _acting = false;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _init();
+  }
+
+  Future<void> _init() async {
+    _cache = await FilesCache.load();
+    if (!mounted) return;
+    setState(() => _items = _sorted(_cache[_stack.last.path] ?? const []));
+    await _load();
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    if (_busy) return;
+    setState(() => _busy = true);
     await XiAutoLogin.ensure();
     try {
-      final j = await XiApi.I.files(_stack.last);
+      final j = await XiApi.I.files(_stack.last.path);
       if (!mounted) return;
+      final items = (j['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      final sorted = _sorted(items);
+      _cache[_stack.last.path] = sorted;
+      FilesCache.save(_cache);
       setState(() {
-        _current = (j['path'] ?? '').toString();
-        _items = (j['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        _loading = false;
-        _err = '';
+        _items = sorted;
+        _online = true;
+        _checked = true;
       });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _err = '$e';
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _online = false;
+        _checked = true;
+        _items = _sorted(_cache[_stack.last.path] ?? const []);
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  // 文件夹在前、同类按名字排；同路径只留一份，列表不再乱序重复
+  List<Map<String, dynamic>> _sorted(List<Map<String, dynamic>> src) {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final e in src) {
+      final key = '${e['type']}:${e['path'] ?? e['name']}';
+      if (seen.add(key)) out.add(e);
+    }
+    out.sort((a, b) {
+      final da = a['type'] == 'dir' ? 0 : 1;
+      final db = b['type'] == 'dir' ? 0 : 1;
+      if (da != db) return da - db;
+      return (a['name'] ?? '').toString().compareTo((b['name'] ?? '').toString());
+    });
+    return out;
   }
 
   void _enter(Map<String, dynamic> item) {
     final type = (item['type'] ?? '').toString();
     final path = (item['path'] ?? '').toString();
     if (type == 'dir') {
-      _stack.add(path);
+      _stack.add((path: path, name: (item['name'] ?? '').toString()));
+      setState(() => _items = _sorted(_cache[path] ?? const []));
       _load();
     } else {
-      _open(path, (item['name'] ?? '').toString());
+      _open(path, (item['name'] ?? '').toString(), item['size']);
     }
   }
 
   void _up() {
-    if (_stack.length > 1) {
-      _stack.removeLast();
-      _load();
-    }
+    if (_stack.length <= 1) return;
+    _stack.removeLast();
+    setState(() => _items = _sorted(_cache[_stack.last.path] ?? const []));
+    _load();
   }
 
-  Future<void> _open(String path, String name) async {
+  Future<void> _open(String path, String name, dynamic size) async {
+    if (_acting) return;
+    if (!_online) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('离线看不了文件内容，连上引擎再点')));
+      return;
+    }
+    setState(() => _acting = true);
     try {
       final j = await XiApi.I.file(path);
       if (!mounted) return;
       final content = j['content'];
+      // 尾部空行不占高度，内容少时框不显空；全空白按没有内容处理
+      final text = content is String ? content.trimRight() : null;
       await showGlassDialog<void>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => XiDialog(
+          icon: Icons.description_outlined,
           title: Text(name, overflow: TextOverflow.ellipsis),
-          content: SizedBox(
-            width: double.maxFinite,
-            height: 360,
-            child: content is String
-                ? SingleChildScrollView(
-                    child: SelectableText(content, style: const TextStyle(fontSize: 12, height: 1.4)))
-                : Center(child: Text(j['binary'] == true ? '这是二进制文件或太大了，这里看不了' : '没有内容',
-                    style: const TextStyle(fontSize: 13))),
+          // 内容放内嵌卡里贴合文字高度；大小是附属信息，用小胶囊不抢眼
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TideCapsuleTag(
+                  text != null && text.isNotEmpty
+                      ? '文本 · ${_size(size)}'
+                      : _size(size),
+                  small: true),
+              const SizedBox(height: XiSpace.sm),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                    horizontal: XiSpace.md, vertical: XiSpace.sm),
+                decoration: BoxDecoration(
+                  color: context.xi.soft,
+                  borderRadius: BorderRadius.circular(XiRadius.bubble),
+                  border: Border.all(color: context.xi.line),
+                ),
+                child: text != null && text.isNotEmpty
+                    ? SelectableText(text,
+                        style: TextStyle(
+                            fontSize: XiType.bodySmall,
+                            height: 1.5,
+                            color: context.xi.text))
+                    : Text(
+                        j['binary'] == true
+                            ? '这是二进制文件或太大了，这里看不了'
+                            : '没有内容',
+                        style: TextStyle(
+                            fontSize: XiType.bodySmall,
+                            color: context.xi.muted)),
+              ),
+            ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关')),
+            TidePillButton(
+                label: '关闭', primary: false, onTap: () => Navigator.pop(ctx)),
           ],
         ),
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('打不开：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                '打不开：${e is XiApiException ? e.message : '引擎还没连上'}')));
       }
+    } finally {
+      if (mounted) setState(() => _acting = false);
     }
   }
 
   Future<void> _upload() async {
-    if (_current.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('先点进一个文件夹再传')));
-      return;
-    }
+    if (_acting) return;
     final f = await XiPicker.pick('file');
     if (f == null || !mounted) return;
+    setState(() => _acting = true);
     final name = (f['name'] ?? 'file').toString();
     final b64 = (f['base64'] ?? '').toString();
     try {
-      await XiApi.I.filesUpload(_current, name, b64);
+      await XiApi.I.filesUpload(_stack.last.path, name, b64);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('传上去了：$name')));
       await _load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没传上：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                '没传上：${e is XiApiException ? e.message : '引擎还没连上'}')));
       }
+    } finally {
+      if (mounted) setState(() => _acting = false);
     }
   }
 
@@ -134,66 +210,151 @@ class _FilesPageState extends State<FilesPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(child: Scaffold(
-      appBar: AppBar(
-        title: const Text('文件'),
-        actions: [
-          if (_stack.length > 1)
-            IconButton(onPressed: _up, icon: const Icon(Icons.arrow_upward_rounded), tooltip: '上一级'),
-          IconButton(onPressed: _upload, icon: const Icon(Icons.upload_file_outlined), tooltip: '传文件到这个文件夹'),
-          IconButton(onPressed: _load, icon: const Icon(Icons.refresh)),
-        ],
-      ),
-      body: Column(
+    final inFolder = _stack.length > 1;
+    final dirs = _items.where((e) => e['type'] == 'dir').length;
+    final files = _items.length - dirs;
+    final offline = _checked && !_online;
+    final hasActions = inFolder || offline;
+    return GlassRoot(
+        child: Scaffold(
+      appBar: AppBar(title: const Text('文件')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(
+            XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
         children: [
-          Container(
-            width: double.infinity,
-            color: xi.soft,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            child: Text(_current.isEmpty ? '工作区' : _current,
-                maxLines: 1, overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: xi.muted)),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _err.isNotEmpty
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text('读不到：$_err', textAlign: TextAlign.center, style: TextStyle(color: xi.muted)),
+          // 头部只留：当前位置 + 项数 + 状态；动作有才出现，不再大卡堆说明
+          TideCard(
+            padding: const EdgeInsets.all(XiSpace.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          inFolder
+                              ? _stack.map((e) => e.name).join(' / ')
+                              : '工作区',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: XiType.emphasis,
+                              fontWeight: FontWeight.w600,
+                              color: xi.text),
                         ),
-                      )
-                    : _items.isEmpty
-                        ? Center(child: Text('这个文件夹空的', style: TextStyle(color: xi.muted)))
-                        : ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                            itemCount: _items.length,
-                            itemBuilder: (_, i) {
-                              final it = _items[i];
-                              final isDir = (it['type'] ?? '') == 'dir';
-                              return TideCard(
-                                margin: const EdgeInsets.only(bottom: 8),
-                                padding: const EdgeInsets.symmetric(vertical: 2),
-                                child: TideListTile(
-                                  leading: TideIconCircle(
-                                    child: Icon(
-                                        isDir
-                                            ? Icons.folder_outlined
-                                            : Icons.insert_drive_file_outlined,
-                                        size: 16,
-                                        color: isDir ? xi.accent : xi.primary),
-                                  ),
-                                  title: (it['name'] ?? '').toString(),
-                                  subtitle: isDir ? null : _size(it['size']),
-                                  onTap: () => _enter(it),
-                                ),
-                              );
-                            },
-                          ),
+                        const SizedBox(height: XiSpace.xs),
+                        Text(
+                          _items.isEmpty
+                              ? '还没有文件'
+                              : [
+                                  if (dirs > 0) '$dirs 个文件夹',
+                                  if (files > 0) '$files 个文件',
+                                ].join(' · '),
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: XiSpace.md),
+                  TideCapsuleTag(
+                      !_checked
+                          ? '确认中'
+                          : _online
+                              ? '已连接'
+                              : '离线 · 本机记录',
+                      filled: _online),
+                ]),
+                if (hasActions) ...[
+                  const SizedBox(height: XiSpace.md),
+                  Row(children: [
+                    if (inFolder) ...[
+                      TidePillButton(
+                          label: '上一级',
+                          small: true,
+                          primary: false,
+                          onTap: _busy ? null : _up),
+                      const SizedBox(width: XiSpace.sm),
+                      TidePillButton(
+                        label: _acting ? '传着…' : '传文件',
+                        small: true,
+                        onTap: _online && !_acting ? _upload : null,
+                      ),
+                    ],
+                    if (offline) ...[
+                      if (inFolder) const SizedBox(width: XiSpace.sm),
+                      TidePillButton(
+                          label: _busy ? '重试中…' : '重试',
+                          small: true,
+                          primary: false,
+                          onTap: _busy ? null : _load),
+                    ],
+                  ]),
+                ],
+              ],
+            ),
           ),
+          const SizedBox(height: XiSpace.md),
+          if (_items.isEmpty)
+            TideCard(
+              padding: const EdgeInsets.symmetric(
+                  horizontal: XiSpace.xl, vertical: XiSpace.xxl),
+              child: Column(children: [
+                Icon(Icons.folder_open_outlined,
+                    size: XiIconSize.xl, color: xi.muted),
+                const SizedBox(height: XiSpace.sm),
+                Text(
+                  offline ? '本机还没有这个文件夹的记录' : '这个文件夹空的',
+                  textAlign: TextAlign.center,
+                  style:
+                      TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
+                ),
+                if (inFolder && _online) ...[
+                  const SizedBox(height: XiSpace.md),
+                  TidePillButton(
+                      label: '传个文件进来',
+                      small: true,
+                      onTap: _acting ? null : _upload),
+                ],
+              ]),
+            )
+          else
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+              child: Column(
+                children: [
+                  for (var i = 0; i < _items.length; i++) ...[
+                    if (i > 0)
+                      Divider(
+                          height: 1,
+                          indent: XiSpace.lg + 34 + XiSpace.md,
+                          endIndent: XiSpace.lg),
+                    _row(xi, _items[i]),
+                  ],
+                ],
+              ),
+            ),
         ],
       ),
     ));
+  }
+
+  Widget _row(XiPalette xi, Map<String, dynamic> it) {
+    final isDir = (it['type'] ?? '') == 'dir';
+    return TideListTile(
+      leading: TideIconCircle(
+        child: Icon(
+            isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+            size: XiIconSize.sm,
+            color: isDir ? xi.accent : xi.primary),
+      ),
+      title: (it['name'] ?? '').toString(),
+      // 文件夹图标+箭头已说明，不再写一遍「文件夹」；文件大小放右侧
+      trailingText: isDir ? null : _size(it['size']),
+      showChevron: isDir,
+      onTap: _acting ? null : () => _enter(it),
+    );
   }
 }

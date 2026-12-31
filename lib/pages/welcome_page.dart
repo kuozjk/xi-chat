@@ -50,7 +50,7 @@ class _WelcomePageState extends State<WelcomePage> {
     if (t.adultOnly) {
       final ok = await showGlassDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
+        builder: (ctx) => XiDialog(
           title: const Text('确认一下'),
           content: const Text('这个模板是伴侶向的内容，只适合成年人。确认你已经成年并愿意继续吗？'),
           actions: [
@@ -197,7 +197,7 @@ class _WelcomePageState extends State<WelcomePage> {
             ),
             const Spacer(),
             Text(t.relation, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: xi.text)),
-            const SizedBox(height: 3),
+            const SizedBox(height: 4),
             Text(t.desc, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: xi.muted)),
           ],
         ),
@@ -228,7 +228,7 @@ class _WelcomePageState extends State<WelcomePage> {
                   style: TextStyle(
                       fontSize: 13,
                       fontWeight: o.$1 == selected ? FontWeight.w600 : FontWeight.w400,
-                      color: o.$1 == selected ? Colors.white : xi.text)),
+                      color: o.$1 == selected ? xi.onMine : xi.text)),
             ),
           ),
       ],
@@ -335,7 +335,7 @@ class _WelcomePageState extends State<WelcomePage> {
             ),
           ),
           const SizedBox(height: 12),
-          Text('跳过也没关系，之后在 设置 → 账号 / 模型 里配。',
+          Text('跳过也没关系，之后在 设置 → 模型 里配。',
               style: TextStyle(fontSize: 12, color: xi.muted)),
         ],
       );
@@ -384,7 +384,7 @@ class _WelcomePageState extends State<WelcomePage> {
                       style: TextStyle(
                           fontSize: 13,
                           fontWeight: i == _perm ? FontWeight.w600 : FontWeight.w400,
-                          color: i == _perm ? Colors.white : xi.text)),
+                          color: i == _perm ? xi.onMine : xi.text)),
                 ),
               ),
           ],

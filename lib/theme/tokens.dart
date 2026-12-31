@@ -43,18 +43,19 @@ class XiPalette extends ThemeExtension<XiPalette> {
     soft: Color(0xFFEAF1F7),
   );
 
+  // B 套深色科技毛玻璃：深海底 + 青蓝辉光 + 薄荷点缀
   static const dark = XiPalette(
-    bg: Color(0xFF0B2029),
-    surface: Color(0x2EFFFFFF),
-    primary: Color(0xFF57C7D8),
-    accent: Color(0xFF2E9FB5),
-    text: Color(0xFFE8F5F7),
-    muted: Color(0xFF8FB3BD),
-    line: Color(0x33FFFFFF),
+    bg: Color(0xFF071826),
+    surface: Color(0x1FFFFFFF),
+    primary: Color(0xFF3EC6E0),
+    accent: Color(0xFF3ED6A5),
+    text: Color(0xFFF2F7FC),
+    muted: Color(0xFF9FB4C8),
+    line: Color(0x1FFFFFFF),
     danger: Color(0xFFF08C84),
-    mine: Color(0xFF1F6C7C),
-    onMine: Colors.white,
-    soft: Color(0x2457C7D8),
+    mine: Color(0xFF1E6E8C),
+    onMine: Color(0xFF06202E),
+    soft: Color(0x263EC6E0),
   );
 
   @override
@@ -116,11 +117,76 @@ class XiMotion {
   static const curve = Curves.easeOutCubic;
 }
 
+/// 全应用唯一圆角阶梯：卡片 30 / 弹层 28 / 内嵌面 24 / 气泡与菜单 20 /
+/// 小块 14 / 胶囊 999。页面里不许再写阶梯外的值。
 class XiRadius {
+  static const card = 30.0;
+  static const sheet = 28.0;
+  static const inner = 24.0;
   static const bubble = 20.0;
+  static const small = 14.0;
   static const control = 999.0;
-  static const card = 24.0;
   static const capsule = 999.0;
+}
+
+/// 间距阶梯（2 的倍数）：4/6/8/10/12/14/16/18/20/24/28。
+class XiSpace {
+  static const xs = 4.0;
+  static const sm = 8.0;
+  static const md = 12.0;
+  static const lg = 16.0;
+  static const xl = 20.0;
+  static const xxl = 24.0;
+  static const page = 20.0; // 页面左右边距
+}
+
+/// 字号阶梯：10/11/12/13/14/15/16/17/18/20/22/24/26。
+/// 11 辅助小字，12 标签，13 正文小，14 正文，15 强调，17 弹窗标题，26 页标题。
+class XiType {
+  static const tiny = 10.0;
+  static const caption = 11.0;
+  static const label = 12.0;
+  static const bodySmall = 13.0;
+  static const body = 14.0;
+  static const emphasis = 15.0;
+  static const title = 17.0;
+  static const pageTitle = 26.0;
+}
+
+/// 图标尺寸阶梯：14/16/18/20/22/26。
+class XiIconSize {
+  static const xs = 14.0;
+  static const sm = 16.0;
+  static const md = 18.0;
+  static const lg = 20.0;
+  static const xl = 22.0;
+}
+
+/// 品牌色唯一出处。深色科技 B：深海底 + 青蓝 + 薄荷。
+/// 页面/组件不许再写裸 hex，一律引用这里或 context.xi。
+class XiBrand {
+  static const cyan = Color(0xFF3EC6E0); // 主色（深色）
+  static const mint = Color(0xFF3ED6A5); // 点缀/在线/成功
+  static const deepSea = Color(0xFF071826); // 深色底
+  static const deepSea2 = Color(0xFF0A1E33); // 深色弹层底
+  static const deepSea3 = Color(0xFF06121F); // 深色最深/遮罩
+  static const onCyan = Color(0xFF06202E); // 青蓝面上的字
+  static const mist = Color(0xFFF2F7FC); // 深色主字
+  static const mist2 = Color(0xFFD3F0F5); // 深色卡上次字
+  static const mist3 = Color(0xFF9FB4C8); // 深色弱字
+  static const cyanSoft = Color(0xFF9FE3ED); // 青蓝浅光
+  static const mineDeep = Color(0xFF1E6E8C); // 我的气泡深青
+  static const mineGradA = Color(0xFF1B7D8F);
+  static const mineGradB = Color(0xFF2E9FB5);
+  static const warning = Color(0xFFFFB020); // 警告/待处理
+  static const warningSoft = Color(0xFFFFC48F);
+  static const dangerDeep = Color(0xFFD9534F);
+  // 玻璃面（白的透明度阶梯，只许这几档）
+  static const glassBorder = Color(0x33FFFFFF); // 深色描边
+  static const glassBorderLight = Color(0xF2FFFFFF); // 浅色描边
+  static const glassFill = Color(0x1FFFFFFF); // 深色填充
+  static const glassFillLight = Color(0xE6FFFFFF); // 浅色填充
+  static const scrim = Color(0x6606121F); // 弹窗遮罩
 }
 
 ThemeData xiTheme(bool dark) {
@@ -170,28 +236,28 @@ ThemeData xiTheme(bool dark) {
       elevation: 0,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(XiRadius.card),
           side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
     ),
     chipTheme: ChipThemeData(
       shape: const StadiumBorder(),
       backgroundColor: p.surface,
       selectedColor: p.primary,
-      labelStyle: TextStyle(fontSize: 12, color: p.text),
-      secondaryLabelStyle: const TextStyle(fontSize: 12, color: Colors.white),
+      labelStyle: TextStyle(fontSize: 12, color: p.text, fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+      secondaryLabelStyle: TextStyle(fontSize: 12, color: p.onMine, fontWeight: FontWeight.w600, fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
       side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF)),
       showCheckmark: false,
     ),
     dialogTheme: DialogThemeData(
       backgroundColor:
-          dark ? const Color(0xF20E2832) : const Color(0xF7FFFFFF),
+          dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(26),
+          borderRadius: BorderRadius.circular(XiRadius.card),
           side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF), width: 1)),
-      titleTextStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.text),
-      contentTextStyle: TextStyle(fontSize: 14, height: 1.5, color: p.text),
+      titleTextStyle: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.text, fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
+      contentTextStyle: TextStyle(fontSize: 14, height: 1.5, color: p.text, fontFamilyFallback: const ['Noto Sans CJK SC', 'sans-serif']),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: Colors.transparent,
@@ -199,16 +265,16 @@ ThemeData xiTheme(bool dark) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(XiRadius.sheet))),
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: dark ? const Color(0xF0102630) : const Color(0xF0183A44),
-      contentTextStyle: const TextStyle(fontSize: 13, color: Colors.white),
+      backgroundColor: dark ? const Color(0xF00A1E33) : const Color(0xF0183A44),
+      contentTextStyle: const TextStyle(fontSize: 13, color: Colors.white, fontFamilyFallback: ['Noto Sans CJK SC', 'sans-serif']),
       actionTextColor: const Color(0xFF8FE0EC),
       elevation: 0,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(21),
+          borderRadius: BorderRadius.circular(XiRadius.bubble),
           side: const BorderSide(color: Color(0x33FFFFFF), width: 1)),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -217,21 +283,21 @@ ThemeData xiTheme(bool dark) {
       hintStyle: TextStyle(color: p.muted, fontSize: 13),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(XiRadius.inner),
           borderSide: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
       enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(XiRadius.inner),
           borderSide: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
       focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(XiRadius.inner),
           borderSide: BorderSide(color: p.primary, width: 1.4)),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: dark ? const Color(0xF2102630) : const Color(0xF7FFFFFF),
+      color: dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 6,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(XiRadius.bubble),
           side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF), width: 1)),
       textStyle: TextStyle(fontSize: 14, color: p.text),
     ),
@@ -252,7 +318,7 @@ ThemeData xiTheme(bool dark) {
         backgroundColor: WidgetStateProperty.resolveWith((s) =>
             s.contains(WidgetState.selected) ? p.primary : p.surface),
         foregroundColor: WidgetStateProperty.resolveWith((s) =>
-            s.contains(WidgetState.selected) ? Colors.white : p.text),
+            s.contains(WidgetState.selected) ? p.onMine : p.text),
         side: WidgetStatePropertyAll(BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF))),
       ),
     ),
@@ -260,7 +326,7 @@ ThemeData xiTheme(bool dark) {
       backgroundColor: p.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(26),
+          borderRadius: BorderRadius.circular(XiRadius.card),
           side: BorderSide(
               color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF))),
       dialBackgroundColor: p.soft,
@@ -271,6 +337,31 @@ ThemeData xiTheme(bool dark) {
       dayPeriodTextColor: p.text,
       entryModeIconColor: p.primary,
       helpTextStyle: TextStyle(color: p.muted, fontSize: 12),
+    ),
+    listTileTheme: ListTileThemeData(
+      iconColor: p.muted,
+      textColor: p.text,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(XiRadius.bubble)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+    ),
+    expansionTileTheme: ExpansionTileThemeData(
+      iconColor: p.primary,
+      collapsedIconColor: p.muted,
+      textColor: p.text,
+      collapsedTextColor: p.text,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(XiRadius.bubble)),
+      collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(XiRadius.bubble)),
+    ),
+    dropdownMenuTheme: DropdownMenuThemeData(
+      textStyle: TextStyle(fontSize: 14, color: p.text),
+      menuStyle: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(
+            dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF)),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(XiRadius.bubble),
+            side: BorderSide(color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF)))),
+      ),
     ),
     splashColor: Colors.transparent,
     highlightColor: Colors.transparent,

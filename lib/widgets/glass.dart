@@ -1,7 +1,8 @@
-import 'dart:math' as math;
+
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../theme/tokens.dart';
+import '../theme/app_prefs.dart';
 
 /// 全局柔和光斑背景（静态一次绘制，不随滚动重绘）。
 class GlassBackground extends StatelessWidget {
@@ -46,26 +47,36 @@ class _GlassBgPainter extends CustomPainter {
     final h = size.height;
     final rect = Offset.zero & size;
     final grad = LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
       colors: dark
-          ? [const Color(0xFF0A1F28), const Color(0xFF0E2A34)]
+          ? [XiBrand.deepSea3, XiBrand.deepSea2, XiBrand.deepSea]
           : [const Color(0xFFDCEAF6), const Color(0xFFF5F8FB)],
     );
     canvas.drawRect(rect, Paint()..shader = grad.createShader(rect));
 
     void blob(double fx, double fy, double r, Color c) {
+      // 径向渐变代替大半径 MaskFilter.blur：真机滚动/转场不卡
+      final center = Offset(fx * w, fy * h);
+      final rect = Rect.fromCircle(center: center, radius: r);
       final p = Paint()
-        ..color = c
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, r * 0.55);
-      canvas.drawCircle(Offset(fx * w, fy * h), r, p);
+        ..shader = RadialGradient(colors: [c, c.withValues(alpha: 0)])
+            .createShader(rect);
+      canvas.drawCircle(center, r, p);
     }
 
     if (dark) {
-      blob(0.18, 0.16, w * 0.42, const Color(0x99248AA0));
-      blob(0.92, 0.10, w * 0.36, const Color(0x7740A8BC));
-      blob(0.80, 0.46, w * 0.44, const Color(0x88206070));
-      blob(0.15, 0.78, w * 0.46, const Color(0x772A8899));
+      // B 套：青蓝辉光 + 深蓝 + 薄荷，径向渐变零模糊成本
+      blob(0.85, 0.05, w * 0.6, const Color(0x403EC6E0));
+      blob(0.05, 0.55, w * 0.5, const Color(0x2E2E7FA8));
+      blob(0.9, 0.95, w * 0.55, const Color(0x263ED6A5));
+      for (var i = 0; i < 3; i++) {
+        canvas.drawCircle(Offset(w * 1.05, -h * 0.02), w * (0.3 + i * 0.15),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1
+              ..color = XiBrand.cyan.withValues(alpha: 0.16 - i * 0.04));
+      }
     } else {
       blob(0.10, 0.15, w * 0.42, const Color(0x669FC6E8));
       blob(0.92, 0.08, w * 0.36, const Color(0x59B9D7EE));
@@ -106,23 +117,23 @@ class GlassBlur extends StatelessWidget {
     final xi = context.xi;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final r = borderRadius ?? BorderRadius.circular(24);
-    final disable = MediaQuery.of(context).disableAnimations;
+    final disable = MediaQuery.of(context).disableAnimations || AppPrefs.I.reduceMotion;
     final deco = decoration ??
         BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: dark
-                ? const [Color(0x3AFFFFFF), Color(0x1AFFFFFF)]
-                : const [Color(0xE6FFFFFF), Color(0xC4FFFFFF)],
+                ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
+                : const [XiBrand.glassFillLight, Color(0xC4FFFFFF)],
           ),
           borderRadius: r,
           border: Border.all(
-              color: dark ? const Color(0x3DFFFFFF) : const Color(0xF2FFFFFF),
+              color: dark ? const Color(0x3DFFFFFF) : XiBrand.glassBorderLight,
               width: 1),
           boxShadow: [
             BoxShadow(
-              color: (dark ? Colors.black : const Color(0xFF0F3C48))
+              color: (dark ? Colors.black : XiBrand.deepSea3)
                   .withValues(alpha: dark ? 0.28 : 0.08),
               blurRadius: 18,
               offset: const Offset(0, 6),
@@ -139,7 +150,7 @@ class GlassBlur extends StatelessWidget {
       return ClipRRect(borderRadius: r, child: body);
     }
     // 模糊克制：上限 14 且独立重绘层，滚动内容不跟着重绘
-    final sigma = blur.clamp(0.0, 14.0);
+    final sigma = blur.clamp(0.0, 8.0);
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: r,
@@ -161,7 +172,7 @@ Future<T?> showGlassDialog<T>({
   return showDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
-    barrierColor: const Color(0x66102A33),
+    barrierColor: XiBrand.scrim,
     builder: (ctx) => builder(ctx),
   );
 }
@@ -179,13 +190,13 @@ Future<T?> showGlassSheet<T>({
     useSafeArea: useSafeArea,
     backgroundColor: Colors.transparent,
     elevation: 0,
-    barrierColor: const Color(0x66102A33),
+    barrierColor: XiBrand.scrim,
     builder: (ctx) {
       final dark = Theme.of(ctx).brightness == Brightness.dark;
       final disable = MediaQuery.of(ctx).disableAnimations;
       final body = GlassBlur(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        blur: 16,
+        blur: 8,
         padding: const EdgeInsets.only(top: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -206,4 +217,158 @@ Future<T?> showGlassSheet<T>({
       return SafeArea(top: false, child: body);
     },
   );
+}
+
+/// 精致子页弹窗（全应用统一）：深海玻璃、顶部高光、胶囊按钮行。
+/// 替代原生 AlertDialog 的平淡布局；title/content/actions 接口兼容。
+class XiDialog extends StatelessWidget {
+  final Widget? title;
+  final Widget? content;
+  final List<Widget>? actions;
+  final IconData? icon;
+  const XiDialog({super.key, this.title, this.content, this.actions, this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final acts = actions ?? const <Widget>[];
+    final ff = Theme.of(context).textTheme.bodyMedium?.fontFamily;
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+      child: GlassBlur(
+        borderRadius: BorderRadius.circular(30),
+        blur: 8,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: dark
+                ? const [Color(0xF2163550), Color(0xF20A1E33)]
+                : const [Color(0xF7FFFFFF), Color(0xE8F1F7FB)],
+          ),
+          borderRadius: BorderRadius.circular(30),
+          border: Border.all(
+              color: dark ? const Color(0x59FFFFFF) : XiBrand.glassBorderLight),
+          boxShadow: [
+            BoxShadow(
+                color: Colors.black.withValues(alpha: dark ? 0.45 : 0.12),
+                blurRadius: 32,
+                offset: const Offset(0, 14)),
+            if (dark)
+              BoxShadow(
+                  color: XiBrand.cyan.withValues(alpha: 0.14),
+                  blurRadius: 36,
+                  offset: const Offset(0, -4)),
+          ],
+        ),
+        child: Stack(
+          children: [
+            // 顶部细高光线
+            Positioned(
+              top: 0, left: 28, right: 28,
+              child: Container(
+                height: 1.2,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [
+                    Colors.transparent,
+                    (dark ? XiBrand.cyan : Colors.white)
+                        .withValues(alpha: 0.75),
+                    Colors.transparent,
+                  ]),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (title != null)
+                    Row(children: [
+                      Container(
+                        width: 36, height: 36,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(colors: [
+                            XiBrand.cyan, XiBrand.mint]),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Icon(icon ?? Icons.auto_awesome_outlined,
+                            size: 18, color: XiBrand.onCyan),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DefaultTextStyle(
+                          style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.2,
+                              fontFamily: ff,
+                              color: xi.text),
+                          child: title!,
+                        ),
+                      ),
+                    ]),
+                  if (content != null) ...[
+                    const SizedBox(height: 16),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: DefaultTextStyle(
+                          style: TextStyle(
+                              fontSize: 14, height: 1.55, fontFamily: ff, color: xi.text),
+                          child: content!,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (acts.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    Theme(
+                      data: Theme.of(context).copyWith(
+                        textButtonTheme: TextButtonThemeData(
+                          style: TextButton.styleFrom(
+                            foregroundColor: xi.muted,
+                            backgroundColor: dark
+                                ? XiBrand.glassFill
+                                : const Color(0xFFEAF1F7),
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 18, vertical: 13),
+                            textStyle: TextStyle(
+                                fontSize: 14, fontFamily: ff, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        filledButtonTheme: FilledButtonThemeData(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: xi.primary,
+                            foregroundColor: xi.onMine,
+                            shape: const StadiumBorder(),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 18, vertical: 13),
+                            textStyle: TextStyle(
+                                fontSize: 14, fontFamily: ff, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < acts.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 10),
+                            Expanded(child: acts[i]),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

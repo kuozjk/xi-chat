@@ -10,6 +10,16 @@ class XiNotify {
   static bool chatOpen = false;
   static final ValueNotifier<int> unread = ValueNotifier<int>(0);
 
+  /// 只查权限不弹请求（进设置页用）。
+  static Future<bool> check() async {
+    try {
+      final r = await _ch.invokeMethod<bool>('checkNotifyPermission');
+      return r == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> request() async {
     try {
       final r = await _ch.invokeMethod<bool>('requestNotifyPermission');

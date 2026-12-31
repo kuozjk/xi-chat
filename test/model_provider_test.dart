@@ -19,4 +19,14 @@ void main() {
     expect(c.validate(), isEmpty);
     expect(c.toJson().containsKey('apiKey'), isFalse);
   });
+  test('真实模型名与思考等级', () {
+    expect(providerOf('deepseek').displayNameOf('deepseek-flash'), 'DeepSeek V4.1 Flash');
+    expect(providerOf('deepseek').displayNameOf('deepseek-v4-pro'), 'DeepSeek V4 Pro');
+    expect(effortChoicesFor('deepseek','deepseek-flash').map((e)=>e.$1), containsAll(['','none','low','high','max']));
+    expect(effortChoicesFor('kimi','kimi-k3.2-flash').map((e)=>e.$1), isNot(contains('none')));
+    for (final p in kModelProviders.where((e)=>e.id!='custom')) {
+      expect(p.models, isNotEmpty, reason: p.id);
+      expect(p.optionOf(p.defaultModel), isNotNull, reason: p.id);
+    }
+  });
 }
