@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/character/character.dart';
 import 'package:xi_chat/our_days/our_days_cache.dart';
 import 'package:xi_chat/pages/our_days_page.dart';
@@ -148,16 +149,14 @@ void main() {
     expect(find.textContaining('颜色圆角间距'), findsOneWidget);
     expect(find.textContaining('别的角色的回忆'), findsNothing);
     expect(find.text('只有你们俩知道的小事'), findsNothing);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/our-days-offline.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/our-days-offline.png');
     await tester.tap(find.textContaining('颜色圆角间距'));
     await tester.pumpAndSettle();
     expect(find.text('这条回忆'), findsOneWidget);
     expect(find.text('引擎记忆'), findsOneWidget);
     expect(find.text('约定'), findsOneWidget);
     expect(find.text('关闭'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/our-days-detail.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/our-days-detail.png');
   });
 
   testWidgets('our days online merges current character only', (tester) async {

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/voice_page.dart';
 import 'package:xi_chat/pages/voice_call_page.dart';
@@ -77,8 +78,7 @@ void main() {
     expect(find.text('试听当前声音'), findsOneWidget);
     expect(find.text('DeepSeek'), findsNothing);
     expect(find.textContaining('先改本机设置'), findsNothing);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/voice.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/voice.png');
   });
 
   testWidgets('voice bottom switches', (tester) async {
@@ -87,8 +87,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('听写语言'), findsOneWidget);
     expect(find.text('自动朗读回复'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/voice-bottom.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/voice-bottom.png');
   });
 
   testWidgets('voice configure tts dialog', (tester) async {
@@ -99,8 +98,7 @@ void main() {
     expect(find.text('服务地址'), findsOneWidget);
     expect(find.text('API Key'), findsOneWidget);
     expect(find.text('测连接'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/voice-configure-tts.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/voice-configure-tts.png');
   });
 
   testWidgets('voice configure asr dialog', (tester) async {
@@ -111,8 +109,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('自定义识别服务'), findsOneWidget);
     expect(find.text('音色'), findsNothing);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/voice-configure-asr.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/voice-configure-asr.png');
   });
 
   testWidgets('voice call not fake connected', (tester) async {
@@ -122,7 +119,6 @@ void main() {
     expect(find.text('重试连接'), findsOneWidget);
     expect(find.text('挂断'), findsOneWidget);
     expect(find.text('连上后说话'), findsOneWidget);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/voice-call.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/voice-call.png');
   });
 }

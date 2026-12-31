@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/tasks_page.dart';
 import 'package:xi_chat/tasks/tasks_cache.dart';
@@ -125,16 +126,14 @@ void main() {
         expect(b.onTap, isNull);
       }
     }
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/tasks-offline.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/tasks-offline.png');
     // 点任务看详情子页，完整内容不在列表重复堆
     await tester.tap(find.text('晨间提醒'));
     await tester.pumpAndSettle();
     expect(find.text('每天 07:30'), findsOneWidget);
     expect(find.textContaining('提醒我吃早饭'), findsWidgets);
     expect(find.text('关闭'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/tasks-detail.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/tasks-detail.png');
   });
 
   testWidgets('tasks online, create validation and run', (tester) async {
@@ -182,8 +181,7 @@ void main() {
     expect(find.text('名字'), findsOneWidget);
     expect(find.text('要做什么'), findsOneWidget);
     expect(find.text('每天几点'), findsOneWidget);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/tasks-new.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/tasks-new.png');
     // 空着点建：先校验说人话，不发请求
     await tester.tap(find.text('建任务'));
     await tester.pump(const Duration(milliseconds: 300));

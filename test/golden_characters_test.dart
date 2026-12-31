@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/character/character.dart';
 import 'package:xi_chat/pages/characters_page.dart';
 import 'package:xi_chat/pages/my_xi_page.dart';
@@ -14,14 +15,8 @@ Widget app(Widget child) => MaterialApp(
         textTheme: xiTheme(true).textTheme.apply(fontFamily: 'NotoSansCJK')),
     home: child);
 
-Future<void> expectGolden(Finder finder, String name) async {
-  if (!File('test/goldens/$name').existsSync() &&
-      Platform.environment['UPDATE_GOLDENS'] != '1') {
-    markTestSkipped('golden 基准图未提交，跳过对比: $name');
-    return;
-  }
-  await expectLater(finder, matchesGoldenFile('goldens/$name'));
-}
+Future<void> expectGolden(Finder finder, String name) =>
+    expectGoldenFile(finder, 'goldens/$name');
 
 void main() {
   setUpAll(() async {

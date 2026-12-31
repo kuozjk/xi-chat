@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/theme/app_prefs.dart';
 import 'package:xi_chat/pages/notification_page.dart';
@@ -95,8 +96,7 @@ void main() {
     expect(find.textContaining('不联网'), findsNothing);
     // 免打扰关着不显示时间
     expect(find.textContaining('从 23:00'), findsNothing);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/notification.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/notification.png');
   });
 
   testWidgets('notification denied shows enable button', (tester) async {
@@ -105,8 +105,7 @@ void main() {
     await pump(tester);
     expect(find.text('去开启'), findsOneWidget);
     expect(find.text('已允许'), findsNothing);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/notification-denied.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/notification-denied.png');
   });
 
   testWidgets('dnd hour picker subpage', (tester) async {
@@ -119,8 +118,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('免打扰从几点开始'), findsOneWidget);
     expect(find.text('22:00'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/notification-dnd-picker.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/notification-dnd-picker.png');
     await tester.tap(find.text('22:00'));
     await tester.pumpAndSettle();
     expect(find.text('从 22:00'), findsOneWidget);

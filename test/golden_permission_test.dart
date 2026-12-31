@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/permission_page.dart';
 import 'package:xi_chat/permission/permission_cache.dart';
@@ -100,8 +101,7 @@ void main() {
     expect(find.textContaining('允许了'), findsNWidgets(2));
     expect(find.textContaining('拒绝了'), findsOneWidget);
     expect(find.textContaining('本聊天放行'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/permission-offline.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/permission-offline.png');
   });
 
   testWidgets('permission online, danger needs confirm', (tester) async {
@@ -145,8 +145,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('切到「放手干」？'), findsOneWidget);
     expect(find.text('确认切换'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/permission-danger-dialog.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/permission-danger-dialog.png');
     await tester.tap(find.text('算了'));
     await tester.pumpAndSettle();
     expect(current, 'workspace-write');
@@ -159,7 +158,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(current, 'read-only');
     expect(find.text('当前'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/permission-online.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/permission-online.png');
   });
 }

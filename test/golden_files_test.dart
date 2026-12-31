@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/files_page.dart';
 import 'package:xi_chat/files/files_cache.dart';
@@ -96,8 +97,7 @@ void main() {
     expect(find.text('文件夹'), findsNothing);
     // 不露完整路径
     expect(find.textContaining('/ws/'), findsNothing);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/files-offline.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/files-offline.png');
   });
 
   testWidgets('files online, open file dialog', (tester) async {
@@ -138,7 +138,6 @@ void main() {
     expect(find.textContaining('第一行'), findsOneWidget);
     expect(find.text('关闭'), findsOneWidget);
     expect(find.text('文本 · 2.0 KB'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/files-open.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/files-open.png');
   });
 }

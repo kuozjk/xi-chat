@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/plugins_page.dart';
 import 'package:xi_chat/plugins/plugins_cache.dart';
@@ -125,8 +126,7 @@ void main() {
     for (final s in tester.widgetList<Switch>(find.byType(Switch))) {
       expect(s.onChanged, isNull);
     }
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/plugins-offline.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/plugins-offline.png');
   });
 
   testWidgets('plugins online, skill dialog and toggle', (tester) async {
@@ -190,8 +190,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('什么时候用：问到最近发生的事时'), findsOneWidget);
     expect(find.text('知道了'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/plugins-skill.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/plugins-skill.png');
     await tester.tap(find.text('知道了'));
     await tester.pump(const Duration(milliseconds: 300));
     // 在线开关可点，关掉天气助手真发请求

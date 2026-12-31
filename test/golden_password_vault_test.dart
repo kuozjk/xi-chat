@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/password_vault_page.dart';
 import 'package:xi_chat/xi_paths.dart';
@@ -102,8 +103,7 @@ void main() {
     // 列表默认隐藏密码
     expect(find.textContaining('••••••••'), findsNWidgets(2));
     expect(find.textContaining(_demoPass), findsNothing);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/password-vault-list.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/password-vault-list.png');
 
     // 搜索过滤
     await tester.enterText(find.byType(TextField).first, '学习');
@@ -118,8 +118,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('复制密码'), findsOneWidget);
     expect(find.textContaining(_demoPass), findsNothing);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/password-vault-detail.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/password-vault-detail.png');
     await tester.tap(find.byTooltip('看一眼'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text(_demoPass), findsOneWidget);
@@ -144,8 +143,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('记一条密码'), findsOneWidget);
     expect(find.text('网站 / 应用'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/password-vault-add.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/password-vault-add.png');
     await tester.tap(find.text('存起来'));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('先写网站或应用名'), findsOneWidget);

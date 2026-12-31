@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/chat_page.dart';
 import 'package:xi_chat/xi_paths.dart';
@@ -52,8 +53,7 @@ void main() {
     expect(find.text('未连接'), findsOneWidget);
     expect(find.text('在线'), findsNothing);
     expect(find.text('说点什么…'), findsOneWidget);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/chat.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/chat.png');
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
     tester.takeException();

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/home_page.dart';
 import 'package:xi_chat/character/character.dart';
@@ -28,6 +29,6 @@ void main(){
   await tester.runAsync(() => Future.delayed(const Duration(milliseconds:300))); await tester.pump(const Duration(milliseconds:300));
   expect(find.text('晚自习后聊聊'), findsOneWidget);
   expect(find.text('重试'), findsOneWidget);
-  await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/messages-offline.png'));
+  await expectGoldenFile(find.byType(MaterialApp), 'goldens/messages-offline.png');
  });
 }

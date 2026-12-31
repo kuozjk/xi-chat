@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/settings_page.dart';
 import 'package:xi_chat/xi_paths.dart';
@@ -89,8 +90,7 @@ void main() {
     expect(find.text('连上引擎后才能改'), findsOneWidget);
     final sw = tester.widgetList<Switch>(find.byType(Switch)).first;
     expect(sw.onChanged, isNull);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/settings.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings.png');
     await disposePage(tester);
   });
 
@@ -104,8 +104,7 @@ void main() {
     await tester.tap(find.text('文件、插件与任务'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('插件与技能'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/settings-folds.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings-folds.png');
     // 恢复先确认，不直接选文件
     await tester.ensureVisible(find.text('从备份恢复'));
     await tester.pump(const Duration(milliseconds: 400));
@@ -116,8 +115,7 @@ void main() {
     final dialog = find.text('从备份恢复？').evaluate().isNotEmpty;
     expect(dialog, isTrue);
     await tester.pump(const Duration(milliseconds: 600));
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/settings-restore.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings-restore.png');
     await disposePage(tester);
   });
 }

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/model_page.dart';
 
@@ -53,8 +54,7 @@ void main() {
     }
     final ex = tester.takeException();
     if (ex != null) debugPrint('MODEL-DARK-EXCEPTION: $ex');
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/model-dark.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/model-dark.png');
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
     tester.takeException();

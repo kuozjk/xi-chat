@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/pages/persona_page.dart';
 import 'package:xi_chat/theme/tokens.dart';
 
@@ -28,7 +29,7 @@ void main() {
     expect(find.textContaining('{selfCall}'), findsNothing);
     expect(find.text('改人设'), findsOneWidget);
     expect(find.text('定位'), findsOneWidget);
-    await expectLater(find.byType(PersonaPage), matchesGoldenFile('goldens/persona.png'));
+    await expectGoldenFile(find.byType(PersonaPage), 'goldens/persona.png');
   });
   testWidgets('点改人设后弹窗', (tester) async {
     tester.view.physicalSize = const Size(390, 844); tester.view.devicePixelRatio = 1;
@@ -52,6 +53,6 @@ void main() {
     expect(find.text('保存人设'), findsOneWidget);
     expect(find.textContaining('{name}'), findsNothing);
     expect(find.textContaining('{callUser}'), findsNothing);
-    await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/persona-edit.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/persona-edit.png');
   });
 }

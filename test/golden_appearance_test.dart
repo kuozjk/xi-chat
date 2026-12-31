@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/theme/app_prefs.dart';
 import 'package:xi_chat/theme/theme_controller.dart';
@@ -91,8 +92,7 @@ void main() {
     expect(find.text('字号 · 特大'), findsOneWidget);
     await tester.runAsync(() => AppPrefs.I.setTextScale(1.0));
     await tester.pump(const Duration(milliseconds: 300));
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/appearance.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/appearance.png');
   });
 
   testWidgets('language pick applies without snackbar', (tester) async {
@@ -110,8 +110,7 @@ void main() {
     await tester.runAsync(() => AppPrefs.I.setSimpleMode(true));
     await pump(tester, const AppearancePage());
     expect(find.textContaining('简单模式开着'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/appearance-simple.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/appearance-simple.png');
     await tester.runAsync(() => AppPrefs.I.setSimpleMode(false));
   });
 
@@ -124,7 +123,6 @@ void main() {
     expect(find.text('读屏'), findsNothing);
     expect(find.text('看得清'), findsNothing);
     expect(find.textContaining('关掉就和平时一样'), findsNothing);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/accessibility.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/accessibility.png');
   });
 }

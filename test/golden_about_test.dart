@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/app_version.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/about_page.dart';
@@ -72,8 +73,7 @@ void main() {
     // 旧三段裸排版已合并：不再有独立「关于本应用」「开源协议」段
     expect(find.text('关于本应用'), findsNothing);
     expect(find.text('开源协议'), findsNothing);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/about.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/about.png');
   });
 
   testWidgets('update dialog capsules + actions', (tester) async {
@@ -97,8 +97,7 @@ void main() {
     expect(find.text(kAppVersion), findsOneWidget);
     expect(find.text('v0.6.0'), findsOneWidget);
     expect(find.text('下载并安装'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/about-update.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/about-update.png');
   });
 
   testWidgets('license subpage list + detail dialog', (tester) async {
@@ -111,13 +110,11 @@ void main() {
     expect(find.textContaining('用到的开源组件'), findsOneWidget);
     expect(find.text('flutter'), findsOneWidget);
     expect(find.text('http'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/about-license.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/about-license.png');
     await tester.tap(find.text('flutter'));
     await tester.pumpAndSettle();
     expect(find.textContaining('示例许可全文'), findsOneWidget);
     expect(find.text('知道了'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/about-license-detail.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/about-license-detail.png');
   });
 }

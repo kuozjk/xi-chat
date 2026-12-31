@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/memory_page.dart';
 import 'package:xi_chat/character/character.dart';
@@ -82,8 +83,7 @@ void main() {
     expect(find.textContaining('哥喜欢喝热美式'), findsOneWidget);
     await tester.tap(find.text('全部'));
     await tester.pump(const Duration(milliseconds: 300));
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/memory-offline.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/memory-offline.png');
   });
 
   testWidgets('memory add dialog', (tester) async {
@@ -92,8 +92,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('让角色记住一件事'), findsOneWidget);
     expect(find.text('记住'), findsOneWidget);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/memory-add.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/memory-add.png');
   });
 
   testWidgets('memory edit dialog', (tester) async {
@@ -102,8 +101,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('改这条记忆'), findsOneWidget);
     expect(find.text('保存'), findsOneWidget);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/memory-edit.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/memory-edit.png');
   });
 
   testWidgets('memory delete dialog', (tester) async {
@@ -112,7 +110,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('忘了这条？'), findsOneWidget);
     expect(find.text('删掉'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/memory-delete.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/memory-delete.png');
   });
 }

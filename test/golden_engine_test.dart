@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/pages/engine_page.dart';
 import 'package:xi_chat/theme/tokens.dart';
 
@@ -34,6 +35,6 @@ void main() {
     expect(find.text('检测连接'), findsNothing);
     expect(find.text('导出诊断'), findsNothing);
     expect(find.text('复制连接令牌'), findsNothing);
-    await expectLater(find.byType(EnginePage), matchesGoldenFile('goldens/engine-settings.png'));
+    await expectGoldenFile(find.byType(EnginePage), 'goldens/engine-settings.png');
   });
 }

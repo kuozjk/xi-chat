@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/splash_page.dart';
 import 'package:xi_chat/pages/welcome_page.dart';
@@ -151,8 +152,7 @@ void main() {
     }
     final ex = tester.takeException();
     if (ex != null) debugPrint('AUDIT-EXCEPTION $name: $ex');
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/audit-b/$name.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/audit-b/$name.png');
     // drain timers
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));

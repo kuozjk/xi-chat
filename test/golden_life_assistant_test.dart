@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/pages/life_assistant_page.dart';
 import 'package:xi_chat/theme/app_prefs.dart';
 import 'package:xi_chat/theme/tokens.dart';
@@ -110,8 +111,7 @@ void main() {
     expect(find.text('喝水重复'), findsNothing);
     expect(find.text('主动关心'), findsOneWidget);
     expect(find.text('确认中'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/life-assistant.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/life-assistant.png');
 
     // 加提醒子页：空标题先校验不关弹窗
     await tester.tap(find.text('加一个提醒'));
@@ -120,8 +120,7 @@ void main() {
     await tester.tap(find.text('加上'));
     await tester.pumpAndSettle();
     expect(find.text('先写提醒什么'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/life-add-reminder.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/life-add-reminder.png');
     await tester.tap(find.text('算了'));
     await tester.pumpAndSettle();
 
@@ -132,14 +131,12 @@ void main() {
     expect(find.text('42 分钟'), findsOneWidget);
     expect(find.text('40 分钟'), findsNothing);
     expect(find.text('手机操控'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/life-assistant-bottom.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/life-assistant-bottom.png');
     await tester.tap(find.text('敏感 App 名单'));
     await tester.pumpAndSettle();
     expect(find.text('敏感 App 名单'), findsWidgets);
     expect(find.textContaining('每行一个包名'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('goldens/life-blocklist.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/life-blocklist.png');
   });
 
   testWidgets('phone section not hidden by reminder switch', (tester) async {

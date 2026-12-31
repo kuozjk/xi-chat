@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/pages/model_page.dart';
 import 'package:xi_chat/pages/welcome_page.dart';
 import 'package:xi_chat/theme/tokens.dart';
@@ -10,13 +11,8 @@ import 'package:xi_chat/widgets/tide.dart';
 Widget app(Widget child) => MaterialApp(theme: xiTheme(false).copyWith(textTheme: xiTheme(false).textTheme.apply(fontFamily: 'NotoSansCJK')), home: child);
 
 // 基准图未进仓库（二进制无法经连接器推送），CI 无图时跳过对比，本地有图照常对比
-Future<void> expectGolden(Finder finder, String name) async {
-  if (!File('test/goldens/$name').existsSync()) {
-    markTestSkipped('golden 基准图未提交，跳过对比: $name');
-    return;
-  }
-  await expectLater(finder, matchesGoldenFile('goldens/$name'));
-}
+Future<void> expectGolden(Finder finder, String name) =>
+    expectGoldenFile(finder, 'goldens/$name');
 
 void main() {
   setUpAll(() async {

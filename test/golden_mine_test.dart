@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'golden_helper.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/home_page.dart';
 import 'package:xi_chat/character/character.dart';
@@ -67,7 +68,6 @@ void main() {
     expect(find.text('日常设置'), findsNothing);
     expect(find.text('模型'), findsOneWidget);
     expect(find.text('角色与记忆'), findsOneWidget);
-    await expectLater(
-        find.byType(MaterialApp), matchesGoldenFile('goldens/mine.png'));
+    await expectGoldenFile(find.byType(MaterialApp), 'goldens/mine.png');
   });
 }
