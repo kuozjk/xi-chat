@@ -286,7 +286,11 @@ class EngineService : Service() {
             try {
                 // 每次启动都把 APK 里最新的网关文件覆盖进 rootfs（文件很小），
                 // 这样更新 App 后新接口立刻生效，不再依赖一次性标记。
-                for (name in listOf("routes.js", "map.js", "approvals.js", "mood.js", "plugin-recovery.js")) {
+                // 必须与 engine/xiaoxi-unify/lib 全部文件一致：漏一个被
+                // routes.js/index.js 引用的文件（如 media-gen.js），整个
+                // 网关插件加载失败，/api/login 不存在，界面会卡在
+                // 「已就绪 · 连接确认」永远连不上。
+                for (name in listOf("routes.js", "map.js", "approvals.js", "mood.js", "plugin-recovery.js", "media-gen.js", "auth.js", "config.js", "http.js", "store.js")) {
                     val dest = File(rootfs, "root/workspace/xiaoxi-unify/lib/$name")
                     dest.parentFile?.mkdirs()
                     assets.open("engine/xiaoxi-unify/lib/$name").use { inp ->

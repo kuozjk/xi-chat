@@ -7,6 +7,7 @@ import '../api/engine_bootstrap.dart';
 import '../api/engine_status.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
+import '../audio/xi_audio.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
@@ -42,6 +43,11 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   int _stage = 0;
   DateTime _startedAt = DateTime.now();
   DateTime _statusEpoch = DateTime.now();
+
+  /// 原生报「已就绪」但自动登录一直没连上的起始时刻。超过 30 秒
+  /// 还连不上就给出重试/先进入，不让人对着「已就绪」干等五分钟。
+  DateTime? _readySince;
+  static const _readyStuckAfter = Duration(seconds: 30);
   Timer? _statusTimer;
   Timer? _connectTimer;
   Timer? _elapsedTimer;
@@ -81,9 +87,16 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     _elapsedTimer?.cancel();
     _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || _leaving) return;
-      final showEscape =
-          _failed || DateTime.now().difference(_startedAt) >= _softTimeout;
-      setState(() => _showEscape = showEscape);
+      final now = DateTime.now();
+      final readyStuck = _readySince != null &&
+          now.difference(_readySince!) >= _readyStuckAfter &&
+          !EngineStatus.I.isConnected;
+      final showEscape = _failed ||
+          readyStuck ||
+          now.difference(_startedAt) >= _softTimeout;
+      if (showEscape != _showEscape) {
+        setState(() => _showEscape = showEscape);
+      }
     });
     _tryConnect();
   }
@@ -115,6 +128,8 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
       _failed = false;
       _showEscape = false;
     });
+    // 启动叮当：真就绪这一刻响，和启动动画预览里收尾那声一致。
+    XiAudio.playEffect('start');
     await EngineBootstrap.markReadyOnce();
     await Future<void>.delayed(const Duration(milliseconds: 350));
     _go();
@@ -135,6 +150,11 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
       if (!mounted || _leaving) return;
       final failed = _isFailure(first);
       final stage = _stageFor(first, _stage);
+      if (stage >= 3 && !failed) {
+        _readySince ??= DateTime.now();
+      } else {
+        _readySince = null;
+      }
       if (first != _status || stage != _stage || failed != _failed) {
         setState(() {
           _status = first;
@@ -181,6 +201,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
       _stage = 2;
       _startedAt = DateTime.now();
       _statusEpoch = _startedAt.subtract(const Duration(seconds: 1));
+      _readySince = null;
     });
     try {
       await const MethodChannel('xi/audio').invokeMethod('restartEngine');

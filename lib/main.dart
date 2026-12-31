@@ -2,6 +2,7 @@ import 'widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'api/engine_bootstrap.dart';
+import 'audio/xi_audio.dart';
 import 'character/character.dart';
 import 'memory/local_memory.dart';
 import 'pages/home_page.dart';
@@ -43,6 +44,10 @@ Future<void> main() async {
   // 非首次打开不等引擎：后台拉起并自动登录，首页先显示本机内容。
   if (initialRoute != InitialRoute.firstEngineStartup) {
     EngineBootstrap.startInBackground();
+    // 启动叮当：界面出来后轻响一声（首次启动在准备页就绪时响，
+    // 见 SplashPage._finishConnected，不在这里重复）。
+    Future<void>.delayed(
+        const Duration(milliseconds: 600), () => XiAudio.playEffect('start'));
   }
   // 采集开关同步给原生：通知摘要/手机操控关着时原生不采集，
   // 重启或升级后也以 App 里开关为准，不靠进生活助手页才对齐。

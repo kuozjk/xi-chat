@@ -15,10 +15,17 @@ import 'package:xi_chat/xi_paths.dart';
 import 'golden_helper.dart';
 
 void main() {
+  final effects = <String>[];
   setUpAll(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-            const MethodChannel('xi/audio'), (call) async => null);
+        .setMockMethodCallHandler(const MethodChannel('xi/audio'),
+            (call) async {
+      if (call.method == 'playEffect') {
+        effects.add((call.arguments as Map)['name'] as String);
+        return true;
+      }
+      return null;
+    });
     XiPaths.dirOverride =
         Directory.systemTemp.createTempSync('xicore_first_startup').path;
     final loader = FontLoader('NotoSansCJK');
@@ -36,6 +43,7 @@ void main() {
   });
 
   setUp(() {
+    effects.clear();
     EngineStatus.I.reset();
     for (final name in [
       EngineBootstrap.readyOnceFile,
@@ -75,6 +83,27 @@ void main() {
     XiPaths.file(EngineBootstrap.welcomeSeenFile).writeAsStringSync('1');
     expect(await EngineBootstrap.resolveInitialRoute(), InitialRoute.home);
     expect(XiPaths.file(EngineBootstrap.readyOnceFile).existsSync(), isTrue);
+  });
+
+  test('引擎插件同步清单包含全部 lib 文件，漏一个登录接口就没了', () {
+    // routes.js/index.js 引用的每个 ./x.js 都必须在 EngineService
+    // 启动同步清单里、且 assets 里有原件；漏了 media-gen.js 时整个
+    // 网关插件加载失败，界面卡在「已就绪 · 连接确认」。
+    final service = File(
+            'android/app/src/main/kotlin/cn/xiaoxi/chat/EngineService.kt')
+        .readAsStringSync();
+    final libDir = Directory('engine/xiaoxi-unify/lib');
+    for (final f in libDir.listSync().whereType<File>()) {
+      final name = f.path.split('/').last;
+      if (!name.endsWith('.js')) continue;
+      expect(service, contains('"$name"'),
+          reason: '$name 不在 EngineService 同步清单里');
+      expect(
+          File('android/app/src/main/assets/engine/xiaoxi-unify/lib/$name')
+              .existsSync(),
+          isTrue,
+          reason: 'assets 里缺 $name');
+    }
   });
 
   testWidgets('首次启动等真实状态，不按秒数放行', (tester) async {
@@ -126,6 +155,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(XiPaths.file(EngineBootstrap.readyOnceFile).existsSync(), isTrue);
+    // 启动叮当：真就绪时播一次 start 音效。
+    expect(effects, ['start']);
     expect(find.byType(SplashPage), findsNothing);
     expect(find.byType(WelcomePage), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
