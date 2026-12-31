@@ -31,7 +31,7 @@ class _PersonaPageState extends State<PersonaPage> {
     setState(() {
       _name = ch.name;
       _callUser = ch.callUser;
-      _text = ch.composedPersona();
+      _text = ch.displayPersona();
       _mode = ch.template.name;
     });
   }
@@ -46,7 +46,7 @@ class _PersonaPageState extends State<PersonaPage> {
     if (result == null) return;
     try {
       final ch = CharacterStore.I.profile;
-      if (result != ch.composedPersona()) ch.personaText = result;
+      if (result != ch.displayPersona()) ch.personaText = result;
       await CharacterStore.I.save();
       _load();
       if (mounted) {

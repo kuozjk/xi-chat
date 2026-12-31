@@ -780,10 +780,12 @@ class ImportParser {
 }
 
 /// 把预览真正导入（完整备份不走这里，走合并恢复）。
-/// 新建角色、绝不覆盖现有角色；记忆按归属落盘、重复的自动跳过。
+/// 默认新建角色、不覆盖现有角色；用户选了套用到现有角色时
+/// （[applyToExistingId]，如把旧记忆套到汐模板那位身上），
+/// 首位导入角色替换那位的人设、记忆记到她名下，不新建。
 class ImportApplier {
   static Future<ImportResult> apply(ImportPreview preview,
-      {bool switchToFirst = true}) async {
+      {bool switchToFirst = true, String applyToExistingId = ''}) async {
     final warnings = <String>[];
     final newIds = <int, String>{};
     var added = 0;
@@ -794,17 +796,30 @@ class ImportApplier {
 
     for (var i = 0; i < preview.characters.length; i++) {
       final pc = preview.characters[i];
+      // 套用到现有角色（如汐模板）：替换她，不新建一位。
+      final applyTo = (i == 0 && applyToExistingId.isNotEmpty)
+          ? CharacterStore.I.characters
+              .where((c) => c.id == applyToExistingId)
+              .firstOrNull
+          : null;
       // 重复导入同一份旧备份：更新已导入的那位，不再堆一个同名角色。
-      final existing = CharacterStore.I.characters
-          .where((c) => c.name == pc.name && c.personaText == pc.personaText)
-          .firstOrNull;
+      final existing = applyTo ??
+          CharacterStore.I.characters
+              .where((c) => c.name == pc.name && c.personaText == pc.personaText)
+              .firstOrNull;
       final profile = CharacterProfile(
         id: existing?.id ??
             'char_import_${DateTime.now().microsecondsSinceEpoch}_$i',
         templateId: existing?.templateId ?? pc.templateId,
-        name: pc.name,
-        callUser: pc.callUser,
-        selfCall: pc.selfCall,
+        // 套用时保留现有角色的名字/称呼（如「汐」「哥」），
+        // 文件里是默认值就不覆盖；人设和记忆以导入的为准。
+        name: applyTo?.name ?? pc.name,
+        callUser: (applyTo != null && pc.callUser == '你')
+            ? applyTo.callUser
+            : pc.callUser,
+        selfCall: (applyTo != null && pc.selfCall == '我')
+            ? applyTo.selfCall
+            : pc.selfCall,
         personaText: pc.personaText,
         voiceId: pc.voiceId.isNotEmpty ? pc.voiceId : (existing?.voiceId ?? ''),
       );

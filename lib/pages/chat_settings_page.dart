@@ -1,5 +1,6 @@
 import '../widgets/tr_text.dart';
 import '../api/engine_status.dart';
+import '../api/key_status.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../audio/xi_audio.dart';
@@ -8,6 +9,7 @@ import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 import 'life_assistant_page.dart';
+import 'model_page.dart';
 import 'notification_page.dart';
 import 'voice_page.dart';
 
@@ -24,11 +26,13 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   bool? _proactive;
   bool _busy = false;
   bool _loadFailed = false;
+  String _loadError = '';
 
   @override
   void initState() {
     super.initState();
     EngineStatus.I.addListener(_onEngine);
+    KeyStatus.I.addListener(_onEngine);
     _load();
   }
 
@@ -40,10 +44,12 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   @override
   void dispose() {
     EngineStatus.I.removeListener(_onEngine);
+    KeyStatus.I.removeListener(_onEngine);
     super.dispose();
   }
 
   Future<void> _load() async {
+    KeyStatus.I.refresh();
     try {
       await XiAutoLogin.ensure();
       final j = await XiApi.I.proactive();
@@ -52,10 +58,16 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
         setState(() {
           _proactive = p is Map && p['on'] == true;
           _loadFailed = false;
+          _loadError = '';
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loadFailed = true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadFailed = true;
+          _loadError = _err(e);
+        });
+      }
     }
   }
 
@@ -63,21 +75,56 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
       ? e.message
       : e.toString().replaceFirst('Exception: ', '');
 
+  /// 哪儿不行写哪儿：引擎和钥匙分开说，不混成「引擎未连上」。
+  String get _blockedReason {
+    if (KeyStatus.I.isMissing) {
+      return EngineStatus.I.isConnected
+          ? '引擎已连上，但还没填钥匙——填了主动找你才能发出来'
+          : '还没填钥匙——填了主动找你才能发出来';
+    }
+    if (EngineStatus.I.isOffline) {
+      return '引擎还没连上${EngineStatus.I.reason.isEmpty ? '' : '（${EngineStatus.I.reason}）'}，连上就能改';
+    }
+    if (_loadFailed && _loadError.isNotEmpty) {
+      return '引擎已连上，但主动状态没拉到：$_loadError';
+    }
+    return '正在确认状态，稍等一下再点';
+  }
+
+  void _snackBlocked() {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(SnackBar(
+      content: Text(_blockedReason),
+      action: KeyStatus.I.isMissing
+          ? SnackBarAction(
+              label: '去填钥匙',
+              onPressed: () => Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const ModelPage()))
+                  .then((_) => _load()))
+          : null,
+    ));
+  }
+
   Future<void> _tapProactive() async {
     if (_busy) return;
-    // 还不知道真假：点一下给反馈并重试，不装没反应
+    // 还不知道真假：先重试一次，再按真实原因说话，不装没反应、
+    // 也不把钥匙的问题说成引擎的问题。
     if (_proactive == null) {
-      final messenger = ScaffoldMessenger.of(context);
-      messenger
-          .showSnackBar(const SnackBar(content: Text('还没连上引擎，正在重试连接，连上就能改')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('正在确认引擎和钥匙状态…')));
       await _load();
-      if (mounted && _proactive == null) {
-        messenger.showSnackBar(
-            const SnackBar(content: Text('引擎还没连上，先去「本机引擎」看看，好了回来点')));
+      if (!mounted) return;
+      if (_proactive == null) {
+        _snackBlocked();
+        return;
       }
-      return;
     }
     final v = !_proactive!;
+    // 开主动找你但没钥匙：开了也发不出来，先说清差在哪。
+    if (v && KeyStatus.I.isMissing) {
+      _snackBlocked();
+      return;
+    }
     setState(() => _busy = true);
     try {
       final tz = await XiAudio.deviceTimeZone();
@@ -91,8 +138,10 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没改成：${_err(e)}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(EngineStatus.I.isConnected
+                ? '引擎已连上，但没改成：${_err(e)}'
+                : '没改成，引擎还没连上：${_err(e)}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -150,8 +199,10 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                       leading: _ic(context, Icons.waving_hand_outlined),
                       title: '主动找你',
                       subtitle: _proactive == null
-                          ? (_loadFailed ? '还没连上引擎，点一下重试' : '正在确认状态，点一下重试')
-                          : '早、中、晚各一次；关了就不打扰',
+                          ? _blockedReason
+                          : KeyStatus.I.isMissing
+                              ? '引擎已连上，但还没填钥匙——填了才能主动找你'
+                              : '早、中、晚各一次；关了就不打扰',
                       showChevron: false,
                       trailing: XiSwitch(
                           value: _proactive == true,
@@ -211,29 +262,37 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                         const SizedBox(width: XiSpace.md),
                         Expanded(
                             child: Text('回复节奏',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     fontSize: XiType.body,
                                     fontWeight: FontWeight.w500,
                                     color: xi.text))),
-                        for (final (label, v) in [
-                          ('快', 0.6),
-                          ('标准', 1.0),
-                          ('慢', 1.4)
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(left: 6),
-                            child: ChoiceChip(
-                              label: Text(label,
-                                  style:
-                                      const TextStyle(fontSize: XiType.label)),
-                              visualDensity: VisualDensity.compact,
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                              showCheckmark: false,
-                              selected: (p.replyPace - v).abs() < 0.01,
-                              onSelected: (_) => p.setReplyPace(v),
-                            ),
+                        Flexible(
+                          child: Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final (label, v) in [
+                                ('快', 0.6),
+                                ('标准', 1.0),
+                                ('慢', 1.4)
+                              ])
+                                ChoiceChip(
+                                  label: Text(label,
+                                      style: const TextStyle(
+                                          fontSize: XiType.label)),
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  showCheckmark: false,
+                                  selected: (p.replyPace - v).abs() < 0.01,
+                                  onSelected: (_) => p.setReplyPace(v),
+                                ),
+                            ],
                           ),
+                        ),
                       ]),
                     ),
                     _line(context),

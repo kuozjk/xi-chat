@@ -133,6 +133,38 @@ void main() {
     expect(AppPrefs.I.ttsSpeed, 1.2);
   });
 
+  test('导入套用到现有汐模板：替换人设记忆，不新建角色', () async {
+    final xi = CharacterProfile.fromTemplate(kCharacterTemplates.first,
+        callUser: '哥')
+      ..id = 'char_xi';
+    CharacterStore.I.resetForTest([xi], 'char_xi');
+    final preview = ImportParser.parse(
+        '旧备份.json',
+        utf8.encode(jsonEncode({
+          'app': 'xicore',
+          'kind': 'character-pack',
+          'version': 1,
+          'character': {
+            'name': 'xiaoxi',
+            'personaText': '旧软件里的人设，导入后替换模板人设。',
+          },
+          'memories': [
+            {'text': '旧记忆一条'}
+          ],
+        })));
+    // 解析形态若不是单角色，至少保证预览可导入
+    expect(preview.canImport, isTrue);
+    final r = await ImportApplier.apply(preview,
+        applyToExistingId: 'char_xi');
+    expect(r.charactersAdded, 0);
+    expect(CharacterStore.I.characters.length, 1);
+    expect(CharacterStore.I.profile.id, 'char_xi');
+    expect(CharacterStore.I.profile.name, '汐');
+    expect(CharacterStore.I.profile.callUser, '哥');
+    expect(CharacterStore.I.profile.templateId, 'xi');
+    expect(LocalMemoryStore.forCharacter('char_xi'), isNotEmpty);
+  });
+
   test('头像文件没了如实写明，不假装带上', () async {
     final ch = CharacterProfile(
         id: 'char_b',
@@ -530,6 +562,31 @@ void main() {
     expect(find.text('这个文件导不了'), findsOneWidget);
     expect(find.text('就导入'), findsNothing);
     expect(find.text('知道了'), findsOneWidget);
+  });
+
+  testWidgets('导入预览：可套用到现有汐，不新建', (tester) async {
+    final xi = CharacterProfile.fromTemplate(kCharacterTemplates.first,
+        callUser: '哥')
+      ..id = 'char_xi';
+    CharacterStore.I.resetForTest([xi], 'char_xi');
+    final preview = ImportParser.parse(
+        '旧备份.json',
+        utf8.encode(jsonEncode({
+          'app': 'xicore',
+          'kind': 'character-pack',
+          'version': 1,
+          'character': {
+            'name': 'xiaoxi',
+            'personaText': '旧软件里的人设，导入后替换模板人设。',
+          },
+          'memories': [
+            {'text': '旧记忆一条'}
+          ],
+        })));
+    await shotSheet(tester, preview, 'import-apply-to-xi.png');
+    expect(find.text('套用到现有「汐」'), findsOneWidget);
+    expect(find.text('新建角色'), findsOneWidget);
+    expect(find.textContaining('不新建'), findsWidgets);
   });
 
   testWidgets('角色页有导入入口', (tester) async {

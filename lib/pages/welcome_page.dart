@@ -317,6 +317,8 @@ class _WelcomePageState extends State<WelcomePage> {
             ),
             const Spacer(),
             Text(t.relation,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                     fontSize: 15, fontWeight: FontWeight.w700, color: xi.text)),
             const SizedBox(height: 4),
@@ -491,7 +493,7 @@ class _WelcomePageState extends State<WelcomePage> {
                 crossAxisCount: 2,
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
-                mainAxisExtent: 104 *
+                mainAxisExtent: 118 *
                     MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6)),
             children: [
               for (var i = 0; i < kCharacterTemplates.length; i++)
@@ -604,7 +606,7 @@ class _WelcomePageState extends State<WelcomePage> {
           decoration: const InputDecoration(hintText: '名字（可改）'),
         ),
         const SizedBox(height: 18),
-        Text('朗读', style: TextStyle(fontSize: 12, color: xi.muted)),
+        Text('角色声音（手机自带只能朗读，另外两种能发语音条）', style: TextStyle(fontSize: 12, height: 1.4, color: xi.muted)),
         const SizedBox(height: 8),
         _chips<String>(
             kVoiceOptions, _voiceId, (v) => setState(() => _voiceId = v)),

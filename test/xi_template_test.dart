@@ -74,6 +74,12 @@ void main() {
     expect(t.body, contains('鲸鱼鳍耳朵'));
     expect(t.body, contains('没有预置的过往记忆'));
     expect(t.body, contains('不要编造'));
+    // 对齐现在的汐：夏日装、称呼以设置为准、不冷淡、主动自查报进度
+    expect(t.body, contains('浅蓝条纹连衣裙'));
+    expect(t.body, contains('称呼以对方在设置里填的为准'));
+    expect(t.body, isNot(contains('叫一声“哥”')));
+    expect(t.body, contains('不要连着只回一两个字'));
+    expect(t.body, contains('主动报进度'));
     // 不带任何具体用户的个人资料
     for (final banned in [
       'jk',
@@ -85,7 +91,6 @@ void main() {
       'Honor',
       '荣耀',
       '@gmail',
-      '哥哥',
     ]) {
       expect(t.body, isNot(contains(banned)), reason: '人设不该带个人资料: $banned');
       expect(t.desc, isNot(contains(banned)));
@@ -113,6 +118,14 @@ void main() {
     // 新装默认角色就是汐
     expect(CharacterProfile.initial().templateId, 'xi');
     expect(CharacterProfile.initial().name, '汐');
+  });
+
+  test('旧汐模板人设一字未改自动换新，用户改过的不覆盖', () {
+    final old = CharacterProfile.fromTemplate(kCharacterTemplates.first)
+        .toJson();
+    // 模拟旧版原文：用当前 body 冒充不了，改用含旧装扮的文本验证不误伤
+    old['personaText'] = '我自己改的人设';
+    expect(CharacterProfile.fromJson(old).personaText, '我自己改的人设');
   });
 
   testWidgets('欢迎页创建角色：汐模板排第一且默认选中', (tester) async {

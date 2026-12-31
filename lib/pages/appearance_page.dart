@@ -139,16 +139,17 @@ class AppearancePage extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
+          Wrap(
+            spacing: XiSpace.sm,
+            runSpacing: XiSpace.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text('预览',
                   style: TextStyle(
                       fontSize: XiType.label,
                       fontWeight: FontWeight.w600,
                       color: xi.muted)),
-              const Spacer(),
               TideCapsuleTag(_themeLabel(tc.mode)),
-              const SizedBox(width: XiSpace.sm),
               TideCapsuleTag('字号 · ${_fontLabel(prefs.textScale)}'),
             ],
           ),
@@ -207,8 +208,8 @@ class AppearancePage extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(
                       XiSpace.sm, XiSpace.sm, XiSpace.sm, 0),
                   child: Text('English 还在补全，没译的先显示中文',
-                      style: TextStyle(
-                          fontSize: XiType.caption, color: xi.muted)),
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
                 ),
               const TideSectionTitle('对话字号',
                   padding: EdgeInsets.fromLTRB(

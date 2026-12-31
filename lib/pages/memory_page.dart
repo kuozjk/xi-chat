@@ -25,6 +25,10 @@ class _MemoryPageState extends State<MemoryPage> {
   bool _retrying = false;
   List<Map<String, dynamic>> _items = const [];
   String _filter = 'all';
+  String _query = '';
+  bool _loadAgain = false;
+  int _loadGen = 0;
+  final _searchCtl = TextEditingController();
 
   @override
   void initState() {
@@ -48,6 +52,7 @@ class _MemoryPageState extends State<MemoryPage> {
 
   @override
   void dispose() {
+    _searchCtl.dispose();
     CharacterStore.I.removeListener(_onCharacterChanged);
     EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
@@ -66,58 +71,106 @@ class _MemoryPageState extends State<MemoryPage> {
           .toList();
 
   Future<void> _load() async {
-    if (_fetching) return;
+    if (_fetching) {
+      _loadAgain = true;
+      return;
+    }
     _fetching = true;
     try {
-      await _loadInner();
+      do {
+        _loadAgain = false;
+        await _loadInner();
+      } while (_loadAgain && mounted);
     } finally {
       _fetching = false;
     }
   }
 
+  String _norm(Object? t) =>
+      (t ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
+
+  int _stamp(Map<String, dynamic> m) {
+    final v = m['at'];
+    if (v is num) return v.toInt();
+    return DateTime.tryParse((v ?? '').toString())?.millisecondsSinceEpoch ?? 0;
+  }
+
+  List<Map<String, dynamic>> _sorted(List<Map<String, dynamic>> items) {
+    final out = List<Map<String, dynamic>>.of(items);
+    out.sort((a, b) {
+      final d = _stamp(b).compareTo(_stamp(a));
+      return d != 0
+          ? d
+          : (a['text'] ?? '')
+              .toString()
+              .compareTo((b['text'] ?? '').toString());
+    });
+    return out;
+  }
+
+  bool _isManual(Map<String, dynamic> m) {
+    final tags =
+        (m['tags'] as List? ?? const []).map((e) => e.toString()).toList();
+    return m['local'] == true || tags.contains('手动');
+  }
+
   Future<void> _loadInner() async {
+    final gen = ++_loadGen;
+    final cid = CharacterStore.I.profile.id;
+    bool current() =>
+        mounted && gen == _loadGen && CharacterStore.I.profile.id == cid;
     // 本机记忆先显示，离线/引擎未就绪不转圈、不清空。
     await LocalMemoryStore.load();
+    if (!current()) return;
     final local = _localItems();
     // 与我们的日子同一口径：离线先显示本机 + 上次缓存，不出现日子162记忆0
-    final cached = await OurDaysCache.load(CharacterStore.I.profile.id);
-    String norm(Object? t) =>
-        (t ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
-    final seen0 = local.map((e) => norm(e['text'])).toSet();
-    final initial = [
+    final cached = await OurDaysCache.load(cid);
+    if (!current()) return;
+    final seen0 = local.map((e) => _norm(e['text'])).toSet();
+    final initial = _sorted([
       ...local,
-      ...cached.where((e) => seen0.add(norm(e['text']))),
-    ];
-    if (mounted) {
-      setState(() {
-        _items = initial;
-      });
-    }
+      ...cached.where((e) => seen0.add(_norm(e['text']))),
+    ]);
+    setState(() {
+      _items = initial;
+    });
     try {
       await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
     } catch (_) {}
     try {
       final j = await XiApi.I.memory();
-      if (!mounted) return;
+      if (!current()) return;
+      var remote = (j['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) {
+        final owner = (e['characterId'] ?? '').toString();
+        return owner == cid ||
+            (owner.isEmpty && CharacterStore.I.isMainCharacter);
+      }).toList();
+      // 离线时删掉的引擎记忆：连上先补删，删成才清待办。
+      final hidden = await OurDaysCache.hiddenIds(cid);
+      for (final id in hidden) {
+        try {
+          await XiApi.I.memoryDelete(id);
+          await OurDaysCache.setHidden(cid, id, false);
+          remote =
+              remote.where((e) => (e['id'] ?? '').toString() != id).toList();
+        } catch (_) {
+          remote =
+              remote.where((e) => (e['id'] ?? '').toString() != id).toList();
+        }
+      }
+      if (!current()) return;
+      final texts = local.map((e) => _norm(e['text'])).toSet();
       setState(() {
-        final cid = CharacterStore.I.profile.id;
-        final remote = (j['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .where((e) {
-          final owner = (e['characterId'] ?? '').toString();
-          return owner == cid ||
-              (owner.isEmpty && CharacterStore.I.isFirstCharacter);
-        }).toList();
-        String norm(Object? t) =>
-            (t ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
-        final texts = local.map((e) => norm(e['text'])).toSet();
-        _items = [...local, ...remote.where((e) => texts.add(norm(e['text'])))];
+        _items = _sorted(
+            [...local, ...remote.where((e) => texts.add(_norm(e['text'])))]);
         _stale = false;
-        OurDaysCache.save(cid, remote);
       });
+      await OurDaysCache.save(cid, remote);
     } catch (_) {
-      if (mounted) {
+      if (current()) {
         setState(() {
           _items = initial;
           _stale = true;
@@ -131,6 +184,35 @@ class _MemoryPageState extends State<MemoryPage> {
     setState(() => _retrying = true);
     await _load();
     if (mounted) setState(() => _retrying = false);
+  }
+
+  Future<bool> _deleteRemote(String cid, String id) async {
+    if (id.isEmpty) return true;
+    await OurDaysCache.setHidden(cid, id, true);
+    try {
+      await XiApi.I.memoryDelete(id);
+      await OurDaysCache.setHidden(cid, id, false);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _deleteRemoteMatching(String cid, String text) async {
+    var synced = true;
+    try {
+      final j = await XiApi.I.memory();
+      for (final e in (j['items'] as List? ?? const [])) {
+        if (e is Map && _norm(e['text']) == _norm(text)) {
+          if (!await _deleteRemote(cid, (e['id'] ?? '').toString())) {
+            synced = false;
+          }
+        }
+      }
+    } catch (_) {
+      synced = false;
+    }
+    return synced;
   }
 
   Future<void> _delete(Map<String, dynamic> m) async {
@@ -151,24 +233,28 @@ class _MemoryPageState extends State<MemoryPage> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
+    // 先从页面拿掉，同步在后台做；慢/离线也不会像点了没反应。
+    setState(() => _items = _items
+        .where((e) => e['id'] != m['id'] || e['local'] != m['local'])
+        .toList());
+    final cid = CharacterStore.I.profile.id;
+    var synced = true;
     try {
       if (m['local'] == true) {
         await LocalMemoryStore.remove((m['id'] ?? '').toString());
-        await CharacterStore.I.applyToEngine(force: true);
-        try {
-          final j = await XiApi.I.memory();
-          for (final e in (j['items'] as List? ?? const [])) {
-            if (e is Map &&
-                (e['text'] ?? '').toString() == (m['text'] ?? '').toString()) {
-              await XiApi.I.memoryDelete((e['id'] ?? '').toString());
-            }
-          }
-        } catch (_) {}
+        synced = await _deleteRemoteMatching(cid, (m['text'] ?? '').toString());
       } else {
-        await XiApi.I.memoryDelete((m['id'] ?? '').toString());
+        synced = await _deleteRemote(cid, (m['id'] ?? '').toString());
       }
+      try {
+        await CharacterStore.I.applyToEngine(force: true);
+      } catch (_) {}
       await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(synced ? '已删掉' : '已在本机删掉，连上引擎后会自动同步删除')));
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -177,51 +263,113 @@ class _MemoryPageState extends State<MemoryPage> {
     }
   }
 
-  /// 新增/编辑共用弹窗；editing 非空时预填原文。
+  /// 新增/编辑共用弹窗；引擎/缓存记忆也能改，改完转成本机记忆，
+  /// 旧条同步删掉，不会出现新旧两条。
   Future<void> _edit({Map<String, dynamic>? editing}) async {
     final ctl =
         TextEditingController(text: (editing?['text'] ?? '').toString());
+    var error = '';
     final res = await showGlassDialog<String>(
       context: context,
-      builder: (ctx) => XiDialog(
-        icon:
-            editing == null ? Icons.bookmark_add_outlined : Icons.edit_outlined,
-        title: Text(editing == null ? '让角色记住一件事' : '改这条记忆'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(editing == null ? '记下来以后，聊天时会想起这件事。' : '改好保存，下一条回复就按新的来。',
-                style: TextStyle(fontSize: 12, color: context.xi.muted)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctl,
-              autofocus: true,
-              maxLines: 3,
-              decoration: const InputDecoration(hintText: '比如：我喜欢喝热美式，不吃香菜'),
-            ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => XiDialog(
+          icon: editing == null
+              ? Icons.bookmark_add_outlined
+              : Icons.edit_outlined,
+          title: Text(editing == null ? '让角色记住一件事' : '改这条记忆'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(editing == null ? '记下来以后，聊天时会想起这件事。' : '改好保存，下一条回复就按新的来。',
+                  style: TextStyle(fontSize: 12, color: context.xi.muted)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctl,
+                autofocus: true,
+                maxLines: 4,
+                maxLength: 500,
+                onChanged: (_) {
+                  if (error.isNotEmpty) setLocal(() => error = '');
+                },
+                decoration: InputDecoration(
+                  hintText: '比如：我喜欢喝热美式，不吃香菜',
+                  errorText: error.isEmpty ? null : error,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+            FilledButton(
+                onPressed: () {
+                  final v = ctl.text.trim();
+                  if (v.isEmpty) {
+                    setLocal(() => error = '先写点内容');
+                    return;
+                  }
+                  Navigator.pop(ctx, v);
+                },
+                child: Text(editing == null ? '记住' : '保存')),
           ],
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
-              child: Text(editing == null ? '记住' : '保存')),
-        ],
       ),
     );
-    if (res == null || res.isEmpty) return;
+    // 弹窗退场动画还在用控制器，延后释放，避免真机红屏。
+    Future<void>.delayed(const Duration(milliseconds: 500), ctl.dispose);
+    if (res == null || res.isEmpty || !mounted) return;
+    final cid = CharacterStore.I.profile.id;
+    final duplicate = _items.any((e) =>
+        _norm(e['text']) == _norm(res) &&
+        (editing == null || e['id'] != editing['id']));
+    if (duplicate) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('这条已经记着了，不重复记')));
+      return;
+    }
+    // 先把新内容显示出来，再落盘/同步；失败会重新加载并说明。
+    setState(() {
+      final optimistic = <String, dynamic>{
+        'id': editing?['local'] == true
+            ? editing!['id']
+            : 'pending-${DateTime.now().millisecondsSinceEpoch}',
+        'text': res,
+        'category': '本机记忆',
+        'local': true,
+        'at': DateTime.now().toIso8601String(),
+      };
+      _items = _sorted([
+        optimistic,
+        ..._items.where((e) => editing == null || e['id'] != editing['id']),
+      ]);
+    });
     try {
+      var synced = true;
       if (editing == null) {
-        await LocalMemoryStore.add(res,
-            characterId: CharacterStore.I.profile.id);
-      } else {
+        await LocalMemoryStore.add(res, characterId: cid);
+      } else if (editing['local'] == true) {
+        final oldText = (editing['text'] ?? '').toString();
         await LocalMemoryStore.update((editing['id'] ?? '').toString(), res);
+        if (_norm(oldText) != _norm(res)) {
+          synced = await _deleteRemoteMatching(cid, oldText);
+        }
+      } else {
+        await LocalMemoryStore.add(res, characterId: cid);
+            synced = await _deleteRemote(cid, (editing['id'] ?? '').toString());
       }
-      await CharacterStore.I.applyToEngine(force: true);
+      try {
+        await CharacterStore.I.applyToEngine(force: true);
+      } catch (_) {}
       await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(synced
+                ? (editing == null ? '记住了' : '改好了')
+                : '已在本机改好，连上引擎后会自动同步旧条删除')));
+      }
     } catch (e) {
+      await _load();
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('没记住：$e')));
@@ -230,26 +378,40 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 
   String _date(dynamic v) {
-    if (v is String && v.length >= 10) return v.substring(0, 10);
-    return '';
+    final ms = _stamp({'at': v});
+    if (ms <= 0) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${d.year}-${two(d.month)}-${two(d.day)}';
   }
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final autoCount = _items.where((m) => !_isManual(m)).length;
+    final manualCount = _items.length - autoCount;
+    final q = _norm(_query).toLowerCase();
     final shown = _items.where((m) {
-      final tags =
-          (m['tags'] as List? ?? const []).map((e) => e.toString()).toList();
-      final manual = m['local'] == true || tags.contains('手动');
-      if (_filter == 'manual') return manual;
-      if (_filter == 'auto') return !manual;
-      return true;
+      final manual = _isManual(m);
+      if (_filter == 'manual' && !manual) return false;
+      if (_filter == 'auto' && manual) return false;
+      if (q.isEmpty) return true;
+      final hay = [
+        m['text'],
+        m['category'],
+        ...((m['tags'] as List? ?? const []).map((e) => e.toString())),
+      ].join(' ').toLowerCase();
+      return hay.contains(q);
     }).toList();
     return GlassRoot(
         child: Scaffold(
       appBar: AppBar(
         title: const Text('记忆'),
         actions: [
+          IconButton(
+              tooltip: '刷新记忆',
+              onPressed: _retrying ? null : _retry,
+              icon: const Icon(Icons.refresh_rounded)),
           IconButton(
               tooltip: '导入记忆 / 角色包',
               onPressed: () async {
@@ -313,22 +475,53 @@ class _MemoryPageState extends State<MemoryPage> {
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Row(
-              children: [
-                for (final f in [
-                  ('all', '全部'),
-                  ('auto', '自己记的'),
-                  ('manual', '我让记的'),
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
+            child: TextField(
+              controller: _searchCtl,
+              onChanged: (v) => setState(() => _query = v),
+              decoration: InputDecoration(
+                hintText: '搜记忆，比如：咖啡、考试',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '清掉搜索',
+                        onPressed: () {
+                          _searchCtl.clear();
+                          setState(() => _query = '');
+                        },
+                        icon: const Icon(Icons.close_rounded)),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                  '共 ${_items.length} 条 · 自己记的 $autoCount · 我让记的 $manualCount${q.isEmpty ? '' : ' · 搜到 ${shown.length} 条'}',
+                  style: TextStyle(fontSize: 12, color: xi.muted)),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final f in [
+                    ('all', '全部'),
+                    ('auto', '自己记的'),
+                    ('manual', '我让记的'),
+                  ])
+                    ChoiceChip(
                       label: Text(f.$2, style: const TextStyle(fontSize: 12)),
                       selected: _filter == f.$1,
                       onSelected: (_) => setState(() => _filter = f.$1),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
           Expanded(
@@ -337,7 +530,10 @@ class _MemoryPageState extends State<MemoryPage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_items.isEmpty ? '本机还没有记忆' : '这一类还没有',
+                        Text(
+                            _items.isEmpty
+                                ? '还没有记忆'
+                                : (q.isNotEmpty ? '没搜到这条记忆' : '这一类还没有'),
                             style: TextStyle(color: xi.muted)),
                         const SizedBox(height: 12),
                         TidePillButton(
@@ -370,33 +566,30 @@ class _MemoryPageState extends State<MemoryPage> {
                                           fontSize: 14,
                                           height: 1.45,
                                           color: xi.text)),
-                                  if (date.isNotEmpty ||
-                                      (m['category'] ?? '')
-                                          .toString()
-                                          .isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Text(
-                                          [
-                                            if ((m['category'] ?? '')
-                                                .toString()
-                                                .isNotEmpty)
-                                              (m['category']).toString(),
-                                            if (date.isNotEmpty) date
-                                          ].join(' · '),
-                                          style: TextStyle(
-                                              fontSize: 11, color: xi.muted)),
-                                    ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                        [
+                                          m['local'] == true ? '本机' : '引擎',
+                                          _isManual(m) ? '我让记的' : '自己记的',
+                                          if ((m['category'] ?? '')
+                                              .toString()
+                                              .isNotEmpty)
+                                            (m['category']).toString(),
+                                          if (date.isNotEmpty) date,
+                                        ].join(' · '),
+                                        style: TextStyle(
+                                            fontSize: 11, color: xi.muted)),
+                                  ),
                                 ],
                               ),
                             ),
-                            if (m['local'] == true)
-                              IconButton(
-                                tooltip: '改这条记忆',
-                                onPressed: () => _edit(editing: m),
-                                icon: Icon(Icons.edit_outlined,
-                                    size: 20, color: xi.muted),
-                              ),
+                            IconButton(
+                              tooltip: '改这条记忆',
+                              onPressed: () => _edit(editing: m),
+                              icon: Icon(Icons.edit_outlined,
+                                  size: 20, color: xi.muted),
+                            ),
                             IconButton(
                               tooltip: '忘了这条',
                               onPressed: () => _delete(m),

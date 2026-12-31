@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- 后台保活：没有这个声明，点「后台保活设置」系统不会弹免省电申请 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- 使用时长：不声明这个，系统「使用情况访问」列表里根本没有 XiCore，开不了 -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"

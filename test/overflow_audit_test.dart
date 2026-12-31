@@ -38,6 +38,10 @@ import 'package:xi_chat/pages/our_days_page.dart';
 import 'package:xi_chat/pages/password_vault_page.dart';
 import 'package:xi_chat/pages/cloud_sync_page.dart';
 import 'package:xi_chat/pages/professional_page.dart';
+import 'package:xi_chat/pages/browser_page.dart';
+import 'package:xi_chat/pages/chat_settings_page.dart';
+import 'package:xi_chat/pages/media_gen_page.dart';
+import 'package:xi_chat/theme/app_prefs.dart';
 
 class _RealHttpOverrides extends HttpOverrides {
   @override
@@ -47,12 +51,11 @@ class _RealHttpOverrides extends HttpOverrides {
 
 const _shotDir = '../../goals/xi-chat/files/screenshots-overflow-fix';
 
-Future<void> _shot(WidgetTester tester, String name,
-    {Finder? finder}) async {
+Future<void> _shot(WidgetTester tester, String name, {Finder? finder}) async {
   if (Platform.environment['UPDATE_GOLDENS'] != '1') return;
   await tester.pump(const Duration(milliseconds: 600));
-  await expectLater(
-      finder ?? find.byType(MaterialApp), matchesGoldenFile('$_shotDir/$name.png'));
+  await expectLater(finder ?? find.byType(MaterialApp),
+      matchesGoldenFile('$_shotDir/$name.png'));
 }
 
 void main() {
@@ -73,8 +76,8 @@ void main() {
         final f = File(path);
         if (!await f.exists()) continue;
         has = true;
-        loader.addFont(
-            Future.value(ByteData.sublistView(await f.readAsBytes())));
+        loader
+            .addFont(Future.value(ByteData.sublistView(await f.readAsBytes())));
       }
       if (has) await loader.load();
     }
@@ -102,8 +105,8 @@ void main() {
           labelStyle:
               base.chipTheme.labelStyle?.copyWith(fontFamily: 'NotoSansCJK')),
       dialogTheme: base.dialogTheme.copyWith(
-        titleTextStyle:
-            base.dialogTheme.titleTextStyle?.copyWith(fontFamily: 'NotoSansCJK'),
+        titleTextStyle: base.dialogTheme.titleTextStyle
+            ?.copyWith(fontFamily: 'NotoSansCJK'),
         contentTextStyle: base.dialogTheme.contentTextStyle
             ?.copyWith(fontFamily: 'NotoSansCJK'),
       ),
@@ -185,9 +188,52 @@ void main() {
     'password-vault': const PasswordVaultPage(),
     'cloud-sync': const CloudSyncPage(),
     'professional': const ProfessionalPage(),
+    'browser': const BrowserPage(webViewEnabled: false),
+    'chat-settings': const ChatSettingsPage(),
+    'media-gen': const MediaGenPage(),
   };
   pages.forEach((name, page) {
     testWidgets('overflow $name', (tester) => audit(tester, name, page));
+  });
+
+  // 英文更长：真机外观页 Preview 标签就是英文时溢出的。
+  for (final e in <String, Widget>{
+    'appearance-en': const AppearancePage(),
+    'browser-en': const BrowserPage(webViewEnabled: false),
+    'settings-en': const SettingsPage(),
+    'chat-settings-en': const ChatSettingsPage(),
+    'memory-en': const MemoryPage(),
+    'model-en': const ModelPage(),
+  }.entries) {
+    testWidgets('overflow ${e.key}', (tester) async {
+      await tester.runAsync(() => AppPrefs.I.setLanguage('en'));
+      try {
+        await audit(tester, e.key, e.value);
+      } finally {
+        await tester.runAsync(() => AppPrefs.I.setLanguage('zh_CN'));
+      }
+    });
+  }
+
+  testWidgets('overflow welcome step2 templates', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(app(const WelcomePage()));
+      await Future.delayed(const Duration(milliseconds: 400));
+    });
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('下一步'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('创建角色'), findsOneWidget);
+    expect(find.textContaining('官方模板'), findsWidgets);
+    expect(tester.takeException(), isNull, reason: '欢迎页模板卡不能有黄黑溢出条');
+    await _shot(tester, 'welcome-step2');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+    tester.takeException();
   });
 
   testWidgets('model advanced: no duplicate sections, dialog no overflow',
@@ -313,7 +359,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('OpenAI 兼容（常用）'), findsOneWidget);
     expect(tester.takeException(), isNull, reason: '添加服务弹窗不能溢出');
-    await _shot(tester, 'model-add-service-dialog', finder: find.byType(Dialog).last);
+    await _shot(tester, 'model-add-service-dialog',
+        finder: find.byType(Dialog).last);
     await tester.tap(find.text('算了').first);
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -324,7 +371,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('添加本地模型'), findsWidgets);
     expect(tester.takeException(), isNull, reason: '添加本地模型弹窗不能溢出');
-    await _shot(tester, 'model-add-local-dialog', finder: find.byType(Dialog).last);
+    await _shot(tester, 'model-add-local-dialog',
+        finder: find.byType(Dialog).last);
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));

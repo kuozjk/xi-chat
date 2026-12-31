@@ -60,8 +60,7 @@ class TideCard extends StatelessWidget {
       child: onTap == null
           ? body
           : Semantics(
-              button: true,
-              child: GestureDetector(onTap: onTap, child: body)),
+              button: true, child: GestureDetector(onTap: onTap, child: body)),
     );
   }
 }
@@ -130,51 +129,66 @@ class TidePillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final h = small ? 32.0 : 44.0;
-    final fg = danger
-        ? xi.danger
-        : (primary ? xi.onMine : xi.text);
+    final fg = danger ? xi.danger : (primary ? xi.onMine : xi.text);
     final shape = StadiumBorder(
       side: primary ? BorderSide.none : BorderSide(color: xi.line),
     );
     final child = Text(
       label,
-      style: TextStyle(fontSize: small ? 12 : 14, fontWeight: FontWeight.w600, color: fg),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: TextStyle(
+          fontSize: small ? 12 : 14, fontWeight: FontWeight.w600, color: fg),
     );
     if (primary) {
-      return Semantics(button: true, enabled: onTap != null, label: label, child: Opacity(opacity: onTap == null ? 0.45 : 1, child: SizedBox(
-        height: h,
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            shape: shape,
-            gradient: LinearGradient(colors: [xi.primary, xi.accent]),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              customBorder: shape,
-              onTap: onTap,
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: small ? 14 : 20),
-                child: Center(child: child),
-              ),
-            ),
-          ),
-        ),
-      )));
+      return Semantics(
+          button: true,
+          enabled: onTap != null,
+          label: label,
+          child: Opacity(
+              opacity: onTap == null ? 0.45 : 1,
+              child: SizedBox(
+                height: h,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    shape: shape,
+                    gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      customBorder: shape,
+                      onTap: onTap,
+                      child: Padding(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: small ? 14 : 20),
+                        child: Center(child: child),
+                      ),
+                    ),
+                  ),
+                ),
+              )));
     }
-    return Semantics(button: true, enabled: onTap != null, label: label, child: Opacity(opacity: onTap == null ? 0.45 : 1, child: SizedBox(
-      height: h,
-      child: OutlinedButton(
-        onPressed: onTap,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: fg,
-          side: BorderSide(color: xi.line),
-          shape: const StadiumBorder(),
-          padding: EdgeInsets.symmetric(horizontal: small ? 14 : 20),
-        ),
-        child: child,
-      ),
-    )));
+    return Semantics(
+        button: true,
+        enabled: onTap != null,
+        label: label,
+        child: Opacity(
+            opacity: onTap == null ? 0.45 : 1,
+            child: SizedBox(
+              height: h,
+              child: OutlinedButton(
+                onPressed: onTap,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: fg,
+                  side: BorderSide(color: xi.line),
+                  shape: const StadiumBorder(),
+                  padding: EdgeInsets.symmetric(horizontal: small ? 14 : 20),
+                ),
+                child: child,
+              ),
+            )));
   }
 }
 
@@ -226,48 +240,55 @@ class TideListTile extends StatelessWidget {
     final xi = context.xi;
     return MergeSemantics(
         child: Semantics(
-      button: onTap != null,
-      label: [title, subtitle, trailingText]
-          .where((e) => e != null && e.isNotEmpty)
-          .join('，'),
-      child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(XiRadius.small),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        child: Row(
-          children: [
-            leading,
-            const SizedBox(width: XiSpace.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title,
-                      style: TextStyle(
-                          fontSize: XiType.body, fontWeight: FontWeight.w500, color: xi.text)),
-                  if (subtitle != null && subtitle!.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(subtitle!,
-                          style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+            button: onTap != null,
+            label: [title, subtitle, trailingText]
+                .where((e) => e != null && e.isNotEmpty)
+                .join('，'),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(XiRadius.small),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                child: Row(
+                  children: [
+                    leading,
+                    const SizedBox(width: XiSpace.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title,
+                              style: TextStyle(
+                                  fontSize: XiType.body,
+                                  fontWeight: FontWeight.w500,
+                                  color: xi.text)),
+                          if (subtitle != null && subtitle!.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: Text(subtitle!,
+                                  style: TextStyle(
+                                      fontSize: XiType.caption,
+                                      color: xi.muted)),
+                            ),
+                        ],
+                      ),
                     ),
-                ],
+                    if (trailingText != null)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 8),
+                        child: Text(trailingText!,
+                            style: TextStyle(
+                                fontSize: XiType.label, color: xi.muted)),
+                      ),
+                    if (trailing != null) trailing!,
+                    if (onTap != null && showChevron)
+                      Icon(Icons.chevron_right,
+                          size: XiIconSize.md, color: xi.muted),
+                  ],
+                ),
               ),
-            ),
-            if (trailingText != null)
-              Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Text(trailingText!,
-                    style: TextStyle(fontSize: XiType.label, color: xi.muted)),
-              ),
-            if (trailing != null) trailing!,
-            if (onTap != null && showChevron)
-              Icon(Icons.chevron_right, size: XiIconSize.md, color: xi.muted),
-          ],
-        ),
-      ),
-    )));
+            )));
   }
 }
 
@@ -287,7 +308,8 @@ class TideCapsuleTag extends StatelessWidget {
       padding: EdgeInsets.symmetric(
           horizontal: small ? XiSpace.sm : 10, vertical: small ? 2 : 4),
       decoration: BoxDecoration(
-        gradient: filled ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
+        gradient:
+            filled ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
         color: filled ? null : xi.soft,
         borderRadius: BorderRadius.circular(999),
         border: filled ? null : Border.all(color: xi.line, width: 0.7),
@@ -299,11 +321,15 @@ class TideCapsuleTag extends StatelessWidget {
               color: filled ? xi.onMine : xi.primary),
           const SizedBox(width: 4),
         ],
-        Text(label,
-            style: TextStyle(
-                fontSize: small ? XiType.tiny : 11,
-                fontWeight: FontWeight.w600,
-                color: filled ? xi.onMine : xi.primary)),
+        Flexible(
+          child: Text(label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: small ? XiType.tiny : 11,
+                  fontWeight: FontWeight.w600,
+                  color: filled ? xi.onMine : xi.primary)),
+        ),
       ]),
     );
   }

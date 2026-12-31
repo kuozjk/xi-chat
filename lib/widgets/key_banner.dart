@@ -1,0 +1,66 @@
+import 'package:flutter/material.dart';
+import '../api/engine_status.dart';
+import '../api/key_status.dart';
+import '../pages/model_page.dart';
+import '../theme/tokens.dart';
+import 'tide.dart';
+
+/// 钥匙没连上的常驻提醒：只要钥匙没填好就一直在，
+/// 点一下直达填钥匙。填好后自动消失，不用用户关。
+/// 引擎和钥匙分开写：引擎连上了就明说连上了，差的只是钥匙。
+class KeyReminderBanner extends StatefulWidget {
+  const KeyReminderBanner({super.key});
+  @override
+  State<KeyReminderBanner> createState() => _KeyReminderBannerState();
+}
+
+class _KeyReminderBannerState extends State<KeyReminderBanner> {
+  @override
+  void initState() {
+    super.initState();
+    EngineStatus.I.addListener(_onEngine);
+    KeyStatus.I.refresh();
+  }
+
+  void _onEngine() {
+    // 引擎刚连上时本机没钥匙也要去引擎里核一遍，才敢报「没钥匙」。
+    if (EngineStatus.I.isConnected) KeyStatus.I.refresh();
+  }
+
+  @override
+  void dispose() {
+    EngineStatus.I.removeListener(_onEngine);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return AnimatedBuilder(
+      animation: Listenable.merge([KeyStatus.I, EngineStatus.I]),
+      builder: (_, __) {
+        if (!KeyStatus.I.needsReminder) return const SizedBox.shrink();
+        return TideCard(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          onTap: () => Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const ModelPage()))
+              .then((_) => KeyStatus.I.refresh()),
+          child: Row(children: [
+            const Icon(Icons.key_outlined, size: 18, color: XiBrand.warning),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Text(KeyStatus.I.reminderText,
+                    style: TextStyle(fontSize: 12, color: xi.text))),
+            const SizedBox(width: 8),
+            Text('去填钥匙',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: xi.primary,
+                    fontWeight: FontWeight.w600)),
+          ]),
+        );
+      },
+    );
+  }
+}

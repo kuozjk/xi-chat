@@ -3,14 +3,15 @@ import '../api/xi_auto_login.dart';
 import '../theme/app_prefs.dart';
 import 'character.dart';
 
+/// 只给三种大白话选择；旧数据里的 breeze 仍按自定义声音识别，不丢设置。
 const kVoiceOptions = <(String, String)>[
-  ('system', '手机自带'),
-  ('breeze', '自定义声音（Breeze）'),
-  ('deepseek', 'DeepSeek 声音'),
-  ('openai', '自定义语音'),
+  ('system', '手机自带 · 只能朗读'),
+  ('deepseek', 'DeepSeek · 能发语音条'),
+  ('openai', '自定义声音 · 能发语音条'),
 ];
 
 String voiceLabelOf(String voiceId) {
+  if (voiceId == 'breeze') return '自定义声音 · 能发语音条';
   for (final v in kVoiceOptions) {
     if (v.$1 == voiceId) return v.$2;
   }
@@ -21,10 +22,13 @@ String voiceLabelOf(String voiceId) {
 /// openai 是「用自定义服务、音色用服务里配的」，其他非空标识是
 /// 自定义服务的音色名（如 alloy），朗读时走自定义服务并把音色传给引擎。
 bool isCustomVoiceId(String voiceId) =>
-    voiceId.isNotEmpty && !kVoiceOptions.any((v) => v.$1 == voiceId);
+    voiceId.isNotEmpty &&
+    voiceId != 'breeze' &&
+    !kVoiceOptions.any((v) => v.$1 == voiceId);
 
 /// 该角色实际朗读方式；空标识跟随全局设置。
 String ttsModeForVoiceId(String voiceId) {
+  if (voiceId == 'breeze') return 'breeze';
   if (isCustomVoiceId(voiceId)) return 'openai';
   return voiceId;
 }

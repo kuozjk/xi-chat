@@ -102,7 +102,18 @@ class ImportPreviewSheet extends StatefulWidget {
 class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
   late ImportPreview _preview = widget.preview;
   bool _switchToFirst = true;
+  bool _applyToXi = true;
   bool _busy = false;
+
+  /// 现有的汐模板角色：导入可套用到她身上替换，不新建一位。
+  CharacterProfile? get _existingXi => CharacterStore.I.characters
+      .where((c) => c.templateId == 'xi')
+      .firstOrNull;
+
+  bool get _canApplyToXi =>
+      !_preview.isFullBackup &&
+      _preview.characters.length == 1 &&
+      _existingXi != null;
 
   Future<void> _doImport() async {
     if (_busy) return;
@@ -112,8 +123,10 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
       if (_preview.isFullBackup) {
         message = await _restoreFullBackup(_preview.rawBackup!);
       } else {
-        final r =
-            await ImportApplier.apply(_preview, switchToFirst: _switchToFirst);
+        final applyToXi = _canApplyToXi && _applyToXi;
+        final r = await ImportApplier.apply(_preview,
+            switchToFirst: applyToXi || _switchToFirst,
+            applyToExistingId: applyToXi ? _existingXi!.id : '');
         if (r.switchedToId != null) {
           // 本机角色已切换；声音/会话同步放后台，引擎离线不拖住成功提示
           unawaited(switchCharacter(r.switchedToId!));
@@ -150,7 +163,7 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
         final action = r.charactersAdded > 0
             ? '已新建'
             : r.charactersUpdated > 0
-                ? '已更新'
+                ? '已套用到'
                 : '已记到';
         final where = r.switchedToName != null
             ? '，现在陪你的是$who'
@@ -342,7 +355,7 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
                 _row(
                   context,
                   Icons.person_outline_rounded,
-                  '新角色「${p.characters[i].name}」：人设 ${p.characters[i].personaText.length} 字'
+                  '${_canApplyToXi && _applyToXi ? '套用到现有「${_existingXi!.name}」（不新建）' : '新角色「${p.characters[i].name}」'}：人设 ${p.characters[i].personaText.length} 字'
                   '${p.memories.where((m) => m.ownerIndex == i).isEmpty ? '' : '，记忆 ${p.memories.where((m) => m.ownerIndex == i).length} 条'}'
                   '，${p.characters[i].avatarBytes != null ? '带头像' : '没有头像'}'
                   '，声音：${_voiceLabel(p.characters[i].voiceId)}',
@@ -369,8 +382,31 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
                   Icons.lock_outline_rounded,
                   p.isFullBackup
                       ? '不含钥匙和密码；聊天记录不会自动导入'
-                      : '新建或更新导入角色，不删现在的；不带钥匙和密码'),
-              if (p.characters.isNotEmpty && !p.isFullBackup)
+                      : _canApplyToXi && _applyToXi
+                          ? '替换现有「${_existingXi!.name}」的人设，记忆记到她名下，不新建角色；不带钥匙和密码'
+                          : '新建或更新导入角色，不删现在的；不带钥匙和密码'),
+              if (_canApplyToXi)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(children: [
+                    for (final (label, v) in [
+                      ('套用到现有「${_existingXi!.name}」', true),
+                      ('新建角色', false)
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(label,
+                              style: const TextStyle(fontSize: 12)),
+                          selected: _applyToXi == v,
+                          onSelected: (_) => setState(() => _applyToXi = v),
+                        ),
+                      ),
+                  ]),
+                ),
+              if (p.characters.isNotEmpty &&
+                  !p.isFullBackup &&
+                  !(_canApplyToXi && _applyToXi))
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
                   child: Row(children: [

@@ -37,7 +37,8 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage>
+    with WidgetsBindingObserver {
   static const _ch = MethodChannel('xi/audio');
   String _engineState = '';
   String _modelLabel = '';
@@ -49,6 +50,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     EngineStatus.I.addListener(_onEngineStatus);
     _loadTrailing();
     _refreshEngineStatus();
@@ -69,6 +71,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _enginePoll?.cancel();
     EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
@@ -229,15 +232,31 @@ class _SettingsPageState extends State<SettingsPage> {
     } catch (_) {}
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 从系统保活设置回来立刻读真状态，不等、不猜。
+    if (state == AppLifecycleState.resumed) _refreshBattery();
+  }
+
   Future<void> _openAppSettings() async {
+    String? opened;
     try {
-      await _ch.invokeMethod('requestIgnoreBattery');
+      opened = await _ch.invokeMethod<String>('requestIgnoreBattery');
     } catch (_) {
       try {
         await _ch.invokeMethod('openAppSettings');
+        opened = 'app-settings';
       } catch (_) {}
     }
-    // 回来后状态可能已变，延迟再读一次真状态
+    if (!mounted) return;
+    final msg = switch (opened) {
+      'request' => '在系统弹窗里选允许，回来这里会变成已放行',
+      'battery-list' => '在系统名单里找到 XiCore，改成不限制/允许后台',
+      'app-settings' =>
+        _batteryFree == true ? '已经放行了；这里还能看自启动和后台活动' : '在应用信息里找耗电/启动管理，改成允许后台',
+      _ => '没打开系统设置，请到手机设置里搜 XiCore 的耗电管理',
+    };
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     Future<void>.delayed(const Duration(seconds: 2), _refreshBattery);
   }
 

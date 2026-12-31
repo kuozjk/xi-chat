@@ -101,6 +101,8 @@ class EngineService : Service() {
         return b.setContentTitle("XiCore")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_tide_x)
+            .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_tide_x))
+            .setColor(0xFF2F9BE8.toInt())
             .setContentIntent(pi)
             .setOngoing(true)
             .build()

@@ -95,7 +95,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
           .where((e) {
         final owner = (e['characterId'] ?? '').toString();
         return owner == cid ||
-            (owner.isEmpty && CharacterStore.I.isFirstCharacter);
+            (owner.isEmpty && CharacterStore.I.isMainCharacter);
       }).toList();
     } catch (_) {}
     if (!mounted || cid != CharacterStore.I.profile.id) return;

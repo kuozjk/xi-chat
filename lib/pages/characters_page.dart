@@ -837,7 +837,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
 
   Widget _voiceCapsule(BuildContext context, (String, String) v) {
     final xi = context.xi;
-    final selected = _voiceId == v.$1;
+    final selected = _voiceId == v.$1 || (_voiceId == 'breeze' && v.$1 == 'openai');
     return GestureDetector(
       onTap: () => setState(() {
         _voiceId = v.$1;
@@ -863,7 +863,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
               const SizedBox(width: 4),
             ],
             Flexible(
-              child: Text(v.$2,
+              child: Text(switch (v.$1) {'system' => '手机自带','deepseek' => 'DeepSeek','openai' => '自定义声音',_ => v.$2},
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -937,7 +937,12 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
           ),
         ),
         const SizedBox(height: 22),
-        TideSectionTitle('角色音色', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+        TideSectionTitle('这个角色用什么声音', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          child: Text('手机自带只能把回复念出来；DeepSeek 和自定义声音还能在聊天里发语音条。没配好时去「我的 → 语音」里选。',
+              style: TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
+        ),
         TideCard(
           radius: 30,
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
@@ -957,12 +962,12 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
               ),
               if (showVoiceId) ...[
                 const SizedBox(height: 16),
-                _label(context, '声音标识'),
+                _label(context, '自定义音色名（不懂就别填）'),
                 TextField(
                   controller: _voiceCtl,
                   onChanged: (v) => setState(() => _voiceId = v.trim()),
                   decoration: const InputDecoration(
-                      hintText: '自定义服务的音色名，如 alloy；保存后朗读就用它'),
+                      hintText: '服务商给的音色名，如 alloy；留空就用默认声音'),
                 ),
               ],
             ],

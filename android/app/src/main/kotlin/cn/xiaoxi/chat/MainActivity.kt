@@ -589,7 +589,9 @@ class MainActivity : FlutterActivity() {
                                 android.app.Notification.Builder(this, chanId)
                             else android.app.Notification.Builder(this)
                             val n = b.setContentTitle(title).setContentText(text)
-                                .setSmallIcon(R.drawable.ic_stat_tide_x).setContentIntent(pi)
+                                .setSmallIcon(R.drawable.ic_stat_tide_x)
+                                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_tide_x))
+                                .setColor(0xFF2F9BE8.toInt()).setContentIntent(pi)
                                 .setAutoCancel(true).build()
                             nm.notify(notifyId, n)
                             result.success(true)
@@ -1044,28 +1046,45 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                     "requestIgnoreBattery" -> {
-                        try {
-                            val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
-                            if (android.os.Build.VERSION.SDK_INT >= 23 &&
-                                !pm.isIgnoringBatteryOptimizations(packageName)
-                            ) {
-                                startActivity(
-                                    android.content.Intent(
-                                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                        android.net.Uri.parse("package:$packageName")
-                                    )
-                                )
-                            } else {
-                                startActivity(
-                                    android.content.Intent(
-                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                        android.net.Uri.parse("package:$packageName")
-                                    )
-                                )
+                        // 逐级兜底：免省电申请弹窗 -> 系统省电名单 -> 应用详情。
+                        // 荣耀等机型第一种可能不弹，不能点了没反应。
+                        val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                        val alreadyFree = android.os.Build.VERSION.SDK_INT < 23 ||
+                            pm.isIgnoringBatteryOptimizations(packageName)
+                        val intents = mutableListOf<android.content.Intent>()
+                        if (!alreadyFree) {
+                            intents += android.content.Intent(
+                                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                android.net.Uri.parse("package:$packageName")
+                            )
+                            intents += android.content.Intent(
+                                android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
+                            )
+                        }
+                        intents += android.content.Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:$packageName")
+                        )
+                        var opened = ""
+                        var lastError: Exception? = null
+                        for ((i, intent) in intents.withIndex()) {
+                            try {
+                                startActivity(intent)
+                                opened = when {
+                                    alreadyFree -> "app-settings"
+                                    i == 0 -> "request"
+                                    i == 1 -> "battery-list"
+                                    else -> "app-settings"
+                                }
+                                break
+                            } catch (e: Exception) {
+                                lastError = e
                             }
-                            result.success(true)
-                        } catch (e: Exception) {
-                            result.error("open_failed", e.message, null)
+                        }
+                        if (opened.isEmpty()) {
+                            result.error("open_failed", lastError?.message, null)
+                        } else {
+                            result.success(opened)
                         }
                     }
                     "openAccessibilitySettings" -> {

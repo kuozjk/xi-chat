@@ -923,6 +923,9 @@ class _BrowserPageState extends State<BrowserPage> {
     Widget btn(IconData icon, String tip, VoidCallback? onTap) => IconButton(
           tooltip: tip,
           onPressed: onTap,
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          constraints: const BoxConstraints.tightFor(width: 40, height: 44),
           icon: Icon(icon, size: 22, color: onTap == null ? xi.muted : xi.text),
         );
     return Container(
@@ -958,12 +961,14 @@ class _BrowserPageState extends State<BrowserPage> {
                       _readCurrent();
                     }
                   }),
-        const Spacer(),
-        TidePillButton(
-          label: '发给角色看',
-          primary: true,
-          small: true,
-          onTap: tab.url.isEmpty ? null : _sendToCharacter,
+        const SizedBox(width: 4),
+        Flexible(
+          child: TidePillButton(
+            label: '发给角色看',
+            primary: true,
+            small: true,
+            onTap: tab.url.isEmpty ? null : _sendToCharacter,
+          ),
         ),
       ]),
     );

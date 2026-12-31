@@ -192,6 +192,8 @@ public final class PhoneBridge {
             PendingIntent pending = PendingIntent.getActivity(appContext, 4301, open, flags);
             Notification.Builder b = new Notification.Builder(appContext);
             b.setSmallIcon(R.drawable.ic_stat_tide_x)
+                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(appContext, R.drawable.ic_stat_tide_x))
+                .setColor(0xFF2F9BE8)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(ongoing)

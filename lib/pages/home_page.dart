@@ -25,6 +25,7 @@ import 'settings_page.dart';
 import 'persona_page.dart';
 import 'memory_page.dart';
 import '../widgets/glass.dart';
+import '../widgets/key_banner.dart';
 import '../chat/session_cache.dart';
 import '../moments/moments_cache.dart';
 import '../our_days/our_days_cache.dart';
@@ -832,6 +833,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                 child:
                     Text('消息', style: TextStyle(fontSize: 12, color: xi.muted)),
               ),
+              const KeyReminderBanner(),
               if (!_loading &&
                   (EngineStatus.I.isOffline || (_stale && _loggedIn)))
                 TideCard(

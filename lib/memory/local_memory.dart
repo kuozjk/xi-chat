@@ -38,11 +38,11 @@ class LocalMemoryStore {
   static Future<void> load() async {
     try {
       final f = _file;
-      if (!await f.exists()) {
+      if (!f.existsSync()) {
         _items = [];
         return;
       }
-      final j = jsonDecode(await f.readAsString());
+      final j = jsonDecode(f.readAsStringSync());
       _items = (j is List ? j : const [])
           .whereType<Map>()
           .map((e) => LocalMemoryItem.fromJson(Map<String, dynamic>.from(e)))
@@ -55,10 +55,12 @@ class LocalMemoryStore {
 
   static Future<void> _save() async {
     final f = _file;
-    await f.parent.create(recursive: true);
+    // 小文件同步落盘：点了保存立刻真存好，不等异步队列。
+    f.parent.createSync(recursive: true);
     final tmp = File('${f.path}.tmp');
-    await tmp.writeAsString(jsonEncode(_items.map((e) => e.toJson()).toList()));
-    await tmp.rename(f.path);
+    tmp.writeAsStringSync(jsonEncode(_items.map((e) => e.toJson()).toList()),
+        flush: true);
+    tmp.renameSync(f.path);
   }
 
   static List<LocalMemoryItem> forCharacter(String characterId) =>

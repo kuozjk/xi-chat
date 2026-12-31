@@ -62,8 +62,8 @@ void main() {
     await _shot(tester, 'chat-settings');
     // 离线未知状态点一下必须有反馈，不装没反应
     await tester.tap(find.text('主动找你').last);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('重试'), findsWidgets);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.textContaining('确认'), findsWidgets);
     await tester.pump(const Duration(seconds: 5));
     // 滚到底看回复/提醒；权限记忆不在聊天设置
     await tester.drag(find.byType(ListView), const Offset(0, -900));

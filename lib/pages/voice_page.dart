@@ -483,15 +483,23 @@ class _VoicePageState extends State<VoicePage> {
               ],
               // 日常一步操作：点一下选声音，试听、调语速都在这一张卡里。
               // 自定义地址/钥匙等术语只在底部「高级设置」里出现。
-              TideSectionTitle('朗读服务',
+              TideSectionTitle('角色的声音',
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                child: Text('这里选“用哪种声音说话”。手机自带不用联网、只能朗读；DeepSeek 和自定义声音还能发语音条。每个角色用哪一种，在角色资料里选。',
+                    style: TextStyle(
+                        fontSize: XiType.caption,
+                        height: 1.45,
+                        color: xi.muted)),
+              ),
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   _tile(
                     icon: Icons.smartphone_outlined,
                     title: '手机自带声音',
-                    subtitle: '不用联网，马上能用',
+                    subtitle: '不用联网，马上能用；只能朗读，不能发语音条',
                     selected: p.ttsMode == 'system',
                     onTap: () => _selectVoice('system'),
                   ),
@@ -499,7 +507,7 @@ class _VoicePageState extends State<VoicePage> {
                   _tile(
                     icon: Icons.auto_awesome_outlined,
                     title: 'DeepSeek 声音',
-                    subtitle: '用你的 DeepSeek 账号朗读',
+                    subtitle: '用你的 DeepSeek 账号说话，能发语音条',
                     selected: p.ttsMode == 'deepseek',
                     onTap: () => _selectVoice('deepseek'),
                   ),
@@ -509,7 +517,7 @@ class _VoicePageState extends State<VoicePage> {
                     title: '自定义声音',
                     subtitle: (customVoiceOn || p.ttsMode == 'breeze')
                         ? '正在用你自己添加的声音，点这里修改'
-                        : '用自己的服务：选一下、填钥匙就能用',
+                        : '用你自己的声音服务，填好钥匙就能发语音条',
                     selected: customVoiceOn || p.ttsMode == 'breeze',
                     onTap: () => _configure('tts', 'openai'),
                   ),

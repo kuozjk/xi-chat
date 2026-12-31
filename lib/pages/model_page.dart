@@ -5,6 +5,7 @@ import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
 import '../api/model_provider.dart';
 import '../api/local_model_store.dart';
+import '../api/key_status.dart';
 import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -1727,6 +1728,7 @@ class _OfflineModelFormState extends State<_OfflineModelForm> {
                 ? '保存到本机了，但$syncMsg，稍后会自动重试'
                 : '保存到本机了，引擎连上后自动同步');
       });
+      KeyStatus.I.reportSaved(pendingSync: !synced);
       if (synced) widget.onSaved();
     } catch (e) {
       if (mounted) {

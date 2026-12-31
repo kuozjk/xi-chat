@@ -10,6 +10,7 @@ import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
 import '../chat/message_split.dart';
+import '../chat/model_error.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
 import 'characters_page.dart' show CharacterAvatar;
@@ -732,7 +733,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _planPending = false;
   bool _patBusy = false;
   String? _failedUserText;
+  String _failedTitle = '';
   String _failedHint = '';
+  String _failedAction = '去检查模型';
   bool _turnFailed = false;
   bool _hadApproval = false;
   Map<String, dynamic>? _goal;
@@ -1382,6 +1385,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _loadingOlder = false;
       _failedUserText = null;
       _failedHint = '';
+      _failedTitle = '';
+      _failedAction = '去检查模型';
       _turnFailed = false;
       _quote = null;
       _pendingAtts.clear();
@@ -1595,15 +1600,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       setState(() {
         _failedUserText = null;
         _failedHint = '';
+        _failedTitle = '';
+        _failedAction = '去检查模型';
         _turnFailed = false;
         _status = 'thinking';
         _steps.clear();
       });
     } catch (e) {
       if (mounted) {
-        final fe = _friendlyError('$e');
+        final fe = classifyModelError('$e');
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('还是没发出去：${fe.$1} · ${fe.$2}')));
+            SnackBar(content: Text('还是没发出去：${fe.title}。${fe.detail}')));
       }
     } finally {
       if (mounted) setState(() => _retrying = false);
@@ -1882,60 +1889,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  (String, String) _friendlyError(String raw) {
-    final s = raw.toLowerCase();
-    if (s.contains('transport failed') ||
-        s.contains('socket') ||
-        s.contains('connection') ||
-        s.contains('timeout') ||
-        s.contains('timed out') ||
-        s.contains('failed to fetch') ||
-        s.contains('network') ||
-        s.contains('econnrefused') ||
-        s.contains('unreachable')) {
-      return (
-        '连不上模型服务（网络不通或服务没开）',
-        '看看网络，或去「模型」里换一家；也可以点重试',
-      );
-    }
-    if (s.contains('401') ||
-        s.contains('403') ||
-        s.contains('unauthorized') ||
-        s.contains('invalid api key') ||
-        s.contains('no api key') ||
-        s.contains('authentication')) {
-      return ('钥匙不对或过期了', '去「模型」里检查或重新填一下钥匙');
-    }
-    if (s.contains('429') ||
-        s.contains('rate limit') ||
-        s.contains('quota') ||
-        s.contains('insufficient') ||
-        s.contains('balance') ||
-        s.contains('too many')) {
-      return ('额度用完或被限流了', '等一会儿再试，或去「模型」里换一家');
-    }
-    if (s.contains('500') ||
-        s.contains('502') ||
-        s.contains('503') ||
-        s.contains('504') ||
-        s.contains('overload') ||
-        s.contains('internal server')) {
-      return ('模型服务那边出错了', '等一会儿重试，或换个模型试试');
-    }
-    if (s.contains('context') &&
-        (s.contains('length') || s.contains('long') || s.contains('window'))) {
-      return ('对话太长了', '开个新对话，或删掉一些旧消息再试');
-    }
-    if (s.contains('content') &&
-        (s.contains('filter') ||
-            s.contains('policy') ||
-            s.contains('refus') ||
-            s.contains('safety'))) {
-      return ('内容被模型拒绝了', '换个说法再试');
-    }
-    return ('模型这次没回复成功', '可以重试，或去「模型」里换一家');
-  }
-
   void _onEvent(Map<String, dynamic> ev, int gen, String characterId) {
     // 旧代次/旧角色的事件不进当前画面；离线空态不收任何消息事件
     if (!_isCurrentSession(gen, characterId) || _sessionBlocked) return;
@@ -1998,16 +1951,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             break;
           }
         }
-        final friendly = _friendlyError(msg);
+        final friendly = classifyModelError(msg);
         setState(() {
           _status = 'idle';
           _turnFailed = true;
           _failedUserText = lastUser;
-          _failedHint = friendly.$2;
+          _failedTitle = friendly.title;
+          _failedHint = friendly.detail;
+          _failedAction = friendly.action;
           _msgs.add(_Msg(
               id: 'sys-${DateTime.now().microsecondsSinceEpoch}',
               role: 'system',
-              text: '没能成：${friendly.$1}',
+              text: '没回复成：${friendly.title}',
               time: DateTime.now().millisecondsSinceEpoch));
         });
         _followSoon();
@@ -2027,6 +1982,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         if (prev != 'idle' && s == 'idle' && !_turnFailed) {
           _failedUserText = null;
           _failedHint = '';
+          _failedTitle = '';
+          _failedAction = '去检查模型';
         }
       });
       _maybeFollow();
@@ -2101,6 +2058,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (role == 'assistant' && text.trim().isNotEmpty) {
         _failedUserText = null;
         _failedHint = '';
+        _failedTitle = '';
+        _failedAction = '去检查模型';
         _turnFailed = false;
       }
       final wasLive = _parts[id]?.length == 1 && _shown[id] == 1;
@@ -2262,9 +2221,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
           });
           if (_controller.text.trim().isEmpty) _controller.text = text;
-          final fe = _friendlyError('$e');
+          final fe = classifyModelError('$e');
           ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('没排上：${fe.$1}')));
+              .showSnackBar(SnackBar(content: Text('没排上：${fe.title}')));
         }
       } finally {
         if (mounted) setState(() => _busy = false);
@@ -2278,6 +2237,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _steps.clear();
         _failedUserText = null;
         _failedHint = '';
+        _failedTitle = '';
+        _failedAction = '去检查模型';
       }
       _pendingAtts.clear();
       _msgs.add(_Msg(
@@ -2325,9 +2286,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (!keepProgress) _status = 'idle';
         });
         if (_controller.text.trim().isEmpty) _controller.text = text;
-        final fe = _friendlyError('$e');
+        final fe = classifyModelError('$e');
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没发出去：${fe.$1} · ${fe.$2}')));
+            .showSnackBar(SnackBar(content: Text('没发出去：${fe.title} · ${fe.detail}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -2348,9 +2309,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           .showSnackBar(const SnackBar(content: Text('已停下')));
     } catch (e) {
       if (mounted) {
-        final fe = _friendlyError('$e');
+        final fe = classifyModelError('$e');
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没停下来：${fe.$1}')));
+            .showSnackBar(SnackBar(content: Text('没停下来：${fe.title}')));
       }
     } finally {
       if (mounted) setState(() => _stopping = false);
@@ -2443,7 +2404,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('语音没听清：${_friendlyError('$e').$1}')));
+            SnackBar(content: Text('语音没听清：${classifyModelError('$e').title}')));
       }
     }
   }
@@ -2664,7 +2625,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('要不要再试一次？',
+                      Text(_failedTitle.isEmpty ? '这次没回复成' : _failedTitle,
                           style: TextStyle(fontSize: 13, color: xi.text)),
                       if (_failedHint.isNotEmpty)
                         Padding(
@@ -2682,21 +2643,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   onPressed: () => setState(() {
                     _failedUserText = null;
                     _failedHint = '';
+                    _failedTitle = '';
+                    _failedAction = '去检查模型';
                   }),
                   icon: Icon(Icons.close_rounded, size: 16, color: xi.muted),
                 ),
               ],
             ),
             const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              runSpacing: 4,
               children: [
                 TextButton(
                   onPressed: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const ModelPage())),
-                  child: const Text('换模型', style: TextStyle(fontSize: 12)),
+                  child:
+                      Text(_failedAction, style: const TextStyle(fontSize: 12)),
                 ),
-                const SizedBox(width: 4),
                 TidePillButton(
                     label: _retrying ? '重试中…' : '重试',
                     small: true,
@@ -3314,9 +3280,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     setState(() => _pendingAtts.add(att));
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(kind == 'video'
-            ? '视频生成好了，已放进输入框'
-            : '图片生成好了，已放进输入框')));
+        content: Text(kind == 'video' ? '视频生成好了，已放进输入框' : '图片生成好了，已放进输入框')));
   }
 
   Future<void> _pickAttachment(String kind) async {
