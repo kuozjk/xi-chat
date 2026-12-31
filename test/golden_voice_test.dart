@@ -113,20 +113,15 @@ void main() {
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/voice-configure-tts.png');
   });
 
-  testWidgets('voice configure asr dialog', (tester) async {
+  testWidgets('voice custom asr offline says why, no fake dialog', (tester) async {
     await pump(tester, const VoicePage());
-    await tester.scrollUntilVisible(find.text('高级设置'), 300,
+    await tester.scrollUntilVisible(find.text('自定义识别'), 300,
         scrollable: find.byType(Scrollable).first);
-    await tester.tap(find.text('高级设置'));
-    await tester.pump(const Duration(milliseconds: 800));
-    await tester.drag(find.byType(ListView), const Offset(0, -900));
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.drag(find.byType(ListView), const Offset(0, -900));
-    await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('自定义识别'));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('自定义识别（高级）'), findsOneWidget);
-    expect(find.text('音色'), findsNothing);
+    // 离线没配过：说人话，不假开配置框；连上后点这里才填地址钥匙
+    expect(find.text('引擎还没连上，配不了，先重试连接'), findsOneWidget);
+    expect(find.text('自定义识别（高级）'), findsNothing);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/voice-configure-asr.png');
   });
 

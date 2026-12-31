@@ -218,6 +218,13 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 800));
     });
     await tester.pump(const Duration(milliseconds: 300));
+    for (var i = 0;
+        i < 30 && find.textContaining('不是硬拦截').evaluate().isEmpty;
+        i++) {
+      await tester.runAsync(
+          () => Future.delayed(const Duration(milliseconds: 500)));
+      await tester.pump(const Duration(milliseconds: 200));
+    }
     expect(find.textContaining('在呢'), findsOneWidget);
     // 先出方案软提醒标注在横条上
     expect(find.textContaining('不是硬拦截'), findsOneWidget);

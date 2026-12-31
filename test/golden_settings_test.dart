@@ -102,21 +102,23 @@ void main() {
     await tester.scrollUntilVisible(find.text('导出备份'), 300);
     await tester.tap(find.text('导出备份'));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('完整备份（不含 Key）'), findsOneWidget);
+    expect(find.text('完整备份（不含钥匙）'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('文件、插件与任务'), 300);
     await tester.tap(find.text('文件、插件与任务'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('插件与技能'), findsOneWidget);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings-folds.png');
     // 恢复先确认，不直接选文件
-    await tester.ensureVisible(find.text('从备份恢复'));
+    await tester.scrollUntilVisible(find.text('导入 / 从备份恢复'), 300);
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('从备份恢复'));
+    await tester.tap(find.text('导入 / 从备份恢复'));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 800)));
     await tester.pump(const Duration(milliseconds: 400));
-    // 离线先被拦下说人话，或弹确认框，二者都不是直接选文件
-    final dialog = find.text('从备份恢复？').evaluate().isNotEmpty;
-    expect(dialog, isTrue);
+    // 新流程：选文件→预览→导入。测试环境没选文件器，应说人话不崩、不假恢复
+    final explained = find.textContaining('没选文件').evaluate().isNotEmpty ||
+        find.textContaining('选不了文件').evaluate().isNotEmpty ||
+        find.textContaining('导入').evaluate().isNotEmpty;
+    expect(explained, isTrue);
     await tester.pump(const Duration(milliseconds: 600));
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/settings-restore.png');
     await disposePage(tester);

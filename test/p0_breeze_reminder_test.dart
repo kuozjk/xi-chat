@@ -156,7 +156,17 @@ void main() {
       server?.close(force: true);
     });
 
+    // 先真登录好再进页，避免并行跑时自动登录超时被判离线
+    await tester.runAsync(() => XiApi.I.login('1234'));
     await pump(tester, const VoicePage());
+    // 并行跑时登录/探活可能慢，等状态落定再断言
+    for (var i = 0;
+        i < 30 && find.text('还没准备好，现在用不了').evaluate().isEmpty;
+        i++) {
+      await tester.runAsync(
+          () => Future.delayed(const Duration(milliseconds: 500)));
+      await tester.pump(const Duration(milliseconds: 200));
+    }
     expect(find.text('自然声音'), findsOneWidget);
     expect(find.text('还没准备好，现在用不了'), findsOneWidget);
     expect(find.textContaining('更自然'), findsNothing);

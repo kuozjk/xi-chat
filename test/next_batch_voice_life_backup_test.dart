@@ -282,7 +282,7 @@ void main() {
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/next-voice-simple.png');
 
-    // 高级展开才见自定义
+    // 高级展开见自定义声音；自定义识别只在日常区一处，不重复
     await tester.scrollUntilVisible(find.text('高级设置'), 300,
         scrollable: find.byType(Scrollable).first);
     await tester.tap(find.text('高级设置'));

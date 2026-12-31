@@ -544,7 +544,13 @@ class _VoicePageState extends State<VoicePage> {
                     ]),
                     onTap: () {
                       if ((asr['baseURL'] ?? '').toString().isEmpty) {
-                        if (!_offline) _configure('asr', 'openai');
+                        if (!_offline) {
+                          _configure('asr', 'openai');
+                        } else {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text('引擎还没连上，配不了，先重试连接')));
+                        }
                       } else {
                         p.setAsrMode(customHearOn ? 'auto' : 'openai');
                       }
@@ -633,16 +639,6 @@ class _VoicePageState extends State<VoicePage> {
                           : '已配好，点这里修改',
                       selected: customVoiceOn,
                       onTap: () => _configure('tts', 'openai'),
-                    ),
-                    _div(),
-                    _tile(
-                      icon: Icons.hearing_outlined,
-                      title: '自定义识别',
-                      subtitle: (asr['baseURL'] ?? '').toString().isEmpty
-                          ? '还没配，点这里填'
-                          : '已配好，点这里修改',
-                      selected: customHearOn,
-                      onTap: () => _configure('asr', 'openai'),
                     ),
                   ],
                 ),
