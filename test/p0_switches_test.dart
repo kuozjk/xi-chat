@@ -178,10 +178,10 @@ void main() {
     });
     calls.clear();
     await pumpPage(tester, const WelcomePage());
-    await tester.tap(find.text('下一步'));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('下一步'));
-    await tester.pump(const Duration(milliseconds: 300));
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(find.text('下一步'));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
     expect(find.text('新消息提醒'), findsOneWidget);
     await tester.ensureVisible(find.text('新消息提醒'));
     await tester.pumpAndSettle();

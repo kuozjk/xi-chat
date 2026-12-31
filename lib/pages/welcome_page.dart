@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/semantics.dart';
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
@@ -14,7 +15,7 @@ import 'home_page.dart';
 import 'model_page.dart';
 import '../widgets/glass.dart';
 
-/// 首次进入：3 屏引导（关系/称呼 → 模型 → 偏好），每屏可跳过用默认。
+/// 首次进入：4 屏引导（用法模式 → 关系/称呼 → 模型 → 偏好），每屏可跳过用默认。
 class WelcomePage extends StatefulWidget {
   const WelcomePage({super.key});
 
@@ -32,6 +33,7 @@ class _WelcomePageState extends State<WelcomePage> {
   bool _notifyOn = true;
   bool _busy = false;
   String _voiceId = 'system';
+  String _mode = 'standard';
 
   static const _perms = [
     ('read-only', '只看看', '只能看、查、说'),
@@ -50,16 +52,19 @@ class _WelcomePageState extends State<WelcomePage> {
   /// 半路退出/被杀也不丢：每步选择落盘，下次打开接着选。
   void _saveDraft() {
     try {
-      XiPaths.file('xi_welcome_draft.json').writeAsStringSync(jsonEncode({
-        'step': _step,
-        'tpl': _tpl,
-        'name': _nameCtl.text,
-        'call': _callCtl.text,
-        'nameEdited': _nameEdited,
-        'perm': _perm,
-        'notifyOn': _notifyOn,
-        'voiceId': _voiceId,
-      }), flush: true);
+      XiPaths.file('xi_welcome_draft.json').writeAsStringSync(
+          jsonEncode({
+            'step': _step,
+            'tpl': _tpl,
+            'name': _nameCtl.text,
+            'call': _callCtl.text,
+            'nameEdited': _nameEdited,
+            'perm': _perm,
+            'notifyOn': _notifyOn,
+            'voiceId': _voiceId,
+            'mode': _mode,
+          }),
+          flush: true);
     } catch (_) {}
   }
 
@@ -70,7 +75,14 @@ class _WelcomePageState extends State<WelcomePage> {
       final j = jsonDecode(await f.readAsString());
       if (j is! Map || !mounted) return;
       setState(() {
-        _step = ((j['step'] as num?)?.toInt() ?? 0).clamp(0, 2);
+        final savedMode = (j['mode'] ?? '').toString();
+        _mode =
+            ['standard', 'simple', 'professional', 'blind'].contains(savedMode)
+                ? savedMode
+                : 'standard';
+        final savedStep = (j['step'] as num?)?.toInt() ?? 0;
+        // 旧草稿只有 3 屏且没有 mode：整体后移一屏，别把人送回选模式
+        _step = (savedMode.isEmpty ? savedStep + 1 : savedStep).clamp(0, 3);
         _tpl = ((j['tpl'] as num?)?.toInt() ?? 0)
             .clamp(0, kCharacterTemplates.length - 1);
         if ((j['name'] ?? '').toString().isNotEmpty) {
@@ -92,6 +104,28 @@ class _WelcomePageState extends State<WelcomePage> {
     _nameCtl.dispose();
     _callCtl.dispose();
     super.dispose();
+  }
+
+  Future<void> _applyMode(String mode) async {
+    _mode = mode;
+    await AppPrefs.I.setSimpleMode(mode == 'simple' || mode == 'blind');
+    await AppPrefs.I.setProfessionalMode(mode == 'professional');
+    await AppPrefs.I.setBlindMode(mode == 'blind');
+    _saveDraft();
+  }
+
+  Future<void> _pickMode(String mode) async {
+    setState(() => _mode = mode);
+    await _applyMode(mode);
+    if (!mounted) return;
+    final label = switch (mode) {
+      'professional' => '专业模式已选好',
+      'blind' => '盲人模式已选好，界面会放大并保留朗读入口',
+      'simple' => '简单大字模式已选好',
+      _ => '标准模式已选好',
+    };
+    SemanticsService.sendAnnouncement(
+        View.of(context), label, TextDirection.ltr);
   }
 
   void _pickTemplate(int i) async {
@@ -124,7 +158,7 @@ class _WelcomePageState extends State<WelcomePage> {
   }
 
   void _next() {
-    if (_step < 2) {
+    if (_step < 3) {
       setState(() => _step++);
       _saveDraft();
     } else {
@@ -134,14 +168,18 @@ class _WelcomePageState extends State<WelcomePage> {
 
   Future<void> _skip() async {
     if (_step == 0) {
+      await _applyMode('standard');
+      if (!mounted) return;
+      setState(() => _step = 1);
+    } else if (_step == 1) {
       setState(() {
         _tpl = 0;
         _nameCtl.text = kCharacterTemplates.first.name;
         _callCtl.text = '你';
-        _step = 1;
+        _step = 2;
       });
-    } else if (_step == 1) {
-      setState(() => _step = 2);
+    } else if (_step == 2) {
+      setState(() => _step = 3);
     } else {
       setState(() {
         _perm = 1;
@@ -174,9 +212,10 @@ class _WelcomePageState extends State<WelcomePage> {
       personaText: t.body,
       voiceId: _voiceId,
     );
-    await AppPrefs.I.setTtsMode(_voiceId);
     // 欢迎页关了新消息提醒就真关：落盘到通知开关，之后不弹也不再要权限
     await AppPrefs.I.setNotifyNew(_notifyOn);
+    await _applyMode(_mode);
+    await AppPrefs.I.setTtsMode(_voiceId);
     await CharacterStore.I.save();
     if (_notifyOn) await XiNotify.request();
     var permApplied = false;
@@ -210,7 +249,7 @@ class _WelcomePageState extends State<WelcomePage> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 4; i++)
           Container(
             width: i == _step ? 22 : 8,
             height: 8,
@@ -312,9 +351,117 @@ class _WelcomePageState extends State<WelcomePage> {
     );
   }
 
+  Widget _modeCard({
+    required String mode,
+    required IconData icon,
+    required String title,
+    required String desc,
+    required String detail,
+  }) {
+    final xi = context.xi;
+    final selected = _mode == mode;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$title。$desc。$detail${selected ? '。已选好' : ''}',
+      child: TideCard(
+        onTap: () => _pickMode(mode),
+        color: selected ? xi.soft : null,
+        padding: const EdgeInsets.all(XiSpace.lg),
+        child: Row(
+          children: [
+            TideIconCircle(
+              size: 52,
+              background: selected ? xi.primary : xi.soft,
+              foreground: selected ? xi.onMine : xi.primary,
+              child: Icon(icon, size: 24),
+            ),
+            const SizedBox(width: XiSpace.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: xi.text)),
+                  const SizedBox(height: 3),
+                  Text(desc,
+                      style: TextStyle(
+                          fontSize: 13, height: 1.35, color: xi.text)),
+                  const SizedBox(height: 2),
+                  Text(detail,
+                      style: TextStyle(
+                          fontSize: 12, height: 1.35, color: xi.muted)),
+                ],
+              ),
+            ),
+            const SizedBox(width: XiSpace.sm),
+            Icon(
+              selected
+                  ? Icons.check_circle_rounded
+                  : Icons.radio_button_unchecked_rounded,
+              size: 24,
+              color: selected ? xi.primary : xi.muted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _modeBody() {
+    final xi = context.xi;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('先选个用法',
+            style: TextStyle(
+                fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
+        const SizedBox(height: 6),
+        Text('按你顺手的方式来，之后在设置里随时能改',
+            style: TextStyle(fontSize: 13, color: xi.muted)),
+        const SizedBox(height: 18),
+        _modeCard(
+          mode: 'standard',
+          icon: Icons.chat_bubble_outline_rounded,
+          title: '标准模式',
+          desc: '正常界面，聊天和日常帮忙',
+          detail: '适合大多数人，功能入口齐全',
+        ),
+        const SizedBox(height: 10),
+        _modeCard(
+          mode: 'simple',
+          icon: Icons.text_fields_rounded,
+          title: '简单大字',
+          desc: '字放大，界面更简洁',
+          detail: '复杂入口先收起来，看着不累',
+        ),
+        const SizedBox(height: 10),
+        _modeCard(
+          mode: 'professional',
+          icon: Icons.construction_rounded,
+          title: '专业模式',
+          desc: '工作区、插件、任务和诊断',
+          detail: '适合自己开发、改东西和查问题',
+        ),
+        const SizedBox(height: 10),
+        _modeCard(
+          mode: 'blind',
+          icon: Icons.record_voice_over_outlined,
+          title: '盲人模式',
+          desc: '大字、大按钮、重点朗读',
+          detail: '配合读屏软件，每页都有朗读入口',
+        ),
+      ],
+    );
+  }
+
   Widget _stepBody() {
     final xi = context.xi;
-    if (_step == 0) {
+    if (_step == 0) return _modeBody();
+    if (_step == 1) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -363,7 +510,7 @@ class _WelcomePageState extends State<WelcomePage> {
         ],
       );
     }
-    if (_step == 1) {
+    if (_step == 2) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -458,7 +605,10 @@ class _WelcomePageState extends State<WelcomePage> {
           children: [
             for (var i = 0; i < _perms.length; i++)
               GestureDetector(
-                onTap: () { setState(() => _perm = i); _saveDraft(); },
+                onTap: () {
+                  setState(() => _perm = i);
+                  _saveDraft();
+                },
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -490,7 +640,10 @@ class _WelcomePageState extends State<WelcomePage> {
               horizontal: XiSpace.lg, vertical: XiSpace.md),
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () { setState(() => _notifyOn = !_notifyOn); _saveDraft(); },
+            onTap: () {
+              setState(() => _notifyOn = !_notifyOn);
+              _saveDraft();
+            },
             child: Row(
               children: [
                 Expanded(
@@ -512,7 +665,10 @@ class _WelcomePageState extends State<WelcomePage> {
                 const SizedBox(width: XiSpace.sm),
                 XiSwitch(
                   value: _notifyOn,
-                  onChanged: (v) { setState(() => _notifyOn = v); _saveDraft(); },
+                  onChanged: (v) {
+                    setState(() => _notifyOn = v);
+                    _saveDraft();
+                  },
                 ),
               ],
             ),
@@ -573,12 +729,12 @@ class _WelcomePageState extends State<WelcomePage> {
               child: SizedBox(
                 width: double.infinity,
                 child: TidePillButton(
-                  label: _step == 2 ? '开始用 XiCore' : '下一步',
+                  label: _step == 3 ? '开始用 XiCore' : '下一步',
                   onTap: _busy ? null : _next,
                 ),
               ),
             ),
-            if (_step == 0)
+            if (_step == 1)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: GestureDetector(
