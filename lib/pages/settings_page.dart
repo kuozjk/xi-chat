@@ -23,9 +23,12 @@ import 'permission_page.dart';
 import 'files_page.dart';
 import 'plugins_page.dart';
 import 'engine_page.dart';
+import 'professional_page.dart';
 import 'voice_page.dart';
 import 'appearance_page.dart';
 import 'about_page.dart';
+import 'cloud_sync_page.dart';
+import '../sync/cloud_sync.dart';
 import '../widgets/glass.dart';
 import '../app_version.dart';
 
@@ -45,6 +48,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool? _proactive;
   bool? _batteryFree;
   bool _proactiveBusy = false;
+  late Future<CloudSyncConfig> _cloudCfg = CloudSyncStore.load();
 
   @override
   void initState() {
@@ -640,6 +644,20 @@ class _SettingsPageState extends State<SettingsPage> {
                   _cardNav(context, Icons.file_download_outlined, '导入 / 从备份恢复',
                       '选文件先预览：角色包、旧备份、旧人设/记忆都能导', _restoreBackup),
                   _line(context),
+                  FutureBuilder<CloudSyncConfig>(
+                    future: _cloudCfg,
+                    builder: (_, snap) => _cardNav(
+                        context,
+                        Icons.cloud_outlined,
+                        '云同步（可选）',
+                        '用你自己的网盘；不开就只存本机',
+                        () => Navigator.of(context)
+                            .push(MaterialPageRoute(
+                                builder: (_) => const CloudSyncPage()))
+                            .then((_) => setState(() => _cloudCfg = CloudSyncStore.load())),
+                        trailing: snap.data?.enabled == true ? '已开启' : '未开启'),
+                  ),
+                  _line(context),
                   ExpansionTile(
                     shape: const Border(),
                     collapsedShape: const Border(),
@@ -683,6 +701,45 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
+            ),
+            // 专业模式：默认关；简单模式下整段隐藏，普通使用不打扰。
+            AnimatedBuilder(
+              animation: AppPrefs.I,
+              builder: (_, __) {
+                final p = AppPrefs.I;
+                if (p.simpleMode) return const SizedBox.shrink();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TideSectionTitle('专业模式',
+                        padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                    TideCard(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(children: [
+                        _switch(
+                            context,
+                            Icons.terminal_rounded,
+                            '专业模式',
+                            '工作区、日志与诊断；平时不用开',
+                            p.professionalMode,
+                            (v) => p.setProfessionalMode(v)),
+                        if (p.professionalMode) ...[
+                          _line(context),
+                          _cardNav(
+                              context,
+                              Icons.folder_outlined,
+                              '工作区与诊断',
+                              '文件、插件、任务、引擎日志',
+                              () => Navigator.of(context).push(
+                                  MaterialPageRoute(
+                                      builder: (_) =>
+                                          const ProfessionalPage()))),
+                        ],
+                      ]),
+                    ),
+                  ],
+                );
+              },
             ),
             TideSectionTitle('关于',
                 padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),

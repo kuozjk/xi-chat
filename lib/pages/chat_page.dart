@@ -86,18 +86,85 @@ import '../xi_paths.dart';
   );
 }
 
-/// 工具步骤卡：只有一个入口，点卡片看过程（不再展开列表 +「看过程」重复）。
+/// 工具名说人话（步骤卡、审批卡共用同一套叫法）。
+String workToolLabel(String name) {
+  final n = name.toLowerCase();
+  if (n.contains('bash') || n.contains('shell') || n.contains('exec')) {
+    return '想帮你跑个命令';
+  }
+  if (n.contains('write') || n.contains('edit') || n.contains('patch')) {
+    return '想帮你改个文件';
+  }
+  if (n.contains('read')) return '想看看文件';
+  if (n.contains('search') || n.contains('grep') || n.contains('glob')) {
+    return '想帮你找点东西';
+  }
+  if (n.contains('fetch') || n.contains('web') || n.contains('browse')) {
+    return '想上网查点东西';
+  }
+  if (n.contains('phone')) return '想动一下你的手机';
+  return '想帮你做点事';
+}
+
+/// 一步的人话名字：优先用它自己写的说明，没有就按工具类型说。
+String workStepLabel(Map<String, dynamic> s) {
+  final arg = (s['arg'] ?? '').toString();
+  final m = RegExp(r'description=([^=]+?)(?=\s[a-zA-Z]+=|$)').firstMatch(arg);
+  if (m != null) {
+    final d = m.group(1)!.trim();
+    if (d.isNotEmpty) return d.length > 30 ? '${d.substring(0, 30)}…' : d;
+  }
+  return workToolLabel((s['name'] ?? '').toString());
+}
+
+/// 做东西的四个阶段（阶段卡顶部一排，当前阶段高亮、走过的打勾）。
+const workStages = ['想办法', '动手做', '等你点头', '收尾'];
+
+/// 当前在第几阶段：0 想办法 / 1 动手做 / 2 等你点头 / 3 收尾。
+int workStageIndex({
+  required bool active,
+  required int stepCount,
+  required bool waitingApproval,
+}) {
+  if (waitingApproval) return 2;
+  if (!active) return 3;
+  return stepCount == 0 ? 0 : 1;
+}
+
+/// 聊天里做东西的统一阶段卡：一张卡看全进度——
+/// 阶段（想办法→动手做→等你点头→收尾）、进度条、每一步做没做成、
+/// 需要点头的审批嵌在卡里，完成/失败/停下都如实写，不假报。
+/// 点卡片头部看全部过程（详情弹层）。
 class ToolStepsCard extends StatelessWidget {
   final List<Map<String, dynamic>> steps;
   final bool active;
   final String currentLabel;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+
+  /// 有审批等着点头时为 true（阶段停在「等你点头」）。
+  final bool waitingApproval;
+
+  /// 这一轮真的等过点头（没等过就不给「等你点头」打勾，不假报）。
+  final bool hadApproval;
+
+  /// 审批区（允许/不许按钮），嵌在卡里，不再另起一张卡。
+  final Widget? approvalChild;
+
+  /// 这一轮整体失败（模型没回复成功等），如实标红，不写完成。
+  final bool turnFailed;
+  final String failedHint;
+
   const ToolStepsCard({
     super.key,
     required this.steps,
     required this.active,
-    required this.onTap,
+    this.onTap,
     this.currentLabel = '',
+    this.waitingApproval = false,
+    this.hadApproval = false,
+    this.approvalChild,
+    this.turnFailed = false,
+    this.failedHint = '',
   });
 
   @override
@@ -106,53 +173,252 @@ class ToolStepsCard extends StatelessWidget {
     final s =
         toolStepsSummary(steps, active: active, currentLabel: currentLabel);
     final stopped = !active && (s.failed > 0 || s.pending > 0);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: TideCard(
-        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
-        onTap: onTap,
+    final failed = turnFailed && !active;
+    final stage = workStageIndex(
+        active: active,
+        stepCount: steps.length,
+        waitingApproval: waitingApproval);
+    final title = waitingApproval
+        ? '等你点头再继续'
+        : failed
+            ? '这一步没成'
+            : (active && steps.isEmpty)
+                ? '正在想办法'
+                : s.title;
+    final sub = waitingApproval
+        ? '点完头就接着做，不点就停在这里'
+        : failed
+            ? (failedHint.isNotEmpty ? failedHint : '可以重试，或换个说法再试')
+            : (active && steps.isEmpty)
+                ? '想好就开始动手，进度都在这张卡里'
+                : s.sub;
+    final headColor = (stopped || failed)
+        ? xi.danger
+        : waitingApproval
+            ? XiBrand.warningSoft
+            : xi.primary;
+    // 步骤多时只露最近 5 步，前面折起来，点头部看全部。
+    const maxShown = 5;
+    final hidden = steps.length > maxShown ? steps.length - maxShown : 0;
+    final shown = hidden > 0 ? steps.sublist(hidden) : steps;
+    var currentIdx = -1;
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i]['done'] != true) {
+        currentIdx = i;
+        break;
+      }
+    }
+
+    Widget stageChip(int i) {
+      final isNow = i == stage && (active || waitingApproval);
+      final isPast = i < stage || (!active && !waitingApproval && i == 3);
+      final doneStage = (i < stage && (i != 2 || hadApproval)) ||
+          (i == 3 && !active && !waitingApproval && !failed && s.pending == 0);
+      return Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          decoration: BoxDecoration(
+            color: isNow ? xi.primary : xi.soft,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (doneStage && !isNow)
+                Icon(Icons.check_rounded, size: 11, color: xi.primary),
+              if (doneStage && !isNow) const SizedBox(width: 2),
+              Flexible(
+                child: Text(workStages[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: isNow ? FontWeight.w700 : FontWeight.w500,
+                        color: isNow
+                            ? xi.onMine
+                            : (isPast ? xi.primary : xi.muted))),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget stepRow(int idx) {
+      final step = steps[idx];
+      final done = step['done'] == true;
+      final ok = step['ok'] != false;
+      final isCurrent = idx == currentIdx && active && !waitingApproval;
+      final summary = (step['summary'] ?? '').toString().trim();
+      final state = done
+          ? (ok ? '完成' : '没成')
+          : isCurrent
+              ? '正在做'
+              : waitingApproval && idx == currentIdx
+                  ? '等你点头'
+                  : active
+                      ? '等着'
+                      : '没跑完';
+      return Padding(
+        padding: const EdgeInsets.only(top: 7),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (active)
-              SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2.4, color: xi.primary))
-            else
-              Icon(
-                  stopped
-                      ? Icons.error_outline_rounded
-                      : Icons.check_circle_rounded,
-                  size: 18,
-                  color: stopped ? xi.danger : xi.primary),
-            const SizedBox(width: 10),
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: isCurrent
+                  ? SizedBox(
+                      width: 15,
+                      height: 15,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2.2, color: xi.primary))
+                  : Icon(
+                      done
+                          ? (ok
+                              ? Icons.check_circle_rounded
+                              : Icons.cancel_rounded)
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 15,
+                      color: done ? (ok ? xi.primary : xi.danger) : xi.muted),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(s.title,
+                  Text(workStepLabel(step),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          fontWeight:
+                              isCurrent ? FontWeight.w600 : FontWeight.w400,
                           color: xi.text)),
-                  Text(s.sub,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11, color: xi.muted)),
+                  if (summary.isNotEmpty)
+                    Text(summary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10, color: xi.muted)),
                 ],
               ),
             ),
-            TideCapsuleTag('${s.done}/${steps.length}'),
-            Icon(Icons.chevron_right_rounded, size: 20, color: xi.muted),
+            const SizedBox(width: 6),
+            Text(state,
+                style: TextStyle(
+                    fontSize: 10,
+                    color: done && !ok
+                        ? xi.danger
+                        : isCurrent
+                            ? xi.primary
+                            : xi.muted)),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: TideCard(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTap,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (active && !waitingApproval)
+                        SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2.4, color: xi.primary))
+                      else
+                        Icon(
+                            waitingApproval
+                                ? Icons.front_hand_outlined
+                                : (stopped || failed)
+                                    ? Icons.error_outline_rounded
+                                    : Icons.check_circle_rounded,
+                            size: 18,
+                            color: headColor),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: xi.text)),
+                            Text(sub,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style:
+                                    TextStyle(fontSize: 11, color: xi.muted)),
+                          ],
+                        ),
+                      ),
+                      if (steps.isNotEmpty) ...[
+                        TideCapsuleTag('${s.done}/${steps.length}'),
+                        Icon(Icons.chevron_right_rounded,
+                            size: 20, color: xi.muted),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      for (var i = 0; i < workStages.length; i++) ...[
+                        if (i > 0) const SizedBox(width: 5),
+                        stageChip(i),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: steps.isEmpty
+                          ? (active ? null : 0)
+                          : s.done / steps.length,
+                      minHeight: 5,
+                      backgroundColor: xi.soft,
+                      color: (stopped || failed) ? xi.danger : xi.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (hidden > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('前面还有 $hidden 步，点卡片看全部',
+                    style: TextStyle(fontSize: 10, color: xi.muted)),
+              ),
+            for (var i = 0; i < shown.length; i++) stepRow(hidden + i),
+            if (approvalChild != null) ...[
+              const SizedBox(height: 12),
+              Divider(height: 1, color: xi.line),
+              const SizedBox(height: 12),
+              approvalChild!,
+            ],
           ],
         ),
       ),
     );
   }
 }
+
+/// 统一阶段卡的别名（新代码用这个名字，旧测试仍用 ToolStepsCard）。
+typedef WorkProgressCard = ToolStepsCard;
 
 /// 聊天里能直接预览的文本类文件（其余类型明确说明不能预览、只能下载）。
 bool isPreviewableTextFile(String name, String mime) {
@@ -416,6 +682,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String? _failedUserText;
   String _failedHint = '';
   bool _turnFailed = false;
+  bool _hadApproval = false;
   Map<String, dynamic>? _goal;
   bool _goalAvailable = true;
   bool _goalBusy = false;
@@ -1046,6 +1313,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _shown.clear();
       _steps.clear();
       _approvals.clear();
+      _hadApproval = false;
       _queue = [];
       _goal = null;
       _mood = null;
@@ -1082,6 +1350,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _shown.clear();
       _steps.clear();
       _approvals.clear();
+      _hadApproval = false;
       _queue = [];
       _goal = null;
       _mood = null;
@@ -1349,7 +1618,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (id.isEmpty || _approvalSeen.contains(id)) return;
     _approvalSeen.add(id);
     if (!mounted) return;
-    setState(() => _approvals.add(a));
+    setState(() {
+      _approvals.add(a);
+      _hadApproval = true;
+    });
     if (AppPrefs.I.blindMode) {
       final tool = _toolLabel((a['toolName'] ?? '').toString());
       final reason = (a['displayReason'] ?? '').toString().isNotEmpty
@@ -1680,6 +1952,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _status = s;
         if (s == 'thinking' && prev != 'thinking') {
           _steps.clear();
+          _hadApproval = false;
           _turnFailed = false;
         }
         if (prev != 'idle' && s == 'idle' && !_turnFailed) {
@@ -2061,6 +2334,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       await XiApi.I.answerApproval(id, decision);
       if (!mounted) return;
       setState(() {
+        _hadApproval = true;
         _approvals.removeWhere((a) => (a['id'] ?? '').toString() == id);
         if (decision == 'session') _autoAllow = true;
       });
@@ -2073,151 +2347,125 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  String _toolLabel(String name) {
-    final n = name.toLowerCase();
-    if (n.contains('bash') || n.contains('shell') || n.contains('exec'))
-      return '想帮你跑个命令';
-    if (n.contains('write') || n.contains('edit') || n.contains('patch'))
-      return '想帮你改个文件';
-    if (n.contains('read')) return '想看看文件';
-    if (n.contains('search') || n.contains('grep') || n.contains('glob'))
-      return '想帮你找点东西';
-    if (n.contains('fetch') || n.contains('web') || n.contains('browse'))
-      return '想上网查点东西';
-    if (n.contains('phone')) return '想动一下你的手机';
-    return '想帮你做点事';
-  }
+  String _toolLabel(String name) => workToolLabel(name);
 
-  Widget _approvalCard(Map<String, dynamic> a) {
+  Widget _approvalCard(Map<String, dynamic> a, {bool embedded = false}) {
     final xi = context.xi;
     final id = (a['id'] ?? '').toString();
     final tool = (a['toolName'] ?? '').toString();
     final reason = (a['displayReason'] ?? '').toString().isNotEmpty
         ? (a['displayReason']).toString()
         : (a['reason'] ?? '').toString();
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: TideCard(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: xi.soft,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.front_hand_outlined,
-                      size: 16, color: xi.primary),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_toolLabel(tool),
-                          style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: xi.text)),
-                      if (reason.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(reason,
-                              style: TextStyle(fontSize: 11, color: xi.muted)),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
             Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? const Color(0x33FF8A6B)
-                    : const Color(0xB3FFE6D8),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                    color: Theme.of(context).brightness == Brightness.dark
-                        ? const Color(0x3DFFFFFF)
-                        : XiBrand.glassFillLight,
-                    width: 1),
+                color: xi.soft,
+                shape: BoxShape.circle,
               ),
-              child: Text('等你点头…',
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? XiBrand.warningSoft
-                          : XiBrand.warning)),
+              child:
+                  Icon(Icons.front_hand_outlined, size: 16, color: xi.primary),
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TidePillButton(
-                    label: '允许这一次',
-                    small: true,
-                    onTap:
-                        id.isEmpty ? null : () => _answerApproval(id, 'once'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TidePillButton(
-                    label: '这个聊天里都行',
-                    small: true,
-                    primary: false,
-                    onTap: id.isEmpty
-                        ? null
-                        : () => _answerApproval(id, 'session'),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                TextButton(
-                  onPressed:
-                      id.isEmpty ? null : () => _answerApproval(id, 'reject'),
-                  child: Text('不许',
-                      style: TextStyle(fontSize: 12, color: xi.danger)),
-                ),
-              ],
-            ),
-            if (AppPrefs.I.blindMode)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: TidePillButton(
-                  label: _voiceApprovalRec && _voiceApprovalId == id
-                      ? '说完了，点一下识别'
-                      : '语音回答：说「可以」或「不行」',
-                  small: true,
-                  primary: _voiceApprovalRec && _voiceApprovalId == id,
-                  onTap: id.isEmpty ? null : () => _voiceApproval(id),
-                ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_toolLabel(tool),
+                      style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: xi.text)),
+                  if (reason.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(reason,
+                          style: TextStyle(fontSize: 11, color: xi.muted)),
+                    ),
+                ],
               ),
+            ),
           ],
         ),
-      ),
+        if (!embedded) const SizedBox(height: 10),
+        if (!embedded)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0x33FF8A6B)
+                  : const Color(0xB3FFE6D8),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0x3DFFFFFF)
+                      : XiBrand.glassFillLight,
+                  width: 1),
+            ),
+            child: Text('等你点头…',
+                style: TextStyle(
+                    fontSize: 11,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? XiBrand.warningSoft
+                        : XiBrand.warning)),
+          ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TidePillButton(
+                label: '允许这一次',
+                small: true,
+                onTap: id.isEmpty ? null : () => _answerApproval(id, 'once'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TidePillButton(
+                label: '这个聊天里都行',
+                small: true,
+                primary: false,
+                onTap: id.isEmpty ? null : () => _answerApproval(id, 'session'),
+              ),
+            ),
+            const SizedBox(width: 4),
+            TextButton(
+              onPressed:
+                  id.isEmpty ? null : () => _answerApproval(id, 'reject'),
+              child:
+                  Text('不许', style: TextStyle(fontSize: 12, color: xi.danger)),
+            ),
+          ],
+        ),
+        if (AppPrefs.I.blindMode)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: TidePillButton(
+              label: _voiceApprovalRec && _voiceApprovalId == id
+                  ? '说完了，点一下识别'
+                  : '语音回答：说「可以」或「不行」',
+              small: true,
+              primary: _voiceApprovalRec && _voiceApprovalId == id,
+              onTap: id.isEmpty ? null : () => _voiceApproval(id),
+            ),
+          ),
+      ],
+    );
+    if (embedded) return content;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: TideCard(padding: const EdgeInsets.all(14), child: content),
     );
   }
 
-  String _stepLabel(Map<String, dynamic> s) {
-    final arg = (s['arg'] ?? '').toString();
-    final m = RegExp(r'description=([^=]+?)(?=\s[a-zA-Z]+=|$)').firstMatch(arg);
-    if (m != null) {
-      final d = m.group(1)!.trim();
-      if (d.isNotEmpty) {
-        return d.length > 30 ? '${d.substring(0, 30)}…' : d;
-      }
-    }
-    return _toolLabel((s['name'] ?? '').toString());
-  }
+  String _stepLabel(Map<String, dynamic> s) => workStepLabel(s);
 
   String _stepDetail(Map<String, dynamic> s) {
     final arg = (s['arg'] ?? '').toString();
@@ -2236,6 +2484,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return parts.join('\n');
   }
 
+  /// 统一阶段卡：步骤、审批、完成/失败都在一张卡里。
+  /// 纯聊天想回复时不占屏（还是打字气泡）；一开始动手（有步骤）、
+  /// 等点头、或开了先出方案/自动目标，就换成这张卡看全进度。
+  bool get _showWorkCard =>
+      _steps.isNotEmpty ||
+      _approvals.isNotEmpty ||
+      (_status == 'thinking' && (_planActive || _goal != null));
+
   Widget _stepsCard() {
     Map<String, dynamic>? cur;
     for (final s in _steps) {
@@ -2244,12 +2500,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         break;
       }
     }
-    // 点卡片直接看过程：不再有展开列表和「看过程」两个重复入口。
-    return ToolStepsCard(
+    return WorkProgressCard(
       steps: _steps,
       active: _status == 'thinking',
       currentLabel: cur != null ? _stepLabel(cur) : '',
-      onTap: _showSteps,
+      waitingApproval: _approvals.isNotEmpty,
+      hadApproval: _hadApproval || _approvals.isNotEmpty,
+      turnFailed: _turnFailed,
+      failedHint: _failedHint,
+      onTap: _steps.isEmpty ? null : _showSteps,
+      approvalChild: _approvals.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < _approvals.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 14),
+                  _approvalCard(_approvals[i], embedded: true),
+                ],
+              ],
+            ),
     );
   }
 
@@ -2275,7 +2545,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('这一步没成，要不要再试一次？',
+                      Text('要不要再试一次？',
                           style: TextStyle(fontSize: 13, color: xi.text)),
                       if (_failedHint.isNotEmpty)
                         Padding(
@@ -2978,10 +3248,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
     }
     final extras = <Widget>[
-      for (final a in _approvals) _approvalCard(a),
-      if (_steps.isNotEmpty) _stepsCard(),
+      if (_showWorkCard) _stepsCard(),
       if (_failedUserText != null && _status != 'thinking') _retryCard(),
       if (thinking &&
+          !_showWorkCard &&
           (_msgs.isEmpty || _msgs.last.role == 'user') &&
           _revealActive == 0)
         _typing(),

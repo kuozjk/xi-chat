@@ -1,0 +1,301 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
+import '../backup/xi_backup.dart';
+import '../character/character.dart';
+import '../character/character_switch.dart';
+
+/// 可选云同步：数据先存本机，用户自己备一个 WebDAV 网盘
+/// （坚果云、Nextcloud 等）才同步；不填、不开，就完全不联网。
+/// 同步文件就是完整备份（不含钥匙/密码），恢复是合并、不删本机。
+class CloudSyncConfig {
+  bool enabled;
+  String url;
+  String username;
+  String password;
+  String folder;
+  DateTime? lastSyncAt;
+  String lastDirection; // upload / download / ''
+
+  CloudSyncConfig({
+    this.enabled = false,
+    this.url = '',
+    this.username = '',
+    this.password = '',
+    this.folder = 'XiCore',
+    this.lastSyncAt,
+    this.lastDirection = '',
+  });
+
+  bool get filled =>
+      url.trim().isNotEmpty &&
+      username.trim().isNotEmpty &&
+      password.isNotEmpty;
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'url': url.trim(),
+        'username': username.trim(),
+        'password': password,
+        'folder': folder.trim().isEmpty ? 'XiCore' : folder.trim(),
+        'lastSyncAt': lastSyncAt?.toUtc().toIso8601String(),
+        'lastDirection': lastDirection,
+      };
+
+  factory CloudSyncConfig.fromJson(Map<String, dynamic> j) => CloudSyncConfig(
+        enabled: j['enabled'] == true,
+        url: (j['url'] ?? '').toString(),
+        username: (j['username'] ?? '').toString(),
+        password: (j['password'] ?? '').toString(),
+        folder: (j['folder'] ?? 'XiCore').toString(),
+        lastSyncAt: DateTime.tryParse((j['lastSyncAt'] ?? '').toString()),
+        lastDirection: (j['lastDirection'] ?? '').toString(),
+      );
+
+  /// 说人话的校验；空列表 = 能用。只走 https，免得密码在路上被看。
+  List<String> validate() {
+    final out = <String>[];
+    final u = Uri.tryParse(url.trim());
+    if (u == null || u.host.isEmpty) {
+      out.add('网盘地址看不懂，填完整的 https 地址');
+    } else if (u.scheme != 'https' &&
+        u.host != 'localhost' &&
+        u.host != '127.0.0.1') {
+      out.add('地址要用 https 开头，不然账号密码不安全');
+    }
+    if (username.trim().isEmpty) out.add('填一下网盘账号');
+    if (password.isEmpty) out.add('填一下网盘密码（有些网盘要用应用密码）');
+    return out;
+  }
+
+  Uri get _base {
+    var s = url.trim();
+    if (!s.endsWith('/')) s = '$s/';
+    return Uri.parse(s);
+  }
+
+  Uri get folderUri => _base.resolve(
+      '${Uri.encodeComponent(folder.trim().isEmpty ? 'XiCore' : folder.trim())}/');
+
+  Uri get fileUri => folderUri.resolve('xicore-backup.json');
+}
+
+/// 配置（含网盘密码）经 Android Keystore 加密存本机，不进备份文件。
+class CloudSyncStore {
+  static const _ch = MethodChannel('xi/audio');
+
+  static Future<CloudSyncConfig> load() async {
+    try {
+      final raw = await _ch
+          .invokeMethod<String>('secureConfigGet', {'key': 'cloudSync'});
+      if (raw == null || raw.isEmpty) return CloudSyncConfig();
+      return CloudSyncConfig.fromJson(
+          Map<String, dynamic>.from(jsonDecode(raw) as Map));
+    } catch (_) {
+      return CloudSyncConfig();
+    }
+  }
+
+  static Future<void> save(CloudSyncConfig c) async {
+    await _ch.invokeMethod('secureConfigSet',
+        {'key': 'cloudSync', 'value': jsonEncode(c.toJson())});
+  }
+}
+
+class CloudResponse {
+  final int status;
+  final List<int> body;
+  const CloudResponse(this.status, this.body);
+}
+
+typedef CloudTransport = Future<CloudResponse> Function(
+    String method, Uri uri, Map<String, String> headers, List<int>? body);
+
+class CloudSyncException implements Exception {
+  final String message;
+  const CloudSyncException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// 云端已有更新的一份，覆盖前先问用户。
+class CloudConflictException extends CloudSyncException {
+  final DateTime? remoteAt;
+  const CloudConflictException(this.remoteAt) : super('云端有一份更新的备份，覆盖会把它换掉');
+}
+
+class WebDavClient {
+  final CloudSyncConfig config;
+  final CloudTransport _send;
+  WebDavClient(this.config, {CloudTransport? transport})
+      : _send = transport ?? _httpSend;
+
+  static Future<CloudResponse> _httpSend(String method, Uri uri,
+      Map<String, String> headers, List<int>? body) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final req = await client
+          .openUrl(method, uri)
+          .timeout(const Duration(seconds: 20));
+      headers.forEach(req.headers.set);
+      if (body != null) {
+        req.contentLength = body.length;
+        req.add(body);
+      }
+      final res = await req.close().timeout(const Duration(seconds: 30));
+      final bytes = await res.fold<List<int>>(
+          <int>[], (a, b) => a..addAll(b)).timeout(const Duration(seconds: 30));
+      return CloudResponse(res.statusCode, bytes);
+    } on SocketException {
+      throw const CloudSyncException('连不上网盘，检查网络和地址');
+    } on TimeoutException {
+      throw const CloudSyncException('网盘半天没回话，再试一次');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Map<String, String> get _auth => {
+        'authorization':
+            'Basic ${base64Encode(utf8.encode('${config.username.trim()}:${config.password}'))}',
+      };
+
+  void _check(CloudResponse r, {List<int> ok = const [200, 201, 204, 207]}) {
+    if (ok.contains(r.status)) return;
+    throw CloudSyncException(switch (r.status) {
+      401 || 403 => '账号或密码不对（有些网盘要用应用密码）',
+      404 => '网盘里还没这个文件夹或文件',
+      409 => '网盘文件夹还没建好，再试一次',
+      507 => '网盘空间满了',
+      _ => '网盘没答应（${r.status}），再试一次',
+    });
+  }
+
+  Future<void> testConnection() async {
+    final r =
+        await _send('PROPFIND', config._base, {..._auth, 'depth': '0'}, null);
+    _check(r);
+  }
+
+  Future<void> _ensureFolder() async {
+    final r = await _send('MKCOL', config.folderUri, _auth, null);
+    // 201 新建、405 已存在都算好
+    _check(r, ok: const [201, 204, 405]);
+  }
+
+  /// 云端备份（没有返回 null）。
+  Future<Map<String, dynamic>?> downloadBackup() async {
+    final r = await _send('GET', config.fileUri, _auth, null);
+    if (r.status == 404) return null;
+    _check(r, ok: const [200]);
+    try {
+      final j = jsonDecode(utf8.decode(r.body));
+      if (j is! Map) throw const FormatException();
+      return Map<String, dynamic>.from(j);
+    } catch (_) {
+      throw const CloudSyncException('云端那份备份看不懂，可能被改坏了');
+    }
+  }
+
+  Future<void> uploadBackup(Map<String, dynamic> backup) async {
+    await _ensureFolder();
+    final bytes =
+        utf8.encode(const JsonEncoder.withIndent('  ').convert(backup));
+    final r = await _send('PUT', config.fileUri,
+        {..._auth, 'content-type': 'application/json'}, bytes);
+    _check(r, ok: const [200, 201, 204]);
+  }
+}
+
+DateTime? backupExportedAt(Map<String, dynamic>? b) =>
+    b == null ? null : DateTime.tryParse((b['exportedAt'] ?? '').toString());
+
+/// 上传：先看云端是不是更新的一份，是就抛冲突让界面问用户。
+Future<String> cloudUpload(CloudSyncConfig c,
+    {bool force = false, WebDavClient? client}) async {
+  final dav = client ?? WebDavClient(c);
+  if (!force) {
+    final remote = await dav.downloadBackup();
+    final remoteAt = backupExportedAt(remote);
+    if (remote != null &&
+        (c.lastSyncAt == null ||
+            (remoteAt != null && remoteAt.isAfter(c.lastSyncAt!)))) {
+      throw CloudConflictException(remoteAt);
+    }
+  }
+  await XiAutoLogin.ensure();
+  Map<String, dynamic>? engine;
+  if (XiApi.I.loggedIn) {
+    try {
+      engine = await XiApi.I.backupAll();
+    } catch (_) {}
+  }
+  final backup = XiBackup.compose(engine);
+  await dav.uploadBackup(backup);
+  c.lastSyncAt = backupExportedAt(backup) ?? DateTime.now();
+  c.lastDirection = 'upload';
+  await CloudSyncStore.save(c);
+  return engine != null
+      ? '同步好了：全部角色、本机记忆、设置和引擎数据都在你的网盘里（不含钥匙）'
+      : '引擎没连上，只同步了本机部分：全部角色、本机记忆和设置（不含钥匙）';
+}
+
+/// 下载预览的人话摘要，恢复前先给用户看。
+String cloudBackupSummary(Map<String, dynamic> b) {
+  final data = b['data'] is Map ? b['data'] as Map : const {};
+  final local = data['local'] is Map ? data['local'] as Map : const {};
+  final chars =
+      local['characters'] is Map ? local['characters'] as Map : const {};
+  final charCount = chars['list'] is List ? (chars['list'] as List).length : 0;
+  final mems = local['localMemories'] is List
+      ? (local['localMemories'] as List).length
+      : 0;
+  final engineMems =
+      data['memories'] is List ? (data['memories'] as List).length : 0;
+  final moments =
+      data['moments'] is List ? (data['moments'] as List).length : 0;
+  final at = backupExportedAt(b)?.toLocal();
+  final when = at == null
+      ? '时间不明'
+      : '${at.month}月${at.day}日 ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+  return '$when 的备份：角色 $charCount 个、本机记忆 $mems 条'
+      '${engineMems > 0 ? '、引擎记忆 $engineMems 条' : ''}'
+      '${moments > 0 ? '、动态 $moments 条' : ''}。恢复是合并，不删现在的。';
+}
+
+/// 下载恢复：合并进本机（和从文件恢复同一套），权限开关不跟着打开。
+Future<String> cloudDownloadRestore(
+    CloudSyncConfig c, Map<String, dynamic> backup) async {
+  final local = await XiBackup.restoreLocal(backup);
+  var engineDone = false;
+  Map<dynamic, dynamic> m = const {};
+  if (XiBackup.hasEnginePart(backup)) {
+    await XiAutoLogin.ensure();
+    if (XiApi.I.loggedIn) {
+      final res = await XiApi.I.restoreAll(backup);
+      final re = res['restored'];
+      m = re is Map ? re : const {};
+      engineDone = true;
+    }
+  }
+  if (local != null) unawaited(switchCharacter(CharacterStore.I.activeId));
+  c.lastSyncAt = backupExportedAt(backup) ?? DateTime.now();
+  c.lastDirection = 'download';
+  await CloudSyncStore.save(c);
+  final parts = <String>[
+    if (local != null)
+      '角色新增 ${local.charactersAdded}、更新 ${local.charactersUpdated}，'
+          '本机记忆新增 ${local.memories} 条，现在陪你的是「${local.activeName}」',
+    if (engineDone) '引擎记忆 ${m['memories'] ?? 0} 条，动态 ${m['moments'] ?? 0} 条',
+    if (!engineDone && XiBackup.hasEnginePart(backup))
+      '引擎还没连上，引擎里的记忆/动态还没恢复，连上后再下载一次',
+    if (local == null && !engineDone) '云端那份里没有可恢复的内容',
+  ];
+  return '恢复好了：${parts.join('；')}';
+}

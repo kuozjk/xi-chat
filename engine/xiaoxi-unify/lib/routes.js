@@ -18,6 +18,7 @@ import {
   mapEvent, mapHistoryRecords, mapToolRecords, textFromStreamRecords, streamDeltaText, streamMessageId,
 } from './map.js'
 import { updateMood, ensureMood } from './mood.js'
+import { createSnapshot, updatePending, clearPending, readPending, restoreSnapshot, latestSnapshot } from './plugin-recovery.js'
 
 const execFileAsync = promisify(execFile)
 const noSignal = () => new AbortController().signal
@@ -1476,6 +1477,14 @@ async function handlePlugins(plugin, req, res) {
     official: b.official === true,
     removable: b.removable === true,
     version: String(b.version || ''),
+    description: String(b.description || ''),
+    author: String(b.author || ''),
+    title: String(b.title?.zh || b.title || ''),
+    category: String(b.category || ''),
+    tags: Array.isArray(b.tags) ? b.tags.map(String).slice(0, 4) : [],
+    rating: typeof b.rating === 'number' ? b.rating : null,
+    downloads: typeof (b.downloads ?? b.downloadCount) === 'number' ? (b.downloads ?? b.downloadCount) : null,
+    license: String(b.license || ''),
     protectedCore: ['xiaoxi-unify', '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-client-ui-exec-host'].includes(String(b.name || ''))
   })).slice(0, 300)
   sendJson(res, 200, { ok: true, items })
@@ -1488,8 +1497,50 @@ async function handlePluginInstall(plugin, req, res) {
   if (!spec || spec.length > 300) throw new HttpError(400, '需要 npm 包名或本地路径')
   const pm = plugin.ctx.get?.('pluginManager')
   if (!pm || typeof pm.installBundle !== 'function') throw new HttpError(503, '插件管理服务还没准备好')
-  const result = await pm.installBundle(spec, {})
-  sendJson(res, 200, { ok: true, spec, result })
+  let before = []
+  try { before = await pm.listBundles() } catch {}
+  const snapshot = createSnapshot(spec, before || [])
+  try {
+    const result = await pm.installBundle(spec, {})
+    let after = []
+    try { after = await pm.listBundles() } catch {}
+    const beforeNames = new Set((before || []).filter((b) => b.installed).map((b) => String(b.name || '')))
+    const newNames = (after || [])
+      .filter((b) => b.installed && !beforeNames.has(String(b.name || '')))
+      .map((b) => String(b.name || ''))
+    const pending = updatePending({ status: 'awaiting-restart', newNames })
+    sendJson(res, 200, { ok: true, spec, result, recovery: pending || snapshot })
+  } catch (e) {
+    // 装一半失败：立刻恢复装前配置，隔离半成品
+    try { restoreSnapshot(snapshot) } catch {}
+    clearPending('install-failed-rolled-back')
+    throw e
+  }
+}
+
+async function handlePluginRecovery(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  sendJson(res, 200, { ok: true, pending: readPending(), latest: latestSnapshot() })
+}
+
+async function handlePluginRollback(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const manifest = readPending() || latestSnapshot()
+  if (!manifest) throw new HttpError(404, '没有可回滚的插件备份')
+  const pm = plugin.ctx.get?.('pluginManager')
+  for (const name of manifest.newNames || []) {
+    try { await pm?.setBundleEnabled?.(name, false) } catch {}
+    try { await pm?.removeBundle?.(name) } catch {}
+  }
+  restoreSnapshot(manifest)
+  clearPending('rolled-back')
+  sendJson(res, 200, { ok: true, rolledBack: manifest.spec, newNames: manifest.newNames || [] })
+}
+
+async function handlePluginConfirm(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const done = clearPending('confirmed')
+  sendJson(res, 200, { ok: true, confirmed: done?.spec || '' })
 }
 
 async function handlePluginRemove(plugin, req, res) {
@@ -3204,6 +3255,9 @@ export function createRoutes(plugin) {
     route('exact', '/api/plugins/toggle', byMethod({ POST: (req, res) => handlePluginToggle(plugin, req, res) })),
     route('exact', '/api/plugins/remove', byMethod({ POST: (req, res) => handlePluginRemove(plugin, req, res) })),
     route('exact', '/api/plugins/install', byMethod({ POST: (req, res) => handlePluginInstall(plugin, req, res) })),
+    route('exact', '/api/plugins/recovery', byMethod({ GET: (req, res) => handlePluginRecovery(plugin, req, res) })),
+    route('exact', '/api/plugins/rollback', byMethod({ POST: (req, res) => handlePluginRollback(plugin, req, res) })),
+    route('exact', '/api/plugins/confirm', byMethod({ POST: (req, res) => handlePluginConfirm(plugin, req, res) })),
     route('exact', '/api/exec', byMethod({ POST: (req, res) => handleExec(plugin, req, res) })),
   ]
 }

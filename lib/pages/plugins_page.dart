@@ -6,6 +6,7 @@ import '../plugins/plugins_cache.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import 'plugin_market_page.dart';
 
 class PluginsPage extends StatefulWidget {
   const PluginsPage({super.key});
@@ -167,50 +168,6 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
-  Future<void> _installPlugin() async {
-    final ctl = TextEditingController();
-    final spec = await showGlassDialog<String>(
-      context: context,
-      builder: (ctx) => XiDialog(
-        icon: Icons.extension_outlined,
-        title: const Text('安装插件'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(
-            controller: ctl,
-            autofocus: true,
-            decoration: const InputDecoration(
-                hintText: 'npm 包名或本机路径', border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 8),
-          Text('只装你信得过的插件；装完可能要重启引擎才生效。',
-              style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
-        ]),
-        actions: [
-          TidePillButton(
-              label: '算了', primary: false, onTap: () => Navigator.pop(ctx)),
-          TidePillButton(
-              label: '安装', onTap: () => Navigator.pop(ctx, ctl.text.trim())),
-        ],
-      ),
-    );
-    if (spec == null || spec.isEmpty || !mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('正在安装，可能要一会儿…')));
-    try {
-      await XiApi.I.pluginInstall(spec);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('装好了，如没生效到引擎页重启一次')));
-      await _load();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content:
-                Text('没装上：${e is XiApiException ? e.message : '引擎还没连上'}')));
-      }
-    }
-  }
-
   Future<void> _removePlugin(Map<String, dynamic> p) async {
     final name = (p['name'] ?? '').toString();
     final ok = await showGlassDialog<bool>(
@@ -326,17 +283,38 @@ class _PluginsPageState extends State<PluginsPage> {
                         small: true,
                         primary: false,
                         onTap: _busy ? null : _load),
-                  ] else if (_online) ...[
-                    const SizedBox(height: XiSpace.sm),
-                    TidePillButton(
-                        label: '安装插件',
-                        small: true,
-                        primary: false,
-                        onTap: _installPlugin),
                   ],
                 ],
               ),
             ]),
+          ),
+          const SizedBox(height: XiSpace.md),
+          // 插件市场入口：可装几个一眼看清，进去能装/开关/卸载
+          TideCard(
+            padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+            child: TideListTile(
+              leading: TideIconCircle(
+                child: Icon(Icons.storefront_outlined,
+                    size: XiIconSize.sm, color: xi.primary),
+              ),
+              title: '插件市场',
+              subtitle: () {
+                final installable = _items
+                    .where((e) =>
+                        e['installed'] != true &&
+                        e['protectedCore'] != true)
+                    .length;
+                if (offline) return '离线先看本机记录，连上才能安装';
+                return installable > 0
+                    ? '有 $installable 个可以安装，也可以按名字安装'
+                    : '看看能装什么，也可以按名字安装';
+              }(),
+              onTap: () async {
+                await Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const PluginMarketPage()));
+                if (mounted) _load();
+              },
+            ),
           ),
           TideSectionTitle('插件',
               padding: const EdgeInsets.fromLTRB(
@@ -405,8 +383,10 @@ class _PluginsPageState extends State<PluginsPage> {
       title: name,
       subtitle: subtitle.isEmpty ? null : subtitle,
       showChevron: false,
-      // 核心组件和离线时压暗不可点，不再点一个必失败的开关
-      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+      // 没装的没有开关可点，去市场装；核心/离线压暗不可点
+      trailing: !core && p['installed'] != true
+          ? const TideCapsuleTag('未安装', small: true)
+          : Row(mainAxisSize: MainAxisSize.min, children: [
         if (!core && p['removable'] == true && _online)
           IconButton(
             icon: Icon(Icons.delete_outline_rounded,

@@ -30,6 +30,7 @@ void main() {
         {
           'name': 'xiaoxi-unify',
           'enabled': true,
+          'installed': true,
           'official': true,
           'version': '1.0.0',
           'protectedCore': true
@@ -37,6 +38,7 @@ void main() {
         {
           'name': '天气助手',
           'enabled': true,
+          'installed': true,
           'official': false,
           'version': '2.1',
           'protectedCore': false
@@ -44,6 +46,7 @@ void main() {
         {
           'name': '旧插件',
           'enabled': false,
+          'installed': true,
           'official': false,
           'version': '',
           'protectedCore': false
@@ -146,6 +149,7 @@ void main() {
               {
                 'name': 'xiaoxi-unify',
                 'enabled': true,
+                'installed': true,
                 'official': true,
                 'version': '1.0.0',
                 'protectedCore': true
@@ -153,6 +157,7 @@ void main() {
               {
                 'name': '天气助手',
                 'enabled': true,
+                'installed': true,
                 'official': false,
                 'version': '2.1',
                 'protectedCore': false

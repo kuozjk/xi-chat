@@ -89,6 +89,9 @@ class AppPrefs extends ChangeNotifier {
   bool get simpleMode => _simpleMode;
   bool _blindMode = false;
   bool get blindMode => _blindMode;
+  // 专业模式默认关：普通/简单模式完全不露工作区与日志入口
+  bool _professionalMode = false;
+  bool get professionalMode => _professionalMode;
   bool _notifyNew = true;
   bool get notifyNew => _notifyNew;
   bool _notifyAlert = true;
@@ -117,51 +120,52 @@ class AppPrefs extends ChangeNotifier {
   }
 
   void _applyJson(Map<String, dynamic> j) {
-      final s = (j['textScale'] as num?)?.toDouble() ?? 1.0;
-      _textScale = s.clamp(0.9, 1.4);
-      _systemTts = j['systemTts'] != false;
-      final tmode = (j['ttsMode'] ?? '').toString();
-      _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(tmode)
-          ? tmode
-          : 'system';
-      _systemTts = _ttsMode == 'system';
-      final sp = (j['ttsSpeed'] as num?)?.toDouble() ?? 1.0;
-      _ttsSpeed = sp.clamp(0.5, 2.0);
-      final am = (j['asrMode'] ?? 'auto').toString();
-      _asrMode = ['auto', 'deepseek', 'openai'].contains(am) ? am : 'auto';
-      _asrLang = (j['asrLang'] ?? 'zh').toString();
-      _callAutoRead = j['callAutoRead'] != false;
-      _callBargeIn = j['callBargeIn'] != false;
-      _callSpeakShort = j['callSpeakShort'] == true;
-      _callHandsFree = j['callHandsFree'] == true;
-      _callThinkTone = j['callThinkTone'] == true;
-      _callBg = j['callBg'] != false;
-      _attachHintSeen = j['attachHintSeen'] == true;
-      _dndOn = j['dndOn'] == true;
-      _phoneControl = j['phoneControl'] == true;
-      _sensitiveApps =
-          customSensitiveApps((j['sensitiveApps'] ?? '').toString()).join(',');
-      final lg = (j['language'] ?? 'zh_CN').toString();
-      _language = ['zh_CN', 'zh_TW', 'en'].contains(lg) ? lg : 'zh_CN';
-      _dndStart = ((j['dndStart'] as num?)?.toInt() ?? 23).clamp(0, 23);
-      _dndEnd = ((j['dndEnd'] as num?)?.toInt() ?? 7).clamp(0, 23);
-      _callPauseMs = (j['callPauseMs'] as num?)?.toInt() ?? 1200;
-      _splitReplies = j['splitReplies'] != false;
-      _patEnabled = j['patEnabled'] != false;
-      _reduceMotion = j['reduceMotion'] == true;
-      _voiceAsMessage = j['voiceAsMessage'] == true;
-      final rp = (j['replyPace'] as num?)?.toDouble() ?? 1.0;
-      _replyPace = rp.clamp(0.5, 1.6);
-      _simpleMode = j['simpleMode'] == true;
-      _blindMode = j['blindMode'] == true;
-      _notifyNew = j['notifyNew'] != false;
-      _notifyAlert = j['notifyAlert'] != false;
-      _notifyRemind = j['notifyRemind'] != false;
-      _lifeReminders = j['lifeReminders'] == true;
-      _usageStats = j['usageStats'] == true;
-      final tm = (j['tokenMode'] ?? 'balance').toString();
-      _tokenMode = ['save', 'balance', 'quality'].contains(tm) ? tm : 'balance';
-      _notifyDigest = j['notifyDigest'] == true;
+    final s = (j['textScale'] as num?)?.toDouble() ?? 1.0;
+    _textScale = s.clamp(0.9, 1.4);
+    _systemTts = j['systemTts'] != false;
+    final tmode = (j['ttsMode'] ?? '').toString();
+    _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(tmode)
+        ? tmode
+        : 'system';
+    _systemTts = _ttsMode == 'system';
+    final sp = (j['ttsSpeed'] as num?)?.toDouble() ?? 1.0;
+    _ttsSpeed = sp.clamp(0.5, 2.0);
+    final am = (j['asrMode'] ?? 'auto').toString();
+    _asrMode = ['auto', 'deepseek', 'openai'].contains(am) ? am : 'auto';
+    _asrLang = (j['asrLang'] ?? 'zh').toString();
+    _callAutoRead = j['callAutoRead'] != false;
+    _callBargeIn = j['callBargeIn'] != false;
+    _callSpeakShort = j['callSpeakShort'] == true;
+    _callHandsFree = j['callHandsFree'] == true;
+    _callThinkTone = j['callThinkTone'] == true;
+    _callBg = j['callBg'] != false;
+    _attachHintSeen = j['attachHintSeen'] == true;
+    _dndOn = j['dndOn'] == true;
+    _phoneControl = j['phoneControl'] == true;
+    _sensitiveApps =
+        customSensitiveApps((j['sensitiveApps'] ?? '').toString()).join(',');
+    final lg = (j['language'] ?? 'zh_CN').toString();
+    _language = ['zh_CN', 'zh_TW', 'en'].contains(lg) ? lg : 'zh_CN';
+    _dndStart = ((j['dndStart'] as num?)?.toInt() ?? 23).clamp(0, 23);
+    _dndEnd = ((j['dndEnd'] as num?)?.toInt() ?? 7).clamp(0, 23);
+    _callPauseMs = (j['callPauseMs'] as num?)?.toInt() ?? 1200;
+    _splitReplies = j['splitReplies'] != false;
+    _patEnabled = j['patEnabled'] != false;
+    _reduceMotion = j['reduceMotion'] == true;
+    _voiceAsMessage = j['voiceAsMessage'] == true;
+    final rp = (j['replyPace'] as num?)?.toDouble() ?? 1.0;
+    _replyPace = rp.clamp(0.5, 1.6);
+    _simpleMode = j['simpleMode'] == true;
+    _blindMode = j['blindMode'] == true;
+    _professionalMode = j['professionalMode'] == true;
+    _notifyNew = j['notifyNew'] != false;
+    _notifyAlert = j['notifyAlert'] != false;
+    _notifyRemind = j['notifyRemind'] != false;
+    _lifeReminders = j['lifeReminders'] == true;
+    _usageStats = j['usageStats'] == true;
+    final tm = (j['tokenMode'] ?? 'balance').toString();
+    _tokenMode = ['save', 'balance', 'quality'].contains(tm) ? tm : 'balance';
+    _notifyDigest = j['notifyDigest'] == true;
   }
 
   Map<String, dynamic> _toJson() => {
@@ -192,6 +196,7 @@ class AppPrefs extends ChangeNotifier {
         'replyPace': _replyPace,
         'simpleMode': _simpleMode,
         'blindMode': _blindMode,
+        'professionalMode': _professionalMode,
         'notifyNew': _notifyNew,
         'notifyAlert': _notifyAlert,
         'notifyRemind': _notifyRemind,
@@ -212,6 +217,7 @@ class AppPrefs extends ChangeNotifier {
       'notifyDigest': _notifyDigest,
       'usageStats': _usageStats,
       'lifeReminders': _lifeReminders,
+      'professionalMode': _professionalMode,
     };
     _applyJson({...j, ...keep});
     notifyListeners();
@@ -292,6 +298,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setBlindMode(bool v) async {
     _blindMode = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setProfessionalMode(bool v) async {
+    _professionalMode = v;
     notifyListeners();
     await _save();
   }

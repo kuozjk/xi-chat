@@ -46,18 +46,34 @@ class PluginsCache {
       final tmp = XiPaths.file('plugins_cache.json.tmp');
       await tmp.writeAsString(
         jsonEncode({
-          'plugins': plugins.take(300).map((e) => {
-                'name': e['name'],
-                'enabled': e['enabled'] == true,
-                'official': e['official'] == true,
-                'version': e['version'],
-                'protectedCore': e['protectedCore'] == true,
-              }).toList(),
-          'skills': skills.take(200).map((e) => {
-                'name': e['name'],
-                'description': e['description'],
-                'whenToUse': e['whenToUse'],
-              }).toList(),
+          'plugins': plugins
+              .take(300)
+              .map((e) => {
+                    'name': e['name'],
+                    'enabled': e['enabled'] == true,
+                    'installed': e['installed'] == true,
+                    'removable': e['removable'] == true,
+                    'official': e['official'] == true,
+                    'version': e['version'],
+                    'description': e['description'],
+                    'author': e['author'],
+                    'title': e['title'],
+                    'category': e['category'],
+                    'tags': e['tags'],
+                    'rating': e['rating'],
+                    'downloads': e['downloads'],
+                    'license': e['license'],
+                    'protectedCore': e['protectedCore'] == true,
+                  })
+              .toList(),
+          'skills': skills
+              .take(200)
+              .map((e) => {
+                    'name': e['name'],
+                    'description': e['description'],
+                    'whenToUse': e['whenToUse'],
+                  })
+              .toList(),
         }),
         flush: true,
       );

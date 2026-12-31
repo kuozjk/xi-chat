@@ -134,8 +134,7 @@ class XiApi {
       if (res.statusCode != 200) {
         lastError = XiApiException.fromStatus(res.statusCode, null).message;
         if (!EngineStatus.I.isConnected) {
-          EngineStatus.I.reportOffline(lastError!,
-              requestStartedAt: startedAt);
+          EngineStatus.I.reportOffline(lastError!, requestStartedAt: startedAt);
         }
         return false;
       }
@@ -143,8 +142,7 @@ class XiApi {
       if (sc == null || sc.isEmpty) {
         lastError = '引擎没给登录凭据，可能还没准备好';
         if (!EngineStatus.I.isConnected) {
-          EngineStatus.I.reportOffline(lastError!,
-              requestStartedAt: startedAt);
+          EngineStatus.I.reportOffline(lastError!, requestStartedAt: startedAt);
         }
         return false;
       }
@@ -474,6 +472,14 @@ class XiApi {
   Future<void> pluginInstall(String spec) =>
       _post('/api/plugins/install', {'spec': spec},
           timeout: const Duration(seconds: 180));
+
+  Future<Map<String, dynamic>> pluginRecovery() =>
+      _get('/api/plugins/recovery');
+
+  Future<void> pluginRollback() =>
+      _post('/api/plugins/rollback', {}, timeout: const Duration(seconds: 120));
+
+  Future<void> pluginConfirm() => _post('/api/plugins/confirm', {});
 
   Future<void> pluginRemove(String name) =>
       _post('/api/plugins/remove', {'name': name},

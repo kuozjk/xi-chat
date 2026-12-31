@@ -1,0 +1,366 @@
+import '../widgets/tr_text.dart';
+import '../sync/cloud_sync.dart';
+import '../theme/tokens.dart';
+import '../widgets/glass.dart';
+import '../widgets/tide.dart';
+
+/// 可选云同步：本地优先，用户自备 WebDAV 网盘。
+/// 不开、不填就完全不联网；同步不含钥匙，恢复是合并。
+class CloudSyncPage extends StatefulWidget {
+  final CloudSyncConfig? initial;
+  const CloudSyncPage({super.key, this.initial});
+
+  @override
+  State<CloudSyncPage> createState() => _CloudSyncPageState();
+}
+
+class _CloudSyncPageState extends State<CloudSyncPage> {
+  final _url = TextEditingController();
+  final _user = TextEditingController();
+  final _pass = TextEditingController();
+  final _folder = TextEditingController(text: 'XiCore');
+  bool _enabled = false;
+  bool _busy = false;
+  bool _loaded = false;
+  DateTime? _lastSyncAt;
+  String _lastDirection = '';
+
+  @override
+  void initState() {
+    super.initState();
+    final init = widget.initial;
+    if (init != null) {
+      _apply(init);
+      _loaded = true;
+    } else {
+      CloudSyncStore.load().then((c) {
+        if (mounted) {
+          setState(() {
+            _apply(c);
+            _loaded = true;
+          });
+        }
+      });
+    }
+  }
+
+  void _apply(CloudSyncConfig c) {
+    _enabled = c.enabled;
+    _url.text = c.url;
+    _user.text = c.username;
+    _pass.text = c.password;
+    _folder.text = c.folder;
+    _lastSyncAt = c.lastSyncAt;
+    _lastDirection = c.lastDirection;
+  }
+
+  @override
+  void dispose() {
+    _url.dispose();
+    _user.dispose();
+    _pass.dispose();
+    _folder.dispose();
+    super.dispose();
+  }
+
+  CloudSyncConfig _config() => CloudSyncConfig(
+        enabled: _enabled,
+        url: _url.text,
+        username: _user.text,
+        password: _pass.text,
+        folder: _folder.text,
+        lastSyncAt: _lastSyncAt,
+        lastDirection: _lastDirection,
+      );
+
+  void _say(String s) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+    }
+  }
+
+  Future<CloudSyncConfig?> _ready() async {
+    final c = _config();
+    final problems = c.validate();
+    if (problems.isNotEmpty) {
+      _say(problems.join('；'));
+      return null;
+    }
+    await CloudSyncStore.save(c);
+    return c;
+  }
+
+  Future<void> _run(Future<void> Function(CloudSyncConfig) fn) async {
+    if (_busy) return;
+    final c = await _ready();
+    if (c == null) return;
+    setState(() => _busy = true);
+    try {
+      await fn(c);
+      if (mounted) {
+        setState(() {
+          _lastSyncAt = c.lastSyncAt;
+          _lastDirection = c.lastDirection;
+        });
+      }
+    } on CloudSyncException catch (e) {
+      _say(e.message);
+    } catch (_) {
+      _say('没成，再试一次');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _test() => _run((c) async {
+        await WebDavClient(c).testConnection();
+        _say('连得上，这个网盘能用');
+      });
+
+  Future<void> _upload({bool force = false}) async {
+    if (_busy) return;
+    final c = await _ready();
+    if (c == null) return;
+    setState(() => _busy = true);
+    try {
+      final msg = await cloudUpload(c, force: force);
+      if (mounted) {
+        setState(() {
+          _lastSyncAt = c.lastSyncAt;
+          _lastDirection = c.lastDirection;
+        });
+      }
+      _say(msg);
+    } on CloudConflictException catch (e) {
+      if (!mounted) return;
+      final at = e.remoteAt?.toLocal();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('云端有一份更新的'),
+          content: Text(
+              '${at == null ? '云端那份' : '${at.month}月${at.day}日 ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} 那份'}备份比上次同步新，可能是另一台设备传的。覆盖会把它换掉。'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('算了')),
+            TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('就覆盖')),
+          ],
+        ),
+      );
+      if (mounted) setState(() => _busy = false);
+      if (ok == true) await _upload(force: true);
+      return;
+    } on CloudSyncException catch (e) {
+      _say(e.message);
+    } catch (_) {
+      _say('同步没成，再试一次');
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _download() => _run((c) async {
+        final backup = await WebDavClient(c).downloadBackup();
+        if (backup == null) {
+          _say('网盘里还没有 XiCore 备份，先上传一次');
+          return;
+        }
+        if (!mounted) return;
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (_) => AlertDialog(
+            title: const Text('从网盘恢复？'),
+            content: Text(cloudBackupSummary(backup)),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('算了')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('就恢复')),
+            ],
+          ),
+        );
+        if (ok != true) return;
+        _say(await cloudDownloadRestore(c, backup));
+      });
+
+  Widget _field(String label, TextEditingController ctl,
+      {String? hint, bool obscure = false}) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextField(
+        controller: ctl,
+        obscureText: obscure,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: TextStyle(fontSize: XiType.body, color: xi.text),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          labelStyle: TextStyle(color: xi.muted, fontSize: XiType.label),
+          hintStyle: TextStyle(color: xi.muted, fontSize: XiType.label),
+          filled: true,
+          fillColor: xi.soft,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(XiRadius.small),
+            borderSide: BorderSide(color: xi.line),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(XiRadius.small),
+            borderSide: BorderSide(color: xi.line),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String get _lastLabel {
+    final at = _lastSyncAt?.toLocal();
+    if (at == null) return '还没同步过';
+    final dir = _lastDirection == 'download' ? '下载恢复' : '上传';
+    return '上次$dir：${at.month}月${at.day}日 '
+        '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return GlassRoot(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('云同步（可选）')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            children: [
+              TideCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      TideIconCircle(
+                          child: Icon(Icons.cloud_outlined,
+                              size: XiIconSize.sm, color: xi.primary)),
+                      const SizedBox(width: XiSpace.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('用你自己的网盘同步',
+                                style: TextStyle(
+                                    fontSize: XiType.body,
+                                    fontWeight: FontWeight.w600,
+                                    color: xi.text)),
+                            Text('数据先存本机；不开就完全不联网',
+                                style: TextStyle(
+                                    fontSize: XiType.caption, color: xi.muted)),
+                          ],
+                        ),
+                      ),
+                      XiSwitch(
+                        value: _enabled,
+                        onChanged: _loaded
+                            ? (v) async {
+                                setState(() => _enabled = v);
+                                await CloudSyncStore.save(_config());
+                                _say(v ? '开了，填好网盘就能同步' : '关了，只存本机');
+                              }
+                            : null,
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    Text(_lastLabel,
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted)),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              TideCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('你的网盘（WebDAV）',
+                        style: TextStyle(
+                            fontSize: XiType.body,
+                            fontWeight: FontWeight.w600,
+                            color: xi.text)),
+                    const SizedBox(height: 4),
+                    Text(
+                        '坚果云、Nextcloud 这类都行，在网盘设置里找 WebDAV 地址；'
+                        '有些网盘要用单独的应用密码。账号密码只存本机加密区，不进备份。',
+                        style: TextStyle(
+                            fontSize: XiType.caption,
+                            height: 1.5,
+                            color: xi.muted)),
+                    const SizedBox(height: 14),
+                    _field('网盘地址', _url, hint: 'https://…'),
+                    _field('账号', _user),
+                    _field('密码 / 应用密码', _pass, obscure: true),
+                    _field('文件夹名', _folder, hint: 'XiCore'),
+                    TidePillButton(
+                      label: _busy ? '连着呢…' : '测试连接',
+                      primary: false,
+                      onTap: _busy ? null : _test,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              TideCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('同步什么',
+                        style: TextStyle(
+                            fontSize: XiType.body,
+                            fontWeight: FontWeight.w600,
+                            color: xi.text)),
+                    const SizedBox(height: 4),
+                    Text(
+                        '全部角色、人设、本机记忆、设置，引擎连上时还有引擎记忆和动态。'
+                        '不含模型钥匙、密码本和账号凭据；聊天记录不自动导入。'
+                        '备份文件本身没加密，别传到不放心的网盘。',
+                        style: TextStyle(
+                            fontSize: XiType.caption,
+                            height: 1.5,
+                            color: xi.muted)),
+                    const SizedBox(height: 14),
+                    Row(children: [
+                      Expanded(
+                        child: TidePillButton(
+                          label: _busy ? '同步中…' : '上传到网盘',
+                          onTap: (_busy || !_enabled) ? null : () => _upload(),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TidePillButton(
+                          label: '从网盘恢复',
+                          primary: false,
+                          onTap: (_busy || !_enabled) ? null : _download,
+                        ),
+                      ),
+                    ]),
+                    if (!_enabled)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text('先打开上面的开关才能同步',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: XiType.caption, color: xi.muted)),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

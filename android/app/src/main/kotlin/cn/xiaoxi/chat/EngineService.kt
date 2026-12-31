@@ -279,7 +279,7 @@ class EngineService : Service() {
             try {
                 // 每次启动都把 APK 里最新的网关文件覆盖进 rootfs（文件很小），
                 // 这样更新 App 后新接口立刻生效，不再依赖一次性标记。
-                for (name in listOf("routes.js", "map.js", "approvals.js", "mood.js")) {
+                for (name in listOf("routes.js", "map.js", "approvals.js", "mood.js", "plugin-recovery.js")) {
                     val dest = File(rootfs, "root/workspace/xiaoxi-unify/lib/$name")
                     dest.parentFile?.mkdirs()
                     assets.open("engine/xiaoxi-unify/lib/$name").use { inp ->
@@ -298,6 +298,34 @@ class EngineService : Service() {
                 }
             } catch (e: Exception) {
                 log("plugin sync failed: " + e.message)
+            }
+            // 插件崩溃恢复：装新插件后第一次启动就失败，下次隔离启动并恢复装前配置
+            try {
+                val recoveryDir = File(rootfs, "root/.dsh/plugin-recovery")
+                val pending = File(recoveryDir, "pending.json")
+                if (pending.exists() && readFails() >= 1) {
+                    val text = pending.readText()
+                    val id = Regex("\"id\"\\s*:\\s*\"(snap-[^\"]+)\"").find(text)?.groupValues?.get(1)
+                    if (id != null) {
+                        val snap = File(recoveryDir, id)
+                        val profile = File(rootfs, "root/.dsh/profiles/web")
+                        profile.mkdirs()
+                        for (rel in listOf("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "cordis.yml", "cordis.patch.yml", ".npmrc")) {
+                            val src = File(snap, rel)
+                            val dest = File(profile, rel)
+                            val existedBefore = !Regex("\"" + Regex.escape(rel) + "\"\\s*:\\s*false").containsMatchIn(text)
+                            if (src.exists()) src.copyTo(dest, overwrite = true)
+                            else if (!existedBefore && dest.exists()) dest.delete()
+                        }
+                        pending.renameTo(File(recoveryDir, "pending.rolled-back.json"))
+                        safeMode = true
+                        writeFails(0)
+                        setText("安全模式：新插件导致崩溃，已禁用并回滚到装前状态")
+                        log("plugin recovery rollback: $id")
+                    }
+                }
+            } catch (e: Exception) {
+                log("plugin recovery failed: " + e.message)
             }
             setText("正在启动本机引擎…")
             val proot = File(applicationInfo.nativeLibraryDir, "libtawcroot.so")
@@ -357,6 +385,10 @@ class EngineService : Service() {
                 }
                 if (healthy) {
                     writeFails(0)
+                    try {
+                        val pending = File(filesDir, "rootfs/root/.dsh/plugin-recovery/pending.json")
+                        if (pending.exists() && !safeMode) pending.delete()
+                    } catch (_: Exception) {}
                     engineRestarts = 0
                     setText(if (safeMode) "已就绪（安全模式）" else "已就绪")
                 } else if (!stopping && p.isAlive) {
