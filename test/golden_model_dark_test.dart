@@ -71,10 +71,17 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 800));
     }
-    await tester.tap(find.text('Google Gemini').first);
+    expect(find.text('现在用的模型'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Google Gemini'), 300,
+        scrollable: find.byType(Scrollable).first);
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Google Gemini').first);
+    await tester.pumpAndSettle();
     expect(find.text('Gemini Helium'), findsWidgets);
-    expect(find.text('极低'), findsWidgets);
+    expect(find.text('配钥匙'), findsOneWidget);
+    // 设置页不设思考等级
+    expect(find.text('极低'), findsNothing);
+    expect(find.textContaining('思考等级不在这里调'), findsOneWidget);
     final ex = tester.takeException();
     if (ex != null) debugPrint('MODEL-DARK-EXCEPTION: $ex');
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/model-dark.png');
@@ -192,40 +199,31 @@ void main() {
     });
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 默认折叠：只有一个高级入口，五段渠道不展开、不占长页面
-    await tester.scrollUntilVisible(find.text('高级：更多服务与登录'), 300,
-        scrollable: find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('高级：更多服务与登录'), findsWidgets);
-    expect(find.textContaining('官方 / 订阅 / 常用服务'), findsWidgets);
-    for (final t in ['官方', '订阅', '常用服务', '自定义', '本地', '添加服务', '添加本地模型']) {
-      expect(find.text(t), findsNothing, reason: '$t 应折叠');
-    }
-    await expectGoldenFile(
-        find.byType(MaterialApp), 'goldens/model-folded.png');
-
-    // 展开后功能全在：登录 / 添加服务 / 本地等都可达
-    await tester.tap(find.text('高级：更多服务与登录').first);
-    await tester.pump(const Duration(milliseconds: 300));
+    // 新结构：顶部汇总 + 服务列表（已配置/未配置），不再折叠高级入口
+    expect(find.text('现在用的模型'), findsOneWidget);
+    expect(find.text('思考等级'), findsOneWidget);
     for (final t in [
-      '官方',
-      'DeepSeek 账号',
-      '订阅',
-      'ChatGPT（订阅）',
-      '常用服务',
-      '自定义',
+      '选一家配置',
+      '更多服务',
+      '我添加的服务',
+      '我的渠道',
       '添加服务',
-      '本地',
-      '添加本地模型'
+      '本地模型',
+      '添加本地模型',
+      '用账号登录',
+      'DeepSeek 账号',
+      'ChatGPT（订阅）'
     ]) {
       await tester.scrollUntilVisible(find.text(t), 300,
           scrollable: find.descendant(of: find.byType(ListView).first, matching: find.byType(Scrollable)).first);
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text(t), findsWidgets, reason: '$t 展开后应可达');
-      if (t == 'ChatGPT（订阅）') {
-        expect(find.text('登录'), findsWidgets);
-      }
+      expect(find.text(t), findsWidgets, reason: '$t 应在列表里可达');
     }
+    expect(find.text('已配置'), findsWidgets);
+    expect(find.text('未配置'), findsWidgets);
+    expect(find.textContaining('custom-'), findsNothing);
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/model-folded.png');
     final ex = tester.takeException();
     if (ex != null) debugPrint('MODEL-FOLDED-EXCEPTION: $ex');
     await tester.pumpWidget(const SizedBox());

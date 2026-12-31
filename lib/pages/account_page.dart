@@ -13,7 +13,17 @@ import '../api/model_provider.dart';
 class AccountPage extends StatefulWidget {
   final Map<String, dynamic>? initialData;
   final ModelConfig? initialConfig;
-  const AccountPage({super.key, this.initialData, this.initialConfig});
+  // 测试注入：删引擎钥匙 / 存本机配置 / 回读本机配置，生产走真实接口
+  final Future<void> Function(ModelConfig config)? engineKeyDeleter;
+  final Future<void> Function(ModelConfig config)? localConfigSaver;
+  final Future<ModelConfig?> Function()? localConfigLoader;
+  const AccountPage(
+      {super.key,
+      this.initialData,
+      this.initialConfig,
+      this.engineKeyDeleter,
+      this.localConfigSaver,
+      this.localConfigLoader});
 
   @override
   State<AccountPage> createState() => _AccountPageState();
@@ -26,6 +36,7 @@ class _AccountPageState extends State<AccountPage> {
   Timer? _poll;
   Map<String, dynamic>? _data;
   ModelConfig? _config;
+  bool _deletingKey = false;
 
   @override
   void dispose() {
@@ -111,26 +122,117 @@ class _AccountPageState extends State<AccountPage> {
     return k.length <= 8 ? '••••' : '${k.substring(0, 3)}…${k.substring(k.length - 4)}';
   }
 
+  void _snack(String msg) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  /// 删引擎里这把钥匙并回读确认。找不到对应渠道时，
+  /// DeepSeek 官方凭据仍单独删一遍（幂等），其余视为引擎里没有副本。
+  Future<void> _deleteEngineKey(ModelConfig c) async {
+    if (widget.engineKeyDeleter != null) {
+      await widget.engineKeyDeleter!(c);
+      return;
+    }
+    if (!XiApi.I.loggedIn) {
+      throw Exception('引擎还没连上');
+    }
+    final j = await XiApi.I.channels();
+    final channels = (j['channels'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final targets = <String>{};
+    if (c.channelId.isNotEmpty) {
+      targets.add(c.channelId);
+    } else {
+      final reusable = findReusableChannel(channels, c);
+      if (reusable != null) targets.add((reusable['id'] ?? '').toString());
+    }
+    if (c.providerId == 'deepseek' &&
+        (c.channelId == 'deepseek-official' || targets.isEmpty)) {
+      targets.add('deepseek-official');
+    }
+    targets.remove('');
+    targets.remove('deepseek-account');
+    for (final id in targets) {
+      try {
+        await XiApi.I.channelDeleteKey(id);
+      } catch (e) {
+        // 渠道已不存在 = 那份凭据随渠道删过了，不算失败
+        if (!'$e'.contains('没有这个渠道')) rethrow;
+      }
+    }
+    // 回读确认：目标渠道的钥匙状态必须真的变成没钥匙
+    final after = await XiApi.I.channels();
+    final afterChannels = (after['channels'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    for (final ch in afterChannels) {
+      if (targets.contains((ch['id'] ?? '').toString()) &&
+          ch['keyConfigured'] == true) {
+        throw Exception('引擎里还留着这把钥匙');
+      }
+    }
+  }
+
   Future<void> _deleteKey() async {
     final c = _config;
-    if (c == null || c.apiKey.isEmpty) return;
+    if (c == null || c.apiKey.isEmpty || _deletingKey) return;
     final yes = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => XiDialog(
         icon: Icons.key_off_outlined,
         danger: true,
         title: const Text('删掉这把钥匙？'),
-        content: const Text('删完这个模型就不能用了，要重新填钥匙。账号余额不受影响。'),
+        content: const Text('本机和引擎里存的这把钥匙都会删掉，删完这个模型就不能用了，要重新填钥匙。账号余额不受影响。'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删掉')),
         ],
       ),
     );
-    if (yes != true) return;
+    if (yes != true || !mounted) return;
+    setState(() => _deletingKey = true);
+    // 先删引擎：失败就保留本机那份，用户连上引擎还能再删，不假报删完
+    try {
+      await _deleteEngineKey(c);
+    } catch (e) {
+      if (mounted) setState(() => _deletingKey = false);
+      _snack('引擎里的钥匙没删掉（${e.toString().replaceFirst('Exception: ', '')}），本机这份先留着，连上引擎再删一次');
+      return;
+    }
+    // 再删本机并回读验落盘
+    final oldKey = c.apiKey;
     c.apiKey = '';
-    await LocalModelStore.save(c, pendingSync: true);
-    if (mounted) setState(() {});
+    try {
+      if (widget.localConfigSaver != null) {
+        await widget.localConfigSaver!(c);
+      } else {
+        await LocalModelStore.save(c, pendingSync: false);
+      }
+      ModelConfig? back;
+      if (widget.localConfigLoader != null) {
+        back = await widget.localConfigLoader!();
+      } else if (widget.localConfigSaver == null) {
+        back = (await LocalModelStore.load())?.$1;
+      } else {
+        back = c;
+      }
+      if (back != null && back.apiKey.isNotEmpty) {
+        throw Exception('回读发现钥匙还在');
+      }
+    } catch (e) {
+      c.apiKey = oldKey;
+      if (mounted) setState(() => _deletingKey = false);
+      _snack('引擎里的钥匙删掉了，但本机这份没删成（${e.toString().replaceFirst('Exception: ', '')}），再点一次删掉');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _deletingKey = false);
+    _snack('钥匙删掉了，本机和引擎里都没有了');
   }
 
   Future<void> _startLogin() async {
@@ -203,7 +305,7 @@ class _AccountPageState extends State<AccountPage> {
         icon: Icons.logout_rounded,
         danger: true,
         title: const Text('退出账号？'),
-        content: const Text('退完这里就不能用了，要重新登录。'),
+        content: const Text('退完账号就不能用了，要重新登录。本机填的模型钥匙还在，不受影响。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -272,7 +374,7 @@ class _AccountPageState extends State<AccountPage> {
                                 child: Icon(Icons.account_circle_outlined,
                                     size: 18, color: xi.primary)),
                             title: 'DeepSeek 账号',
-                            subtitle: _signedIn ? '已登录' : (_status.isEmpty || _status == 'signed-out' || _status == 'unauthenticated' ? '没登录' : '登录还没完成（$_status）'),
+                            subtitle: _signedIn ? '已登录' : (_status.isEmpty || _status == 'signed-out' || _status == 'unauthenticated' ? '没登录' : '登录还没完成'),
                           ),
                           if (_signedIn && _name.isNotEmpty) ...[
                             Divider(height: 1, color: xi.line),
@@ -384,7 +486,7 @@ class _AccountPageState extends State<AccountPage> {
                               : '${providerOf(_config!.providerId).name} 钥匙',
                           subtitle: _maskedKey.isEmpty
                               ? '填了才能用这个模型，费用走你自己的账号'
-                              : '$_maskedKey · 只存本机加密区',
+                              : '$_maskedKey · 本机和引擎里各存一份',
                           trailingText: _maskedKey.isEmpty ? '去填' : '管理',
                           onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(
@@ -397,8 +499,8 @@ class _AccountPageState extends State<AccountPage> {
                                 child: Icon(Icons.key_off_outlined,
                                     size: 18, color: xi.danger)),
                             title: '删掉这把钥匙',
-                            subtitle: '删完要重新填才能用这个模型',
-                            onTap: _deleteKey,
+                            subtitle: _deletingKey ? '正在删本机和引擎里的钥匙…' : '本机和引擎里的都删，删完要重新填',
+                            onTap: _deletingKey ? null : _deleteKey,
                           ),
                         ],
                       ]),

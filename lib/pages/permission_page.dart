@@ -94,15 +94,21 @@ class _PermissionPageState extends State<PermissionPage> {
         // 审批记录拉不到就保留本机缓存，不清空
       }
       if (!mounted) return;
+      final fetched = (j['current'] ?? '').toString();
       setState(() {
-        _stale = false;
-        _current = (j['current'] ?? '').toString();
+        // 引擎这次没报出档位（空）不等于没档位：保留本机已知档，
+        // 更不能拿空值把缓存冲掉，退出重进就变「还不知道」。
+        _stale = fetched.isEmpty && _current.isNotEmpty;
+        if (fetched.isNotEmpty) _current = fetched;
         _pendingPreset = j['pending'] == true;
-        _defaultPreset = (j['defaultPreset'] ?? '').toString();
+        final dp = (j['defaultPreset'] ?? '').toString();
+        if (dp.isNotEmpty) _defaultPreset = dp;
         _log = log;
       });
-      await PermissionCache.save(
-          current: _current, defaultPreset: _defaultPreset, log: _log);
+      if (_current.isNotEmpty) {
+        await PermissionCache.save(
+            current: _current, defaultPreset: _defaultPreset, log: _log);
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _stale = true);
@@ -117,7 +123,9 @@ class _PermissionPageState extends State<PermissionPage> {
   }
 
   Future<void> _pick(String preset) async {
-    if (!_online || _busyPreset.isNotEmpty || preset == _current) return;
+    // 点当前档也重新应用：显示和实际不一致时，重选同一档就能修复，
+    // 不能直接 return 装没反应。
+    if (!_online || _busyPreset.isNotEmpty) return;
     if (preset == 'danger-full-access') {
       final ok = await showGlassDialog<bool>(
         context: context,
@@ -141,18 +149,53 @@ class _PermissionPageState extends State<PermissionPage> {
     try {
       final j = await XiApi.I.setPermission(preset);
       if (!mounted) return;
+      final applied = (j['current'] ?? '').toString();
+      // 保存验结果：再向引擎读一次。读回另一档 = 没改成，不报成功；
+      // 读回为空是投影还没跟上（真机实测过），不否定引擎刚确认的结果，
+      // 但如实说还没读回确认、标待确认。
+      var verified = '';
+      var pending = j['pending'] == true;
+      try {
+        final back = await XiApi.I.permission();
+        verified = (back['current'] ?? '').toString();
+        pending = back['pending'] == true;
+        final dp = (back['defaultPreset'] ?? '').toString();
+        if (dp.isNotEmpty) _defaultPreset = dp;
+      } catch (_) {
+        verified = '';
+      }
+      if (!mounted) return;
+      if (applied != preset ||
+          (verified.isNotEmpty && verified != preset)) {
+        final shown = verified.isNotEmpty ? verified : applied;
+        setState(() {
+          if (shown.isNotEmpty) _current = shown;
+          _pendingPreset = pending;
+          _stale = true;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(shown.isEmpty || shown == preset
+                ? '还没确认改好，引擎没读回新档位，点重试或再点一次这一档'
+                : '没改成，现在还是「${_label(shown)}」，再点一次想选的档试试')));
+        return;
+      }
+      final unconfirmed = verified.isEmpty;
       setState(() {
-        _current = (j['current'] ?? preset).toString();
-        _pendingPreset = j['pending'] == true;
+        _current = unconfirmed ? applied : verified;
+        _pendingPreset = pending;
+        _stale = unconfirmed;
       });
-      await PermissionCache.save(
+      final cached = await PermissionCache.save(
           current: _current, defaultPreset: _defaultPreset, log: _log);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(
-                content: Text(_pendingPreset
-                    ? '改好了，新聊天开始时生效'
-                    : '改好了')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(!cached
+                ? '引擎那边改好了，但本机记录没存上，重进会向引擎确认'
+                : unconfirmed
+                    ? '改好了，引擎还没读回确认，重进会再确认'
+                    : _pendingPreset
+                        ? '改好了，新聊天开始时生效'
+                        : '改好了')));
       }
     } catch (e) {
       if (!mounted) return;
@@ -168,7 +211,34 @@ class _PermissionPageState extends State<PermissionPage> {
     for (final p in _presets) {
       if (p.$1 == key) return p.$2;
     }
-    return key;
+    // 未知档位不露内部英文名
+    return '还不知道';
+  }
+
+  /// 审批工具名说人话：内部英文名不直露给普通用户，
+  /// 已经是中文的记录（如「改文件」）原样显示。
+  String _toolLabel(dynamic raw) {
+    final name = (raw ?? '').toString().trim();
+    if (name.isEmpty) return '做一件事';
+    if (RegExp(r'[\u4e00-\u9fff]').hasMatch(name)) return name;
+    final n = name.toLowerCase();
+    if (n.contains('bash') || n.contains('shell') || n.contains('exec')) {
+      return '跑命令';
+    }
+    if (n.contains('write') || n.contains('edit') || n.contains('patch')) {
+      return '改文件';
+    }
+    if (n.contains('delete') || n.contains('remove')) return '删东西';
+    if (n.contains('read')) return '看文件';
+    if (n.contains('search') || n.contains('grep') || n.contains('glob')) {
+      return '找东西';
+    }
+    if (n.contains('fetch') || n.contains('web') || n.contains('browse')) {
+      return '上网查东西';
+    }
+    if (n.contains('phone')) return '动手机';
+    if (n.contains('install')) return '装东西';
+    return '做一件事';
   }
 
   (String, IconData, Color) _decision(dynamic d, XiPalette xi) =>
@@ -208,10 +278,11 @@ class _PermissionPageState extends State<PermissionPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            row('想做的事', (it['toolName'] ?? '工具').toString()),
+            row('想做的事', _toolLabel(it['toolName'])),
             row('结果', label),
             if (time.isNotEmpty) row('时间', time),
-            row('怎么批的', it['auto'] == true ? '这个聊天里放行，自动通过' : '你当场点的'),
+            row('怎么批的',
+                it['auto'] == true ? '同类事 30 分钟内放行，自动通过' : '你当场点的'),
             row('原因', reason.isEmpty ? '当时没写原因' : reason),
           ],
         ),
@@ -299,7 +370,7 @@ class _PermissionPageState extends State<PermissionPage> {
               child: Text(
                 [
                   if (_checked && !_online) '连上引擎才能改档，下面是上次的记录',
-                  if (_online && _stale) '已连接，但权限刚才没拉到，下面是本机记录，点重试拉最新',
+                  if (_online && _stale) '已连接，但权限刚才没确认到，下面是本机记录；点重试拉最新，或再点一次想选的档重新应用',
                   if (_checked && _online && !_stale && _current.isEmpty)
                     '还不知道现在是哪一档，选一个就定下来',
                   if (_pendingPreset) '这一档会在新聊天开始时生效',
@@ -334,10 +405,10 @@ class _PermissionPageState extends State<PermissionPage> {
                         leading: TideIconCircle(
                             child:
                                 Icon(icon, size: XiIconSize.md, color: color)),
-                        title: (it['toolName'] ?? '工具').toString(),
+                        title: _toolLabel(it['toolName']),
                         subtitle: [
                           label,
-                          if (it['auto'] == true) '本聊天放行',
+                          if (it['auto'] == true) '30分钟内放行',
                           if (time.isNotEmpty) time,
                         ].join(' · '),
                         onTap: () => _detail(it),

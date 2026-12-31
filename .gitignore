@@ -13,5 +13,5 @@ android/key.properties
 android/xiaoxi.keystore
 android/*.keystore
 
-# dev seed 不随仓库分发：CI 构建时从 release 资产下载
+# 个人种子禁止提交：仓库与安装包只使用干净种子 xi-seed-clean.tar.xz
 android/app/src/main/assets/seed/xi-seed.tar.xz

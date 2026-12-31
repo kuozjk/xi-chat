@@ -101,19 +101,21 @@ void main() {
     // 审批判定文案（旧版图标判定写错、只认 allow）
     expect(find.textContaining('允许了'), findsNWidgets(2));
     expect(find.textContaining('拒绝了'), findsOneWidget);
-    expect(find.textContaining('本聊天放行'), findsOneWidget);
+    expect(find.textContaining('30分钟内放行'), findsOneWidget);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/permission-offline.png');
   });
 
   testWidgets('permission online, danger needs confirm', (tester) async {
     HttpServer? server;
     var current = 'workspace-write';
+    var posts = 0;
     await tester.runAsync(() async {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       XiApi.debugSetBaseForTest('http://127.0.0.1:${server!.port}');
       server!.listen((req) async {
         req.response.headers.contentType = ContentType.json;
         if (req.uri.path == '/api/permission' && req.method == 'POST') {
+          posts++;
           final body = jsonDecode(await utf8.decoder.bind(req).join());
           current = (body['preset'] ?? current).toString();
           req.response.write(jsonEncode({
@@ -163,6 +165,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(current, 'read-only');
     expect(find.text('当前'), findsOneWidget);
+    // 点当前档也要重新应用（显示与实际不一致时靠重选修复），不能没反应
+    final postsBefore = posts;
+    await tester.runAsync(() async {
+      await tester.tap(find.text('只看看'));
+      await Future.delayed(const Duration(milliseconds: 600));
+    });
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(posts, postsBefore + 1, reason: '点当前档应重新向引擎应用一次');
+    expect(current, 'read-only');
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/permission-online.png');
   });
 }

@@ -109,6 +109,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('英语 的结果'), findsOneWidget);
 
+    // 先打开一个结果页（没网页时电脑版/查找/缩放禁用，不假装生效）
+    await tester.tap(find.text('英语 的结果'));
+    await tester.pumpAndSettle();
     // 菜单：电脑版网页 / 页内查找 / 缩放
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();

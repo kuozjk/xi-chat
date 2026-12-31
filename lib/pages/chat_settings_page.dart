@@ -24,7 +24,9 @@ class ChatSettingsPage extends StatefulWidget {
 
 class _ChatSettingsPageState extends State<ChatSettingsPage> {
   bool? _proactive;
+  Map<String, dynamic>? _proactiveCfg;
   bool _busy = false;
+  bool _loading = false;
   bool _loadFailed = false;
   String _loadError = '';
 
@@ -49,6 +51,8 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   }
 
   Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
     KeyStatus.I.refresh();
     try {
       await XiAutoLogin.ensure();
@@ -57,9 +61,17 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
       if (mounted) {
         setState(() {
           _proactive = p is Map && p['on'] == true;
+          _proactiveCfg =
+              p is Map ? Map<String, dynamic>.from(p) : null;
           _loadFailed = false;
           _loadError = '';
         });
+        // 引擎还在后台建/删提醒：过几秒再对一次，不用用户手动刷新。
+        if (p is Map && p['applying'] == true) {
+          Future.delayed(const Duration(seconds: 4), () {
+            if (mounted) _load();
+          });
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -68,7 +80,25 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
           _loadError = _err(e);
         });
       }
+    } finally {
+      _loading = false;
     }
+  }
+
+  /// 实际条数/时段以引擎任务为准，不写死「早中晚各一次」。
+  String get _proactiveSchedule {
+    final cfg = _proactiveCfg;
+    if (cfg == null) return '开着，条数在「关心我的日常」里调';
+    if (cfg['tasksKnown'] == false || cfg['tasks'] is! num) {
+      return '开着，正在确认每天几条';
+    }
+    final n = (cfg['tasks'] as num).toInt();
+    final labels = (cfg['taskLabels'] as List? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .join('、');
+    if (n == 0) return '开着，任务还没建好，下次打开会自动重试';
+    return '每天 $n 条${labels.isEmpty ? '' : '（$labels）'}；程度和条数在「关心我的日常」里调';
   }
 
   String _err(Object e) => e is XiApiException
@@ -86,7 +116,9 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
       return '引擎还没连上${EngineStatus.I.reason.isEmpty ? '' : '（${EngineStatus.I.reason}）'}，连上就能改';
     }
     if (_loadFailed && _loadError.isNotEmpty) {
-      return '引擎已连上，但主动状态没拉到：$_loadError';
+      return EngineStatus.I.isConnected
+          ? '聊天是连着的，只是主动状态没拉到：$_loadError'
+          : '主动状态没拉到：$_loadError';
     }
     return '正在确认状态，稍等一下再点';
   }
@@ -101,7 +133,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
               onPressed: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const ModelPage()))
                   .then((_) => _load()))
-          : null,
+          : SnackBarAction(label: '重试', onPressed: _tapProactive),
     ));
   }
 
@@ -132,16 +164,44 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
           .setProactiveCfg({'on': v, if (tz.isNotEmpty) 'timeZone': tz});
       final p = j['proactive'];
       if (mounted) {
-        setState(() => _proactive = p is Map && p['on'] == true);
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(v ? '开了，早、中、晚会主动找你' : '关了，不再主动打扰')));
+        final on = p is Map && p['on'] == true;
+        setState(() {
+          _proactive = on;
+          if (p is Map) _proactiveCfg = Map<String, dynamic>.from(p);
+        });
+        if (on != v) {
+          // 引擎回的开关对不上：不假报开/关成功，给重试。
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(v ? '还没打开，引擎没确认，点重试再试一次' : '还没关掉，引擎没确认，点重试再试一次'),
+            action: SnackBarAction(label: '重试', onPressed: _tapProactive),
+          ));
+        } else if (p is Map && p['applying'] == true) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(v
+                  ? '正在打开，提醒建好就开始主动找你'
+                  : '正在关掉，提醒删完就不再打扰')));
+          Future.delayed(const Duration(seconds: 4), () {
+            if (mounted) _load();
+          });
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content:
+                  Text(v ? '开了，$_proactiveSchedule' : '关了，不再主动打扰')));
+        }
       }
     } catch (e) {
       if (mounted) {
+        // 分清：聊天连着时是这一步接口失败，不说引擎没连上。
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(EngineStatus.I.isConnected
-                ? '引擎已连上，但没改成：${_err(e)}'
-                : '没改成，引擎还没连上：${_err(e)}')));
+          content: Text(EngineStatus.I.isConnected
+              ? '聊天是连着的，只是这一步没改成：${_err(e)}'
+              : EngineStatus.I.isOffline
+                  ? '没改成，引擎还没连上：${_err(e)}'
+                  : '没改成：${_err(e)}'),
+          action: SnackBarAction(label: '重试', onPressed: _tapProactive),
+        ));
+        // 超时也可能引擎后台已经改了：重新拉一次真实状态对齐开关。
+        _load();
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -202,7 +262,9 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                           ? _blockedReason
                           : KeyStatus.I.isMissing
                               ? '引擎已连上，但还没填钥匙——填了才能主动找你'
-                              : '早、中、晚各一次；关了就不打扰',
+                              : _proactive!
+                                  ? _proactiveSchedule
+                                  : '关着，不打扰；打开后按「关心我的日常」里的程度和条数来',
                       showChevron: false,
                       trailing: XiSwitch(
                           value: _proactive == true,

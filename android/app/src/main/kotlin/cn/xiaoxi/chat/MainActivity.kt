@@ -550,9 +550,9 @@ class MainActivity : FlutterActivity() {
                             val kind = call.argument<String>("channel") ?: "msg"
                             val isAlert = kind == "alert" || kind == "remind"
                             val chanId = when (kind) {
-                                "alert" -> "xi-alert-v2"
-                                "remind" -> "xi-remind-v2"
-                                else -> "xi-msg-v2"
+                                "alert" -> "xi-alert-v3"
+                                "remind" -> "xi-remind-v3"
+                                else -> "xi-msg-v3"
                             }
                             val chanName = when (kind) {
                                 "alert" -> "需要你点头"
@@ -565,6 +565,11 @@ class MainActivity : FlutterActivity() {
                                 else -> "xi_msg"
                             }
                             if (Build.VERSION.SDK_INT >= 26) {
+                                // 图标换潮汐X后升渠道版本并删旧渠道：
+                                // 旧通知（水滴图标）随旧渠道一起清掉，不用重装刷新。
+                                for (old in listOf("xi-msg", "xi-msg-v2", "xi-alert", "xi-alert-v2", "xi-remind", "xi-remind-v2")) {
+                                    try { nm.deleteNotificationChannel(old) } catch (_: Exception) {}
+                                }
                                 val ch = android.app.NotificationChannel(
                                     chanId, chanName, android.app.NotificationManager.IMPORTANCE_HIGH)
                                 val soundUri = android.net.Uri.parse("android.resource://$packageName/raw/$soundRes")
@@ -590,7 +595,7 @@ class MainActivity : FlutterActivity() {
                             else android.app.Notification.Builder(this)
                             val n = b.setContentTitle(title).setContentText(text)
                                 .setSmallIcon(R.drawable.ic_stat_tide_x)
-                                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_tide_x))
+                                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_tide_x_foreground))
                                 .setColor(0xFF2F9BE8.toInt()).setContentIntent(pi)
                                 .setAutoCancel(true).build()
                             nm.notify(notifyId, n)
@@ -963,6 +968,33 @@ class MainActivity : FlutterActivity() {
                             arr.put(o)
                             xiVaultWrite(this, arr)
                             result.success(true)
+                        } catch (e: Exception) {
+                            result.error("vault_failed", e.message, null)
+                        }
+                    }
+                    "vaultUpdate" -> {
+                        try {
+                            val id = call.argument<String>("id") ?: ""
+                            val arr = xiVaultRead(this)
+                            var found = false
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                if (o.optString("id") == id) {
+                                    o.put("site", call.argument<String>("site") ?: "")
+                                    o.put("username", call.argument<String>("username") ?: "")
+                                    o.put("note", call.argument<String>("note") ?: "")
+                                    val pw = call.argument<String>("password") ?: ""
+                                    if (pw.isNotEmpty()) o.put("password", pw)
+                                    found = true
+                                    break
+                                }
+                            }
+                            if (!found) {
+                                result.error("vault_failed", "没找到这条", null)
+                            } else {
+                                xiVaultWrite(this, arr)
+                                result.success(true)
+                            }
                         } catch (e: Exception) {
                             result.error("vault_failed", e.message, null)
                         }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
+import '../api/model_provider.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
 import '../backup/import_export_ui.dart';
@@ -41,8 +42,8 @@ class _SettingsPageState extends State<SettingsPage>
     with WidgetsBindingObserver {
   static const _ch = MethodChannel('xi/audio');
   String _engineState = '';
-  String _modelLabel = '';
-  String _permLabel = '';
+  String _modelLabel = '确认中';
+  String _permLabel = '确认中';
   Timer? _enginePoll;
   bool? _batteryFree;
   late Future<CloudSyncConfig> _cloudCfg = CloudSyncStore.load();
@@ -84,12 +85,23 @@ class _SettingsPageState extends State<SettingsPage>
     try {
       final j = await XiApi.I.currentModel();
       final sel = j['selected'];
-      if (mounted && sel is Map) {
-        final m = (sel['model'] ?? sel['provider'] ?? '').toString();
-        setState(
-            () => _modelLabel = m.length > 20 ? '${m.substring(0, 20)}…' : m);
+      if (mounted) {
+        if (sel is Map) {
+          final model = (sel['model'] ?? sel['modelId'] ?? '').toString();
+          final provider =
+              (sel['provider'] ?? sel['providerId'] ?? '').toString();
+          final label = model.isEmpty
+              ? '还没选'
+              : modelDisplayName(model, providerId: provider);
+          setState(() => _modelLabel =
+              label.length > 20 ? '${label.substring(0, 20)}…' : label);
+        } else {
+          setState(() => _modelLabel = '还没选');
+        }
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _modelLabel = '还没确认');
+    }
     try {
       final j = await XiApi.I.permission();
       final p = (j['current'] ?? '').toString();
@@ -101,8 +113,12 @@ class _SettingsPageState extends State<SettingsPage>
       } else if (p.contains('danger')) {
         label = '放手干';
       }
-      if (mounted && label.isNotEmpty) setState(() => _permLabel = label);
-    } catch (_) {}
+      if (mounted) {
+        setState(() => _permLabel = label.isEmpty ? '还没确认' : label);
+      }
+    } catch (_) {
+      if (mounted) setState(() => _permLabel = '还没确认');
+    }
   }
 
   Future<void> _refreshEngineStatus() async {
@@ -250,10 +266,10 @@ class _SettingsPageState extends State<SettingsPage>
     }
     if (!mounted) return;
     final msg = switch (opened) {
-      'request' => '在系统弹窗里选允许，回来这里会变成已放行',
+      'request' => '在系统弹窗里选允许，回来这里会变成省电已放行',
       'battery-list' => '在系统名单里找到 XiCore，改成不限制/允许后台',
       'app-settings' =>
-        _batteryFree == true ? '已经放行了；这里还能看自启动和后台活动' : '在应用信息里找耗电/启动管理，改成允许后台',
+        _batteryFree == true ? '省电已放行；这里还能看自启动和后台活动，厂商限制仍可能杀后台' : '在应用信息里找耗电/启动管理，改成允许后台',
       _ => '没打开系统设置，请到手机设置里搜 XiCore 的耗电管理',
     };
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -423,7 +439,7 @@ class _SettingsPageState extends State<SettingsPage>
                       context,
                       Icons.lock_outline_rounded,
                       '密码本',
-                      '默认关；打开后可帮你记网站密码',
+                      '点进去先验证是你，密码只存本机',
                       () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const PasswordVaultPage()))),
                   _line(context),
@@ -461,13 +477,13 @@ class _SettingsPageState extends State<SettingsPage>
                       _batteryFree == null
                           ? '把本应用设为不省电、允许自启动，锁屏也能收消息'
                           : _batteryFree!
-                              ? '已放行：系统不会为了省电杀掉它'
+                              ? '省电已放行；厂商自启动限制仍可能杀后台'
                               : '还没放行：系统省电时可能杀掉它，点这里放行',
                       _openAppSettings,
                       trailing: _batteryFree == null
                           ? null
                           : _batteryFree!
-                              ? '已放行'
+                              ? '省电已放行'
                               : '未放行'),
                 ],
               ),
@@ -530,13 +546,13 @@ class _SettingsPageState extends State<SettingsPage>
                         context,
                         Icons.cloud_outlined,
                         '云同步（可选）',
-                        '用你自己的网盘；不开就只存本机',
+                        '用你自己的网盘手动上传下载，不会自动同步',
                         () => Navigator.of(context)
                             .push(MaterialPageRoute(
                                 builder: (_) => const CloudSyncPage()))
                             .then((_) => setState(
                                 () => _cloudCfg = CloudSyncStore.load())),
-                        trailing: snap.data?.enabled == true ? '已开启' : '未开启'),
+                        trailing: snap.data?.enabled == true ? '手动同步' : '未开启'),
                   ),
                 ],
               ),

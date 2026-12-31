@@ -219,7 +219,10 @@ fun xiRemSyncAll(ctx: Context) {
 fun xiRemNotify(ctx: Context, title: String, id: String) {
     val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (Build.VERSION.SDK_INT >= 26) {
-        val ch = NotificationChannel("xi-remind-v2", "生活提醒", NotificationManager.IMPORTANCE_HIGH)
+        for (old in listOf("xi-remind", "xi-remind-v2")) {
+            try { nm.deleteNotificationChannel(old) } catch (_: Exception) {}
+        }
+        val ch = NotificationChannel("xi-remind-v3", "生活提醒", NotificationManager.IMPORTANCE_HIGH)
         val uri = Uri.parse("android.resource://${ctx.packageName}/raw/xi_remind")
         val attrs = android.media.AudioAttributes.Builder()
             .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
@@ -235,10 +238,10 @@ fun xiRemNotify(ctx: Context, title: String, id: String) {
         ctx, notifyId, Intent(ctx, MainActivity::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, "xi-remind-v2")
+    val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, "xi-remind-v3")
     else Notification.Builder(ctx)
     val n = b.setContentTitle(title).setContentText("到点了").setSmallIcon(R.drawable.ic_stat_tide_x)
-        .setLargeIcon(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_stat_tide_x))
+        .setLargeIcon(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_tide_x_foreground))
         .setColor(0xFF2F9BE8.toInt())
         .setContentIntent(pi).setAutoCancel(true).build()
     try { nm.notify(notifyId, n) } catch (_: Exception) {}

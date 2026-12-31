@@ -31,6 +31,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
 
   Map<String, dynamic>? _proactive;
   bool _proactiveChecked = false;
+  bool _proactiveLoadFailed = false;
   bool _proactiveBusy = false;
 
   bool? _a11yOn;
@@ -293,16 +294,22 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
 
   Future<void> _loadProactive() async {
     Map<String, dynamic>? cfg;
+    var failed = false;
     try {
       await XiAutoLogin.ensure();
       final j = await XiApi.I.proactive();
       final p = j['proactive'];
       cfg = p is Map ? Map<String, dynamic>.from(p) : null;
-    } catch (_) {}
+      failed = cfg == null;
+    } catch (_) {
+      failed = true;
+    }
     if (!mounted) return;
     setState(() {
-      _proactive = cfg;
+      // 拉不到不假装关着：保留未知状态，界面给重试
+      if (cfg != null) _proactive = cfg;
       _proactiveChecked = true;
+      _proactiveLoadFailed = failed && _proactive == null;
     });
     // 设备时区变了（出国/改系统时区）就同步给引擎，任务按新时区重建
     final tz = await XiAudio.deviceTimeZone();
@@ -323,10 +330,38 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
       final j = await XiApi.I.setProactiveCfg(body);
       if (!mounted) return;
       final p = j['proactive'];
-      setState(
-          () => _proactive = p is Map ? Map<String, dynamic>.from(p) : null);
+      // 保存验结果：引擎读回的设置和刚选的对不上，就不报改好了
+      var mismatch = p is! Map;
+      if (p is Map) {
+        for (final e in body.entries) {
+          if (e.key == 'timeZone') continue;
+          final back = p[e.key];
+          final same = back is num && e.value is num
+              ? back.toInt() == (e.value as num).toInt()
+              : back == e.value;
+          if (!same) mismatch = true;
+        }
+      }
+      setState(() {
+        if (p is Map) _proactive = Map<String, dynamic>.from(p);
+        _proactiveLoadFailed = false;
+      });
+      if (mismatch) {
+        _snack('还没确认改好，显示的是引擎读回的设置，再点一次试试');
+        _loadProactive();
+        return;
+      }
+      if (p is Map && p['applying'] == true) {
+        _snack('正在生效，提醒建好就对上了');
+        Future.delayed(const Duration(seconds: 4), () {
+          if (mounted) _loadProactive();
+        });
+      }
     } catch (e) {
-      _snack('没改成：${e is XiApiException ? e.message : '引擎还没连上'}');
+      _snack(EngineStatus.I.isConnected
+          ? '聊天是连着的，只是这一步没改成：${e is XiApiException ? e.message : '点重试再试一次'}'
+          : '没改成：${e is XiApiException ? e.message : '引擎还没连上'}');
+      _loadProactive();
     } finally {
       if (mounted) setState(() => _proactiveBusy = false);
     }
@@ -489,10 +524,14 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 icon: Icons.notifications_none_rounded,
                 title: '到点提醒我',
                 subtitle: on
-                    ? (_items.isEmpty
-                        ? '还没有提醒'
-                        : '共 ${_items.length} 个提醒${AppPrefs.I.dndOn ? ' · 免打扰时段不响' : ''}')
-                    : (_items.isEmpty ? '喝水、吃药、早睡，到点响铃' : '关着，不会响，提醒还留着'),
+                    ? (!AppPrefs.I.notifyRemind
+                        ? '通知页「生活提醒」关着，到点不会响；去通知页打开才响'
+                        : _items.isEmpty
+                            ? '还没有提醒'
+                            : '共 ${_items.length} 个提醒${AppPrefs.I.dndOn ? ' · 免打扰时段不响' : ''}')
+                    : (_items.isEmpty
+                        ? '喝水、吃药、早睡，到点响铃（还要通知页「生活提醒」开着）'
+                        : '关着，不会响，提醒还留着'),
                 value: on,
                 onChanged: (v) async {
                   await AppPrefs.I.setLifeReminders(v);
@@ -577,6 +616,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     final dailyMax = (cfg?['dailyMax'] as num?)?.toInt() ?? 2;
     final editable = known && on && !_proactiveBusy;
     // 条数/时段以引擎实际存在的任务为准，不拿设置冒充
+    final tasksKnown = cfg?['tasksKnown'] != false && cfg?['tasks'] is num;
     final taskCount = (cfg?['tasks'] as num?)?.toInt() ?? 0;
     final taskLabels = (cfg?['taskLabels'] as List? ?? const [])
         .map((e) => e.toString())
@@ -597,21 +637,31 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                   Expanded(
                     child: Text(
                       !known
-                          ? '连上引擎后才能调'
+                          ? (_proactiveLoadFailed
+                              ? '主动状态没拉到，还不知道开没开，点重试'
+                              : '正在确认主动状态…')
                           : !on
                               ? '现在关着，去聊天设置打开「主动找你」'
                               : quiet
                                   ? '今天不发，明天打开应用后自动恢复'
-                                  : taskCount == 0
-                                      ? '任务还没建好，下次打开会自动重试'
-                                      : '每天 $taskCount 条（$taskLabels）· 23:30–7:30 不主动发',
+                                  : !tasksKnown
+                                      ? '正在确认提醒条数，稍等一下'
+                                      : taskCount == 0
+                                          ? '任务还没建好，下次打开会自动重试'
+                                          : '每天 $taskCount 条（$taskLabels）· 23:30–7:30 不主动发',
                       style:
                           TextStyle(fontSize: XiType.caption, color: xi.muted),
                     ),
                   ),
                   const SizedBox(width: XiSpace.md),
-                  TideCapsuleTag(!known ? '确认中' : (on ? '已开' : '已关'),
-                      filled: on),
+                  if (!known)
+                    TidePillButton(
+                        label: '重试',
+                        small: true,
+                        primary: false,
+                        onTap: _proactiveBusy ? null : _loadProactive)
+                  else
+                    TideCapsuleTag(on ? '已开' : '已关', filled: on),
                 ],
               ),
               const SizedBox(height: XiSpace.md),
@@ -624,10 +674,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 ],
                 selected: known ? level : '',
                 enabled: editable,
-                onPick: (v) => _saveProactive({
-                  'careLevel': v,
-                  'dailyMax': v == 'low' ? 1 : (v == 'high' ? 3 : 2),
-                }),
+                // 改程度只改程度，不悄悄改「每天最多」
+                onPick: (v) => _saveProactive({'careLevel': v}),
               ),
               const SizedBox(height: XiSpace.md),
               _choiceRow(
@@ -636,6 +684,14 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 selected: known ? '$dailyMax' : '',
                 enabled: editable,
                 onPick: (v) => _saveProactive({'dailyMax': int.parse(v)}),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(left: 2, top: 2),
+                child: Text(
+                  '程度决定时段（少一点只晚上、正常中午晚上、多一点早中晚），「每天最多」再封顶；实际条数以上面写明的为准',
+                  style:
+                      TextStyle(fontSize: XiType.caption, color: xi.muted),
+                ),
               ),
               const SizedBox(height: XiSpace.sm),
               _miniSwitch(
@@ -697,7 +753,10 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 ),
               _miniSwitch(
                 title: '陪看提建议',
-                subtitle: '你授权感知时，陪你聊正在看的东西、一起商量',
+                subtitle: (!AppPrefs.I.usageStats &&
+                        !AppPrefs.I.notifyDigest)
+                    ? '还没开下面的日常感知：现在拿不到你在看什么，开了感知才有摘要可参考'
+                    : '只参考你允许的日常感知摘要（用得久的应用/通知），拿不到正在看的视频或页面；没摘要就明说不知道，不会猜',
                 value: cfg?['companionWatch'] == true,
                 onChanged: editable
                     ? (v) => _saveProactive({'companionWatch': v})
@@ -715,14 +774,13 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
         TextEditingController(text: (cfg?['learnTopics'] ?? '').toString());
     final value = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => XiDialog(
         title: const Text('想让它学什么'),
         content: TextField(
           controller: controller,
           autofocus: true,
           maxLength: 120,
-          decoration: const InputDecoration(
-              hintText: '比如：英语、物理、飞行模拟、AI 工具'),
+          decoration: const InputDecoration(hintText: '比如：英语、物理、飞行模拟、AI 工具'),
         ),
         actions: [
           TextButton(

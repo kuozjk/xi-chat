@@ -137,7 +137,9 @@ test('proactive long-term: companion/learn/watch enter prompt and status', async
     assert.match(all, /来源链接/)
     assert.match(all, /不要编造/)
     assert.match(all, /陪看提建议/)
-    assert.match(all, /不要声称你能偷看屏幕/)
+    assert.match(all, /不要声称能看屏幕/)
+    assert.doesNotMatch(all, /companion-latest|DSH-Go/)
+    assert.match(all, /没有摘要或摘要没写，就自然承认不知道/)
     // 早上定一小步、晚上回顾，时段提示不同
     const morning = tasks.find((t) => t.title.endsWith('早上'))
     const evening = tasks.find((t) => t.title.endsWith('晚上'))

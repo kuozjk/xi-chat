@@ -110,7 +110,9 @@ void main() {
     expect(find.text('共 2 个提醒'), findsOneWidget);
     expect(find.text('喝水重复'), findsNothing);
     expect(find.text('主动关心'), findsOneWidget);
-    expect(find.text('确认中'), findsOneWidget);
+    // 主动状态拉不到：不假装关着，给重试
+    expect(find.textContaining('主动状态没拉到'), findsOneWidget);
+    expect(find.text('重试'), findsOneWidget);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/life-assistant.png');
 
     // 加提醒子页：空标题先校验不关弹窗

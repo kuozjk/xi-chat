@@ -39,7 +39,7 @@ public final class PhoneBridge {
     private static volatile String token = "";
     private static Context appContext;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final String NOTIFY_CHANNEL = "xiaoxi-phone-control";
+    private static final String NOTIFY_CHANNEL = "xiaoxi-phone-control-v3";
     private static volatile int indicatorGen = 0;
     private static volatile boolean phoneActive = false;
 
@@ -192,7 +192,7 @@ public final class PhoneBridge {
             PendingIntent pending = PendingIntent.getActivity(appContext, 4301, open, flags);
             Notification.Builder b = new Notification.Builder(appContext);
             b.setSmallIcon(R.drawable.ic_stat_tide_x)
-                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(appContext, R.drawable.ic_stat_tide_x))
+                .setLargeIcon(android.graphics.drawable.Icon.createWithResource(appContext, R.drawable.ic_tide_x_foreground))
                 .setColor(0xFF2F9BE8)
                 .setContentTitle(title)
                 .setContentText(text)
@@ -200,6 +200,9 @@ public final class PhoneBridge {
                 .setAutoCancel(!ongoing)
                 .setContentIntent(pending);
             if (Build.VERSION.SDK_INT >= 26) {
+                // 旧渠道清掉，旧图标通知不残留（见 MainActivity 通知处说明）
+                try { nm.deleteNotificationChannel("xiaoxi-phone-control"); } catch (Exception ignored) {}
+                try { nm.deleteNotificationChannel("xiaoxi-phone-control-v2"); } catch (Exception ignored) {}
                 try {
                     Class<?> channelClass = Class.forName("android.app.NotificationChannel");
                     Object channel = channelClass.getConstructor(String.class, CharSequence.class, int.class)

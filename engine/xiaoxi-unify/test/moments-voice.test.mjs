@@ -123,3 +123,46 @@ test('tts by message id stores voice strip and reuses it', async () => {
     srv.close()
   }
 })
+
+test('moment delete/edit/comment-delete with character isolation', async () => {
+  const { plugin, srv, base, post } = await mount()
+  try {
+    plugin.store.state.moments = [
+      { id: 'm-mine', text: '我发的', time: 1, by: 'me', characterId: 'c1',
+        comments: [{ id: 'mc-1', text: '好看', time: 2, by: 'user' },
+                   { text: '旧评论', time: 3, by: 'xi' }] },
+      { id: 'm-xi', text: '角色发的', time: 4, characterId: 'c1', comments: [] },
+      { id: 'm-other', text: '别的角色', time: 5, by: 'me', characterId: 'c2', comments: [] },
+    ]
+    // 改自己的
+    const edited = await post('/api/moment/edit', { id: 'm-mine', text: '改好了', characterId: 'c1' })
+    assert.equal(edited.status, 200)
+    assert.equal(plugin.store.state.moments[0].text, '改好了')
+    assert.ok(plugin.store.state.moments[0].editedAt > 0)
+    // 改角色的拒绝；改成空拒绝
+    assert.equal((await post('/api/moment/edit', { id: 'm-xi', text: 'x', characterId: 'c1' })).status, 403)
+    assert.equal((await post('/api/moment/edit', { id: 'm-mine', text: ' ', characterId: 'c1' })).status, 400)
+    // 删评论：按 id、按旧评论时间+原文
+    const delC = await post('/api/moment/comment/delete', { id: 'm-mine', characterId: 'c1', commentId: 'mc-1' })
+    assert.equal(delC.status, 200)
+    assert.equal(plugin.store.state.moments[0].comments.length, 1)
+    const delOld = await post('/api/moment/comment/delete', { id: 'm-mine', characterId: 'c1', commentTime: 3, commentText: '旧评论' })
+    assert.equal(delOld.status, 200)
+    assert.equal(plugin.store.state.moments[0].comments.length, 0)
+    assert.equal((await post('/api/moment/comment/delete', { id: 'm-mine', characterId: 'c1', commentId: 'nope' })).status, 404)
+    // 串角色删不掉（当不存在，且不真删）
+    const cross = await post('/api/moment/delete', { id: 'm-other', characterId: 'c1' })
+    assert.equal(cross.json.alreadyGone, true)
+    assert.ok(plugin.store.state.moments.some((m) => m.id === 'm-other'))
+    // 真删 + 重删不报错
+    assert.equal((await post('/api/moment/delete', { id: 'm-mine', characterId: 'c1' })).status, 200)
+    assert.ok(!plugin.store.state.moments.some((m) => m.id === 'm-mine'))
+    const again = await post('/api/moment/delete', { id: 'm-mine', characterId: 'c1' })
+    assert.equal(again.status, 200)
+    assert.equal(again.json.alreadyGone, true)
+    const list = await (await fetch(base + '/api/moments?characterId=c1')).json()
+    assert.deepEqual(list.items.map((m) => m.id), ['m-xi'])
+  } finally {
+    srv.close()
+  }
+})

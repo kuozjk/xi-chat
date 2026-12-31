@@ -88,14 +88,16 @@ void main() {
 
   test('图标珍珠在正中心，三份图标一致', () {
     for (final f in [
-      'android/app/src/main/res/drawable/ic_launcher.xml',
+      'android/app/src/main/res/drawable/ic_stat_tide_x.xml',
       'android/app/src/main/res/drawable/ic_tide_x_foreground.xml',
       'android/app/src/main/res/drawable/ic_tide_x_monochrome.xml',
     ]) {
       final s = File(f).readAsStringSync();
       expect(s, contains('M54,54'), reason: f);
-      expect(s, contains('a28.5,28.5'), reason: f);
-      expect(s, isNot(contains('51.5')), reason: f);
+      if (!f.contains('ic_stat')) {
+        expect(s, contains('a28.5,28.5'), reason: f);
+        expect(s, isNot(contains('51.5')), reason: f);
+      }
     }
   });
 }

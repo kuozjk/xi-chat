@@ -82,11 +82,21 @@ void main() {
         if (req.method == 'POST') {
           proactivePosts.add(body);
           if (body['careLevel'] != null) {
+            // 改程度不改每天最多：没带 dailyMax 就保持原值，
+            // 实际条数 = 程度上限与每天最多较小值
+            final dailyMax =
+                (body['dailyMax'] as num?)?.toInt() ??
+                    (proactiveState['dailyMax'] as num).toInt();
+            final cap = body['careLevel'] == 'low'
+                ? 1
+                : body['careLevel'] == 'high'
+                    ? 3
+                    : 2;
             proactiveState = {
               ...proactiveState,
               'careLevel': body['careLevel'],
-              'dailyMax': body['dailyMax'],
-              'tasks': body['dailyMax'],
+              'dailyMax': dailyMax,
+              'tasks': dailyMax < cap ? dailyMax : cap,
               'taskLabels': body['careLevel'] == 'low'
                   ? ['晚上']
                   : body['careLevel'] == 'high'
@@ -300,7 +310,7 @@ void main() {
         find.byType(MaterialApp), 'goldens/next-voice-advanced.png');
   });
 
-  testWidgets('生活页主动关心真实条数，程度切换带条数+时区', (tester) async {
+  testWidgets('生活页主动关心真实条数，改程度不改每天最多', (tester) async {
     proactivePosts.clear();
     await pump(tester, const LifeAssistantPage());
     expect(find.textContaining('每天 3 条（早上、中午、晚上）'), findsOneWidget);
@@ -318,7 +328,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     final post = proactivePosts.last;
     expect(post['careLevel'], 'low');
-    expect(post['dailyMax'], 1);
+    expect(post.containsKey('dailyMax'), isFalse,
+        reason: '改程度不能悄悄改每天最多');
     expect(post['timeZone'], 'Asia/Tokyo');
     expect(find.textContaining('每天 1 条（晚上）'), findsOneWidget);
   });

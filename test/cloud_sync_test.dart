@@ -136,7 +136,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('云同步（可选）'), findsOneWidget);
     expect(find.text('用你自己的网盘同步'), findsOneWidget);
-    expect(find.text('数据先存本机；不开就完全不联网'), findsOneWidget);
+    expect(find.text('数据先存本机；手动上传下载，不会自动同步'), findsOneWidget);
     expect(find.text('上传到网盘'), findsOneWidget);
     expect(find.text('从网盘恢复'), findsOneWidget);
     expect(find.textContaining('不含模型钥匙'), findsOneWidget);

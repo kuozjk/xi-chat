@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import '../xi_paths.dart';
+import '../theme/app_prefs.dart';
 import 'engine_config.dart';
 import 'engine_status.dart';
 import 'dart:typed_data';
@@ -45,7 +46,9 @@ class XiApiException implements Exception {
   factory XiApiException.fromError(Object e) {
     if (e is XiApiException) return e;
     if (e is TimeoutException) {
-      return const XiApiException(XiErrorKind.timeout, '等太久了，引擎可能还没起来或卡住了');
+      // 单个接口等太久 ≠ 引擎没连上（聊天可能正连着），文案只说这一步。
+      return const XiApiException(
+          XiErrorKind.timeout, '等太久了，这一步没回话，点重试再试一次');
     }
     if (e is SocketException) {
       return const XiApiException(XiErrorKind.notReady, '连不上引擎，它可能还在启动');
@@ -248,9 +251,14 @@ class XiApi {
           EngineStatus.I
               .reportOffline(err.message, requestStartedAt: startedAt);
         case XiErrorKind.timeout:
-          // 长任务（生成/上传/导出）超时多半是活太重，不等于引擎离线；
-          // 普通请求超时才判离线。
-          if (timeout <= const Duration(seconds: 20)) {
+          // 单个接口超时多半是这一步活太重/服务慢，不等于引擎离线：
+          // 聊天刚成功过（90 秒内）就不许把整机打成离线，那一页自己
+          // 说明这一步没成并给重试。很久没成功过才判离线。
+          final lastOk = EngineStatus.I.lastSuccessAt;
+          final recentlyOk = lastOk != null &&
+              DateTime.now().difference(lastOk) <
+                  const Duration(seconds: 90);
+          if (timeout <= const Duration(seconds: 20) && !recentlyOk) {
             EngineStatus.I
                 .reportOffline(err.message, requestStartedAt: startedAt);
           }
@@ -260,7 +268,10 @@ class XiApi {
           // 人设等附带请求 404 曾把已连接打回离线且不自愈。
           // 502/503/504 是网关/引擎没起来，仍判离线；没带 cookie
           // 的 404 可能连的根本不是引擎，也判离线。
-          if (err.statusCode == 404 && sentCookie != null) {
+          // 503 是引擎亲自答的「某个服务还没准备好」（如定时任务服务），
+          // 带 cookie 时同样证明引擎在，不误报离线。
+          if ((err.statusCode == 404 || err.statusCode == 503) &&
+              sentCookie != null) {
             EngineStatus.I.reportConnected();
           } else {
             EngineStatus.I
@@ -406,13 +417,15 @@ class XiApi {
   }
 
   Future<Map<String, dynamic>> tts(String messageId,
-      {String? mode, String? voice}) async {
+      {String? mode, String? voice, double? speed}) async {
     return _post(
         '/api/tts',
         {
           'id': messageId,
           if (mode != null) 'mode': mode,
           if (voice != null && voice.isNotEmpty) 'voice': voice,
+          // 聊天语音条也带语速，自定义声音真按滑杆合成
+          'speed': speed ?? AppPrefs.I.ttsSpeed,
         },
         timeout: longTimeout);
   }
@@ -453,6 +466,8 @@ class XiApi {
   Future<Map<String, dynamic>> mediaGen() => _get('/api/media-gen');
   Future<Map<String, dynamic>> mediaGenSave(Map<String, dynamic> body) =>
       _post('/api/media-gen/save', body);
+  Future<Map<String, dynamic>> mediaGenDelete(String kind) =>
+      _post('/api/media-gen/delete', {'kind': kind});
   Future<Map<String, dynamic>> mediaGenGenerate(Map<String, dynamic> body) =>
       _post('/api/media-gen/generate', body);
   Future<Map<String, dynamic>> mediaGenJob(String id) =>
@@ -518,13 +533,17 @@ class XiApi {
   Future<Map<String, dynamic>> taskEdit(String id, String action) =>
       _post('/api/task', {'id': id, 'action': action});
 
-  Future<Map<String, dynamic>> proactive() => _get('/api/proactive');
+  // 主动状态：引擎读状态最多等定时服务 3 秒、开关最多等 8 秒就先回
+  // 「正在生效」，客户端超时要留在这之上，别先于引擎放弃又误报离线。
+  Future<Map<String, dynamic>> proactive() =>
+      _get('/api/proactive', timeout: const Duration(seconds: 10));
 
-  Future<Map<String, dynamic>> setProactive(bool on) =>
-      _post('/api/proactive', {'on': on});
+  Future<Map<String, dynamic>> setProactive(bool on) => _post(
+      '/api/proactive', {'on': on},
+      timeout: const Duration(seconds: 25));
 
   Future<Map<String, dynamic>> setProactiveCfg(Map<String, dynamic> body) =>
-      _post('/api/proactive', body);
+      _post('/api/proactive', body, timeout: const Duration(seconds: 25));
 
   Future<Map<String, dynamic>> exportChat() =>
       _get('/api/export', timeout: longTimeout);
@@ -641,6 +660,9 @@ class XiApi {
       _post('/api/channels', body);
   Future<Map<String, dynamic>> channelDelete(String id) =>
       _post('/api/channels/delete', {'id': id});
+  // 只删引擎里这把钥匙（渠道保留），删完引擎会回读确认真的没了
+  Future<Map<String, dynamic>> channelDeleteKey(String id) =>
+      _post('/api/channels/delete-key', {'id': id});
   Future<Map<String, dynamic>> channelDefault(Map<String, dynamic> body) =>
       _post('/api/channels/default', body);
   Future<Map<String, dynamic>> channelAuthFlows() =>
@@ -716,10 +738,37 @@ class XiApi {
         if (characterName.isNotEmpty) 'characterName': characterName,
       });
 
+  Future<Map<String, dynamic>> momentDelete(String id,
+          {String characterId = ''}) =>
+      _post('/api/moment/delete',
+          {'id': id, if (characterId.isNotEmpty) 'characterId': characterId});
+
+  Future<Map<String, dynamic>> momentEdit(String id, String text,
+          {String characterId = ''}) =>
+      _post('/api/moment/edit', {
+        'id': id,
+        'text': text,
+        if (characterId.isNotEmpty) 'characterId': characterId,
+      });
+
+  Future<Map<String, dynamic>> momentCommentDelete(String id,
+          {String characterId = '',
+          String commentId = '',
+          int? commentTime,
+          String commentText = ''}) =>
+      _post('/api/moment/comment/delete', {
+        'id': id,
+        if (characterId.isNotEmpty) 'characterId': characterId,
+        if (commentId.isNotEmpty) 'commentId': commentId,
+        if (commentTime != null) 'commentTime': commentTime,
+        if (commentText.isNotEmpty) 'commentText': commentText,
+      });
+
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
 
-  Future<Map<String, dynamic>> setPermission(String preset) =>
-      _post('/api/permission', {'preset': preset});
+  Future<Map<String, dynamic>> setPermission(String preset) => _post(
+      '/api/permission', {'preset': preset},
+      timeout: const Duration(seconds: 25));
 
   Future<Map<String, dynamic>> sessionInfo() => _get('/api/session');
 

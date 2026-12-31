@@ -121,7 +121,8 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
     return _items
         .where((m) =>
             (m['site'] ?? '').toString().toLowerCase().contains(q) ||
-            (m['username'] ?? '').toString().toLowerCase().contains(q))
+            (m['username'] ?? '').toString().toLowerCase().contains(q) ||
+            (m['note'] ?? '').toString().toLowerCase().contains(q))
         .toList();
   }
 
@@ -140,14 +141,25 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
     }
   }
 
-  Future<void> _add() async {
+  Future<void> _add() => _entry(null);
+
+  Future<void> _edit(Map<String, dynamic> m) => _entry(m);
+
+  /// 新增/编辑共用弹窗。编辑时密码不预填、不填就不改；
+  /// 保存后回读列表验落盘，对上了才报存好。
+  Future<void> _entry(Map<String, dynamic>? existing) async {
     if (!_verified) {
       _snack(_noLock ? '先给手机设个锁屏，才能用密码本' : '先验证是你，才能记密码');
       return;
     }
-    final site = TextEditingController();
-    final user = TextEditingController();
+    final editing = existing != null;
+    final site = TextEditingController(
+        text: editing ? (existing['site'] ?? '').toString() : '');
+    final user = TextEditingController(
+        text: editing ? (existing['username'] ?? '').toString() : '');
     final pass = TextEditingController();
+    final note = TextEditingController(
+        text: editing ? (existing['note'] ?? '').toString() : '');
     var obscure = true;
     var saving = false;
     String? error;
@@ -191,7 +203,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
 
           return XiDialog(
             icon: Icons.lock_outline_rounded,
-            title: const Text('记一条密码'),
+            title: Text(editing ? '改这条密码' : '记一条密码'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -200,7 +212,10 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                 const SizedBox(height: XiSpace.md),
                 field('账号', user, hint: '登录用的账号'),
                 const SizedBox(height: XiSpace.md),
-                field('密码', pass, secret: true),
+                field('密码', pass,
+                    secret: true, hint: editing ? '不填就不改密码' : ''),
+                const SizedBox(height: XiSpace.md),
+                field('备注', note, hint: '比如 密保问题、注册邮箱，可不填'),
                 if (error != null) ...[
                   const SizedBox(height: XiSpace.sm),
                   Text(error!,
@@ -221,7 +236,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                           setLocal(() => error = '先写网站或应用名');
                           return;
                         }
-                        if (pass.text.isEmpty) {
+                        if (!editing && pass.text.isEmpty) {
                           setLocal(() => error = '密码还没填');
                           return;
                         }
@@ -230,12 +245,38 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                           error = null;
                         });
                         try {
-                          await _ch.invokeMethod('vaultAdd', {
+                          await _ch.invokeMethod(
+                              editing ? 'vaultUpdate' : 'vaultAdd', {
+                            if (editing) 'id': existing['id'],
                             'site': site.text.trim(),
                             'username': user.text.trim(),
                             'password': pass.text,
-                            'note': '',
+                            'note': note.text.trim(),
                           });
+                          // 回读验落盘：列表里真有改后的这条才算存好
+                          final r =
+                              await _ch.invokeMethod<List>('vaultList');
+                          final items = (r ?? const [])
+                              .whereType<Map>()
+                              .map((e) => Map<String, dynamic>.from(e))
+                              .toList();
+                          final landed = items.any((m) =>
+                              (!editing ||
+                                  (m['id'] ?? '').toString() ==
+                                      (existing['id'] ?? '').toString()) &&
+                              (m['site'] ?? '').toString() ==
+                                  site.text.trim() &&
+                              (m['username'] ?? '').toString() ==
+                                  user.text.trim() &&
+                              (m['note'] ?? '').toString() ==
+                                  note.text.trim());
+                          if (!landed) {
+                            setLocal(() {
+                              saving = false;
+                              error = '没存上，读回来还是旧的，再试一次';
+                            });
+                            return;
+                          }
                           if (ctx.mounted) Navigator.pop(ctx, true);
                         } catch (_) {
                           setLocal(() {
@@ -256,10 +297,11 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
       site.dispose();
       user.dispose();
       pass.dispose();
+      note.dispose();
     });
     if (saved == true) {
       await _load();
-      _snack('存好了，只在本机加密保险箱里');
+      _snack(editing ? '改好了，只在本机加密保险箱里' : '存好了，只在本机加密保险箱里');
     }
   }
 
@@ -433,6 +475,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
           }
 
           final username = (m['username'] ?? '').toString();
+          final note = (m['note'] ?? '').toString();
           return XiDialog(
             icon: Icons.key_outlined,
             title: Text((m['site'] ?? '').toString()),
@@ -483,11 +526,29 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                 Text(revealed == null ? '默认藏着，点眼睛才看，15 秒后自动藏回去' : '15 秒后自动藏回去',
                     style:
                         TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                if (note.isNotEmpty) ...[
+                  const SizedBox(height: XiSpace.md),
+                  Text('备注',
+                      style: TextStyle(
+                          fontSize: XiType.label,
+                          fontWeight: FontWeight.w600,
+                          color: xi.muted)),
+                  const SizedBox(height: XiSpace.xs),
+                  Text(note,
+                      style: TextStyle(fontSize: XiType.body, color: xi.text)),
+                ],
               ],
             ),
             actions: [
               TextButton(
                   onPressed: () => Navigator.pop(ctx), child: const Text('关闭')),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _edit(m);
+                },
+                child: const Text('编辑'),
+              ),
               TextButton(
                 onPressed: () async {
                   Navigator.pop(ctx);
@@ -530,7 +591,9 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
     try {
       await _ch.invokeMethod('vaultDelete', {'id': m['id']});
       await _load();
-      _snack('删掉了');
+      final gone =
+          !_items.any((e) => (e['id'] ?? '').toString() == '${m['id']}');
+      _snack(gone ? '删掉了' : '没删掉，这条还在，再试一次');
     } catch (_) {
       _snack('没删成，再试一次');
     }
@@ -738,6 +801,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
     final xi = context.xi;
     final site = (m['site'] ?? '').toString();
     final username = (m['username'] ?? '').toString();
+    final note = (m['note'] ?? '').toString();
     return InkWell(
       onTap: () => _detail(m),
       borderRadius: BorderRadius.circular(XiRadius.card),
@@ -767,6 +831,12 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                       overflow: TextOverflow.ellipsis,
                       style:
                           TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                  if (note.isNotEmpty)
+                    Text('备注：$note',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted)),
                 ],
               ),
             ),

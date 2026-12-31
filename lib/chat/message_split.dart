@@ -18,7 +18,8 @@ List<String> splitReply(String text) {
   for (final s in sentences) {
     if (cur.isEmpty) {
       cur = s;
-    } else if (cur.length < 12 || (cur.length + s.length <= 30 && cur.length < 22)) {
+    } else if (cur.length < 12 ||
+        (cur.length + s.length <= 30 && cur.length < 22)) {
       cur += s;
     } else {
       out.add(cur);
@@ -47,4 +48,58 @@ bool _hasMarkdown(String t) {
     }
   }
   return false;
+}
+
+/// 一条回复当前该拆成几段、已经显示几段。
+class ReplyParts {
+  const ReplyParts(this.parts, this.shown);
+  final List<String> parts;
+  final int shown;
+}
+
+/// 分条显示的时序（修「先整段闪现、消失、再一段段重发」）：
+/// - 分条开 + 还在流式生成（live）：整段先扣住不显示（shown=0），
+///   只显示「正在输入」，绝不先把整段露出来；
+/// - 分条开 + 回复落盘（final）：从 0 开始逐段显示；
+///   拆不出多段（短句/带格式）就整段一次显示；
+/// - 分条关：流式和落盘都整段显示，和以前一样；
+/// - 整段已经露过（比如中途才打开分条）就直接全显示，不消失重发；
+/// - 重复收到落盘事件时保持已显示段数，不从头再来。
+ReplyParts replyPartsFor({
+  required bool splitOn,
+  required bool live,
+  required String text,
+  int? previousShown,
+  int? previousPartCount,
+}) {
+  if (!splitOn) return ReplyParts(<String>[text], 1);
+  final parts = splitReply(text);
+  if (parts.isEmpty) return ReplyParts(<String>[text], 1);
+  if (live) return ReplyParts(parts, 0);
+  if (parts.length == 1) return ReplyParts(parts, 1);
+  if (previousShown == null) return ReplyParts(parts, 0);
+  if (previousPartCount == 1 && previousShown >= 1) {
+    return ReplyParts(parts, parts.length);
+  }
+  return ReplyParts(parts, previousShown.clamp(0, parts.length));
+}
+
+/// 重新拉历史时，一条回复该保留显示几段：
+/// - 之前显示到哪就接着哪（逐段显示中途重拉不消失、不重发）；
+/// - 整段已经露过就全显示；
+/// - 历史里第一次出现、又是刚到的新回复：从 0 逐段显示；
+/// - 打开聊天第一次拉历史：全部直接显示，不逐段重播旧记录。
+int carryShownOnReload({
+  required bool splitOn,
+  required int newPartCount,
+  int? oldShown,
+  int? oldPartCount,
+  bool isNewArrival = false,
+}) {
+  if (newPartCount <= 1) return newPartCount;
+  if (oldShown == null) {
+    return (splitOn && isNewArrival) ? 0 : newPartCount;
+  }
+  if (oldPartCount == 1 && oldShown >= 1) return newPartCount;
+  return oldShown.clamp(0, newPartCount);
 }

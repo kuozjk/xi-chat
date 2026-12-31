@@ -42,6 +42,7 @@ import 'package:xi_chat/pages/browser_page.dart';
 import 'package:xi_chat/pages/chat_settings_page.dart';
 import 'package:xi_chat/pages/media_gen_page.dart';
 import 'package:xi_chat/theme/app_prefs.dart';
+import 'package:xi_chat/widgets/glass.dart';
 
 class _RealHttpOverrides extends HttpOverrides {
   @override
@@ -236,7 +237,55 @@ void main() {
     tester.takeException();
   });
 
-  testWidgets('model advanced: no duplicate sections, dialog no overflow',
+  testWidgets('overflow chat attach menu 360x640 large font', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: theme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.6)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: FilledButton(
+                onPressed: () => showGlassSheet<void>(
+                  context: context,
+                  builder: (_) => ChatAttachMenuSheet(onAction: (_) {}),
+                ),
+                child: const Text('打开附件菜单'),
+              ),
+            ),
+          ),
+        ),
+      ));
+      await Future.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('打开附件菜单'));
+    await tester.pump(const Duration(milliseconds: 600));
+    // 真机曾在此 BOTTOM OVERFLOW 0.500px（生成视频行）
+    expect(find.text('生成视频'), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: '附件菜单大字号矮屏不能底部溢出');
+    await _shot(tester, 'chat-attach-menu');
+    // 菜单可滚动，六项都够得着
+    await tester.drag(find.text('生成视频'), const Offset(0, -200),
+        warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    expect(find.text('相册'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+    tester.takeException();
+  });
+
+  testWidgets('model list + summary + detail pages no overflow',
       (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('xi/audio'),
@@ -318,15 +367,20 @@ void main() {
         .descendant(
             of: find.byType(ListView).first, matching: find.byType(Scrollable))
         .first;
-    await tester.scrollUntilVisible(find.text('高级：更多服务与登录'), 300,
-        scrollable: scrollable);
-    await tester.tap(find.text('高级：更多服务与登录').first);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.takeException(), isNull);
 
-    // 自定义/本地各只有一段（真机长截图曾看起来重复）：滚动全程计数，
-    // 每段都要出现、且任一屏内不能出现两次（重复段相邻必同屏）。
-    const sections = ['自定义', '本地', '添加服务', '添加本地模型'];
+    // 顶部汇总卡 + 换模型弹窗（只选模型）大字号不溢出
+    expect(find.text('现在用的模型'), findsOneWidget);
+    expect(find.text('思考等级'), findsOneWidget);
+    await tester.tap(find.text('换现在用的模型'));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('这里只换模型'), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: '选模型弹窗不能溢出');
+    await _shot(tester, 'model-pick-sheet');
+    await tester.tapAt(const Offset(180, 60));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // 服务列表各段只出现一次、都可达
+    const sections = ['选一家配置', '更多服务', '我添加的服务', '本地模型', '用账号登录'];
     final seen = <String>{};
     for (var i = 0; i < 24; i++) {
       for (final t in sections) {
@@ -335,44 +389,41 @@ void main() {
         if (n == 1) seen.add(t);
       }
       if (seen.length == sections.length &&
-          find.text('添加本地模型').evaluate().isNotEmpty) {
+          find.text('用账号登录').evaluate().isNotEmpty) {
         break;
       }
       await tester.drag(scrollable, const Offset(0, -520));
       await tester.pump(const Duration(milliseconds: 250));
       expect(tester.takeException(), isNull);
     }
-    expect(seen, containsAll(sections), reason: '四段都应可达');
-    await tester.ensureVisible(find.text('添加本地模型').first);
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.takeException(), isNull);
-    await _shot(tester, 'model-advanced-bottom');
+    expect(seen, containsAll(sections), reason: '各段都应可达');
+    await _shot(tester, 'model-list-bottom');
 
-    // 添加服务弹窗：大字号下拉框不溢出（真机黄黑条）
-    for (var i = 0; i < 6 && find.text('添加服务').evaluate().isEmpty; i++) {
+    // 添加服务单独设置页大字号不溢出
+    for (var i = 0; i < 8 && find.text('添加服务').evaluate().isEmpty; i++) {
       await tester.drag(scrollable, const Offset(0, 520));
       await tester.pump(const Duration(milliseconds: 250));
     }
     await tester.ensureVisible(find.text('添加服务').first);
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('添加服务').first);
-    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.text('配钥匙'), findsOneWidget);
     expect(find.text('OpenAI 兼容（常用）'), findsOneWidget);
-    expect(tester.takeException(), isNull, reason: '添加服务弹窗不能溢出');
-    await _shot(tester, 'model-add-service-dialog',
-        finder: find.byType(Dialog).last);
-    await tester.tap(find.text('算了').first);
-    await tester.pump(const Duration(milliseconds: 400));
+    expect(tester.takeException(), isNull, reason: '添加服务设置页不能溢出');
+    await _shot(tester, 'model-add-service-detail');
+    await tester.tap(find.byIcon(Icons.arrow_back).first);
+    await tester.pumpAndSettle();
 
-    // 添加本地模型弹窗同样不溢出
+    // 添加本地模型设置页同样不溢出
     await tester.scrollUntilVisible(find.text('添加本地模型'), 300,
         scrollable: scrollable);
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('添加本地模型').first);
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('添加本地模型'), findsWidgets);
-    expect(tester.takeException(), isNull, reason: '添加本地模型弹窗不能溢出');
-    await _shot(tester, 'model-add-local-dialog',
-        finder: find.byType(Dialog).last);
+    await tester.pumpAndSettle();
+    expect(find.text('配钥匙'), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: '添加本地模型设置页不能溢出');
+    await _shot(tester, 'model-add-local-detail');
 
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));

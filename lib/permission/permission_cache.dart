@@ -28,7 +28,8 @@ class PermissionCache {
     }
   }
 
-  static Future<void> save({
+  /// 存上了返回 true。调用方据此说话：没存上不许报「改好了」。
+  static Future<bool> save({
     required String current,
     required String defaultPreset,
     required List<Map<String, dynamic>> log,
@@ -53,6 +54,9 @@ class PermissionCache {
         flush: true,
       );
       await tmp.rename(f.path);
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 }

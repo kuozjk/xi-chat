@@ -78,6 +78,15 @@ void mergeTests() {
     expect(modelDisplayName('claude-opus-5-6'), 'Claude Opus 5.6');
     expect(modelDisplayName('unknown-x'), 'unknown-x');
     expect(channelApiLabel('openai-completions'), 'OpenAI 兼容');
+    // 内部渠道 id 不露给小白
+    expect(providerDisplayName('custom-qr7jjr'), '自定义服务');
+    expect(providerDisplayName('local-abc123'), '本地模型');
+    expect(isInternalChannelId('custom-qr7jjr'), isTrue);
+    expect(isInternalChannelId('deepseek-official'), isFalse);
+    expect(channelDisplayName(name: 'custom-qr7jjr', id: 'custom-qr7jjr'),
+        '自定义服务');
+    expect(channelDisplayName(name: '我的中转', id: 'custom-qr7jjr'), '我的中转');
+    expect(channelApiLabel('weird-internal-api'), '其他类型');
   });
   test('不补假不想思考，引擎真给了才有', () {
     expect(engineEffortChoices(['low', 'high']).map((e) => e.$1),
@@ -189,6 +198,7 @@ void mergeTests() {
         currentModel: 'deepseek-flash');
     expect(fixed.model, 'm1');
     expect(fixed.subtitle, contains('固定默认'));
+    expect(fixed.subtitle, isNot(contains('custom-1')));
     final noCurrent = modelHeadline(
         fixed: false,
         defaultProvider: 'custom-1',
@@ -196,5 +206,33 @@ void mergeTests() {
         currentProvider: '',
         currentModel: '');
     expect(noCurrent.subtitle, contains('当前还没确认'));
+  });
+
+  test('思考等级默认高、跟随默认单独存、换模型带档', () {
+    const efforts = ['off', 'low', 'high', 'max'];
+    // 旧数据没存过（空）-> 默认高
+    expect(
+        resolveSummaryEffort(stored: '', efforts: efforts, modelDefault: 'high'),
+        'high');
+    // 明确选过跟随默认（auto）不被默认高盖掉
+    expect(resolveSummaryEffort(stored: 'auto', efforts: efforts), 'auto');
+    // 存过的不思考两种写法认成一档，显示用模型自己的写法
+    expect(resolveSummaryEffort(stored: 'none', efforts: efforts), 'off');
+    expect(resolveSummaryEffort(stored: 'max', efforts: efforts), 'max');
+    // 模型不支持高时用它自己的默认，再没有就跟随默认
+    expect(
+        resolveSummaryEffort(
+            stored: '', efforts: ['low', 'medium'], modelDefault: 'medium'),
+        'medium');
+    expect(resolveSummaryEffort(stored: '', efforts: const []), 'auto');
+    // 换模型：当前档有就带，没有就默认高，跟随默认原样保留
+    expect(effortForTargetModel(current: 'max', targetEfforts: efforts), 'max');
+    expect(
+        effortForTargetModel(current: 'max', targetEfforts: ['low', 'high']),
+        'high');
+    expect(effortForTargetModel(current: 'auto', targetEfforts: efforts),
+        'auto');
+    expect(effortForTargetModel(current: 'high', targetEfforts: const []),
+        'auto');
   });
 }

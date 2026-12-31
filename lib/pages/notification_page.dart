@@ -258,7 +258,11 @@ class _NotificationPageState extends State<NotificationPage>
                     _row(
                       icon: Icons.alarm_rounded,
                       title: '生活提醒',
-                      subtitle: '约定、纪念日 · 潮汐铃',
+                      subtitle: !p.lifeReminders
+                          ? '「关心我的日常」里「到点提醒我」关着，这里开了也不会响'
+                          : p.notifyRemind
+                              ? '约定、纪念日 · 潮汐铃 · 两个开关都开着，到点会响'
+                              : '关着，生活提醒到点不会响',
                       effect: 'remind',
                       value: p.notifyRemind,
                       onChanged: p.setNotifyRemind,

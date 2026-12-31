@@ -100,9 +100,20 @@ void main() {
           'baseURL': 'https://dashscope.aliyuncs.com',
           'model': 'wanx2.1-t2i-turbo',
           'configured': true,
+          'keyConfigured': true,
           'keyMasked': 'sk-…cret',
         },
-        'video': {'configured': false},
+        'video': saved == null
+            ? {'configured': false}
+            : {
+                'provider': saved!['provider'],
+                'protocol': saved!['protocol'],
+                'baseURL': saved!['baseURL'],
+                'model': saved!['model'],
+                'configured': true,
+                'keyConfigured': true,
+                'keyMasked': 'sk-…key',
+              },
       },
       saver: (body) async => saved = body,
     )));
@@ -132,5 +143,42 @@ void main() {
     expect(saved?['protocol'], 'ark-video');
     expect(saved?['apiKey'], 'sk-test-key');
     expect(find.text('生视频保存好了'), findsOneWidget);
+  });
+
+  testWidgets('没钥匙不算已配置；清除配置后状态真实变没配置', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var cleared = false;
+    await tester.pumpWidget(_app(MediaGenPage(
+      loader: () async => {
+        'image': cleared
+            ? {'configured': false, 'keyConfigured': false}
+            : {
+                'provider': 'openai',
+                'protocol': 'openai-images',
+                'baseURL': 'https://api.openai.com/v1',
+                'model': 'gpt-image-1',
+                'configured': true, // 旧引擎口径：有地址模型就算
+                'keyConfigured': false, // 但没钥匙
+              },
+        'video': {'configured': false, 'keyConfigured': false},
+      },
+      saver: (body) async {},
+      deleter: (kind) async => cleared = true,
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('还差钥匙'), findsOneWidget);
+    expect(find.text('已配置'), findsNothing);
+    expect(find.text('清除配置'), findsOneWidget);
+
+    await tester.tap(find.text('清除配置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除'));
+    await tester.pumpAndSettle();
+    expect(cleared, isTrue);
+    expect(find.text('还差钥匙'), findsNothing);
+    expect(find.text('还没配置'), findsNWidgets(2));
+    expect(find.textContaining('生图配置清除了，钥匙也删掉了'), findsOneWidget);
   });
 }

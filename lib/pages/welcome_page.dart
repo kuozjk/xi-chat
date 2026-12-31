@@ -129,28 +129,9 @@ class _WelcomePageState extends State<WelcomePage> {
         View.of(context), label, TextDirection.ltr);
   }
 
-  void _pickTemplate(int i) async {
+  void _pickTemplate(int i) {
+    // 模板里没有成年限定模板，不留永不触发的成年确认死分支。
     final t = kCharacterTemplates[i];
-    if (t.adultOnly) {
-      final ok = await showGlassDialog<bool>(
-        context: context,
-        builder: (ctx) => XiDialog(
-          icon: Icons.verified_user_outlined,
-          title: const Text('确认一下'),
-          content: const Text('这个模板是伴侶向的内容，只适合成年人。确认你已经成年并愿意继续吗？'),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('算了')),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('我已成年，继续')),
-          ],
-        ),
-      );
-      if (ok != true) return;
-    }
-    if (!mounted) return;
     setState(() {
       _tpl = i;
       if (!_nameEdited) _nameCtl.text = t.name;

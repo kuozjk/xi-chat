@@ -15,8 +15,8 @@
     <application
         android:name="${applicationName}"
         android:extractNativeLibs="true"
-        android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_tide_x_launcher"
+        android:roundIcon="@mipmap/ic_tide_x_launcher"
         android:label="XiCore"
         android:usesCleartextTraffic="true">
         <activity

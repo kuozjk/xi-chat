@@ -469,7 +469,8 @@ class CharacterStore extends ChangeNotifier {
     _normalize();
   }
 
-  Future<void> _persist() async {
+  /// 落盘并验读回：写不进去就回 false，上层不许假报已保存。
+  Future<bool> _persist() async {
     try {
       final f = XiPaths.file('characters.json');
       await f.parent.create(recursive: true);
@@ -487,22 +488,36 @@ class CharacterStore extends ChangeNotifier {
         } catch (_) {}
       }
       await tmp.rename(f.path);
-    } catch (_) {}
+      final back = jsonDecode(await f.readAsString());
+      final list = back is Map ? back['characters'] : null;
+      if (list is! List) return false;
+      final ids = list
+          .whereType<Map>()
+          .map((e) => (e['id'] ?? '').toString())
+          .toSet();
+      return _characters.every((c) => ids.contains(c.id));
+    } catch (_) {
+      return false;
+    }
   }
 
-  Future<void> save() async {
+  /// 保存当前角色：回本机是否真落盘。推引擎成没成看 applyToEngine 的返回值，
+  /// 离线时本机存好、连上后下一条消息发送前会再推，不假报已同步。
+  Future<bool> save() async {
     profile.updatedAt = DateTime.now().millisecondsSinceEpoch;
     profile.version++;
-    await _persist();
+    final ok = await _persist();
     _applied = false;
     notifyListeners();
     await applyToEngine();
+    return ok;
   }
 
   /// 只落盘不推引擎（会话登记等高频小改动）。
-  Future<void> persistOnly() async {
-    await _persist();
+  Future<bool> persistOnly() async {
+    final ok = await _persist();
     notifyListeners();
+    return ok;
   }
 
   Future<CharacterProfile> createFromTemplate(CharacterTemplate t,
@@ -724,9 +739,10 @@ class CharacterStore extends ChangeNotifier {
   /// 记忆按角色隔离注入，主角色的记忆完整召回（相关性 + 最近）。
   /// [query] 是本轮用户刚说的话：带上时按相关性召回记忆再注入，
   /// 很久以前记的相关事也能被想起，不只靠最近 30 条。
-  Future<void> applyToEngine({bool force = false, String query = ''}) async {
-    if (_applied && !force && query.isEmpty) return;
-    if (!XiApi.I.loggedIn) return;
+  /// 推引擎：真推成了回 true；没登录/推失败回 false，不吞成假成功。
+  Future<bool> applyToEngine({bool force = false, String query = ''}) async {
+    if (_applied && !force && query.isEmpty) return true;
+    if (!XiApi.I.loggedIn) return false;
     try {
       await XiApi.I.savePersona(
           profile.name,
@@ -735,6 +751,10 @@ class CharacterStore extends ChangeNotifier {
                   characterId: profile.id, query: query) +
               await SenseContext.promptText());
       _applied = true;
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      _applied = false;
+      return false;
+    }
   }
 }

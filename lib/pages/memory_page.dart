@@ -8,6 +8,7 @@ import '../widgets/glass.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
 import '../backup/import_export_ui.dart';
+import '../our_days/memory_sync.dart';
 import '../our_days/our_days_cache.dart';
 
 class MemoryPage extends StatefulWidget {
@@ -148,19 +149,10 @@ class _MemoryPageState extends State<MemoryPage> {
         return owner == cid ||
             (owner.isEmpty && CharacterStore.I.isMainCharacter);
       }).toList();
-      // 离线时删掉的引擎记忆：连上先补删，删成才清待办。
-      final hidden = await OurDaysCache.hiddenIds(cid);
-      for (final id in hidden) {
-        try {
-          await XiApi.I.memoryDelete(id);
-          await OurDaysCache.setHidden(cid, id, false);
-          remote =
-              remote.where((e) => (e['id'] ?? '').toString() != id).toList();
-        } catch (_) {
-          remote =
-              remote.where((e) => (e['id'] ?? '').toString() != id).toList();
-        }
-      }
+      // 离线改/删的待办（按 id 和按文字）：连上先补删，删成才清待办，
+      // 没删成的继续藏着，引擎同文副本不会复活。
+      remote = await MemorySync.flushPending(
+          cid, remote, CharacterStore.I.isMainCharacter);
       if (!current()) return;
       final texts = local.map((e) => _norm(e['text'])).toSet();
       setState(() {
@@ -186,34 +178,6 @@ class _MemoryPageState extends State<MemoryPage> {
     if (mounted) setState(() => _retrying = false);
   }
 
-  Future<bool> _deleteRemote(String cid, String id) async {
-    if (id.isEmpty) return true;
-    await OurDaysCache.setHidden(cid, id, true);
-    try {
-      await XiApi.I.memoryDelete(id);
-      await OurDaysCache.setHidden(cid, id, false);
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<bool> _deleteRemoteMatching(String cid, String text) async {
-    var synced = true;
-    try {
-      final j = await XiApi.I.memory();
-      for (final e in (j['items'] as List? ?? const [])) {
-        if (e is Map && _norm(e['text']) == _norm(text)) {
-          if (!await _deleteRemote(cid, (e['id'] ?? '').toString())) {
-            synced = false;
-          }
-        }
-      }
-    } catch (_) {
-      synced = false;
-    }
-    return synced;
-  }
 
   Future<void> _delete(Map<String, dynamic> m) async {
     final ok = await showGlassDialog<bool>(
@@ -239,26 +203,26 @@ class _MemoryPageState extends State<MemoryPage> {
         .where((e) => e['id'] != m['id'] || e['local'] != m['local'])
         .toList());
     final cid = CharacterStore.I.profile.id;
-    var synced = true;
     try {
-      if (m['local'] == true) {
-        await LocalMemoryStore.remove((m['id'] ?? '').toString());
-        synced = await _deleteRemoteMatching(cid, (m['text'] ?? '').toString());
-      } else {
-        synced = await _deleteRemote(cid, (m['id'] ?? '').toString());
-      }
-      try {
-        await CharacterStore.I.applyToEngine(force: true);
-      } catch (_) {}
+      final (localOk, synced) = await MemorySync.delete(
+          cid: cid,
+          item: m,
+          includeLegacy: CharacterStore.I.isMainCharacter);
+      await CharacterStore.I.applyToEngine(force: true);
       await _load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(synced ? '已删掉' : '已在本机删掉，连上引擎后会自动同步删除')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(!localOk
+                ? '没删干净，再试一次'
+                : synced
+                    ? '已删掉'
+                    : '已在本机删掉，连上引擎后会自动同步删除，不会再冒出来')));
       }
-    } catch (e) {
+    } catch (_) {
+      await _load();
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没删成：$e')));
+            .showSnackBar(const SnackBar(content: Text('没删成，再试一次')));
       }
     }
   }
@@ -346,35 +310,45 @@ class _MemoryPageState extends State<MemoryPage> {
     });
     try {
       var synced = true;
+      var localOk = true;
       if (editing == null) {
         await LocalMemoryStore.add(res, characterId: cid);
-      } else if (editing['local'] == true) {
-        final oldText = (editing['text'] ?? '').toString();
-        await LocalMemoryStore.update((editing['id'] ?? '').toString(), res);
-        if (_norm(oldText) != _norm(res)) {
-          synced = await _deleteRemoteMatching(cid, oldText);
-        }
+        // 明说要记这句：同文旧待办作废，别把新记的藏起来。
+        await OurDaysCache.setHiddenText(cid, res, false);
+        await LocalMemoryStore.load();
+        localOk = LocalMemoryStore.forCharacter(cid)
+            .any((e) => _norm(e.text) == _norm(res));
       } else {
-        await LocalMemoryStore.add(res, characterId: cid);
-            synced = await _deleteRemote(cid, (editing['id'] ?? '').toString());
+        (localOk, synced) = await MemorySync.edit(
+            cid: cid,
+            item: editing,
+            newText: res,
+            includeLegacy: CharacterStore.I.isMainCharacter);
       }
-      try {
-        await CharacterStore.I.applyToEngine(force: true);
-      } catch (_) {}
+      await CharacterStore.I.applyToEngine(force: true);
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(synced
-                ? (editing == null ? '记住了' : '改好了')
-                : '已在本机改好，连上引擎后会自动同步旧条删除')));
+            content: Text(!localOk
+                ? '没存上，再试一次'
+                : synced
+                    ? (editing == null ? '记住了' : '改好了')
+                    : '已在本机改好，连上引擎后会自动同步旧条删除，不会再冒出来')));
       }
-    } catch (e) {
+    } catch (_) {
       await _load();
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没记住：$e')));
+            .showSnackBar(const SnackBar(content: Text('没记住，再试一次')));
       }
     }
+  }
+
+  /// 引擎分类原文可能是内部英文词：只露看得懂的中文短分类。
+  String _categoryLabel(Object? v) {
+    final c = (v ?? '').toString().trim();
+    if (c.isEmpty || c == '本机记忆' || c.length > 8) return '';
+    return RegExp(r'[\u4e00-\u9fff]').hasMatch(c) ? c : '';
   }
 
   String _date(dynamic v) {
@@ -413,7 +387,7 @@ class _MemoryPageState extends State<MemoryPage> {
               onPressed: _retrying ? null : _retry,
               icon: const Icon(Icons.refresh_rounded)),
           IconButton(
-              tooltip: '导入记忆 / 角色包',
+              tooltip: '导入记忆 / 角色包（和设置里的导入是同一处）',
               onPressed: () async {
                 await ImportExportUi.importFromFile(context);
                 if (mounted) await _load();
@@ -572,10 +546,9 @@ class _MemoryPageState extends State<MemoryPage> {
                                         [
                                           m['local'] == true ? '本机' : '引擎',
                                           _isManual(m) ? '我让记的' : '自己记的',
-                                          if ((m['category'] ?? '')
-                                              .toString()
+                                          if (_categoryLabel(m['category'])
                                               .isNotEmpty)
-                                            (m['category']).toString(),
+                                            _categoryLabel(m['category']),
                                           if (date.isNotEmpty) date,
                                         ].join(' · '),
                                         style: TextStyle(

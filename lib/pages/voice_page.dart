@@ -83,10 +83,31 @@ class _VoicePageState extends State<VoicePage> {
   }
 
   /// 选声音：全局朗读方式和当前角色的声音一起存，重启/切角色不丢。
+  /// DeepSeek 先探活，确认引擎朗读真能用才切，不假报。
   Future<void> _selectVoice(String mode) async {
+    if (mode == 'deepseek') {
+      if (_offline) {
+        _snack('引擎还没连上，确认不了 DeepSeek 声音能不能用，先没切');
+        return;
+      }
+      try {
+        await XiApi.I.voiceTest({'kind': 'tts', 'provider': 'deepseek'});
+      } catch (e) {
+        _snack('DeepSeek 声音现在用不了，先没切：${_human(e)}');
+        return;
+      }
+    }
     await AppPrefs.I.setTtsMode(mode);
     CharacterStore.I.profile.voiceId = mode;
     await CharacterStore.I.persistOnly();
+    if (mode == 'deepseek') _snack('切到 DeepSeek 声音了，确认能用');
+  }
+
+  void _snack(String msg) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(msg)));
+    }
   }
 
   Map<String, dynamic> _svc(String kind) {
@@ -178,7 +199,7 @@ class _VoicePageState extends State<VoicePage> {
     } else {
       // 没配过：默认选 OpenAI 并填好地址模型，只剩填钥匙
       svcName = 'OpenAI';
-      if (kind == 'tts') baseCtl.text = presetUrls['OpenAI']!;
+      baseCtl.text = presetUrls['OpenAI']!;
     }
     String status = '';
     bool statusOk = false;
@@ -202,6 +223,12 @@ class _VoicePageState extends State<VoicePage> {
           }
           if (svcType != 'breeze' && modelCtl.text.trim().isEmpty) {
             fail('先填模型名');
+            return;
+          }
+          if (svcType != 'breeze' &&
+              keyCtl.text.trim().isEmpty &&
+              cur['keyConfigured'] != true) {
+            fail('还差钥匙，填了保存才能用');
             return;
           }
           setS(() {
@@ -232,6 +259,15 @@ class _VoicePageState extends State<VoicePage> {
               await AppPrefs.I.setAsrMode(provider);
             }
             await _load();
+            // 回读验落盘：地址/服务/钥匙状态对上了才报存好
+            final back = _svc(kind);
+            final landed = (back['baseURL'] ?? '').toString() == base &&
+                (back['provider'] ?? '').toString() == svcType &&
+                (svcType == 'breeze' || back['keyConfigured'] == true);
+            if (!landed) {
+              fail('没存上，读回来对不上，再试一次');
+              return;
+            }
             if (ctx.mounted) Navigator.pop(ctx);
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -352,11 +388,11 @@ class _VoicePageState extends State<VoicePage> {
                   children: [
                     Expanded(child: field('模型（不用改）', modelCtl, '自动填好')),
                     const SizedBox(width: XiSpace.md),
-                    Expanded(child: field('音色（可不填）', voiceCtl, '如 alloy')),
+                    Expanded(child: field('音色（可不填）', voiceCtl, '不填用默认音色')),
                   ],
                 )
               else if (kind != 'tts')
-                field('模型（不用改）', modelCtl, '如 whisper-1'),
+                field('模型（自动填好，不用改）', modelCtl, '自动填好'),
               const SizedBox(height: XiSpace.md),
               field('钥匙', keyCtl, '留空保留原来的', obscure: true),
               const SizedBox(height: XiSpace.md),
@@ -507,7 +543,7 @@ class _VoicePageState extends State<VoicePage> {
                   _tile(
                     icon: Icons.auto_awesome_outlined,
                     title: 'DeepSeek 声音',
-                    subtitle: '用你的 DeepSeek 账号说话，能发语音条',
+                    subtitle: '引擎里的 DeepSeek 朗读，能发语音条；点选先确认能用',
                     selected: p.ttsMode == 'deepseek',
                     onTap: () => _selectVoice('deepseek'),
                   ),
@@ -561,6 +597,12 @@ class _VoicePageState extends State<VoicePage> {
                               fontSize: XiType.label, color: xi.text)),
                     ]),
                   ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                    child: Text('语速对手机自带朗读和自定义声音的语音条生效；DeepSeek 和自备服务不吃这个设置',
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted)),
+                  ),
                 ]),
               ),
               const SizedBox(height: XiSpace.md),
@@ -597,8 +639,9 @@ class _VoicePageState extends State<VoicePage> {
                           if (!v) {
                             p.setAsrMode('auto');
                           } else if ((asr['baseURL'] ?? '')
-                              .toString()
-                              .isNotEmpty) {
+                                  .toString()
+                                  .isNotEmpty &&
+                              asr['keyConfigured'] == true) {
                             p.setAsrMode('openai');
                           } else if (!_offline) {
                             _configure('asr', 'openai');

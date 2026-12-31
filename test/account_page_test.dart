@@ -90,4 +90,69 @@ void main() {
               '../../goals/xi-chat/files/screenshots-account/account.png'));
     }
   });
+
+  AccountPage pageWith({
+    required Future<void> Function(ModelConfig) engineDeleter,
+    required Future<void> Function(ModelConfig) localSaver,
+  }) =>
+      AccountPage(
+        initialData: const {
+          'state': {'status': 'signed-out'}
+        },
+        initialConfig: ModelConfig(
+            providerId: 'deepseek',
+            baseUrl: 'https://api.deepseek.com',
+            model: 'deepseek-flash',
+            apiKey: 'sk-test12340be7',
+            channelId: 'deepseek-official'),
+        engineKeyDeleter: engineDeleter,
+        localConfigSaver: localSaver,
+      );
+
+  testWidgets('删钥匙：引擎和本机都删完才报成功，界面变无钥匙', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var engineDeleted = false;
+    ModelConfig? savedLocal;
+    await tester.pumpWidget(MaterialApp(
+      theme: xiTheme(true),
+      home: pageWith(
+        engineDeleter: (c) async => engineDeleted = true,
+        localSaver: (c) async => savedLocal = c,
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('删掉这把钥匙'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('本机和引擎里存的这把钥匙都会删掉'), findsOneWidget);
+    await tester.tap(find.text('删掉'));
+    await tester.pumpAndSettle();
+    expect(engineDeleted, isTrue);
+    expect(savedLocal?.apiKey, '');
+    expect(find.text('删掉这把钥匙'), findsNothing);
+    expect(find.textContaining('钥匙删掉了，本机和引擎里都没有了'), findsOneWidget);
+  });
+
+  testWidgets('删钥匙：引擎没删掉时本机保留并明说，不假报', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var localSaved = false;
+    await tester.pumpWidget(MaterialApp(
+      theme: xiTheme(true),
+      home: pageWith(
+        engineDeleter: (c) async => throw Exception('引擎还没连上'),
+        localSaver: (c) async => localSaved = true,
+      ),
+    ));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('删掉这把钥匙'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删掉'));
+    await tester.pumpAndSettle();
+    expect(localSaved, isFalse);
+    expect(find.text('删掉这把钥匙'), findsOneWidget);
+    expect(find.textContaining('引擎里的钥匙没删掉'), findsOneWidget);
+  });
 }

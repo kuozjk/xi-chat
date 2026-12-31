@@ -9,6 +9,7 @@ import 'package:xi_chat/xi_paths.dart';
 
 // 全部是演示假数据，不是任何真实密码
 const _demoPass = 'demo-only-123';
+final _added = <Map<String, dynamic>>[];
 
 void main() {
   final calls = <String>[];
@@ -31,15 +32,23 @@ void main() {
           return true;
         case 'vaultList':
           return [
-            {'id': 'a', 'site': '邮箱', 'username': 'demo@example.com'},
-            {'id': 'b', 'site': '学习网站', 'username': 'student01'},
+            {'id': 'a', 'site': '邮箱', 'username': 'demo@example.com', 'note': '注册邮箱'},
+            {'id': 'b', 'site': '学习网站', 'username': 'student01', 'note': ''},
             {'id': 'a', 'site': '邮箱', 'username': '重复的一份不该出现'},
+            ..._added,
           ];
         case 'vaultReveal':
           return _demoPass;
         case 'vaultCopy':
           return true;
         case 'vaultAdd':
+          final a = Map<String, dynamic>.from(call.arguments as Map);
+          _added.add({
+            'id': 'added-${_added.length}',
+            'site': a['site'],
+            'username': a['username'],
+            'note': a['note'],
+          });
           return true;
         default:
           return null;

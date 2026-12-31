@@ -41,7 +41,10 @@ const List<MediaGenPreset> kVideoGenPresets = [
       'https://api.openai.com/v1', 'sora-2'),
   MediaGenPreset('dashscope', '通义万相', 'dashscope-video',
       'https://dashscope.aliyuncs.com', 'wan2.2-t2v-plus'),
-  MediaGenPreset('ark', '豆包 Seedance', 'ark-video',
+  MediaGenPreset(
+      'ark',
+      '豆包 Seedance',
+      'ark-video',
       'https://ark.cn-beijing.volces.com/api/v3',
       'doubao-seedance-1-0-pro-250528'),
   MediaGenPreset('siliconflow', '硅基流动', 'siliconflow-video',
@@ -53,13 +56,15 @@ const List<MediaGenPreset> kVideoGenPresets = [
 
 typedef MediaGenLoader = Future<Map<String, dynamic>> Function();
 typedef MediaGenSaver = Future<void> Function(Map<String, dynamic> body);
+typedef MediaGenDeleter = Future<void> Function(String kind);
 
 /// 生图生视频配置页：引擎负责适配各家协议，生成靠用户自己填的模型服务，
 /// 费用走用户自己的账号。图片、视频各一份配置，互不影响。
 class MediaGenPage extends StatefulWidget {
   final MediaGenLoader? loader;
   final MediaGenSaver? saver;
-  const MediaGenPage({super.key, this.loader, this.saver});
+  final MediaGenDeleter? deleter;
+  const MediaGenPage({super.key, this.loader, this.saver, this.deleter});
 
   @override
   State<MediaGenPage> createState() => _MediaGenPageState();
@@ -71,9 +76,14 @@ class _KindForm {
   final base = TextEditingController();
   final model = TextEditingController();
   final key = TextEditingController();
-  bool configured = false;
+  bool hasConfig = false; // 地址/模型/协议存了
+  bool keyConfigured = false; // 引擎凭据里真有钥匙
   String keyMasked = '';
   bool saving = false;
+  bool clearing = false;
+  // 没钥匙不算已配置，生成时必然报错，不能提前假报
+  bool get configured => hasConfig && keyConfigured;
+  bool get missingKey => hasConfig && !keyConfigured;
   void dispose() {
     base.dispose();
     model.dispose();
@@ -108,7 +118,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<Map<String, dynamic>?> _load() async {
     if (widget.loader == null) {
       try {
         await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
@@ -116,19 +126,22 @@ class _MediaGenPageState extends State<MediaGenPage> {
     }
     try {
       final j = await (widget.loader?.call() ?? XiApi.I.mediaGen());
-      if (!mounted) return;
+      if (!mounted) return j;
       _fill(_image, j['image']);
       _fill(_video, j['video']);
       setState(() {
         _loading = false;
         _stale = false;
       });
+      return j;
     } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _stale = true;
-      });
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _stale = true;
+        });
+      }
+      return null;
     }
   }
 
@@ -138,7 +151,10 @@ class _MediaGenPageState extends State<MediaGenPage> {
     f.protocol = (m['protocol'] ?? '').toString();
     f.base.text = (m['baseURL'] ?? '').toString();
     f.model.text = (m['model'] ?? '').toString();
-    f.configured = m['configured'] == true;
+    f.hasConfig = f.protocol.isNotEmpty &&
+        f.base.text.trim().isNotEmpty &&
+        f.model.text.trim().isNotEmpty;
+    f.keyConfigured = m['keyConfigured'] == true;
     f.keyMasked = (m['keyMasked'] ?? '').toString();
   }
 
@@ -154,6 +170,8 @@ class _MediaGenPageState extends State<MediaGenPage> {
       _snack('地址和模型名都要填');
       return;
     }
+    final enteredKey = f.key.text.trim();
+    final expectKey = enteredKey.isNotEmpty || f.keyConfigured;
     setState(() => f.saving = true);
     try {
       final body = <String, dynamic>{
@@ -162,7 +180,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
         'protocol': f.protocol,
         'baseURL': f.base.text.trim(),
         'model': f.model.text.trim(),
-        if (f.key.text.trim().isNotEmpty) 'apiKey': f.key.text.trim(),
+        if (enteredKey.isNotEmpty) 'apiKey': enteredKey,
       };
       if (widget.saver != null) {
         await widget.saver!(body);
@@ -170,14 +188,83 @@ class _MediaGenPageState extends State<MediaGenPage> {
         await XiApi.I.mediaGenSave(body);
       }
       f.key.clear();
+      // 回读验落盘：读回来的地址/模型/钥匙状态对上了才报保存好
+      final j = await _load();
       if (!mounted) return;
-      setState(() => f.configured = true);
-      _snack(kind == 'video' ? '生视频保存好了' : '生图保存好了');
-      _load();
+      if (j == null) {
+        _snack('保存请求发出了，但没读回确认，刷新看看存上没有');
+        return;
+      }
+      final back = j[kind] is Map
+          ? Map<String, dynamic>.from(j[kind] as Map)
+          : <String, dynamic>{};
+      final landed = (back['baseURL'] ?? '').toString() == body['baseURL'] &&
+          (back['model'] ?? '').toString() == body['model'] &&
+          (!expectKey || back['keyConfigured'] == true);
+      if (!landed) {
+        _snack('没存上，读回来的还是旧配置，再试一次');
+        return;
+      }
+      _snack(expectKey
+          ? (kind == 'video' ? '生视频保存好了' : '生图保存好了')
+          : '地址存好了，还差钥匙，填了保存才能生成');
     } catch (e) {
       if (mounted) _snack('没保存上：${_human(e)}');
     } finally {
       if (mounted) setState(() => f.saving = false);
+    }
+  }
+
+  Future<void> _clear(String kind, _KindForm f) async {
+    if (f.clearing) return;
+    final name = kind == 'video' ? '生视频' : '生图';
+    final yes = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.key_off_outlined,
+        danger: true,
+        title: Text('清除$name配置？'),
+        content: Text('这家的地址、模型和钥匙都会删掉，删完聊天里就不能生成${kind == 'video' ? '视频' : '图片'}了，要重新填。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('清除')),
+        ],
+      ),
+    );
+    if (yes != true || !mounted) return;
+    setState(() => f.clearing = true);
+    try {
+      if (widget.deleter != null) {
+        await widget.deleter!(kind);
+      } else {
+        await XiApi.I.mediaGenDelete(kind);
+      }
+      final j = await _load();
+      if (!mounted) return;
+      if (j == null) {
+        _snack('清除请求发出了，但没读回确认，刷新看看清掉没有');
+        return;
+      }
+      final back = j[kind] is Map
+          ? Map<String, dynamic>.from(j[kind] as Map)
+          : <String, dynamic>{};
+      final gone = back['keyConfigured'] != true &&
+          (back['baseURL'] ?? '').toString().isEmpty &&
+          (back['model'] ?? '').toString().isEmpty;
+      if (!gone) {
+        _snack('没清掉，配置还在，再试一次');
+        return;
+      }
+      f.key.clear();
+      _snack('$name配置清除了，钥匙也删掉了');
+    } catch (e) {
+      if (mounted) _snack('没清掉：${_human(e)}');
+    } finally {
+      if (mounted) setState(() => f.clearing = false);
     }
   }
 
@@ -232,21 +319,21 @@ class _MediaGenPageState extends State<MediaGenPage> {
               child: Icon(icon, size: XiIconSize.md, color: xi.primary)),
           const SizedBox(width: XiSpace.md),
           Expanded(
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title,
-                      style: TextStyle(
-                          fontSize: XiType.body,
-                          fontWeight: FontWeight.w600,
-                          color: xi.text)),
-                  Text(subtitle,
-                      style: TextStyle(
-                          fontSize: XiType.caption, color: xi.muted)),
-                ]),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                  style: TextStyle(
+                      fontSize: XiType.body,
+                      fontWeight: FontWeight.w600,
+                      color: xi.text)),
+              Text(subtitle,
+                  style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+            ]),
           ),
-          TideCapsuleTag(f.configured ? '已配置' : '还没配置',
-              small: true, filled: f.configured),
+          TideCapsuleTag(
+              f.configured ? '已配置' : (f.missingKey ? '还差钥匙' : '还没配置'),
+              small: true,
+              filled: f.configured),
         ]),
         const SizedBox(height: XiSpace.md),
         Text('选一家，点一下自动填好',
@@ -265,8 +352,9 @@ class _MediaGenPageState extends State<MediaGenPage> {
                   onTap: () => setState(() {
                     f.provider = p.id;
                     f.protocol = p.protocol;
-                    if (p.baseUrl.isNotEmpty) f.base.text = p.baseUrl;
-                    if (p.model.isNotEmpty) f.model.text = p.model;
+                    // 切服务就换成这家的地址模型；其他服务清空，不留上一家的误存
+                    f.base.text = p.baseUrl;
+                    f.model.text = p.model;
                   }),
                   child: Container(
                     padding:
@@ -281,8 +369,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
                         style: TextStyle(
                             fontSize: XiType.bodySmall,
                             fontWeight: FontWeight.w600,
-                            color:
-                                f.provider == p.id ? xi.onMine : xi.text)),
+                            color: f.provider == p.id ? xi.onMine : xi.text)),
                   ),
                 ),
               ),
@@ -299,10 +386,20 @@ class _MediaGenPageState extends State<MediaGenPage> {
             child: Text(
               f.configured
                   ? '聊天里点附件菜单就能生成'
-                  : '保存后聊天里就能生成',
+                  : f.missingKey
+                      ? '还差钥匙，填了保存才能生成'
+                      : '填好保存后聊天里就能生成',
               style: TextStyle(fontSize: XiType.caption, color: xi.muted),
             ),
           ),
+          if (f.hasConfig || f.keyConfigured) ...[
+            TextButton(
+              onPressed: (f.saving || f.clearing) ? null : () => _clear(kind, f),
+              child: Text(f.clearing ? '清除中…' : '清除配置',
+                  style: TextStyle(color: xi.danger)),
+            ),
+            const SizedBox(width: XiSpace.sm),
+          ],
           TidePillButton(
             label: f.saving ? '保存中…' : '保存',
             onTap: f.saving ? null : () => _save(kind, f),
@@ -494,7 +591,8 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return AlertDialog(
+    // 统一 XiDialog：内容区可滚动，大字号/矮屏不溢出（原裸 AlertDialog 没滚动）
+    return XiDialog(
       title: Text(_isVideo ? '生成视频' : '生成图片'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(
@@ -517,8 +615,8 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
         if (_isVideo)
           Wrap(spacing: 8, children: [
             for (final d in [5, 10])
-              _chip('$d 秒', _duration == d,
-                  () => setState(() => _duration = d)),
+              _chip(
+                  '$d 秒', _duration == d, () => setState(() => _duration = d)),
           ])
         else
           Wrap(spacing: 8, children: [
@@ -531,6 +629,8 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
           ]),
         if (_running) ...[
           const SizedBox(height: XiSpace.md),
+          Text('点算了只是关掉这个框，引擎可能继续生成',
+              style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
           Row(children: [
             const SizedBox(
                 width: 18,
@@ -563,8 +663,8 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
           TextButton(
             onPressed: () {
               Navigator.pop(context);
-              Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => const MediaGenPage()));
+              Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const MediaGenPage()));
             },
             child: const Text('去配置'),
           ),

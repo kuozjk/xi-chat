@@ -6,12 +6,14 @@ import { createRoutes } from '../lib/routes.js'
 // 主动关心：程度切换重建、条数真实、设备时区、今天别管我次日恢复。
 // 备份：引擎记忆带角色归属，恢复保留。
 
-async function mount() {
+async function mount(opts = {}) {
   const tasks = []
   let seq = 0
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms))
   const schedule = {
-    async list() { return { items: tasks.slice() } },
+    async list() { if (opts.listDelay) await delay(opts.listDelay); return { items: tasks.slice() } },
     async create(req) {
+      if (opts.createDelay) await delay(opts.createDelay)
       const t = { id: `t${++seq}`, ...req }
       tasks.push(t)
       return t
@@ -33,6 +35,8 @@ async function mount() {
       },
     },
     attachmentIndex: new Map(),
+    proactiveGetBudgetMs: opts.getBudget,
+    proactivePostBudgetMs: opts.postBudget,
   }
   const routes = createRoutes(plugin)
   const srv = createServer((req, res) => {
@@ -74,10 +78,10 @@ test('proactive: level switch rebuilds tasks, counts are real, device tz used', 
     assert.equal(r.j.proactive.tasks, 3)
     assert.deepEqual(r.j.proactive.taskLabels.sort(), ['中午', '早上', '晚上'])
 
-    // 条数相同但时段不同也要重建：high/2 = 早上、中午（不是旧的中午、晚上）
+    // 每天最多封顶：high/2 = 实际 2 条中午、晚上（条数与时段对齐说明）
     r = await post('/api/proactive', { dailyMax: 2 })
     assert.equal(r.j.proactive.tasks, 2)
-    assert.deepEqual(r.j.proactive.taskLabels.sort(), ['中午', '早上'])
+    assert.deepEqual(r.j.proactive.taskLabels.sort(), ['中午', '晚上'])
 
     // low = 晚上 1 条
     r = await post('/api/proactive', { careLevel: 'low', dailyMax: 1 })
@@ -151,5 +155,71 @@ test('backup/restore: engine memories keep characterId, moments keep owner', asy
     assert.equal(r.j.restored.moments, 1)
     assert.equal(r.j.restored.persona, true)
     assert.equal(plugin.store.state.moments.at(-1).characterId, 'char_b')
+  } finally { srv.close() }
+})
+
+test('proactive: slow schedule service does not hang GET/POST, applying then real', async () => {
+  // 真机复现：聊天连着，主动状态等太久被误报引擎没连上。
+  // 定时服务慢时 GET 先回存下的开关（条数标未确认），POST 先回正在生效，
+  // 后台建完后下一次 GET 条数真实。
+  const opts = { listDelay: 500, createDelay: 500, getBudget: 100, postBudget: 150 }
+  const { srv, post, get } = await mount(opts)
+  try {
+    const t0 = Date.now()
+    const g = await get('/api/proactive')
+    assert.ok(Date.now() - t0 < 450, 'GET 不能被慢定时服务拖住')
+    assert.equal(g.proactive.on, false)
+    assert.equal(g.proactive.tasksKnown, false)
+    assert.equal(g.proactive.tasks, null, '没确认到条数不冒充 0')
+
+    const t1 = Date.now()
+    const r = await post('/api/proactive', { on: true, timeZone: 'Asia/Shanghai' })
+    assert.ok(Date.now() - t1 < 900, 'POST 不能等到客户端超时')
+    assert.equal(r.status, 200)
+    assert.equal(r.j.proactive.on, true, '开关已落盘')
+    assert.equal(r.j.proactive.applying, true, '任务还没建完要如实说正在生效')
+
+    // 后台建完后读状态：条数真实（等同步跑完，预算放宽到默认量级）
+    await new Promise((res) => setTimeout(res, 2500))
+    opts.listDelay = 0 // 定时服务恢复正常速度后读状态
+    const g2 = await get('/api/proactive')
+    assert.equal(g2.proactive.on, true)
+    assert.equal(g2.proactive.tasksKnown, true)
+    assert.equal(g2.proactive.tasks, 2)
+  } finally { srv.close() }
+})
+
+test('proactive: prompt never reads old companion file; companionWatch honest without sense summary', async () => {
+  const { srv, tasks, post } = await mount()
+  try {
+    let r = await post('/api/proactive', { on: true, timeZone: 'Asia/Shanghai', companionWatch: true })
+    assert.equal(r.status, 200)
+    const all = tasks.map((t) => t.prompt).join('\n')
+    assert.doesNotMatch(all, /companion-latest|DSH-Go|\/sdcard\//)
+    assert.match(all, /不要读手机里的文件/)
+    assert.match(all, /拿不到他正在看的视频\/页面/)
+    assert.match(all, /没有摘要或摘要没写，就自然承认不知道/)
+    assert.match(all, /不要猜/)
+  } finally { srv.close() }
+})
+
+test('proactive: care level and dailyMax are independent caps, slots match actual count', async () => {
+  const { srv, post } = await mount()
+  try {
+    // 每天最多 3，但程度正常（上限2）：实际 2 条中午晚上，不冒充 3 条
+    let r = await post('/api/proactive', { on: true, timeZone: 'Asia/Shanghai', careLevel: 'normal', dailyMax: 3 })
+    assert.equal(r.j.proactive.dailyMax, 3)
+    assert.equal(r.j.proactive.tasks, 2)
+    assert.deepEqual(r.j.proactive.taskLabels.sort(), ['中午', '晚上'])
+    // 只改程度到多一点：每天最多保持 3，实际变 3 条早中晚
+    r = await post('/api/proactive', { careLevel: 'high' })
+    assert.equal(r.j.proactive.dailyMax, 3, '改程度不悄悄改每天最多')
+    assert.equal(r.j.proactive.tasks, 3)
+    assert.deepEqual(r.j.proactive.taskLabels.sort(), ['中午', '早上', '晚上'])
+    // 只改每天最多到 1：程度保持多一点，实际 1 条晚上（不是早上）
+    r = await post('/api/proactive', { dailyMax: 1 })
+    assert.equal(r.j.proactive.careLevel, 'high')
+    assert.equal(r.j.proactive.tasks, 1)
+    assert.deepEqual(r.j.proactive.taskLabels, ['晚上'])
   } finally { srv.close() }
 })

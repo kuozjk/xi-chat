@@ -4,8 +4,8 @@ import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 
-/// 可选云同步：本地优先，用户自备 WebDAV 网盘。
-/// 不开、不填就完全不联网；同步不含钥匙，恢复是合并。
+/// 可选云同步：本地优先，用户自备 WebDAV 网盘，手动上传/下载，
+/// 不会自动同步。不开开关不联网；同步不含钥匙，恢复是合并。
 class CloudSyncPage extends StatefulWidget {
   final CloudSyncConfig? initial;
   const CloudSyncPage({super.key, this.initial});
@@ -24,6 +24,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
   bool _loaded = false;
   DateTime? _lastSyncAt;
   String _lastDirection = '';
+  bool _dirty = false;
 
   @override
   void initState() {
@@ -79,14 +80,47 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
     }
   }
 
+  /// 保存并回读验落盘，对不上明说没存上
+  Future<bool> _saveVerified(CloudSyncConfig c) async {
+    try {
+      await CloudSyncStore.save(c);
+      final back = await CloudSyncStore.load();
+      final ok = back.enabled == c.enabled &&
+          back.url == c.url &&
+          back.username == c.username &&
+          back.password == c.password &&
+          back.folder == c.folder;
+      if (ok && mounted) setState(() => _dirty = false);
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _saveSettings() async {
+    final c = _config();
+    if (await _saveVerified(c)) {
+      _say('设置保存好了');
+    } else {
+      _say('没存上，读回来对不上，再试一次');
+    }
+  }
+
   Future<CloudSyncConfig?> _ready() async {
+    if (!_enabled) {
+      _say('先打开上面的开关，关着不会联网');
+      return null;
+    }
     final c = _config();
     final problems = c.validate();
     if (problems.isNotEmpty) {
       _say(problems.join('；'));
       return null;
     }
-    await CloudSyncStore.save(c);
+    if (!await _saveVerified(c)) {
+      _say('设置没存上，先别同步，再试一次');
+      return null;
+    }
     return c;
   }
 
@@ -136,7 +170,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
       final at = e.remoteAt?.toLocal();
       final ok = await showDialog<bool>(
         context: context,
-        builder: (_) => AlertDialog(
+        builder: (_) => XiDialog(
           title: const Text('云端有一份更新的'),
           content: Text(
               '${at == null ? '云端那份' : '${at.month}月${at.day}日 ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} 那份'}备份比上次同步新，可能是另一台设备传的。覆盖会把它换掉。'),
@@ -170,7 +204,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
         if (!mounted) return;
         final ok = await showDialog<bool>(
           context: context,
-          builder: (_) => AlertDialog(
+          builder: (_) => XiDialog(
             title: const Text('从网盘恢复？'),
             content: Text(cloudBackupSummary(backup)),
             actions: [
@@ -194,6 +228,9 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
       padding: const EdgeInsets.only(bottom: 12),
       child: TextField(
         controller: ctl,
+        onChanged: (_) {
+          if (!_dirty) setState(() => _dirty = true);
+        },
         obscureText: obscure,
         autocorrect: false,
         enableSuggestions: false,
@@ -255,7 +292,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                                     fontSize: XiType.body,
                                     fontWeight: FontWeight.w600,
                                     color: xi.text)),
-                            Text('数据先存本机；不开就完全不联网',
+                            Text('数据先存本机；手动上传下载，不会自动同步',
                                 style: TextStyle(
                                     fontSize: XiType.caption, color: xi.muted)),
                           ],
@@ -265,9 +302,18 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                         value: _enabled,
                         onChanged: _loaded
                             ? (v) async {
+                                final old = _enabled;
                                 setState(() => _enabled = v);
-                                await CloudSyncStore.save(_config());
-                                _say(v ? '开了，填好网盘就能同步' : '关了，只存本机');
+                                if (await _saveVerified(_config())) {
+                                  _say(v
+                                      ? '开了，填好网盘后点上传才会同步'
+                                      : '关了，只存本机，不联网');
+                                } else {
+                                  if (mounted) {
+                                    setState(() => _enabled = old);
+                                  }
+                                  _say('没存上，开关还是原来的，再试一次');
+                                }
                               }
                             : null,
                       ),
@@ -302,11 +348,38 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                     _field('账号', _user),
                     _field('密码 / 应用密码', _pass, obscure: true),
                     _field('文件夹名', _folder, hint: 'XiCore'),
-                    TidePillButton(
-                      label: _busy ? '连着呢…' : '测试连接',
-                      primary: false,
-                      onTap: _busy ? null : _test,
-                    ),
+                    if (_dirty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Text('改了还没保存，点保存设置或直接测试/同步时会自动保存',
+                            style: TextStyle(
+                                fontSize: XiType.caption, color: xi.muted)),
+                      ),
+                    Row(children: [
+                      Expanded(
+                        child: TidePillButton(
+                          label: '保存设置',
+                          primary: false,
+                          onTap: _busy ? null : _saveSettings,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TidePillButton(
+                          label: _busy ? '连着呢…' : '测试连接',
+                          primary: false,
+                          onTap: (_busy || !_enabled) ? null : _test,
+                        ),
+                      ),
+                    ]),
+                    if (!_enabled)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Text('开关关着不会联网测试，先打开开关',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                fontSize: XiType.caption, color: xi.muted)),
+                      ),
                   ],
                 ),
               ),
@@ -349,7 +422,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                     if (!_enabled)
                       Padding(
                         padding: const EdgeInsets.only(top: 10),
-                        child: Text('先打开上面的开关才能同步',
+                        child: Text('先打开上面的开关，点上传/恢复才会同步',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                                 fontSize: XiType.caption, color: xi.muted)),

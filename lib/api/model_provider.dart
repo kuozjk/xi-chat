@@ -246,6 +246,7 @@ ModelProviderPreset providerOf(String id) => kAllProviderPresets
 
 String effortLabel(String e) => switch (e) {
       '' => '跟随默认',
+      'auto' => '跟随默认',
       'none' => '不思考',
       'off' => '不思考',
       'minimal' => '极低',
@@ -253,9 +254,62 @@ String effortLabel(String e) => switch (e) {
       'medium' => '中',
       'high' => '高',
       'xhigh' => '很高',
+      'ultra' => '极高',
+      'extreme' => '极高',
       'max' => '最高',
+      'adaptive' => '自动适应',
       _ => e
     };
+
+/// 不思考在不同来源有两种写法（预置 none / 引擎 off），比较时认成一档。
+String normalizeEffortId(String e) => e.trim() == 'none' ? 'off' : e.trim();
+
+bool effortSupported(List<String> efforts, String e) {
+  if (e == 'auto' || e.isEmpty) return true;
+  return efforts.any((x) => normalizeEffortId(x) == normalizeEffortId(e));
+}
+
+/// 顶部汇总卡显示哪一档：存过的优先；没存过（旧数据空字符串）
+/// 默认高（模型支持才算），不支持就用模型自己的默认，再没有就跟随默认。
+/// 明确选过跟随默认存的是 auto，不会被默认高盖掉。
+String resolveSummaryEffort({
+  required String stored,
+  required List<String> efforts,
+  String modelDefault = '',
+}) {
+  final st = stored.trim();
+  if (st == 'auto') return 'auto';
+  if (st.isNotEmpty && effortSupported(efforts, st)) {
+    // 显示用模型自己那档的写法（none/off 不混）
+    for (final e in efforts) {
+      if (normalizeEffortId(e) == normalizeEffortId(st)) return e;
+    }
+    return st;
+  }
+  if (effortSupported(efforts, 'high') && efforts.isNotEmpty) return 'high';
+  if (modelDefault.isNotEmpty && effortSupported(efforts, modelDefault)) {
+    return modelDefault;
+  }
+  return 'auto';
+}
+
+/// 换到另一个模型时带哪一档：当前档它有就带过去，没有就默认高，
+/// 再没有就跟随默认；明确的跟随默认（auto）原样保留。
+String effortForTargetModel({
+  required String current,
+  required List<String> targetEfforts,
+  String targetDefault = '',
+}) {
+  if (current == 'auto') return 'auto';
+  if (current.isNotEmpty && effortSupported(targetEfforts, current)) {
+    for (final e in targetEfforts) {
+      if (normalizeEffortId(e) == normalizeEffortId(current)) return e;
+    }
+    return current;
+  }
+  return resolveSummaryEffort(
+      stored: '', efforts: targetEfforts, modelDefault: targetDefault);
+}
 
 List<(String, String)> effortChoicesForOption(ModelOption? opt) {
   if (opt == null || opt.efforts.isEmpty) return const [('', '跟随默认')];
@@ -357,17 +411,40 @@ String channelApiLabel(String api) => switch (api) {
       'google-generative-ai' => 'Gemini（Google）',
       'deepseek' => 'DeepSeek 官方',
       '' => '',
-      _ => api,
+      _ => '其他类型',
     };
 
-/// 引擎 provider id 的真实名：内置渠道映射回预置，其余查预置表。
-String providerDisplayName(String id) {
-  if (id == 'deepseek-official') return 'DeepSeek';
-  if (id == 'deepseek-account') return 'DeepSeek 账号';
-  for (final p in kAllProviderPresets) {
-    if (p.id == id) return p.label;
+/// 引擎自动生成的渠道编号（custom-xxxxxx / local-xxxxxx），
+/// 是内部 id，绝不直接显示给用户。
+bool isInternalChannelId(String id) =>
+    RegExp(r'^(custom|local|sub)-[a-z0-9]{4,}$').hasMatch(id.trim());
+
+/// 渠道显示名：用户起的名字优先；名字就是内部 id 或没名字时，
+/// 按分类说人话（自定义服务 / 本地模型），不甩编号。
+String channelDisplayName(
+    {String name = '', String id = '', String category = ''}) {
+  final n = name.trim();
+  if (n.isNotEmpty && !isInternalChannelId(n)) {
+    // 名字和已知服务 id 一样时换真实名（如 openai -> OpenAI）
+    if (n == id.trim()) return providerDisplayName(id);
+    return n;
   }
-  return id;
+  if (category == 'local' || id.trim().startsWith('local-')) return '本地模型';
+  return providerDisplayName(id);
+}
+
+/// 引擎 provider id 的真实名：内置渠道映射回预置，其余查预置表。
+/// 查不到的一律说人话，不把内部 id（如 custom-qr7jjr）甩给用户。
+String providerDisplayName(String id) {
+  final v = id.trim();
+  if (v == 'deepseek-official') return 'DeepSeek';
+  if (v == 'deepseek-account') return 'DeepSeek 账号';
+  for (final p in kAllProviderPresets) {
+    if (p.id == v) return p.label;
+  }
+  if (v.startsWith('local-')) return '本地模型';
+  if (v.isEmpty) return '';
+  return '自定义服务';
 }
 
 /// 模型真实名：先按 provider 查预置，再全表按模型 id 查，都没有才用 id。
@@ -550,13 +627,18 @@ bool isOfficialDeepSeekConfig(ModelConfig c) =>
   required String defaultModel,
   required String currentProvider,
   required String currentModel,
+  String defaultProviderLabel = '',
+  String currentProviderLabel = '',
 }) {
+  String label(String override, String id) =>
+      override.trim().isNotEmpty ? override.trim() : providerDisplayName(id);
   if (fixed) {
     if (defaultModel.isNotEmpty) {
+      final l = label(defaultProviderLabel, defaultProvider);
       return (
         provider: defaultProvider,
         model: defaultModel,
-        subtitle: '固定默认 · ${providerDisplayName(defaultProvider)}',
+        subtitle: l.isEmpty ? '固定默认' : '固定默认 · $l',
       );
     }
     if (currentModel.isNotEmpty) {
@@ -568,10 +650,11 @@ bool isOfficialDeepSeekConfig(ModelConfig c) =>
     }
   } else {
     if (currentModel.isNotEmpty) {
+      final l = label(currentProviderLabel, currentProvider);
       return (
         provider: currentProvider,
         model: currentModel,
-        subtitle: '当前聊天在用 · ${providerDisplayName(currentProvider)}',
+        subtitle: l.isEmpty ? '当前聊天在用' : '当前聊天在用 · $l',
       );
     }
     if (defaultModel.isNotEmpty) {

@@ -4,6 +4,7 @@ import '../api/xi_api.dart';
 import '../api/engine_status.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
+import '../our_days/memory_sync.dart';
 import '../our_days/our_days_cache.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -98,6 +99,11 @@ class _OurDaysPageState extends State<OurDaysPage> {
             (owner.isEmpty && CharacterStore.I.isMainCharacter);
       }).toList();
     } catch (_) {}
+    if (remote != null) {
+      // 离线改/删待办连上先补删，没删成的继续藏着不复活。
+      remote = await MemorySync.flushPending(
+          cid, remote, CharacterStore.I.isMainCharacter);
+    }
     if (!mounted || cid != CharacterStore.I.profile.id) return;
     setState(() {
       if (remote != null) {
@@ -185,9 +191,135 @@ class _OurDaysPageState extends State<OurDaysPage> {
     return diff < 0 ? 1 : diff + 1;
   }
 
+  String _categoryLabel(Object? v) {
+    final c = (v ?? '').toString().trim();
+    if (c.isEmpty || c == '本机记忆' || c.length > 8) return '';
+    return RegExp(r'[\u4e00-\u9fff]').hasMatch(c) ? c : '';
+  }
+
+  void _snack(String msg) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _editItem(Map<String, dynamic> m) async {
+    final ctl = TextEditingController(text: (m['text'] ?? '').toString());
+    var error = '';
+    final res = await showGlassDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => XiDialog(
+          icon: Icons.edit_outlined,
+          title: const Text('改这条回忆'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('和记忆页是同一条，改好两边一起变。',
+                  style: TextStyle(fontSize: 12, color: context.xi.muted)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctl,
+                autofocus: true,
+                maxLines: 4,
+                maxLength: 500,
+                onChanged: (_) {
+                  if (error.isNotEmpty) setLocal(() => error = '');
+                },
+                decoration: InputDecoration(
+                    errorText: error.isEmpty ? null : error),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+            FilledButton(
+                onPressed: () {
+                  final v = ctl.text.trim();
+                  if (v.isEmpty) {
+                    setLocal(() => error = '先写点内容');
+                    return;
+                  }
+                  Navigator.pop(ctx, v);
+                },
+                child: const Text('保存')),
+          ],
+        ),
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 500), ctl.dispose);
+    if (res == null || res.isEmpty || !mounted) return;
+    if (_items.any((e) =>
+        MemorySync.norm(e['text']) == MemorySync.norm(res) &&
+        MemorySync.norm(e['text']) != MemorySync.norm(m['text']))) {
+      _snack('已经有这样一条回忆了，不重复记');
+      return;
+    }
+    final cid = CharacterStore.I.profile.id;
+    try {
+      final (localOk, synced) = await MemorySync.edit(
+          cid: cid,
+          item: m,
+          newText: res,
+          includeLegacy: CharacterStore.I.isMainCharacter);
+      await CharacterStore.I.applyToEngine(force: true);
+      await _init();
+      _snack(!localOk
+          ? '没存上，再试一次'
+          : synced
+              ? '改好了，记忆页那边也一起改了'
+              : '已在本机改好，连上引擎后会自动同步旧条删除，不会再冒出来');
+    } catch (_) {
+      await _init();
+      _snack('没改成，再试一次');
+    }
+  }
+
+  Future<void> _deleteItem(Map<String, dynamic> m) async {
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.delete_outline,
+        danger: true,
+        title: const Text('忘了这条回忆？'),
+        content: Text(
+            '${(m['text'] ?? '').toString()}\n\n删掉后记忆页那边也一起没了，找不回来。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删掉')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final cid = CharacterStore.I.profile.id;
+    try {
+      final (localOk, synced) = await MemorySync.delete(
+          cid: cid,
+          item: m,
+          includeLegacy: CharacterStore.I.isMainCharacter);
+      await CharacterStore.I.applyToEngine(force: true);
+      await _init();
+      _snack(!localOk
+          ? '没删干净，再试一次'
+          : synced
+              ? '已删掉'
+              : '已在本机删掉，连上引擎后会自动同步删除，不会再冒出来');
+    } catch (_) {
+      await _init();
+      _snack('没删成，再试一次');
+    }
+  }
+
   void _showDetail(Map<String, dynamic> m) {
     final text = (m['text'] ?? '').toString().trim();
-    final category = (m['category'] ?? '').toString().trim();
+    final category = _categoryLabel(m['category']);
     showGlassDialog<void>(
       context: context,
       builder: (ctx) => XiDialog(
@@ -200,8 +332,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
             Wrap(spacing: XiSpace.sm, runSpacing: XiSpace.sm, children: [
               TideCapsuleTag(_fullDate(_ts(m)), small: true),
               TideCapsuleTag(m['local'] == true ? '本机记忆' : '引擎记忆', small: true),
-              if (category.isNotEmpty && category != '本机记忆')
-                TideCapsuleTag(category, small: true),
+              if (category.isNotEmpty) TideCapsuleTag(category, small: true),
             ]),
             const SizedBox(height: XiSpace.md),
             Text(text),
@@ -210,6 +341,19 @@ class _OurDaysPageState extends State<OurDaysPage> {
         actions: [
           TidePillButton(
               label: '关闭', primary: false, onTap: () => Navigator.pop(ctx)),
+          TidePillButton(
+              label: '改这条',
+              primary: false,
+              onTap: () {
+                Navigator.pop(ctx);
+                _editItem(m);
+              }),
+          TidePillButton(
+              label: '删掉',
+              onTap: () {
+                Navigator.pop(ctx);
+                _deleteItem(m);
+              }),
         ],
       ),
     );
@@ -395,10 +539,16 @@ class _OurDaysPageState extends State<OurDaysPage> {
                   style: TextStyle(
                       fontSize: XiType.body, height: 1.45, color: xi.text)),
             ),
-            const SizedBox(width: XiSpace.sm),
-            Padding(
-              padding: const EdgeInsets.only(top: XiSpace.xs),
-              child: Icon(Icons.chevron_right_rounded,
+            IconButton(
+              tooltip: '改这条回忆',
+              onPressed: () => _editItem(m),
+              icon: Icon(Icons.edit_outlined,
+                  size: XiIconSize.md, color: xi.muted),
+            ),
+            IconButton(
+              tooltip: '删掉这条回忆',
+              onPressed: () => _deleteItem(m),
+              icon: Icon(Icons.delete_outline,
                   size: XiIconSize.md, color: xi.muted),
             ),
           ],

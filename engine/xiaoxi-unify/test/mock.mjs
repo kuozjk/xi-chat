@@ -6,7 +6,7 @@
  * /api/* contract shape and the SSE mapping.
  */
 import { createServer } from 'node:http'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
@@ -14,6 +14,8 @@ import { apply } from '../index.js'
 
 const tmp = mkdtempSync(join(tmpdir(), 'xiaoxi-unify-test-'))
 writeFileSync(join(tmp, 'pin.txt'), '1234\n')
+mkdirSync(join(tmp, 'public'), { recursive: true })
+writeFileSync(join(tmp, 'public', 'index.html'), '<html>ok</html>')
 
 const calls = []
 let running = false
@@ -81,11 +83,35 @@ const fakeSchedule = {
   },
 }
 
+const settingsUpdates = []
+const fakeSettings = {
+  describe() {
+    return [
+      { ns: 'agent-default-model', value: { provider: 'custom-qr7jjr', model: 'm1', reasoningEffort: '', rememberLastSelection: true }, revision: 1 },
+      { ns: 'llm-pi-ai', value: { providers: {} }, revision: 1 },
+    ]
+  },
+  async update(ns, patch, revision) { settingsUpdates.push({ ns, patch, revision }) },
+}
+const fakeLlm = {
+  listProviders() { return [{ id: 'deepseek-official', name: 'DeepSeek' }] },
+  async listModels() { return [{ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' }] },
+  async resolveModelInfo() {
+    return { reasoning: { efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }, { id: 'max' }], defaultEffort: 'high' } }
+  },
+}
+
 const routeMap = new Map()
 const fakeCtx = {
   inject(_deps, cb) { cb(fakeCtx) },
   effect(fn) { return fn() },
-  get(name) { return name === 'schedule' ? fakeSchedule : undefined },
+  on() { return () => {} },
+  get(name) {
+    if (name === 'schedule') return fakeSchedule
+    if (name === 'settings') return fakeSettings
+    if (name === 'llm') return fakeLlm
+    return undefined
+  },
   webServer: {
     register(route) {
       const key = `${route.kind}:${route.path}`
@@ -99,7 +125,7 @@ const fakeCtx = {
 
 apply(fakeCtx, {
   prefix: '/xiaoxi',
-  publicDir: '/root/workspace/xiaoxi-wechat',
+  publicDir: join(tmp, 'public'),
   // sessionId left empty on purpose: exercises lazy binding to the latest non-blank session
   pinFile: join(tmp, 'pin.txt'),
   stateFile: join(tmp, 'state.json'),
@@ -171,7 +197,7 @@ try {
   assert.equal(last.sessionId, 'sess-1')
   assert.equal(last.mode, 'queue')
   assert.equal(last.requestId, sent.id)
-  assert.match(last.content[0].text, /^\[哥引用了你之前说的：「在呢」\]\n在吗$/)
+  assert.match(last.content[0].text, /\[用户引用了你之前说的：「在呢」\]\n在吗$/)
 
   // busy -> steer
   running = true
@@ -201,8 +227,9 @@ try {
   res = await fetch(`${base}/api/att?id=${uploaded.attachment.id}`, { headers: auth })
   assert.equal(res.status, 200)
   assert.equal(await res.text(), 'hello 小汐')
+  // pin 放 URL 里不再算登录（现行安全行为）
   res = await fetch(`${base}/api/att?id=${uploaded.attachment.id}&pin=1234`)
-  assert.equal(res.status, 200)
+  assert.equal(res.status, 401)
 
   // upload image -> send includes image part
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==', 'base64')
@@ -264,6 +291,61 @@ try {
   last = calls.filter((c) => c.method === 'selectModel').at(-1).request
   assert.deepEqual(last, { sessionId: 'sess-1', provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' })
 
+  // 思考等级整条链实证（mock 捕获，不联网、不用真钥匙）：
+  // 顶部卡片选档 -> POST /api/model -> sessionController.selectModel
+  // 每档发出的 reasoningEffort 与选择一致；none 归一 off，
+  // auto（跟随默认）不带档位交给适配器默认。
+  for (const [sent, expected] of [['none', 'off'], ['off', 'off'], ['low', 'low'], ['high', 'high'], ['max', 'max']]) {
+    res = await fetch(`${base}/api/model`, {
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: sent }),
+    })
+    assert.equal(res.status, 200)
+    last = calls.filter((c) => c.method === 'selectModel').at(-1).request
+    assert.deepEqual(last, { sessionId: 'sess-1', provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: expected }, `等级 ${sent} 应发出 ${expected}`)
+  }
+  res = await fetch(`${base}/api/model`, {
+    method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+    body: JSON.stringify({ provider: 'deepseek-official', model: 'deepseek-flash', reasoningEffort: 'auto' }),
+  })
+  assert.equal(res.status, 200)
+  last = calls.filter((c) => c.method === 'selectModel').at(-1).request
+  assert.deepEqual(last, { sessionId: 'sess-1', provider: 'deepseek-official', model: 'deepseek-flash' }, 'auto 不带档位')
+
+  // 存住等级：POST /api/channels/default 只 patch reasoningEffort，
+  // 不动固定默认的 provider/model
+  for (const effort of ['off', 'low', 'high', 'max', 'auto']) {
+    settingsUpdates.length = 0
+    res = await fetch(`${base}/api/channels/default`, {
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ reasoningEffort: effort }),
+    })
+    assert.equal(res.status, 200)
+    assert.deepEqual(settingsUpdates, [{ ns: 'agent-default-model', patch: { reasoningEffort: effort }, revision: 1 }])
+  }
+
+  // 模型目录把宿主声明的真实档位透传给 UI（UI 只在有档位时才让调）
+  res = await fetch(`${base}/api/models`, { headers: auth })
+  const modelsJson = await res.json()
+  assert.deepEqual(modelsJson.groups[0].models[0].reasoning.efforts.map((e) => e.id), ['off', 'low', 'high', 'max'])
+  assert.equal(modelsJson.groups[0].models[0].reasoning.defaultEffort, 'high')
+
+  // 渠道保存时模型档位 meta 写入 llm-pi-ai 设置（none->off 映射），
+  // 宿主 resolveModelInfo 据此声明可用档位
+  settingsUpdates.length = 0
+  res = await fetch(`${base}/api/channels`, {
+    method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      category: 'local', name: '本地测试', api: 'openai-completions',
+      baseURL: 'http://127.0.0.1:11434/v1',
+      models: [{ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash', reasoningEfforts: ['none', 'low', 'high', 'max'], defaultEffort: 'high' }],
+    }),
+  })
+  assert.equal(res.status, 200)
+  const chanUpdate = settingsUpdates.find((u) => u.ns === 'llm-pi-ai')
+  const chanCfg = Object.values(chanUpdate.patch.providers)[0]
+  assert.deepEqual(chanCfg.models[0].reasoningEfforts, { off: 'none', low: 'low', high: 'high', max: 'max' })
+
   // sessions
   res = await fetch(`${base}/api/sessions`, { headers: auth })
   const sessions = await res.json()
@@ -297,10 +379,10 @@ try {
     method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ on: true }),
   })
   assert.equal((await res.json()).proactive.on, true)
-  assert.equal(scheduledTasks.length, 3, '主动开启应创建早、中、晚三条任务')
+  assert.equal(scheduledTasks.length, 2, '主动开启默认创建中午、晚上两条任务')
   assert.deepEqual(
     scheduledTasks.map((task) => task.timing.daily.time),
-    ['08:30:00', '12:30:00', '20:30:00'],
+    ['12:30:00', '20:30:00'],
   )
   res = await fetch(`${base}/api/proactive`, {
     method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ on: false }),

@@ -5,6 +5,8 @@ import '../character/character.dart';
 import '../character/character_switch.dart';
 import '../memory/local_memory.dart';
 import '../picker/xi_picker.dart';
+import '../api/engine_status.dart';
+import '../api/xi_api.dart';
 import '../backup/import_export_ui.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
@@ -810,18 +812,33 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
             !kVoiceOptions.any((v) => v.$1 == _voiceId)
         ? _voiceCtl.text.trim()
         : _voiceId;
-    await CharacterStore.I.save();
+    final saved = await CharacterStore.I.save();
     // 当前角色保存后立刻应用，包括自定义音色标识（走自定义服务）
     if (CharacterStore.I.profile.id == ch.id) {
       await applyCharacterVoice(ch);
     }
-    if (mounted) {
-      if (widget.onSaved != null) {
-        setState(() => _busy = false);
-        widget.onSaved!();
-      } else {
-        Navigator.pop(context);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!saved) {
+      // 没落盘不假报、也不关页面，用户改的内容还在。
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('没存上，刚才的修改没生效，再试一次')));
+      return;
+    }
+    if (CharacterStore.I.profile.id == ch.id &&
+        EngineStatus.I.isConnected &&
+        XiApi.I.loggedIn) {
+      final pushed = await CharacterStore.I.applyToEngine(force: true);
+      if (!pushed && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('已存在本机，但这次没同步到引擎；下一条发送前会自动再同步')));
       }
+    }
+    if (!mounted) return;
+    if (widget.onSaved != null) {
+      widget.onSaved!();
+    } else {
+      Navigator.pop(context);
     }
   }
 

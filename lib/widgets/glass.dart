@@ -180,16 +180,21 @@ Future<T?> showGlassDialog<T>({
 }
 
 /// 玻璃底部弹层：顶部圆角 28、磨砂、深青遮罩、顶部拖动条。
+/// 默认不再用系统 9/16 屏高上限：附件菜单 6 行在大字号下正好被
+/// 这个上限挤出 0.5px 黄黑条。统一放宽到屏高 92%，内容超高时
+/// 由各弹层自己滚动（菜单类都已包 SingleChildScrollView）。
 Future<T?> showGlassSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
-  bool isScrollControlled = false,
+  bool isScrollControlled = true,
   bool useSafeArea = false,
 }) {
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
     useSafeArea: useSafeArea,
+    constraints: BoxConstraints(
+        maxWidth: 640, maxHeight: MediaQuery.sizeOf(context).height * 0.92),
     backgroundColor: Colors.transparent,
     elevation: 0,
     barrierColor: XiBrand.scrim,
@@ -501,16 +506,16 @@ class XiSwitch extends StatelessWidget {
         enabled: onChanged != null,
         label: label ?? '开关',
         child: SizedBox(
-      width: XiControl.switchWidth,
-      height: XiControl.switchHeight,
-      child: Transform.scale(
-        scale: XiControl.switchScale,
-        child: Switch(
-          value: value,
-          onChanged: onChanged,
-          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-      ),
-    ));
+          width: XiControl.switchWidth,
+          height: XiControl.switchHeight,
+          child: Transform.scale(
+            scale: XiControl.switchScale,
+            child: Switch(
+              value: value,
+              onChanged: onChanged,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ));
   }
 }

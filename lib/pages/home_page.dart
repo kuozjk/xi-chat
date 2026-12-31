@@ -240,7 +240,6 @@ class _TideNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     const items = [
       (Icons.chat_bubble_outline, Icons.chat_bubble, '消息'),
       (Icons.people_outline, Icons.people, '动态'),
@@ -818,7 +817,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                         borderRadius: BorderRadius.circular(24),
                         border: Border.all(color: xi.line, width: 0.7),
                       ),
-                      child: Text('切换',
+                      child: Text('切换角色',
                           style: TextStyle(
                               fontSize: 11,
                               color: xi.primary,
@@ -1032,12 +1031,15 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     } catch (_) {}
     if (!mounted || cid != CharacterStore.I.profile.id) return;
     try {
+      if (_connected) await _flushPendingDeletes(cid);
       final j = await _fetchMoments();
       if (!mounted || cid != CharacterStore.I.profile.id) return;
-      final items = _filterMoments((j['items'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList());
+      final items = await _withoutPending(
+          cid,
+          _filterMoments((j['items'] as List? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()));
       await MomentsCache.save(cid, items);
       if (!mounted) return;
       setState(() {
@@ -1054,7 +1056,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         setState(() {
           _loading = false;
           _stale = true; // 下面是本机缓存动态
-          _err = '$e';
+          _err = _humanErr(e);
         });
     }
   }
@@ -1065,10 +1067,12 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       try {
         final j = await _fetchMoments();
         if (!mounted) return;
-        final items = _filterMoments((j['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList());
+        final items = await _withoutPending(
+            CharacterStore.I.profile.id,
+            _filterMoments((j['items'] as List? ?? const [])
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()));
         await MomentsCache.save(CharacterStore.I.profile.id, items);
         if (!mounted) return;
         setState(() {
@@ -1085,7 +1089,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
           setState(() {
             _busy = false;
             _stale = true;
-            _err = '刷新动态失败：$e';
+            _err = '刷新动态失败：${_humanErr(e)}';
           });
         }
       }
@@ -1097,6 +1101,213 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   void _offlineHint() {
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('引擎还没连上，动态暂时发不了，连上再试')));
+  }
+
+  /// 报错说人话：原始异常（英文/地址/状态码）不直接甩给用户。
+  String _humanErr(Object e) {
+    final raw = e.toString().replaceFirst('Exception: ', '').trim();
+    final low = raw.toLowerCase();
+    if (low.contains('socket') ||
+        low.contains('timeout') ||
+        low.contains('connection') ||
+        low.contains('network') ||
+        low.contains('failed host') ||
+        low.contains('econnrefused')) {
+      return '连不上引擎，稍后再试';
+    }
+    final han = RegExp(r'[\u4e00-\u9fff]').allMatches(raw).length;
+    if (han >= 2 && raw.length <= 60) return raw;
+    return '引擎那边没处理好，稍后再试';
+  }
+
+  void _snack(String msg) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  /// 离线删掉的动态连上后补删引擎那份；没删成的继续藏着不复活。
+  Future<void> _flushPendingDeletes(String cid) async {
+    final pending = await MomentsCache.pendingDeletes(cid);
+    for (final id in pending) {
+      try {
+        await XiApi.I.momentDelete(id, characterId: cid);
+        await MomentsCache.setPendingDelete(cid, id, false);
+      } catch (_) {}
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _withoutPending(
+      String cid, List<Map<String, dynamic>> items) async {
+    final pending = await MomentsCache.pendingDeletes(cid);
+    if (pending.isEmpty) return items;
+    return items
+        .where((m) => !pending.contains((m['id'] ?? '').toString()))
+        .toList();
+  }
+
+  Future<void> _deleteMoment(Map<String, dynamic> m) async {
+    final text = (m['text'] ?? '').toString().trim();
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.delete_outline,
+        danger: true,
+        title: const Text('删掉这条动态？'),
+        content: Text(text.isEmpty
+            ? '删掉后找不回来，评论也一起没了。'
+            : '$text\n\n删掉后找不回来，评论也一起没了。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删掉')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final cid = CharacterStore.I.profile.id;
+    final id = (m['id'] ?? '').toString();
+    // 先在本机记待删并验落盘：离线删也不会重进复活。
+    final marked = await MomentsCache.setPendingDelete(cid, id, true);
+    if (!marked) {
+      _snack('没删成，再试一次');
+      return;
+    }
+    if (mounted) {
+      setState(() =>
+          _items = _items.where((e) => (e['id'] ?? '').toString() != id).toList());
+    }
+    if (_offline) {
+      _snack('已在本机删掉，连上引擎后会自动同步删除，不会再冒出来');
+      return;
+    }
+    try {
+      await XiApi.I.momentDelete(id, characterId: cid);
+      await MomentsCache.setPendingDelete(cid, id, false);
+      _snack('已删掉');
+    } catch (_) {
+      _snack('已在本机删掉，连上引擎后会自动同步删除，不会再冒出来');
+    }
+  }
+
+  Future<void> _editMoment(Map<String, dynamic> m) async {
+    if (_offline) {
+      _snack('引擎还没连上，动态暂时改不了，连上再试');
+      return;
+    }
+    final ctl = TextEditingController(text: (m['text'] ?? '').toString());
+    var error = '';
+    final res = await showGlassDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => XiDialog(
+          icon: Icons.edit_outlined,
+          title: const Text('改这条动态'),
+          content: TextField(
+            controller: ctl,
+            autofocus: true,
+            maxLines: 4,
+            maxLength: 500,
+            onChanged: (_) {
+              if (error.isNotEmpty) setLocal(() => error = '');
+            },
+            decoration: InputDecoration(
+                hintText: '说点什么…',
+                errorText: error.isEmpty ? null : error),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+            FilledButton(
+                onPressed: () {
+                  final v = ctl.text.trim();
+                  final hasAtts = (m['attachments'] as List?)?.isNotEmpty == true;
+                  if (v.isEmpty && !hasAtts) {
+                    setLocal(() => error = '动态不能改成空的');
+                    return;
+                  }
+                  Navigator.pop(ctx, v);
+                },
+                child: const Text('保存')),
+          ],
+        ),
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 500), ctl.dispose);
+    if (res == null || !mounted) return;
+    final cid = CharacterStore.I.profile.id;
+    try {
+      final j = await XiApi.I.momentEdit((m['id'] ?? '').toString(), res,
+          characterId: cid);
+      if (!mounted) return;
+      setState(() {
+        _items = [
+          for (final e in _items)
+            if ((e['id'] ?? '').toString() == (m['id'] ?? '').toString())
+              {...e, 'text': res, 'editedAt': j['editedAt']}
+            else
+              e,
+        ];
+      });
+      await MomentsCache.save(cid, _items);
+      _snack('改好了');
+    } catch (e) {
+      _snack('没改成：${_humanErr(e)}');
+    }
+  }
+
+  Future<void> _deleteComment(
+      Map<String, dynamic> m, Map<String, dynamic> c) async {
+    if (_offline) {
+      _snack('引擎还没连上，评论暂时删不了，连上再试');
+      return;
+    }
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.delete_outline,
+        danger: true,
+        title: const Text('删掉这条评论？'),
+        content: Text((c['text'] ?? '').toString()),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删掉')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final cid = CharacterStore.I.profile.id;
+    try {
+      final j = await XiApi.I.momentCommentDelete(
+        (m['id'] ?? '').toString(),
+        characterId: cid,
+        commentId: (c['id'] ?? '').toString(),
+        commentTime: (c['time'] as num?)?.toInt(),
+        commentText: (c['text'] ?? '').toString(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = [
+          for (final e in _items)
+            if ((e['id'] ?? '').toString() == (m['id'] ?? '').toString())
+              {...e, 'comments': j['comments'] ?? const []}
+            else
+              e,
+        ];
+      });
+      await MomentsCache.save(cid, _items);
+      _snack('评论已删掉');
+    } catch (e) {
+      _snack('没删成：${_humanErr(e)}');
+    }
   }
 
   Future<void> _newMoment() async {
@@ -1120,7 +1331,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没写成：$e')));
+            .showSnackBar(SnackBar(content: Text('没写成：${_humanErr(e)}')));
       }
     }
   }
@@ -1144,7 +1355,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没发成：$e')));
+            .showSnackBar(SnackBar(content: Text('没发成：${_humanErr(e)}')));
       }
     }
   }
@@ -1161,7 +1372,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没点上：$e')));
+            .showSnackBar(SnackBar(content: Text('没点上：${_humanErr(e)}')));
       }
     }
   }
@@ -1197,7 +1408,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没评论上：$e')));
+            .showSnackBar(SnackBar(content: Text('没评论上：${_humanErr(e)}')));
       }
     }
   }
@@ -1371,7 +1582,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                             fontSize: 14,
                                             color: xi.text)),
                                     const Spacer(),
-                                    Text(_ago(m['time']),
+                                    Text(
+                                        '${_ago(m['time'])}${m['editedAt'] != null ? ' · 已编辑' : ''}',
                                         style: TextStyle(
                                             fontSize: 11, color: xi.muted)),
                                   ],
@@ -1412,6 +1624,22 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                           size: 16),
                                       label: const Text('评论'),
                                     ),
+                                    const Spacer(),
+                                    if ((m['by'] ?? '') == 'me')
+                                      IconButton(
+                                        tooltip: '改这条动态',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => _editMoment(m),
+                                        icon: Icon(Icons.edit_outlined,
+                                            size: 18, color: xi.muted),
+                                      ),
+                                    IconButton(
+                                      tooltip: '删掉这条动态',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () => _deleteMoment(m),
+                                      icon: Icon(Icons.delete_outline,
+                                          size: 18, color: xi.muted),
+                                    ),
                                   ],
                                 ),
                                 for (final c
@@ -1419,12 +1647,33 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                         .whereType<Map>())
                                   Padding(
                                     padding: const EdgeInsets.only(top: 2),
-                                    child: Text(
-                                        '${c['by'] == 'xi' ? ch.name : (c['by'] == 'me' ? '我' : '你')}：${(c['text'] ?? '').toString()}',
-                                        style: TextStyle(
-                                            fontSize: 13,
-                                            height: 1.5,
-                                            color: xi.text)),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                              '${c['by'] == 'xi' ? ch.name : (c['by'] == 'me' ? '我' : '你')}：${(c['text'] ?? '').toString()}',
+                                              style: TextStyle(
+                                                  fontSize: 13,
+                                                  height: 1.5,
+                                                  color: xi.text)),
+                                        ),
+                                        IconButton(
+                                          tooltip: '删掉这条评论',
+                                          visualDensity:
+                                              VisualDensity.compact,
+                                          constraints: const BoxConstraints(
+                                              minWidth: 32, minHeight: 32),
+                                          padding: EdgeInsets.zero,
+                                          onPressed: () => _deleteComment(
+                                              m,
+                                              Map<String, dynamic>.from(c)),
+                                          icon: Icon(Icons.close_rounded,
+                                              size: 15, color: xi.muted),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                               ],
                             ),
@@ -1481,7 +1730,7 @@ class _MomentComposerState extends State<_MomentComposer> {
           base64Data: b64);
       if (mounted) setState(() => _atts.add(att));
     } catch (e) {
-      _hint('没加上：$e');
+      _hint('没加上，稍后再试');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1518,7 +1767,7 @@ class _MomentComposerState extends State<_MomentComposer> {
           base64Data: base64Encode(bytes));
       if (mounted) setState(() => _atts.add(att));
     } catch (e) {
-      _hint('语音没加上：$e');
+      _hint('语音没加上，稍后再试');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1755,42 +2004,45 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
             .map((e) => Map<String, dynamic>.from(e))
             .where((e) {
           final owner = (e['characterId'] ?? '').toString();
+          // 与记忆页/我们的日子同一口径：无归属旧记忆归主角色。
           return owner == cid ||
-              (owner.isEmpty && CharacterStore.I.isFirstCharacter);
+              (owner.isEmpty && CharacterStore.I.isMainCharacter);
         }).toList();
         final texts = local
             .map((e) => e.text.trim().replaceAll(RegExp(r'\s+'), ' '))
             .toSet();
-        count = local.length +
-            remote
-                .where((e) => texts.add((e['text'] ?? '')
-                    .toString()
-                    .trim()
-                    .replaceAll(RegExp(r'\s+'), ' ')))
-                .length;
+        final remoteNew = remote
+            .where((e) => texts.add((e['text'] ?? '')
+                .toString()
+                .trim()
+                .replaceAll(RegExp(r'\s+'), ' ')))
+            .toList();
+        count = local.length + remoteNew.length;
         OurDaysCache.save(cid, remote);
+        // 天数与我们的日子同一口径：去重后的回忆里最早那条。
         final ts = <int>[
-          ...localTs,
-          for (final e in remote) _memTs(e),
+          ...local.map((e) => e.createdAt),
+          for (final e in remoteNew) _memTs(e),
         ].where((t) => t > 0).toList();
         days = ts.isEmpty
             ? null
             : _togetherDays(ts.reduce((a, b) => a < b ? a : b));
       }
       setState(() {
-        // 离线/拉不到就清掉旧心情，不拿过期数据冒充此刻
+        // 离线/拉不到就清掉旧心情，不拿过期数据冒充此刻；
+        // 刷新失败不更新时间，不装刚刷新成功。
         _mood = mood;
         _memCount = count;
         _memRemoteKnown = memJ != null;
         _daysCount = days;
-        _updatedAt = DateTime.now();
+        if (memJ != null) _updatedAt = DateTime.now();
       });
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _mood = null;
-          _updatedAt = DateTime.now();
         });
+      }
     } finally {
       _refreshing = false;
     }
@@ -2057,7 +2309,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                               child: Icon(Icons.people_outline, size: 16)),
                           title: '全部角色',
                           subtitle:
-                              '主角色「${CharacterStore.I.mainCharacter.name}」，打开默认是他',
+                              '主角色「${CharacterStore.I.mainCharacter.name}」，打开默认是他；和消息页「切换角色」是同一页',
                           trailingText:
                               '${CharacterStore.I.characters.length} 个',
                           onTap: () => _open(const CharactersPage()),

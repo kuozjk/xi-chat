@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.os.Build
-import android.os.Environment
 import android.os.IBinder
 import java.io.BufferedReader
 import java.io.File
@@ -15,9 +14,8 @@ import java.io.FileOutputStream
 import java.io.InputStreamReader
 
 /**
- * 自带引擎（测试版，端口 3083）：首次从
- * /sdcard/Download/DSH-Go/xiaoxi-rootfs-arm64-v8a.tar.xz 解包到应用私有目录，
- * 之后用 proot 在应用里跑 DSH web。
+ * 自带引擎（端口 3083）：首次把运行环境包（用户选的或应用自带的）
+ * 解包到应用私有目录，之后用 proot 在应用里只跑引擎本体。
  */
 class EngineService : Service() {
     private var engine: Process? = null
@@ -86,8 +84,13 @@ class EngineService : Service() {
 
     private fun makeChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            val ch = NotificationChannel("xi-engine", "XiCore 运行环境", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+            val nm = getSystemService(NotificationManager::class.java)
+            // 旧渠道清掉，旧图标通知不残留（见 MainActivity 通知处说明）
+            for (old in listOf("xi-engine", "xi-engine-v2")) {
+                try { nm.deleteNotificationChannel(old) } catch (_: Exception) {}
+            }
+            val ch = NotificationChannel("xi-engine-v3", "XiCore 运行环境", NotificationManager.IMPORTANCE_LOW)
+            nm.createNotificationChannel(ch)
         }
     }
 
@@ -96,12 +99,12 @@ class EngineService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "xi-engine")
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "xi-engine-v3")
         else Notification.Builder(this)
         return b.setContentTitle("XiCore")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_tide_x)
-            .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stat_tide_x))
+            .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_tide_x_foreground))
             .setColor(0xFF2F9BE8.toInt())
             .setContentIntent(pi)
             .setOngoing(true)
@@ -348,7 +351,8 @@ class EngineService : Service() {
             shm.mkdirs()
             val empty = File(rootfs, "var/lib/dsh-app/empty")
             empty.mkdirs()
-            val cmd = "cd /root && /bin/mkdir -p /run/sshd /var/empty /tmp && ([ -f /root/workspace/apk-share/serve.py ] && python3 /root/workspace/apk-share/serve.py >>/tmp/apk-share.log 2>&1 &) ; (/usr/bin/env LD_LIBRARY_PATH=/usr/lib/aarch64-linux-gnu:/usr/lib:/lib /usr/sbin/sshd -D -p 2222 -E /tmp/xi-sshd.log >/tmp/xi-sshd.out 2>&1 &) && (python3 /root/workspace/breeze-voice/server.py >/sdcard/Download/DSH-Go/xi-breeze.log 2>&1 &) && exec /usr/local/bin/dsh web " +
+            // 只启动引擎本体：不带 SSH、文件分享、个人语音服务等个人残留
+            val cmd = "cd /root && /bin/mkdir -p /tmp && exec /usr/local/bin/dsh web " +
                 "--patch /etc/dsh-app/dsh-web.patch.yml " +
                 "--patch /opt/dsh-app/speech.patch.yml " +
                 "--patch /opt/dsh-app/auth/auth.patch.yml " +

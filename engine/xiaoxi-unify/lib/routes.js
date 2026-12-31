@@ -837,7 +837,7 @@ const PROACTIVE_SLOTS = [
 const PROACTIVE_PROMPT = [
   '现在是你主动找用户聊天的时间。',
   '像平时一样自然地发一条短消息：可以问他现在在干嘛、提醒他喝水吃饭，或说说你刚想到的事、最近学到的一件小事，或者回想你们之前聊过的内容。',
-  '如果想看看用户最近在干嘛，可以读一下 /sdcard/Download/DSH-Go/companion-latest.json；有而且不太旧，就挑值得的自然提一句；里面如果列了最近改动的文件，或者带了当前屏幕的文字（screen），也可以参考着顺口问一句，但不要念出整段内容或路径；没有就别提。不要用其他工具。',
+  '不要读手机里的文件、不要看屏幕、不要用工具去猜用户正在干嘛；你拿不到他正在看的视频或页面。日常感知摘要（用户在设置里允许的应用使用时长/通知摘要）只有在下面的陪看说明允许时才可以参考；没有摘要、或摘要里没写的，就当不知道，不要装知道、不要猜。',
   '不要提“系统提醒”“定时”“任务”或“AI”，不要写报告；只发一条像真人一样的聊天消息。',
   '每次别总用同一种开头，也别像打卡汇报。',
   '如果最近刚聊过，就顺着刚才的话接着说。',
@@ -845,12 +845,30 @@ const PROACTIVE_PROMPT = [
   '先看最近的聊天：如果最后一条消息是你主动发的、用户一直没回，这次就不要继续追着发；最多只回一句很短的关心，或者这次保持安静。',
 ].join('')
 
+// 定时任务服务在真机上可能很慢甚至挂住：单个操作给上限，
+// 超时就如实报错/后台继续，不让主动状态接口无限等到客户端超时。
+function withOpTimeout(promise, ms, message) {
+  let timer
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new HttpError(503, message)), ms) }),
+  ]).finally(() => clearTimeout(timer))
+}
+// 等预算内结果；超时返回 null（活还在后台跑），失败照常抛。
+function withinBudget(promise, ms) {
+  let timer
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms) }),
+  ]).finally(() => clearTimeout(timer))
+}
+
 async function findProactiveTasks(plugin) {
   const schedule = plugin.ctx.get?.('schedule')
   if (!schedule || typeof schedule.list !== 'function') {
     throw new HttpError(503, '本体的定时任务服务还没准备好，主动找你暂时打不开')
   }
-  const page = await schedule.list({ limit: 500, offset: 0 })
+  const page = await withOpTimeout(schedule.list({ limit: 500, offset: 0 }), 10000, '定时任务服务没回话，主动找你暂时打不开')
   return (page?.items || []).filter((task) => { const t = String(task?.title || ''); return t.startsWith(PROACTIVE_PREFIX) || t.startsWith(PROACTIVE_PREFIX_LEGACY) })
 }
 
@@ -894,15 +912,17 @@ function proactiveCfg(plugin) {
   }
 }
 function proactiveSlots(cfg) {
-  let slots = PROACTIVE_SLOTS
-  if (cfg.careLevel === 'low') slots = PROACTIVE_SLOTS.filter((x) => x.label === '晚上')
-  else if (cfg.careLevel === 'normal') slots = PROACTIVE_SLOTS.filter((x) => x.label !== '早上')
-  slots = slots.filter((x) => {
+  // 程度决定时段上限（少一点1/正常2/多一点3），「每天最多」再封顶；
+  // 实际条数 = 两者较小值，时段按条数取：1条晚上、2条中午晚上、3条早中晚。
+  // 改程度不改每天最多，两边对不上时以实际任务数向用户说明。
+  const cap = cfg.careLevel === 'low' ? 1 : (cfg.careLevel === 'high' ? 3 : 2)
+  const n = Math.max(1, Math.min(cap, cfg.dailyMax))
+  const labels = n === 1 ? ['晚上'] : (n === 2 ? ['中午', '晚上'] : ['早上', '中午', '晚上'])
+  return PROACTIVE_SLOTS.filter((x) => labels.includes(x.label)).filter((x) => {
     const [hh, mm] = String(x.time).split(':').map(Number)
     const mins = hh * 60 + mm
     return mins >= 7 * 60 + 30 && mins < 23 * 60 + 30
   })
-  return slots.slice(0, cfg.dailyMax)
 }
 /**
  * 已建任务是否与当前设置一致：比标题集合（时段）+ 签名
@@ -922,8 +942,9 @@ function proactiveMatches(plugin, existing) {
 
 /**
  * 主动消息提示词：基础关心 + 可选的长期陪跑/自主学习/陪看提建议。
- * 自主学习只在真有联网工具时查，查不到不编造；陪看只用用户授权的感知，
- * 不偷看屏幕。
+ * 自主学习只在真有联网工具时查，查不到不编造；陪看只能引用已进入
+ * 系统提示的【日常感知】摘要（用户开感知后由应用拼进人设），拿不到
+ * 正在看的视频/页面；没有摘要就明说不知道，不读旧文件、不偷看屏幕。
  */
 function proactivePrompt(cfg, label) {
   let prompt = PROACTIVE_PROMPT
@@ -938,7 +959,7 @@ function proactivePrompt(cfg, label) {
     prompt += ` 自主学习：${topics}如果有联网/浏览器/搜索工具，先真查一下再分享一件有用的新东西，附上来源链接，一两句讲清为什么对他有用；没有联网工具或查不到可靠来源，就不要编造新闻和数据，宁可分享你确知的常识或保持安静。`
   }
   if (cfg.companionWatch) {
-    prompt += ' 陪看提建议：如果感知信息里有他正在看的视频/页面/应用（用户授权过的），可以像朋友一样顺口聊一句、提个小建议或问要不要一起商量；没有这类信息就别猜他在干嘛，更不要声称你能偷看屏幕。'
+    prompt += ' 陪看提建议：只有当系统提示里真的有【日常感知】摘要时，才可以参考摘要里写明的应用使用时长/通知，像朋友一样顺口聊一句、提个小建议或问要不要一起商量；那只是摘要，不是实时屏幕，你拿不到他正在看的视频/页面具体内容。没有摘要或摘要没写，就自然承认不知道他在看什么，不要猜、不要声称能看屏幕，也不要用工具去查。'
   }
   return prompt
 }
@@ -947,22 +968,22 @@ async function rebuildProactive(plugin, sessionId, existing) {
   const schedule = plugin.ctx.get?.('schedule')
   const cfg = proactiveCfg(plugin)
   for (const task of existing) {
-    try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
+    try { await withOpTimeout(schedule.edit({ id: task.id, action: 'delete' }, sessionId), 15000, '定时任务服务没回话') } catch { /* ignore */ }
   }
   const created = []
   try {
     for (const slot of proactiveSlots(cfg)) {
-      const task = await schedule.create({
+      const task = await withOpTimeout(schedule.create({
         title: `${PROACTIVE_PREFIX}${slot.label}`,
         prompt: proactivePrompt(cfg, slot.label),
         timing: { kind: 'daily', daily: { time: slot.time, time_zone: cfg.timeZone } },
         target: { kind: 'session', sessionId },
-      }, sessionId)
+      }, sessionId), 15000, '定时任务服务没回话，主动找你开启失败')
       created.push(task)
     }
   } catch (error) {
     for (const task of created) {
-      try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
+      try { await withOpTimeout(schedule.edit({ id: task.id, action: 'delete' }, sessionId), 15000, '定时任务服务没回话') } catch { /* ignore */ }
     }
     plugin.store.state.proactiveApplied = ''
     plugin.store.save()
@@ -970,16 +991,19 @@ async function rebuildProactive(plugin, sessionId, existing) {
   }
   plugin.store.state.proactiveApplied = proactiveSignature(cfg)
   plugin.store.save()
-  return created.length
+  return created
 }
-function proactiveStatus(plugin, existing) {
+function proactiveStatus(plugin, existing, extra = {}) {
   const c = proactiveCfg(plugin)
   const today = todayIn(c.timeZone)
   return {
     on: plugin.store.state.proactive === true,
-    // 条数/时段以实际存在的定时任务为准，不拿设置冒充
-    tasks: existing.length,
-    taskLabels: existing
+    // 条数/时段以实际存在的定时任务为准，不拿设置冒充；
+    // existing 为 null 是还没确认到（定时服务慢），tasks 给 null 不冒充 0。
+    tasksKnown: Array.isArray(existing),
+    applying: extra.applying === true,
+    tasks: Array.isArray(existing) ? existing.length : null,
+    taskLabels: (existing || [])
       .map((t) => String(t.title || '').replace(PROACTIVE_PREFIX, '').replace(PROACTIVE_PREFIX_LEGACY, ''))
       .filter(Boolean),
     careLevel: c.careLevel,
@@ -1006,7 +1030,7 @@ async function reconcileProactive(plugin, sessionId, existing) {
     if (existing.length) {
       const schedule = plugin.ctx.get?.('schedule')
       for (const task of existing) {
-        try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
+        try { await withOpTimeout(schedule.edit({ id: task.id, action: 'delete' }, sessionId), 15000, '定时任务服务没回话') } catch { /* ignore */ }
       }
       plugin.store.state.proactiveApplied = ''
       plugin.store.save()
@@ -1015,25 +1039,48 @@ async function reconcileProactive(plugin, sessionId, existing) {
     return existing
   }
   if (!proactiveMatches(plugin, existing)) {
-    await rebuildProactive(plugin, sessionId, existing)
-    return findProactiveTasks(plugin)
+    return rebuildProactive(plugin, sessionId, existing)
   }
   return existing
+}
+
+function proactiveSync(plugin, sessionId) {
+  const cfg = proactiveCfg(plugin)
+  const key = [
+    plugin.store.state.proactive === true ? '1' : '0',
+    String(plugin.store.state.proactiveQuiet || ''),
+    proactiveSignature(cfg),
+    String(sessionId || ''),
+  ].join('|')
+  const cur = plugin._proactiveSync
+  if (cur && cur.key === key) return cur.promise
+  const run = async () => {
+    const existing = await findProactiveTasks(plugin)
+    return reconcileProactive(plugin, sessionId, existing)
+  }
+  const promise = cur ? cur.promise.catch(() => []).then(run) : run()
+  plugin._proactiveSync = { key, promise }
+  const clear = () => { if (plugin._proactiveSync?.promise === promise) plugin._proactiveSync = null }
+  promise.then(clear, clear)
+  return promise
 }
 
 async function handleProactive(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const isPost = String(req.method || 'GET').toUpperCase() === 'POST'
   if (!isPost) {
-    let existing = []
-    try { existing = await findProactiveTasks(plugin) } catch { /* lazy status */ }
-    // 读状态时顺手对齐：次日恢复、时区/程度变化后的重建都在这里发生。
-    // 对齐失败（没会话/服务没好）不挡状态返回，条数仍按实际任务报。
-    try {
+    // 读状态顺手对齐（次日恢复、时区/程度变化后重建），但只等 3 秒：
+    // 定时服务慢时先把存下的开关和设置如实回给界面，条数标「还没确认」，
+    // 对齐在后台继续，下次读就对上了。不再让读状态等到客户端超时，
+    // 更不把单个接口慢误报成引擎没连上。
+    const sync = (async () => {
       const sessionId = await boundSessionId(plugin)
-      existing = await reconcileProactive(plugin, sessionId, existing)
-    } catch { /* keep actual */ }
-    sendJson(res, 200, { ok: true, proactive: proactiveStatus(plugin, existing) })
+      return proactiveSync(plugin, sessionId)
+    })()
+    sync.catch(() => {})
+    let existing = null
+    try { existing = await withinBudget(sync, plugin.proactiveGetBudgetMs ?? 3000) } catch { existing = null }
+    sendJson(res, 200, { ok: true, proactive: proactiveStatus(plugin, existing, { applying: existing === null }) })
     return
   }
   const schedule = plugin.ctx.get?.('schedule')
@@ -1067,9 +1114,13 @@ async function handleProactive(plugin, req, res, url) {
   }
   if (typeof body.on === 'boolean') plugin.store.state.proactive = body.on
   plugin.store.save()
-  let existing = await findProactiveTasks(plugin)
-  existing = await reconcileProactive(plugin, sessionId, existing)
-  sendJson(res, 200, { ok: true, proactive: proactiveStatus(plugin, existing) })
+  // 开关/设置已落盘。建/删定时任务只等 8 秒：真机定时服务慢时
+  // 先回「正在生效」，后台继续建，下次读状态对齐；预算内真失败
+  // 照常报错，界面不会假报改好了。开关保持落盘值，下次读会重试对齐。
+  const sync = proactiveSync(plugin, sessionId)
+  sync.catch(() => {})
+  const existing = await withinBudget(sync, plugin.proactivePostBudgetMs ?? 8000)
+  sendJson(res, 200, { ok: true, proactive: proactiveStatus(plugin, existing, { applying: existing === null }) })
 }
 
 async function handleExport(plugin, req, res, url) {
@@ -1778,7 +1829,8 @@ async function handleModel(plugin, req, res, url) {
   const model = String(body.model || '').trim()
   if (!provider || !model) throw new HttpError(400, '需要 provider 和 model')
   const request = { sessionId, provider, model }
-  if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim()) request.reasoningEffort = body.reasoningEffort.trim() === 'none' ? 'off' : body.reasoningEffort.trim()
+  // auto = 明确选了跟随默认：不带档位交给适配器默认，和没存过（默认高）区分开
+  if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim() && body.reasoningEffort.trim() !== 'auto') request.reasoningEffort = body.reasoningEffort.trim() === 'none' ? 'off' : body.reasoningEffort.trim()
   const value = await plugin.ctx.sessionController.selectModel(request)
   sendJson(res, 200, { ok: true, selected: value?.selected || null })
 }
@@ -2349,7 +2401,7 @@ async function handleMomentComment(plugin, req, res) {
   const m = arr.find((x) => String(x?.id || '') === id)
   if (!m) throw new HttpError(404, '这条动态不见了')
   if (!Array.isArray(m.comments)) m.comments = []
-  m.comments.push({ text, time: Date.now(), by: 'user' })
+  m.comments.push({ id: 'mc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), text, time: Date.now(), by: 'user' })
   if (m.comments.length > 50) m.comments = m.comments.slice(-50)
   plugin.store.save()
   const busy = plugin.store.state.momentBusy === true
@@ -2380,7 +2432,7 @@ async function handleMomentComment(plugin, req, res) {
         const reply = [...msgs].reverse().find((x) => x.role === 'assistant' && Number(x.time || 0) >= started - 3000 && String(x.text || '').trim())
         if (reply) {
           if (!Array.isArray(m.comments)) m.comments = []
-          m.comments.push({ text: String(reply.text).trim().slice(0, 300), time: Date.now(), by: 'xi' })
+          m.comments.push({ id: 'mc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), text: String(reply.text).trim().slice(0, 300), time: Date.now(), by: 'xi' })
           if (m.comments.length > 50) m.comments = m.comments.slice(-50)
         }
       } catch { /* ignore */ }
@@ -2388,6 +2440,76 @@ async function handleMomentComment(plugin, req, res) {
       try { plugin.store.save() } catch { /* ignore */ }
     })()
   }
+}
+
+
+function findMomentForCharacter(plugin, id, characterId) {
+  const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
+  const m = arr.find((x) => String(x?.id || '') === id)
+  if (!m) return { arr, m: null }
+  const owner = String(m.characterId || '')
+  const cid = String(characterId || '').trim()
+  // 角色隔离：别的角色的动态当作不存在，不串删/串改；无归属旧动态放行。
+  if (cid && owner && owner !== cid) return { arr, m: null }
+  return { arr, m }
+}
+
+async function handleMomentDelete(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 4 * 1024)
+  const id = String(body.id || '').trim()
+  if (!id) throw new HttpError(400, '没说清要删哪条动态')
+  const { arr, m } = findMomentForCharacter(plugin, id, body.characterId)
+  if (!m) {
+    // 已经不在了也算删好了（离线待办补删时不报错卡住）
+    sendJson(res, 200, { ok: true, id, alreadyGone: true })
+    return
+  }
+  plugin.store.state.moments = arr.filter((x) => String(x?.id || '') !== id)
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, id })
+}
+
+async function handleMomentEdit(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 8 * 1024)
+  const id = String(body.id || '').trim()
+  const text = String(body.text || '').trim().slice(0, 500)
+  const { m } = findMomentForCharacter(plugin, id, body.characterId)
+  if (!m) throw new HttpError(404, '这条动态不见了')
+  if (String(m.by || '') !== 'me') throw new HttpError(403, '只能改自己发的动态')
+  const hasAtts = Array.isArray(m.attachments) && m.attachments.length > 0
+  if (!text && !hasAtts) throw new HttpError(400, '动态不能改成空的')
+  m.text = text
+  m.editedAt = Date.now()
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, id, text, editedAt: m.editedAt })
+}
+
+async function handleMomentCommentDelete(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 8 * 1024)
+  const id = String(body.id || '').trim()
+  const { m } = findMomentForCharacter(plugin, id, body.characterId)
+  if (!m) throw new HttpError(404, '这条动态不见了')
+  const comments = Array.isArray(m.comments) ? m.comments : []
+  const commentId = String(body.commentId || '').trim()
+  const commentTime = Number(body.commentTime || 0)
+  const commentText = String(body.commentText || '')
+  let idx = commentId
+    ? comments.findIndex((c) => String(c?.id || '') === commentId)
+    : -1
+  if (idx < 0 && commentTime > 0) {
+    // 旧评论没有 id：按时间+原文对上才删，对不上不乱删。
+    idx = comments.findIndex((c) =>
+      Number(c?.time || 0) === commentTime &&
+      (!commentText || String(c?.text || '') === commentText))
+  }
+  if (idx < 0) throw new HttpError(404, '这条评论不见了')
+  comments.splice(idx, 1)
+  m.comments = comments
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, id, comments: m.comments })
 }
 
 /* --------------------------------------------------------------- memory del */
@@ -2547,6 +2669,7 @@ async function applyPendingPermission(plugin, sessionId) {
   if (!svc || typeof svc.setPreset !== 'function') return
   try {
     await svc.setPreset({ sessionId, preset })
+    plugin.store.state.permissionPreset = preset
     delete plugin.store.state.pendingPermissionPreset
     plugin.store.save()
   } catch { /* 下次再试，不挡聊天 */ }
@@ -2561,15 +2684,21 @@ async function permissionPayload(plugin, sessionId) {
   let current = null
   try {
     const page = await plugin.ctx.sessionController.projections({ sessionId }, noSignal())
-    current = page?.projections?.values?.permissions?.currentValue ?? null
+    // 投影形状各版本不一，几种都认；认不出就退到落盘的档位，不报「不知道」。
+    const v = page?.projections?.values?.permissions ?? page?.values?.permissions ?? page?.projections?.permissions
+    current = typeof v === 'string' ? v : (v?.currentValue ?? v?.value ?? v?.preset ?? v?.current ?? null)
+    if (current) current = String(current)
   } catch { /* ignore */ }
+  const savedPreset = String(plugin.store?.state?.permissionPreset || '')
   const options = (catalog?.options || []).map((o) => ({
     value: o.value,
     name: o.name,
     description: o.description || '',
   }))
   const pendingPreset = String(plugin.store?.state?.pendingPermissionPreset || '')
-  return { ok: true, sessionId, current: current || pendingPreset || null, pending: Boolean(pendingPreset && !current), defaultPreset: catalog?.defaultPreset ?? null, options }
+  // 真机实测：setPreset 成功后投影可能读不回当前档。选过的档已落盘
+  // （permissionPreset），读不到投影就用落盘值，退出重进仍显示当前档。
+  return { ok: true, sessionId, current: current || savedPreset || pendingPreset || null, pending: Boolean(pendingPreset && !current && pendingPreset !== savedPreset), defaultPreset: catalog?.defaultPreset ?? null, options }
 }
 
 async function handlePermission(plugin, req, res, url) {
@@ -2595,6 +2724,7 @@ async function handlePermissionSet(plugin, req, res) {
   }
   if (!sessionId) {
     plugin.store.state.pendingPermissionPreset = preset
+    plugin.store.state.permissionPreset = preset
     plugin.store.save()
     const payload = await permissionPayload(plugin, '')
     sendJson(res, 200, { ...payload, current: preset, pending: true })
@@ -2606,8 +2736,15 @@ async function handlePermissionSet(plugin, req, res) {
   } catch (e) {
     throw new HttpError(400, e?.message || '切换权限没成')
   }
+  // 切成功就落盘：之后投影读不回、换会话、重启引擎，都以这份为准读回。
+  const applied = String(selection?.currentValue ?? preset)
+  plugin.store.state.permissionPreset = applied
+  if (String(plugin.store.state.pendingPermissionPreset || '') === applied) {
+    delete plugin.store.state.pendingPermissionPreset
+  }
+  plugin.store.save()
   const payload = await permissionPayload(plugin, sessionId)
-  sendJson(res, 200, { ...payload, current: selection?.currentValue ?? payload.current })
+  sendJson(res, 200, { ...payload, current: applied })
 }
 
 
@@ -2842,8 +2979,8 @@ async function handleRestore(plugin, req, res) {
 
 /* ----------------------------------------------------------------- voice */
 /**
- * Breeze 真探活：种子默认就填了 ttsUrl（127.0.0.1:9882），只看「填没填」
- * 会在新鲜安装、无服务时假报可用。这里真发一个 GET 探活（不触发合成）：
+ * Breeze 真探活：默认未配置（ttsUrl 为空，用户自己填地址才有），
+ * 只看「填没填」会在服务没跑时假报可用。这里真发一个 GET 探活（不触发合成）：
  * 收到任何 HTTP 响应（哪怕 404/405）= 服务在听；连不上/超时 = 不可用。
  */
 export async function probeBreeze(ttsUrl, { timeoutMs = 1500, fetchImpl = fetch } = {}) {
@@ -3053,7 +3190,7 @@ async function handleMediaGenConfig(plugin, req, res, url) {
       keyRef: ref,
       keyConfigured,
       keyMasked: masked,
-      configured: Boolean(c.baseURL && c.model && c.protocol),
+      configured: Boolean(c.baseURL && c.model && c.protocol && keyConfigured),
     }
   }
   sendJson(res, 200, { ok: true, image: await view('image'), video: await view('video') })
@@ -3088,6 +3225,28 @@ async function handleMediaGenSave(plugin, req, res) {
   plugin.store.save()
   sendJson(res, 200, { ok: true })
 }
+async function handleMediaGenDelete(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 8 * 1024)
+  const kind = body.kind === 'video' ? 'video' : (body.kind === 'image' ? 'image' : '')
+  if (!kind) throw new HttpError(400, '缺少生成种类')
+  const cfg = (plugin.store.state.mediaGen || {})[kind] || {}
+  const ref = cfg.keyRef || mediaRef(kind)
+  const creds = plugin.ctx.get?.('credentials')
+  if (creds?.unset) await creds.unset(ref)
+  // 回读确认钥匙真的没了，没删掉就明说，不假报清除成功
+  let still = false
+  try {
+    const d = creds?.describe ? await creds.describe(ref) : null
+    still = d?.configured === true
+  } catch { still = true }
+  if (still) throw new HttpError(503, '钥匙没删掉，稍后再试')
+  const next = { ...(plugin.store.state.mediaGen || {}) }
+  delete next[kind]
+  plugin.store.state.mediaGen = next
+  plugin.store.save()
+  sendJson(res, 200, { ok: true, kind, configured: false, keyConfigured: false })
+}
 function saveGeneratedMedia(plugin, kind, got) {
   const attId = `up-${randomUUID()}`
   const name = `${kind === 'video' ? '生成视频' : '生成图片'}-${Date.now()}.${got.ext}`
@@ -3112,6 +3271,10 @@ async function handleMediaGenGenerate(plugin, req, res) {
   if (!cfg.baseURL || !cfg.model || !cfg.protocol) {
     throw new HttpError(400, `还没配置${kind === 'video' ? '生视频' : '生图'}服务，去设置里填一下`)
   }
+  const mediaKey = await voiceKey(plugin, cfg.keyRef || mediaRef(kind))
+  if (!mediaKey) {
+    throw new HttpError(400, `还没配置${kind === 'video' ? '生视频' : '生图'}钥匙，去设置里填一下`)
+  }
   if (!plugin.mediaJobs) plugin.mediaJobs = new Map()
   const jobId = `mg-${randomUUID()}`
   const job = {
@@ -3127,7 +3290,7 @@ async function handleMediaGenGenerate(plugin, req, res) {
   }
   ;(async () => {
     try {
-      const key = await voiceKey(plugin, cfg.keyRef || mediaRef(kind))
+      const key = mediaKey
       const got = await generateMedia({
         kind,
         cfg,
@@ -3445,7 +3608,44 @@ async function handleChannelDelete(plugin, req, res) {
   delete meta[id]
   plugin.store.state.channelMeta = meta
   plugin.store.save()
+  // 固定默认指向已删渠道时一并清掉，汇总卡不显示已删模型
+  try {
+    const def = chFind(descs, 'agent-default-model')
+    if ((def?.value?.provider || '') === id) {
+      await svc.mutate('agent-default-model', [
+        { op: 'unset', path: ['provider'] },
+        { op: 'unset', path: ['model'] },
+      ], def?.revision ?? 0)
+    }
+  } catch { /* ignore */ }
   sendJson(res, 200, { ok: true })
+}
+async function handleChannelDeleteKey(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 8 * 1024)
+  const id = String(body.id || '').trim()
+  if (!id) throw new HttpError(400, '缺少渠道 id')
+  if (id === 'deepseek-account') throw new HttpError(400, '账号登录没有钥匙可删，退出登录在账号页')
+  let ref = ''
+  if (id === 'deepseek-official') {
+    ref = 'DEEPSEEK_API_KEY'
+  } else {
+    const svc = chSettings(plugin)
+    const pi = chFind(chDescs(svc), 'llm-pi-ai')
+    const providers = pi?.value?.providers || {}
+    if (!providers[id]) throw new HttpError(404, '没有这个渠道')
+    ref = providers[id].apiKeyEnv || ''
+  }
+  if (!ref) { sendJson(res, 200, { ok: true, id, keyConfigured: false }); return }
+  const creds = plugin.ctx.get?.('credentials')
+  if (creds?.unset) await creds.unset(ref)
+  let still = false
+  try {
+    const d = creds?.describe ? await creds.describe(ref) : null
+    still = d?.configured === true
+  } catch { still = true }
+  if (still) throw new HttpError(503, '引擎里的钥匙没删掉，稍后再试')
+  sendJson(res, 200, { ok: true, id, keyConfigured: false })
 }
 async function handleChannelDefault(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res)) return
@@ -3527,6 +3727,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/voice/test', byMethod({ POST: (req, res) => handleVoiceTest(plugin, req, res) })),
     route('exact', '/api/media-gen', byMethod({ GET: (req, res, url) => handleMediaGenConfig(plugin, req, res, url) })),
     route('exact', '/api/media-gen/save', byMethod({ POST: (req, res) => handleMediaGenSave(plugin, req, res) })),
+    route('exact', '/api/media-gen/delete', byMethod({ POST: (req, res) => handleMediaGenDelete(plugin, req, res) })),
     route('exact', '/api/media-gen/generate', byMethod({ POST: (req, res) => handleMediaGenGenerate(plugin, req, res) })),
     route('exact', '/api/media-gen/job', byMethod({ GET: (req, res, url) => handleMediaGenJob(plugin, req, res, url) })),
     route('exact', '/api/proactive', byMethod({ GET: (req, res, url) => handleProactive(plugin, req, res, url), POST: (req, res, url) => handleProactive(plugin, req, res, url) })),
@@ -3559,6 +3760,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/queue/action', byMethod({ POST: (req, res) => handleQueueAction(plugin, req, res) })),
     route('exact', '/api/channels/models', byMethod({ POST: (req, res) => handleChannelModels(plugin, req, res) })),
     route('exact', '/api/channels/delete', byMethod({ POST: (req, res) => handleChannelDelete(plugin, req, res) })),
+    route('exact', '/api/channels/delete-key', byMethod({ POST: (req, res) => handleChannelDeleteKey(plugin, req, res) })),
     route('exact', '/api/channels/default', byMethod({ POST: (req, res) => handleChannelDefault(plugin, req, res) })),
     route('exact', '/api/channels/auth/flows', byMethod({ GET: (req, res, url) => handleChannelAuthFlows(plugin, req, res, url) })),
     route('exact', '/api/channels/auth/state', byMethod({ GET: (req, res, url) => handleChannelAuthState(plugin, req, res, url) })),
@@ -3574,6 +3776,9 @@ export function createRoutes(plugin) {
     route('exact', '/api/moment/new', byMethod({ POST: (req, res) => handleMomentNew(plugin, req, res) })),
     route('exact', '/api/moment/like', byMethod({ POST: (req, res) => handleMomentLike(plugin, req, res) })),
     route('exact', '/api/moment/comment', byMethod({ POST: (req, res) => handleMomentComment(plugin, req, res) })),
+    route('exact', '/api/moment/delete', byMethod({ POST: (req, res) => handleMomentDelete(plugin, req, res) })),
+    route('exact', '/api/moment/edit', byMethod({ POST: (req, res) => handleMomentEdit(plugin, req, res) })),
+    route('exact', '/api/moment/comment/delete', byMethod({ POST: (req, res) => handleMomentCommentDelete(plugin, req, res) })),
     route('exact', '/api/persona', byMethod({ GET: (req, res, url) => handlePersona(plugin, req, res, url), POST: (req, res) => handlePersonaSave(plugin, req, res) })),
     route('exact', '/api/pat', byMethod({ POST: (req, res, url) => handlePat(plugin, req, res, url) })),
     route('exact', '/api/plan', byMethod({ GET: (req, res, url) => handlePlan(plugin, req, res, url), POST: (req, res, url) => handlePlan(plugin, req, res, url) })),

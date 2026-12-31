@@ -451,98 +451,106 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (ctx) => Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
-        decoration: BoxDecoration(
-          color: xi.surface,
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: xi.line),
-        ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                  color: xi.line, borderRadius: BorderRadius.circular(999))),
-          const SizedBox(height: 16),
-          Row(children: [
-            _avatar(xi, p, 56),
-            const SizedBox(width: XiSpace.md),
-            Expanded(
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(_title(p),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
-                          color: xi.text)),
-                  const SizedBox(height: 4),
-                  Wrap(spacing: 6, runSpacing: 6, children: [
-                    TideCapsuleTag(_categoryOf(p), small: true),
-                    if (p['official'] == true)
-                      const TideCapsuleTag('官方', small: true, filled: true),
-                    for (final t in _tags(p)) TideCapsuleTag(t, small: true),
-                  ]),
-                ])),
-          ]),
-          if ((p['description'] ?? '').toString().isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Align(
-                alignment: Alignment.centerLeft,
-                child: Text((p['description']).toString(),
-                    style: TextStyle(
-                        fontSize: XiType.body, height: 1.45, color: xi.text))),
-          ],
-          const SizedBox(height: 14),
-          for (final (k, v) in rows)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: Row(children: [
-                SizedBox(
-                    width: 52,
-                    child: Text(k,
-                        style: TextStyle(
-                            fontSize: XiType.caption, color: xi.muted))),
-                Expanded(
-                    child: Text(v,
-                        style: TextStyle(
-                            fontSize: XiType.bodySmall, color: xi.text))),
-              ]),
-            ),
-          if (!installed) ...[
-            const SizedBox(height: 8),
-            Align(
-                alignment: Alignment.centerLeft,
-                child: Text('装前会自动备份，崩了会回滚。只装你信得过的插件。',
-                    style:
-                        TextStyle(fontSize: XiType.caption, color: xi.muted))),
-          ],
-          const SizedBox(height: 16),
-          Row(children: [
-            Expanded(
-                child: TidePillButton(
-                    label: '知道了',
-                    primary: false,
-                    onTap: () => Navigator.pop(ctx))),
-            if (!installed) ...[
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.92),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 18),
+          decoration: BoxDecoration(
+            color: xi.surface,
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: xi.line),
+          ),
+          child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                    color: xi.line, borderRadius: BorderRadius.circular(999))),
+            const SizedBox(height: 16),
+            Row(children: [
+              _avatar(xi, p, 56),
               const SizedBox(width: XiSpace.md),
               Expanded(
-                  child: TidePillButton(
-                label: _online ? '一键安装' : '还没连上',
-                onTap: _online
-                    ? () {
-                        Navigator.pop(ctx);
-                        _install(p);
-                      }
-                    : null,
-              )),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(_title(p),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                            color: xi.text)),
+                    const SizedBox(height: 4),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      TideCapsuleTag(_categoryOf(p), small: true),
+                      if (p['official'] == true)
+                        const TideCapsuleTag('官方', small: true, filled: true),
+                      for (final t in _tags(p)) TideCapsuleTag(t, small: true),
+                    ]),
+                  ])),
+            ]),
+            if ((p['description'] ?? '').toString().isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text((p['description']).toString(),
+                      style: TextStyle(
+                          fontSize: XiType.body,
+                          height: 1.45,
+                          color: xi.text))),
             ],
-          ]),
-        ]),
+            const SizedBox(height: 14),
+            for (final (k, v) in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(children: [
+                  SizedBox(
+                      width: 52,
+                      child: Text(k,
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted))),
+                  Expanded(
+                      child: Text(v,
+                          style: TextStyle(
+                              fontSize: XiType.bodySmall, color: xi.text))),
+                ]),
+              ),
+            if (!installed) ...[
+              const SizedBox(height: 8),
+              Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('装前会自动备份，崩了会回滚。只装你信得过的插件。',
+                      style: TextStyle(
+                          fontSize: XiType.caption, color: xi.muted))),
+            ],
+            const SizedBox(height: 16),
+            Row(children: [
+              Expanded(
+                  child: TidePillButton(
+                      label: '知道了',
+                      primary: false,
+                      onTap: () => Navigator.pop(ctx))),
+              if (!installed) ...[
+                const SizedBox(width: XiSpace.md),
+                Expanded(
+                    child: TidePillButton(
+                  label: _online ? '一键安装' : '还没连上',
+                  onTap: _online
+                      ? () {
+                          Navigator.pop(ctx);
+                          _install(p);
+                        }
+                      : null,
+                )),
+              ],
+            ]),
+          ])),
+        ),
       ),
     );
   }
@@ -784,7 +792,7 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
     );
   }
 
-  // 一排等宽分段，和模型页思考深度同一套
+  // 一排等宽分段，和模型页分段同一套
   Widget _segmented(XiPalette xi, int installable, int installed) {
     final options = [
       (_MarketFilter.all, '全部 ${_items.length}'),

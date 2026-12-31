@@ -29,6 +29,13 @@ import '../widgets/glass.dart';
 import '../widgets/media_attachments.dart';
 import '../xi_paths.dart';
 
+/// 聊天内搜索的匹配口径：只搜消息文字本身，不分大小写。
+bool chatMessageMatches(String text, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return false;
+  return text.toLowerCase().contains(q);
+}
+
 /// 工具步骤卡的真实状态文案：有步骤失败/没跑完时绝不写「已完成」。
 ({String title, String sub, bool hasFailure, int done, int failed, int pending})
     toolStepsSummary(List<Map<String, dynamic>> steps,
@@ -563,7 +570,7 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = '$e';
+          _error = '连不上引擎或文件不在了，稍后再试';
         });
       }
     }
@@ -584,7 +591,7 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('下载没成：$e')));
+            .showSnackBar(SnackBar(content: Text('下载没成，稍后再试')));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -712,6 +719,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final Map<String, int> _shown = {};
   final Set<String> _revealing = {};
   int _revealActive = 0;
+  // 正在流式生成的回复 id：分条开时整段扣住不显示，落盘后逐段发；
+  // 落盘/历史里的 id 可能和流式 id 不一样，靠这个集合对账不重发。
+  final Set<String> _liveIds = {};
   final _scroll = ScrollController();
   bool _showJump = false;
   bool _nearBottom = true;
@@ -768,6 +778,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Timer? _engineRetry;
   bool _busy = false;
   bool _stopping = false;
+  // 聊天内搜索定位：命中的气泡描边高亮几秒，key 只挂在每条消息最后一行。
+  String? _highlightId;
+  Timer? _highlightTimer;
+  final Map<String, GlobalKey> _msgKeys = {};
   bool _retrying = false;
   Map<String, String>? _mood;
 
@@ -858,6 +872,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     XiNotify.chatOpen = false;
     WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
+    _highlightTimer?.cancel();
     _liveTimer?.cancel();
     _draftTimer?.cancel();
     _engineRetry?.cancel();
@@ -921,7 +936,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没弄成：$e')));
+            .showSnackBar(SnackBar(content: Text('没弄成：${_humanErr(e)}')));
       }
     }
     await _loadQueue();
@@ -1023,7 +1038,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
+            .showSnackBar(SnackBar(content: Text(_humanErr(e))));
       }
       await _loadGoal();
     } finally {
@@ -1231,7 +1246,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         } catch (e) {
                           setS(() {
                             busy = false;
-                            status = '$e';
+                            status = _humanErr(e);
                           });
                         }
                       },
@@ -1248,7 +1263,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (phase == 'paused') return '已暂停';
     if (phase == 'blocked') return '被卡住了';
     if (phase == 'complete') return '已完成';
-    return phase;
+    return '状态还没确认';
   }
 
   Widget _goalBar() {
@@ -1370,6 +1385,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _msgs.clear();
       _parts.clear();
       _shown.clear();
+      _liveIds.clear();
       _steps.clear();
       _approvals.clear();
       _hadApproval = false;
@@ -1409,6 +1425,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _msgs.clear();
       _parts.clear();
       _shown.clear();
+      _liveIds.clear();
       _steps.clear();
       _approvals.clear();
       _hadApproval = false;
@@ -1636,7 +1653,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没切成：$e')));
+            .showSnackBar(SnackBar(content: Text('没切成：${_humanErr(e)}')));
       }
     }
   }
@@ -1678,7 +1695,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没收回：$e')));
+            .showSnackBar(SnackBar(content: Text('没收回：${_humanErr(e)}')));
       }
     }
   }
@@ -1706,13 +1723,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             : (a['reason'] ?? '').toString());
     // 手机自带声音直读：不靠引擎/Breeze 钥匙，离线也要出声
     XiAudio.speakSystem(
-        '需要你点头：$tool。${reason.isEmpty ? '' : '$reason。'}可以选择允许这一次、这个聊天里都行，或者不许。');
+        '需要你点头：$tool。${reason.isEmpty ? '' : '$reason。'}可以选择允许这一次、同类事三十分钟内都行，或者不许。');
   }
 
   Future<void> _loadPerm() async {
     try {
       final j = await XiApi.I.permission();
-      if (mounted) setState(() => _perm = (j['current'] ?? '').toString());
+      final cur = (j['current'] ?? '').toString();
+      // 空值不冲掉已知档位（顶部放手干提醒不能闪没）
+      if (mounted && cur.isNotEmpty) setState(() => _perm = cur);
     } catch (_) {}
   }
 
@@ -1753,6 +1772,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
+      final oldMsgs = List<_Msg>.from(_msgs);
       final oldShown = Map<String, int>.from(_shown);
       final oldLen = <String, int>{
         for (final e in _parts.entries) e.key: e.value.length
@@ -1767,6 +1787,52 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             (m.time - p.time).abs() < 120000);
         if (!covered && _status != 'idle') merged.add(p);
       }
+      // 对账：历史里的 id 和流式/落盘事件的 id 可能不一样，
+      // 同角色、同文案、时间接近的算同一条，显示进度接着走，
+      // 不整段消失、也不从头一段段重发。
+      final matchedOld = <String>{};
+      final oldFor = <String, _Msg>{};
+      for (final m in merged) {
+        _Msg? hit;
+        for (final o in oldMsgs) {
+          if (o.id == m.id && !matchedOld.contains(o.id)) {
+            hit = o;
+            break;
+          }
+        }
+        if (hit == null && m.role == 'assistant') {
+          for (final o in oldMsgs.reversed) {
+            if (matchedOld.contains(o.id) || o.role != 'assistant') continue;
+            if (o.text == m.text && (o.time - m.time).abs() < 180000) {
+              hit = o;
+              break;
+            }
+          }
+        }
+        if (hit != null) {
+          matchedOld.add(hit.id);
+          oldFor[m.id] = hit;
+        }
+      }
+      // 还在逐段显示/流式扣住、历史里还没这条的，先留着不让它消失；
+      // 等历史里出现同一条（上面对上账）再换成历史版。
+      for (final o in oldMsgs) {
+        if (matchedOld.contains(o.id) || o.role != 'assistant') continue;
+        if (!_revealing.contains(o.id) && !_liveIds.contains(o.id)) continue;
+        var at = merged.length;
+        for (var i = 0; i < merged.length; i++) {
+          if (merged[i].time > o.time) {
+            at = i;
+            break;
+          }
+        }
+        merged.insert(at, o);
+        matchedOld.add(o.id);
+        oldFor[o.id] = o;
+      }
+      final firstLoad = !_everLoaded;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final toReveal = <String>[];
       setState(() {
         _hasMore = page['hasMore'] == true;
         _olderBefore = (page['nextBefore'] as num?)?.toInt();
@@ -1775,17 +1841,40 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ..addAll(merged);
         _parts.clear();
         _shown.clear();
-        for (final m in _msgs) {
+        for (var i = 0; i < _msgs.length; i++) {
+          final m = _msgs[i];
           final parts =
               m.role == 'assistant' ? _split(m.text) : <String>[m.text];
           _parts[m.id] = parts;
-          if (oldShown.containsKey(m.id) && oldLen[m.id] == parts.length) {
-            _shown[m.id] = oldShown[m.id]!.clamp(0, parts.length);
-          } else {
-            _shown[m.id] = parts.length;
+          final old = oldFor[m.id];
+          // 打开后刚到的新回复（最后一条、时间很近）才逐段显示；
+          // 第一次拉历史不重播旧记录。
+          final isNewArrival = !firstLoad &&
+              old == null &&
+              i == _msgs.length - 1 &&
+              m.role == 'assistant' &&
+              (nowMs - m.time).abs() < 180000;
+          _shown[m.id] = m.role == 'assistant'
+              ? carryShownOnReload(
+                  splitOn: AppPrefs.I.splitReplies,
+                  newPartCount: parts.length,
+                  oldShown: old == null ? null : oldShown[old.id],
+                  oldPartCount: old == null ? null : oldLen[old.id],
+                  isNewArrival: isNewArrival,
+                )
+              : parts.length;
+          if (m.role == 'assistant' &&
+              _shown[m.id]! < parts.length &&
+              !_liveIds.contains(m.id)) {
+            toReveal.add(m.id);
           }
         }
+        _liveIds.removeWhere((id) => !_msgs.any((m) => m.id == id));
       });
+      // 逐段显示中途被重拉打断的，换了 id 也接着一段段发
+      for (final id in toReveal) {
+        _maybeStartReveal(id);
+      }
       _maybeFollow();
     } catch (_) {}
   }
@@ -1799,6 +1888,230 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         time: (m['time'] as num?)?.toInt() ?? 0,
         attachments: _atts(m['attachments']),
       );
+
+  String _humanErr(Object e) {
+    final raw = e.toString().replaceFirst('Exception: ', '').trim();
+    final low = raw.toLowerCase();
+    if (low.contains('socket') ||
+        low.contains('timeout') ||
+        low.contains('connection') ||
+        low.contains('network') ||
+        low.contains('failed host') ||
+        low.contains('econnrefused')) {
+      return '连不上引擎，稍后再试';
+    }
+    final han = RegExp(r'[\u4e00-\u9fff]').allMatches(raw).length;
+    if (han >= 2 && raw.length <= 60) return raw;
+    return '引擎那边没处理好，稍后再试';
+  }
+
+  GlobalKey _keyFor(String id) => _msgKeys.putIfAbsent(id, GlobalKey.new);
+
+  Future<void> _jumpToMessage(_Msg m) async {
+    setState(() => _highlightId = m.id);
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _highlightId = null);
+    });
+    // 先按位置估算滚过去，再用气泡的 key 精确定位；估不准就多试几帧。
+    for (var attempt = 0; attempt < 10; attempt++) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+      final ctx = _msgKeys[m.id]?.currentContext;
+      if (ctx != null && ctx.mounted) {
+        await Scrollable.ensureVisible(ctx,
+            alignment: 0.3, duration: const Duration(milliseconds: 260));
+        return;
+      }
+      if (!_scroll.hasClients) return;
+      final idx = _msgs.indexWhere((e) => e.id == m.id);
+      if (idx < 0) return;
+      final frac = _msgs.length <= 1 ? 0.0 : idx / (_msgs.length - 1);
+      final target = (_scroll.position.maxScrollExtent * frac)
+          .clamp(0.0, _scroll.position.maxScrollExtent);
+      if ((target - _scroll.offset).abs() < 4 && attempt > 2) break;
+      _scroll.jumpTo(target);
+    }
+    if (mounted && _msgKeys[m.id]?.currentContext == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('这条在已加载的记录里，定位没成功，往上滑能看到')));
+    }
+  }
+
+  Widget _searchSnippet(String text, String query) {
+    final xi = context.xi;
+    final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final at = clean.toLowerCase().indexOf(query.trim().toLowerCase());
+    final start = at <= 24 ? 0 : at - 24;
+    final end = (at + query.trim().length + 36).clamp(0, clean.length);
+    final snippet =
+        '${start > 0 ? '…' : ''}${clean.substring(start, end)}${end < clean.length ? '…' : ''}';
+    final hitAt = snippet.toLowerCase().indexOf(query.trim().toLowerCase());
+    if (hitAt < 0) {
+      return Text(snippet,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 13, height: 1.45, color: xi.text));
+    }
+    return RichText(
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      text: TextSpan(
+        style: TextStyle(
+            fontSize: 13,
+            height: 1.45,
+            color: xi.text,
+            fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily),
+        children: [
+          TextSpan(text: snippet.substring(0, hitAt)),
+          TextSpan(
+              text: snippet.substring(
+                  hitAt, hitAt + query.trim().length),
+              style: TextStyle(
+                  color: xi.primary, fontWeight: FontWeight.w700)),
+          TextSpan(text: snippet.substring(hitAt + query.trim().length)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _searchChat() async {
+    final ctl = TextEditingController();
+    var query = '';
+    var loadingOlder = false;
+    final picked = await showGlassSheet<_Msg>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final xi = ctx.xi;
+          final results = query.trim().isEmpty
+              ? const <_Msg>[]
+              : _msgs
+                  .where((m) =>
+                      (m.role == 'user' || m.role == 'assistant') &&
+                      chatMessageMatches(displayChatText(m.text), query))
+                  .toList()
+                  .reversed
+                  .toList();
+          final scope =
+              '只搜这个聊天里已经加载的 ${_msgs.length} 条${_hasMore ? '；更早的还没加载' : '；这个聊天的记录已经全加载了'}';
+          return SafeArea(
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.78,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: Text('搜聊天记录',
+                        style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: xi.text)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: TextField(
+                      controller: ctl,
+                      autofocus: true,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (v) => setLocal(() => query = v),
+                      decoration: InputDecoration(
+                        hintText: '搜说过的话，比如：考试、咖啡',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: query.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: '清掉搜索',
+                                onPressed: () {
+                                  ctl.clear();
+                                  setLocal(() => query = '');
+                                },
+                                icon: const Icon(Icons.close_rounded)),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    child: Text(
+                        query.trim().isEmpty
+                            ? scope
+                            : '搜到 ${results.length} 条 · $scope',
+                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                  ),
+                  Expanded(
+                    child: query.trim().isEmpty
+                        ? Center(
+                            child: Text('输入一个词，搜这个聊天里说过的话',
+                                style: TextStyle(color: xi.muted)))
+                        : results.isEmpty
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 32),
+                                  child: Text(
+                                      '没搜到「${query.trim()}」。$scope${_hasMore ? '，可以再往前加载一批再搜。' : '。'}',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          color: xi.muted, height: 1.5)),
+                                ),
+                              )
+                            : ListView.builder(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                                itemCount: results.length,
+                                itemBuilder: (_, i) {
+                                  final m = results[i];
+                                  return TideCard(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 10),
+                                    onTap: () => Navigator.pop(ctx, m),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                            '${m.role == 'user' ? '我' : CharacterStore.I.profile.name}${m.time > 0 ? ' · ${_fmtTime(m.time)}' : ''}',
+                                            style: TextStyle(
+                                                fontSize: 11,
+                                                color: xi.muted)),
+                                        const SizedBox(height: 4),
+                                        _searchSnippet(
+                                            displayChatText(m.text), query),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                  ),
+                  if (_hasMore)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                      child: TidePillButton(
+                        label: loadingOlder ? '正在加载更早的…' : '再往前加载一批再搜',
+                        primary: false,
+                        onTap: loadingOlder
+                            ? null
+                            : () async {
+                                setLocal(() => loadingOlder = true);
+                                await _loadOlder();
+                                if (ctx.mounted) {
+                                  setLocal(() => loadingOlder = false);
+                                }
+                              },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 500), ctl.dispose);
+    if (picked != null && mounted) await _jumpToMessage(picked);
+  }
 
   Future<void> _loadOlder() async {
     if (!_sessionReady || _sessionBlocked) return;
@@ -1845,7 +2158,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('拉不动更早的消息：$e')));
+            .showSnackBar(SnackBar(content: Text('拉不动更早的消息：${_humanErr(e)}')));
       }
     } finally {
       if (mounted) setState(() => _loadingOlder = false);
@@ -1853,7 +2166,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _maybeStartReveal(String id) async {
-    if (_revealing.contains(id)) return;
+    if (_revealing.contains(id) || _liveIds.contains(id)) return;
     final p0 = _parts[id];
     if (p0 == null || p0.length <= 1) return;
     if ((_shown[id] ?? p0.length) >= p0.length) return;
@@ -1873,7 +2186,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         if (cur >= parts.length) break;
         final len = parts[cur].length;
         final pace = AppPrefs.I.replyPace;
-        final ms = AppPrefs.I.reduceMotion
+        // 第一段马上发，后面再按长度慢慢发，像真人一条条打字
+        final ms = (cur == 0 || AppPrefs.I.reduceMotion)
             ? 0
             : (len * 140 * pace).clamp(500 * pace, 4200 * pace).toInt();
         await Future<void>.delayed(Duration(milliseconds: ms));
@@ -2033,8 +2347,35 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         .toString()
         .replaceFirst(RegExp(r'^\[\[time:[^\]]*\]\]\n?'), '');
     if (id.isEmpty) return;
+    // 落盘后迟到的流式帧：同一条已经显示/逐段发了，别再整段冒出来
+    if (live && role == 'assistant' && _msgs.isNotEmpty) {
+      final last = _msgs.last;
+      if (last.role == 'assistant' &&
+          last.id != id &&
+          !_liveIds.contains(last.id) &&
+          text.isNotEmpty &&
+          (last.text == text || last.text.startsWith(text))) {
+        return;
+      }
+    }
     setState(() {
-      final i = _msgs.indexWhere((x) => x.id == id);
+      var i = _msgs.indexWhere((x) => x.id == id);
+      // 落盘 id 和流式 id 不一样时，原地换掉扣住的那条，不新增一条重发
+      if (i < 0 && !live && role == 'assistant' && _msgs.isNotEmpty) {
+        final last = _msgs.last;
+        if (last.role == 'assistant' &&
+            _liveIds.contains(last.id) &&
+            last.text.isNotEmpty &&
+            (text == last.text ||
+                text.startsWith(last.text) ||
+                last.text.startsWith(text))) {
+          _parts.remove(last.id);
+          _shown.remove(last.id);
+          _liveIds.remove(last.id);
+          _msgs.removeLast();
+          i = -1;
+        }
+      }
       final time =
           (m['time'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
       final msg = _Msg(
@@ -2062,17 +2403,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _failedAction = '去检查模型';
         _turnFailed = false;
       }
-      final wasLive = _parts[id]?.length == 1 && _shown[id] == 1;
-      final parts = (live || wasLive || role != 'assistant')
-          ? <String>[text]
-          : _split(text);
-      final known = _parts.containsKey(id);
-      _parts[id] = parts;
-      if (!known) {
-        _shown[id] =
-            (role == 'assistant' && parts.length > 1) ? 0 : parts.length;
+      if (role == 'assistant') {
+        // 分条开：流式时整段扣住（只显示正在输入），落盘后逐段发；
+        // 分条关：整段显示。时序细节见 replyPartsFor。
+        final r = replyPartsFor(
+          splitOn: AppPrefs.I.splitReplies,
+          live: live,
+          text: text,
+          previousShown: _shown[id],
+          previousPartCount: _parts[id]?.length,
+        );
+        _parts[id] = r.parts;
+        _shown[id] = r.shown;
+        if (live) {
+          _liveIds.add(id);
+        } else {
+          _liveIds.remove(id);
+        }
       } else {
-        _shown[id] = (_shown[id] ?? parts.length).clamp(0, parts.length);
+        _parts[id] = <String>[text];
+        _shown[id] = 1;
       }
     });
     if (role == 'assistant' && !live) _maybeStartReveal(id);
@@ -2139,14 +2489,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _voiceStripDone.remove(id);
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('这条回复的语音条没做成：$e')));
+            .showSnackBar(SnackBar(content: Text('这条回复的语音条没做成：${_humanErr(e)}')));
       }
     }
   }
 
   List<String> _split(String text) {
     if (!AppPrefs.I.splitReplies) return <String>[text];
-    return splitReply(text);
+    final parts = splitReply(text);
+    return parts.isEmpty ? <String>[text] : parts;
   }
 
   Future<void> _patPat() async {
@@ -2287,8 +2638,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         });
         if (_controller.text.trim().isEmpty) _controller.text = text;
         final fe = classifyModelError('$e');
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没发出去：${fe.title} · ${fe.detail}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('没发出去：${fe.title} · ${fe.detail}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -2336,7 +2687,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('导出没成：$e')));
+            .showSnackBar(SnackBar(content: Text('导出没成：${_humanErr(e)}')));
       }
     }
   }
@@ -2421,7 +2772,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没传过去：$e')));
+            .showSnackBar(SnackBar(content: Text('没传过去：${_humanErr(e)}')));
         _loadApprovals();
       }
     }
@@ -2433,9 +2784,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final xi = context.xi;
     final id = (a['id'] ?? '').toString();
     final tool = (a['toolName'] ?? '').toString();
-    final reason = (a['displayReason'] ?? '').toString().isNotEmpty
-        ? (a['displayReason']).toString()
-        : (a['reason'] ?? '').toString();
+    var reason = localizedApprovalReason(
+        (a['displayReason'] ?? '').toString().isNotEmpty
+            ? (a['displayReason']).toString()
+            : (a['reason'] ?? '').toString());
+    // 普通用户不看命令/路径原文；专业模式才露细节
+    if (!AppPrefs.I.professionalMode &&
+        (reason.contains('command=') ||
+            reason.contains('/root/') ||
+            reason.contains('/sdcard/'))) {
+      reason = '需要你点头才能继续';
+    }
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2509,7 +2868,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             const SizedBox(width: 8),
             Expanded(
               child: TidePillButton(
-                label: '这个聊天里都行',
+                label: '同类事30分钟内都行',
                 small: true,
                 primary: false,
                 onTap: id.isEmpty ? null : () => _answerApproval(id, 'session'),
@@ -2523,6 +2882,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   Text('不许', style: TextStyle(fontSize: 12, color: xi.danger)),
             ),
           ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text('「同类事30分钟内都行」只放行同类事，30分钟后还会再问；其他事照样问你。',
+              style: TextStyle(fontSize: 11, color: xi.muted)),
         ),
         if (AppPrefs.I.blindMode)
           Padding(
@@ -2552,6 +2916,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final parts = <String>[];
     final sum = localizedStepSummary((s['summary'] ?? '').toString());
     if (sum.isNotEmpty) parts.add(sum);
+    // 普通用户只看人话结果，命令/参数原文只给专业模式
+    if (!AppPrefs.I.professionalMode) return parts.join('\n');
     final cmd = RegExp(r'command=([^=]+?)(?=\s[a-zA-Z]+=|$)').firstMatch(arg);
     if (cmd != null) {
       final c = cmd.group(1)!.trim();
@@ -2836,7 +3202,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           Icon(Icons.lock_open_outlined, size: 16, color: context.xi.muted),
           const SizedBox(width: 6),
           Expanded(
-            child: Text('这个聊天里已放行，后面不用再点头',
+            child: Text('同类事已放行，30分钟内不用再点头；其他事照样问你',
                 style: TextStyle(fontSize: 12, color: context.xi.muted)),
           ),
           TextButton(
@@ -2875,7 +3241,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       'read-only' => '只看看：只看不改',
       'workspace-write' => '先问我再动：改东西之前会问你',
       'danger-full-access' => '放手干：这个聊天不用逐条确认，点这里收回',
-      _ => p,
+      _ => '权限状态还没确认，点这里看看',
     };
     return GestureDetector(
       onTap: () async {
@@ -2928,7 +3294,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     showGlassSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
           child: Wrap(
             spacing: 4,
@@ -3122,7 +3488,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final action = await showGlassSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -3164,92 +3530,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _showAttachMenu() {
-    // 只留相册/文件；「语音转文字」开关和设置页重复，删掉只留设置一处。
-    final xi = context.xi;
     showGlassSheet<void>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TideListTile(
-                leading: TideIconCircle(
-                    size: 36,
-                    child: Icon(Icons.photo_outlined,
-                        size: XiIconSize.md, color: xi.primary)),
-                title: '相册',
-                subtitle: '发一张图片',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickAttachment('image');
-                },
-              ),
-              TideListTile(
-                leading: TideIconCircle(
-                    size: 36,
-                    child: Icon(Icons.videocam_outlined,
-                        size: XiIconSize.md, color: xi.primary)),
-                title: '视频',
-                subtitle: '发视频，它会抽画面和声音一起看',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickAttachment('video');
-                },
-              ),
-              TideListTile(
-                leading: TideIconCircle(
-                    size: 36,
-                    child: Icon(Icons.insert_drive_file_outlined,
-                        size: XiIconSize.md, color: xi.primary)),
-                title: '文件',
-                subtitle: '发一个文件',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickAttachment('file');
-                },
-              ),
-              TideListTile(
-                leading: TideIconCircle(
-                    size: 36,
-                    child: Icon(Icons.travel_explore_rounded,
-                        size: XiIconSize.md, color: xi.primary)),
-                title: '浏览器查资料',
-                subtitle: '搜一搜、看网页，发给角色一起看',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openBrowser();
-                },
-              ),
-              TideListTile(
-                leading: TideIconCircle(
-                    size: 36,
-                    child: Icon(Icons.auto_awesome_outlined,
-                        size: XiIconSize.md, color: xi.primary)),
-                title: '生成图片',
-                subtitle: '写一句话，生成一张图发出去',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _generateMedia('image');
-                },
-              ),
-              TideListTile(
-                leading: TideIconCircle(
-                    size: 36,
-                    child: Icon(Icons.movie_outlined,
-                        size: XiIconSize.md, color: xi.primary)),
-                title: '生成视频',
-                subtitle: '写一句话，生成一段视频发出去',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _generateMedia('video');
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+      builder: (ctx) => ChatAttachMenuSheet(onAction: (action) {
+        switch (action) {
+          case 'image':
+          case 'video':
+          case 'file':
+            _pickAttachment(action);
+          case 'browser':
+            _openBrowser();
+          case 'gen-image':
+            _generateMedia('image');
+          case 'gen-video':
+            _generateMedia('video');
+        }
+      }),
     );
   }
 
@@ -3308,7 +3604,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没加上：$e')));
+            .showSnackBar(SnackBar(content: Text('没加上：${_humanErr(e)}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -3402,7 +3698,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         continue;
       }
       final parts = m.role == 'assistant' ? _parts[m.id] : null;
-      if (parts != null && parts.length > 1) {
+      if (parts != null) {
         final n = (_shown[m.id] ?? parts.length).clamp(0, parts.length);
         for (var i = 0; i < n; i++) {
           rows.add(_Row(m, parts[i], i == parts.length - 1));
@@ -3416,8 +3712,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (_failedUserText != null && _status != 'thinking') _retryCard(),
       if (thinking &&
           !_showWorkCard &&
-          (_msgs.isEmpty || _msgs.last.role == 'user') &&
-          _revealActive == 0)
+          _revealActive == 0 &&
+          (_msgs.isEmpty ||
+              _msgs.last.role == 'user' ||
+              (_msgs.last.role == 'assistant' &&
+                  (_shown[_msgs.last.id] ?? 1) == 0)))
         _typing(),
     ];
     return GlassRoot(
@@ -3483,6 +3782,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               onPressed: _stopping ? null : _stop,
               icon: Icon(Icons.stop_circle_outlined, color: context.xi.danger),
             ),
+          IconButton(
+            tooltip: '搜聊天记录',
+            onPressed: _searchChat,
+            icon: const Icon(Icons.search_rounded),
+          ),
           IconButton(
             tooltip: '语音聊天',
             onPressed: () => Navigator.of(context).push(
@@ -3665,8 +3969,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                     ? _systemLine(r.timeLabel ?? '')
                                     : _timeLabel(r.timeLabel ?? '');
                               }
-                              return _bubble(r.msg!,
-                                  text: r.text, showAttachments: r.showAtt);
+                              return KeyedSubtree(
+                                  key: r.showAtt
+                                      ? _keyFor(r.msg!.id)
+                                      : null,
+                                  child: _bubble(r.msg!,
+                                      text: r.text,
+                                      showAttachments: r.showAtt));
                             },
                           ),
               ),
@@ -3739,7 +4048,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 icon:
                                     const Icon(Icons.emoji_emotions_outlined)),
                             IconButton(
-                                tooltip: '更多：图片、文件、语音转文字',
+                                tooltip: '更多：图片、文件、生成图片和视频',
                                 onPressed: _showAttachMenu,
                                 icon: const Icon(Icons.add_circle_outline)),
                             Tooltip(
@@ -3912,10 +4221,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           ),
                     borderRadius: radius,
                     border: Border.all(
-                        color: Theme.of(context).brightness == Brightness.dark
-                            ? XiBrand.glassBorder
-                            : XiBrand.glassFillLight,
-                        width: 1),
+                        color: _highlightId == m.id
+                            ? xi.accent
+                            : Theme.of(context).brightness == Brightness.dark
+                                ? XiBrand.glassBorder
+                                : XiBrand.glassFillLight,
+                        width: _highlightId == m.id ? 2.2 : 1),
                     boxShadow: [
                       BoxShadow(
                         color: (Theme.of(context).brightness == Brightness.dark
@@ -4006,7 +4317,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     showGlassSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -4115,7 +4426,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('保存没成：$e')));
+            .showSnackBar(SnackBar(content: Text('保存没成：${_humanErr(e)}')));
       }
     }
   }
@@ -4150,7 +4461,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('朗读没成：$e')));
+            .showSnackBar(SnackBar(content: Text('朗读没成：${_humanErr(e)}')));
       }
     }
   }
@@ -4256,7 +4567,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               if (!keepProgress) _status = 'idle';
             });
             ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text('语音没发出去：$e')));
+                .showSnackBar(SnackBar(content: Text('语音没发出去：${_humanErr(e)}')));
           }
         }
         return;
@@ -4279,7 +4590,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没听清：$e')));
+            .showSnackBar(SnackBar(content: Text('没听清：${_humanErr(e)}')));
       }
     }
   }
@@ -4462,4 +4773,48 @@ class _MiniWave extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MiniWave oldDelegate) =>
       oldDelegate.color != color;
+}
+
+/// 聊天附件菜单（单独组件，方便大字号溢出测试与截图）：
+/// 内容可滚动，矮屏/大字号下六项都够得着，不底部溢出。
+class ChatAttachMenuSheet extends StatelessWidget {
+  final void Function(String action) onAction;
+  const ChatAttachMenuSheet({super.key, required this.onAction});
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    Widget tile(IconData icon, String title, String sub, String action) {
+      return TideListTile(
+        leading: TideIconCircle(
+            size: 36,
+            child: Icon(icon, size: XiIconSize.md, color: xi.primary)),
+        title: title,
+        subtitle: sub,
+        onTap: () {
+          Navigator.pop(context);
+          onAction(action);
+        },
+      );
+    }
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            tile(Icons.photo_outlined, '相册', '发一张图片', 'image'),
+            tile(Icons.videocam_outlined, '视频', '发视频，它会抽画面和声音一起看', 'video'),
+            tile(Icons.insert_drive_file_outlined, '文件', '发一个文件', 'file'),
+            tile(Icons.travel_explore_rounded, '浏览器查资料', '搜一搜、看网页，发给角色一起看',
+                'browser'),
+            tile(Icons.auto_awesome_outlined, '生成图片', '写一句话，生成一张图发出去',
+                'gen-image'),
+            tile(Icons.movie_outlined, '生成视频', '写一句话，生成一段视频发出去', 'gen-video'),
+          ],
+        ),
+      ),
+    );
+  }
 }

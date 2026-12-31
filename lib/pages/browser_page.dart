@@ -135,6 +135,7 @@ class _BrowserPageState extends State<BrowserPage> {
     setState(() {
       _tabs.removeAt(i);
       if (_tabs.isEmpty) _tabs.add(_Tab(_nextId++));
+      if (i < _active) _active--;
       if (_active >= _tabs.length) _active = _tabs.length - 1;
       _syncInput();
     });
@@ -163,11 +164,16 @@ class _BrowserPageState extends State<BrowserPage> {
     } catch (_) {}
   }
 
-  Future<void> _saveStore() async {
+  /// 写完回读验落盘，失败返回 false 不假报收藏好
+  Future<bool> _saveStore() async {
     try {
-      await _storeFile.writeAsString(
-          jsonEncode({'history': _history, 'bookmarks': _bookmarks}));
-    } catch (_) {}
+      final data =
+          jsonEncode({'history': _history, 'bookmarks': _bookmarks});
+      await _storeFile.writeAsString(data, flush: true);
+      return await _storeFile.readAsString() == data;
+    } catch (_) {
+      return false;
+    }
   }
 
   void _remember(String title, String url) {
@@ -180,11 +186,16 @@ class _BrowserPageState extends State<BrowserPage> {
 
   bool get _isBookmarked => _bookmarks.any((e) => e['url'] == _tab.url);
 
-  void _toggleBookmark() {
+  Future<void> _toggleBookmark() async {
     final tab = _tab;
-    if (tab.url.isEmpty) return;
+    if (tab.url.isEmpty) {
+      _snack('还没打开网页，没什么可收藏');
+      return;
+    }
+    final before = List<Map<String, String>>.from(_bookmarks);
+    final wasBookmarked = _isBookmarked;
     setState(() {
-      if (_isBookmarked) {
+      if (wasBookmarked) {
         _bookmarks.removeWhere((e) => e['url'] == tab.url);
       } else {
         _bookmarks.insert(0, {
@@ -193,8 +204,12 @@ class _BrowserPageState extends State<BrowserPage> {
         });
       }
     });
-    _saveStore();
-    _snack(_isBookmarked ? '收藏好了' : '取消收藏了');
+    if (!await _saveStore()) {
+      if (mounted) setState(() => _bookmarks = before);
+      _snack('没存上，收藏还是原来的，再试一次');
+      return;
+    }
+    _snack(wasBookmarked ? '取消收藏了' : '收藏好了');
   }
 
   void _snack(String s) {
@@ -413,6 +428,10 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _toggleDesktop() async {
     final tab = _tab;
+    if (tab.url.isEmpty) {
+      _snack('先打开一个网页，再切电脑版');
+      return;
+    }
     setState(() => tab.desktop = !tab.desktop);
     await _webAction('setDesktopMode', {'enabled': tab.desktop});
     _snack(tab.desktop ? '电脑版网页' : '手机版网页');
@@ -420,6 +439,10 @@ class _BrowserPageState extends State<BrowserPage> {
 
   Future<void> _setZoom(int percent) async {
     final tab = _tab;
+    if (tab.url.isEmpty) {
+      _snack('先打开一个网页，再缩放');
+      return;
+    }
     setState(() => tab.zoom = percent.clamp(50, 200));
     await _webAction('setZoom', {'percent': tab.zoom});
   }
@@ -437,6 +460,9 @@ class _BrowserPageState extends State<BrowserPage> {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.92),
       builder: (ctx) => SafeArea(
         child: Container(
           margin: const EdgeInsets.all(12),
@@ -517,33 +543,46 @@ class _BrowserPageState extends State<BrowserPage> {
                 if (v == 'history') _showList('历史记录', _history);
                 if (v == 'bookmarks') _showList('收藏', _bookmarks);
                 if (v == 'copy') {
-                  Clipboard.setData(ClipboardData(text: tab.url));
-                  _snack('链接已复制');
+                  if (tab.url.isEmpty) {
+                    _snack('还没打开网页，没有链接可复制');
+                  } else {
+                    Clipboard.setData(ClipboardData(text: tab.url));
+                    _snack('链接已复制');
+                  }
                 }
               },
               itemBuilder: (_) => [
                 CheckedPopupMenuItem(
                   value: 'desktop',
                   checked: tab.desktop,
+                  enabled: tab.url.isNotEmpty,
                   child: const Text('电脑版网页', style: _menuText),
                 ),
-                const PopupMenuItem(
-                    value: 'find', child: Text('页内查找', style: _menuText)),
+                PopupMenuItem(
+                    value: 'find',
+                    enabled: tab.url.isNotEmpty,
+                    child: const Text('页内查找', style: _menuText)),
                 PopupMenuItem(
                     value: 'zoomIn',
+                    enabled: tab.url.isNotEmpty,
                     child: Text('放大（现在 ${tab.zoom}%）', style: _menuText)),
-                const PopupMenuItem(
-                    value: 'zoomOut', child: Text('缩小', style: _menuText)),
-                const PopupMenuItem(
+                PopupMenuItem(
+                    value: 'zoomOut',
+                    enabled: tab.url.isNotEmpty,
+                    child: const Text('缩小', style: _menuText)),
+                PopupMenuItem(
                     value: 'zoomReset',
-                    child: Text('缩放恢复 100%', style: _menuText)),
+                    enabled: tab.url.isNotEmpty,
+                    child: const Text('缩放恢复 100%', style: _menuText)),
                 const PopupMenuDivider(),
                 const PopupMenuItem(
                     value: 'history', child: Text('历史记录', style: _menuText)),
                 const PopupMenuItem(
                     value: 'bookmarks', child: Text('收藏', style: _menuText)),
-                const PopupMenuItem(
-                    value: 'copy', child: Text('复制链接', style: _menuText)),
+                PopupMenuItem(
+                    value: 'copy',
+                    enabled: tab.url.isNotEmpty,
+                    child: const Text('复制链接', style: _menuText)),
               ],
             ),
           ],

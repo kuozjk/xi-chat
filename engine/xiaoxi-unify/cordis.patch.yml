@@ -29,6 +29,6 @@
         # 语音附件自动转写（先抽成 16k 单声道 wav，再走本体的 speechController）
         voiceTranscribe: true
         ffmpegPath: ffmpeg
-        # 朗读统一走 Breeze A 代理（与 DSH Go 共用同一个声音）
-        ttsUrl: http://127.0.0.1:9882/tts
+        # 朗读服务地址：默认未配置，用户在应用里自己填（不预置个人渠道）
+        ttsUrl: ''
         ttsTimeoutMs: 90000
