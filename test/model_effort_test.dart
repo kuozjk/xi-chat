@@ -27,10 +27,10 @@ void main() {
     expect(find.text('选模型'), findsOneWidget);
     expect(find.text('DeepSeek'), findsWidgets);
     expect(find.text('DeepSeek V4.1 Flash'), findsWidgets);
-    expect(find.textContaining('跟随默认（高）'), findsOneWidget);
+    expect(find.textContaining('默认·高'), findsOneWidget);
     expect(find.text('接口地址'), findsNothing);
     await tester.tap(find.text('通义千问'));
     await tester.pump();
-    expect(find.text('Qwen3.8-Max'), findsWidgets);
+    expect(find.text('Qwen4-Max'), findsWidgets);
   });
 }

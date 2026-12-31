@@ -195,7 +195,7 @@ void main() {
     expect(find.textContaining('旧角色的秘密记录'), findsNothing);
     expect(find.text('还没连上新角色的会话'), findsOneWidget);
     expect(find.textContaining('怕串到其他角色'), findsOneWidget);
-    expect(find.text('离线 · 未连上会话'), findsOneWidget);
+    expect(find.text('离线 · 还没连上新角色的会话'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/chat-session-blocked.png');

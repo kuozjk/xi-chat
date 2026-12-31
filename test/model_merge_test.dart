@@ -290,7 +290,10 @@ void main() {
         .clearSnackBars();
     await tester.pump(const Duration(seconds: 5));
     await _shot(tester, shotKey, 'model-merge-advanced.png');
-    await tester.pump(const Duration(seconds: 20));
+    // 保存后的后台重载可能在假时钟里留 15 秒请求超时，推几轮让它落定
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 20));
+    }
     await tester.pumpWidget(const SizedBox());
     tester.takeException();
   });

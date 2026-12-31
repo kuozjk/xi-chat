@@ -1194,10 +1194,13 @@ class _ModelPageState extends State<ModelPage> {
       return (nm, key, '');
     }).toList();
 
+    // 已拉到过模型列表后，保存触发的重载/失败不顶掉整页：
+    // 高级入口和滚动位置都在，列表在后台刷新。
+    final hasData = _groups.isNotEmpty || _channels.isNotEmpty;
     return GlassRoot(
       child: Scaffold(
         appBar: AppBar(title: const Text('模型')),
-        body: _loading
+        body: _loading && !hasData
             ? ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
@@ -1221,7 +1224,7 @@ class _ModelPageState extends State<ModelPage> {
                     const SizedBox(height: 14),
                     _OfflineModelForm(key: _formKey, onSaved: _load),
                   ])
-            : _error.isNotEmpty
+            : _error.isNotEmpty && !hasData
                 ? ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                     children: [

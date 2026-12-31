@@ -14,9 +14,27 @@ import 'local_model_store.dart';
 class XiAutoLogin {
   static const _ch = MethodChannel('xi/audio');
   static Future<void>? _inFlight;
+  static String? _inFlightBase;
 
   static Future<void> ensure() {
-    return _inFlight ??= _ensure().whenComplete(() => _inFlight = null);
+    // 换了引擎地址，旧地址那份 ensure 不算数：它可能永远等不到结果，
+    // 占着 single-flight 会让新地址的登录永远不跑、重试也没用。
+    if (_inFlight != null && _inFlightBase != XiApi.base) {
+      _inFlight = null;
+      _inFlightBase = null;
+    }
+    if (_inFlight == null) {
+      _inFlightBase = XiApi.base;
+      late final Future<void> f;
+      f = _ensure().whenComplete(() {
+        if (identical(_inFlight, f)) {
+          _inFlight = null;
+          _inFlightBase = null;
+        }
+      });
+      _inFlight = f;
+    }
+    return _inFlight!;
   }
 
   static Future<void> _ensure() async {
