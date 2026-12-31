@@ -518,7 +518,7 @@ class _WelcomePageState extends State<WelcomePage> {
           const Text('接上模型',
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
-          Text('选一个方式接上，之后也能在「我 → 模型」里改',
+          Text('选一个方式接上，之后也能在「设置 → 模型」里改',
               style: TextStyle(fontSize: 12, color: xi.muted)),
           const SizedBox(height: 18),
           TideCard(

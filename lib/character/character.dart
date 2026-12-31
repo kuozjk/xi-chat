@@ -261,10 +261,44 @@ class CharacterStore extends ChangeNotifier {
 
   List<CharacterProfile> _characters = [CharacterProfile.initial()];
   String _activeId = '';
+
+  /// 主角色 id：用户的主要角色，基本上不动、主要就是他。
+  /// 列表置顶、打开应用默认就是他；其他角色是辅助，随时可切。
+  /// 空 = 还没显式设过：主角色跟随当前角色，重启也跟随上次用的，
+  /// 不把人拽回默认模板；显式设过之后才钉住。
+  String _mainId = '';
   bool _applied = false;
 
-  List<CharacterProfile> get characters => List.unmodifiable(_characters);
+  /// 全部角色，主角色置顶，其余保持原有顺序。
+  List<CharacterProfile> get characters {
+    final main = mainCharacter;
+    return List.unmodifiable(
+        [main, ..._characters.where((c) => c.id != main.id)]);
+  }
+
   String get activeId => profile.id;
+  String get mainId => mainCharacter.id;
+  bool isMain(String id) => id == mainCharacter.id;
+
+  /// 主角色（永远有：没设过时就是当前角色）。
+  CharacterProfile get mainCharacter {
+    for (final c in _characters) {
+      if (c.id == _mainId) return c;
+    }
+    return profile;
+  }
+
+  /// 设为主要：之后打开应用默认就是他，列表里置顶。
+  /// 只改“主要”标记，不强行切换当前聊天（想切点切换即可）。
+  Future<bool> setMain(String id) async {
+    if (!_characters.any((c) => c.id == id)) return false;
+    if (_mainId == id) return true;
+    _mainId = id;
+    notifyListeners(); // 先让界面立刻变，落盘随后
+    await _persist();
+    return true;
+  }
+
   bool get isFirstCharacter =>
       _characters.isNotEmpty && _characters.first.id == profile.id;
 
@@ -308,6 +342,10 @@ class CharacterStore extends ChangeNotifier {
     if (!_characters.any((c) => c.id == _activeId)) {
       _activeId = _characters.first.id;
     }
+    // 主角色被删/不存在：清掉标记，回到跟随当前角色
+    if (!_characters.any((c) => c.id == _mainId)) {
+      _mainId = '';
+    }
   }
 
   Future<void> load() async {
@@ -323,7 +361,10 @@ class CharacterStore extends ChangeNotifier {
                   CharacterProfile.fromJson(Map<String, dynamic>.from(e)))
               .toList();
           _activeId = j is Map ? (j['activeId'] ?? '').toString() : '';
+          _mainId = j is Map ? (j['mainId'] ?? '').toString() : '';
           _normalize();
+          // 显式设过主角色：默认打开他，上次切到辅助角色重启也先回来
+          if (_mainId.isNotEmpty) _activeId = _mainId;
           return;
         }
       }
@@ -353,6 +394,7 @@ class CharacterStore extends ChangeNotifier {
       await tmp.writeAsString(
           jsonEncode({
             'activeId': _activeId,
+            'mainId': _mainId,
             'characters': _characters.map((c) => c.toJson()).toList(),
           }),
           flush: true);
@@ -421,7 +463,9 @@ class CharacterStore extends ChangeNotifier {
     if (i < 0) return false;
     final victim = _characters[i];
     final wasActive = id == _activeId;
+    final wasMain = id == _mainId;
     _characters.removeAt(i);
+    if (wasMain) _mainId = '';
     if (wasActive) _activeId = _characters.first.id;
     _applied = false;
     await _persist();
@@ -542,7 +586,8 @@ class CharacterStore extends ChangeNotifier {
   /// 从备份合并角色：按 id 对齐，已有的更新人设等字段（会话归属取并集），
   /// 没有的新增；不删现有角色。返回 (新增数, 更新数)。
   Future<(int, int)> mergeBackup(
-      List<CharacterProfile> incoming, String backupActiveId) async {
+      List<CharacterProfile> incoming, String backupActiveId,
+      {String backupMainId = ''}) async {
     var added = 0, updated = 0;
     for (final inc in incoming) {
       if (inc.id.isEmpty) continue;
@@ -568,6 +613,11 @@ class CharacterStore extends ChangeNotifier {
         _characters.any((c) => c.id == backupActiveId)) {
       _activeId = backupActiveId;
     }
+    // 备份里记了主角色就跟着恢复；没记（旧备份）保持本机原来的主角色
+    if (backupMainId.isNotEmpty &&
+        _characters.any((c) => c.id == backupMainId)) {
+      _mainId = backupMainId;
+    }
     _normalize();
     _applied = false;
     await _persist();
@@ -577,14 +627,18 @@ class CharacterStore extends ChangeNotifier {
   }
 
   /// 测试重置（不碰文件）。
-  void resetForTest(List<CharacterProfile> chars, String activeId) {
+  void resetForTest(List<CharacterProfile> chars, String activeId,
+      {String mainId = ''}) {
     _characters = List.of(chars);
     _activeId = activeId;
+    _mainId = mainId;
     _applied = false;
     _normalize();
   }
 
   /// 把当前角色人设推给引擎（personaOverride）。没登录时等下次登录后调用。
+  /// 技能与工具是引擎全局的，主角色和辅助角色都全开、不做阉割；
+  /// 记忆按角色隔离注入，主角色的记忆完整召回（相关性 + 最近）。
   /// [query] 是本轮用户刚说的话：带上时按相关性召回记忆再注入，
   /// 很久以前记的相关事也能被想起，不只靠最近 30 条。
   Future<void> applyToEngine({bool force = false, String query = ''}) async {

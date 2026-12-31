@@ -599,7 +599,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                       !known
                           ? '连上引擎后才能调'
                           : !on
-                              ? '现在关着，去设置页打开「主动找你」'
+                              ? '现在关着，去聊天设置打开「主动找你」'
                               : quiet
                                   ? '今天不发，明天打开应用后自动恢复'
                                   : taskCount == 0
@@ -653,11 +653,87 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 onChanged:
                     editable ? (v) => _saveProactive({'selfLife': v}) : null,
               ),
+              const SizedBox(height: XiSpace.sm),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text('长期主动',
+                    style: TextStyle(
+                        fontSize: XiType.label,
+                        fontWeight: FontWeight.w600,
+                        color: xi.muted)),
+              ),
+              _miniSwitch(
+                title: '长期陪跑',
+                subtitle: '记着你的目标，早上定一小步、晚上陪你回顾',
+                value: cfg?['longTerm'] == true,
+                onChanged:
+                    editable ? (v) => _saveProactive({'longTerm': v}) : null,
+              ),
+              _miniSwitch(
+                title: '自主学习',
+                subtitle: '自己上网学你感兴趣的，查到有用的分享给你',
+                value: cfg?['learn'] == true,
+                onChanged:
+                    editable ? (v) => _saveProactive({'learn': v}) : null,
+              ),
+              if (cfg?['learn'] == true)
+                Padding(
+                  padding: const EdgeInsets.only(left: 2, bottom: 6),
+                  child: Row(children: [
+                    Expanded(
+                      child: Text(
+                        (cfg?['learnTopics'] ?? '').toString().isEmpty
+                            ? '学习主题：还没定，点右边写'
+                            : '学习主题：${cfg?['learnTopics']}',
+                        style: TextStyle(
+                            fontSize: XiType.caption, color: xi.muted),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: editable ? () => _editLearnTopics(cfg) : null,
+                      child: const Text('改主题'),
+                    ),
+                  ]),
+                ),
+              _miniSwitch(
+                title: '陪看提建议',
+                subtitle: '你授权感知时，陪你聊正在看的东西、一起商量',
+                value: cfg?['companionWatch'] == true,
+                onChanged: editable
+                    ? (v) => _saveProactive({'companionWatch': v})
+                    : null,
+              ),
             ],
           ),
         ),
       ],
     );
+  }
+
+  Future<void> _editLearnTopics(Map<String, dynamic>? cfg) async {
+    final controller =
+        TextEditingController(text: (cfg?['learnTopics'] ?? '').toString());
+    final value = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('想让它学什么'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 120,
+          decoration: const InputDecoration(
+              hintText: '比如：英语、物理、飞行模拟、AI 工具'),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+              child: const Text('保存')),
+        ],
+      ),
+    );
+    if (value != null) _saveProactive({'learnTopics': value});
   }
 
   Widget _choiceRow({

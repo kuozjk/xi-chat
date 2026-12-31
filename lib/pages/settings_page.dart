@@ -3,7 +3,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
-import '../audio/xi_audio.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
 import '../backup/import_export_ui.dart';
@@ -15,21 +14,18 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/tide_x_badge.dart';
 import 'accessibility_page.dart';
-import 'notification_page.dart';
-import 'life_assistant_page.dart';
 import 'password_vault_page.dart';
 import 'model_page.dart';
 import 'account_page.dart';
-import 'tasks_page.dart';
 import 'permission_page.dart';
-import 'files_page.dart';
-import 'plugins_page.dart';
 import 'engine_page.dart';
 import 'professional_page.dart';
-import 'voice_page.dart';
 import 'appearance_page.dart';
 import 'about_page.dart';
 import 'cloud_sync_page.dart';
+import 'chat_settings_page.dart';
+import 'browser_page.dart';
+import 'media_gen_page.dart';
 import '../sync/cloud_sync.dart';
 import '../widgets/glass.dart';
 import '../app_version.dart';
@@ -47,16 +43,13 @@ class _SettingsPageState extends State<SettingsPage> {
   String _modelLabel = '';
   String _permLabel = '';
   Timer? _enginePoll;
-  bool? _proactive;
   bool? _batteryFree;
-  bool _proactiveBusy = false;
   late Future<CloudSyncConfig> _cloudCfg = CloudSyncStore.load();
 
   @override
   void initState() {
     super.initState();
     EngineStatus.I.addListener(_onEngineStatus);
-    _loadProactive();
     _loadTrailing();
     _refreshEngineStatus();
     _refreshBattery();
@@ -68,9 +61,8 @@ class _SettingsPageState extends State<SettingsPage> {
   void _onEngineStatus() {
     if (!mounted) return;
     setState(() {});
-    // 刚连上而主动关心/模型/权限还是未知：补拉，不停在离线旧态。
-    if (EngineStatus.I.isConnected && _proactive == null) {
-      _loadProactive();
+    // 刚连上而模型/权限还是未知：补拉，不停在离线旧态。
+    if (EngineStatus.I.isConnected && _modelLabel.isEmpty) {
       _loadTrailing();
     }
   }
@@ -127,45 +119,6 @@ class _SettingsPageState extends State<SettingsPage> {
   String _err(Object e) => e is XiApiException
       ? e.message
       : e.toString().replaceFirst('Exception: ', '');
-
-  Future<void> _loadProactive() async {
-    try {
-      await XiAutoLogin.ensure();
-      final j = await XiApi.I.proactive();
-      final p = j['proactive'];
-      if (mounted) {
-        setState(() => _proactive = p is Map && p['on'] == true);
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _setProactive(bool v) async {
-    if (_proactiveBusy) return;
-    setState(() => _proactiveBusy = true);
-    try {
-      final tz = await XiAudio.deviceTimeZone();
-      final j = await XiApi.I
-          .setProactiveCfg({'on': v, if (tz.isNotEmpty) 'timeZone': tz});
-      final p = j['proactive'];
-      if (mounted) {
-        setState(() => _proactive = p is Map && p['on'] == true);
-        final tasks = p is Map ? (p['tasks'] as num?)?.toInt() ?? 0 : 0;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(!v
-                ? '关了，不再主动打扰'
-                : tasks > 0
-                    ? '开了，每天 $tasks 条主动找你，程度在「关心我的日常」里调'
-                    : '开了，但任务还没建好，下次打开应用会自动重试')));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没改成：${_err(e)}')));
-      }
-    } finally {
-      if (mounted) setState(() => _proactiveBusy = false);
-    }
-  }
 
   Future<void> _exportHtml() async {
     await XiAutoLogin.ensure();
@@ -395,6 +348,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   _line(context),
                   _cardNav(
                       context,
+                      Icons.chat_bubble_outline_rounded,
+                      '聊天设置',
+                      '主动找你、语音条、声音、提醒勿扰、关心日常',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const ChatSettingsPage()))),
+                  _line(context),
+                  _cardNav(
+                      context,
                       Icons.diamond_outlined,
                       '模型',
                       null,
@@ -412,124 +373,14 @@ class _SettingsPageState extends State<SettingsPage> {
                       () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const AccountPage()))),
                   _line(context),
-                  AnimatedBuilder(
-                    animation: AppPrefs.I,
-                    builder: (_, __) => _cardNav(
-                        context,
-                        Icons.graphic_eq_rounded,
-                        '语音',
-                        null,
-                        () => Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) => const VoicePage())),
-                        trailing: AppPrefs.I.ttsLabel),
-                  ),
-                  _line(context),
-                  AnimatedBuilder(
-                    animation: AppPrefs.I,
-                    builder: (_, __) {
-                      final p = AppPrefs.I;
-                      final on = [p.notifyNew, p.notifyAlert, p.notifyRemind]
-                          .where((v) => v)
-                          .length;
-                      return _cardNav(
-                          context,
-                          Icons.notifications_none_rounded,
-                          '新消息提醒',
-                          null,
-                          () => Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => const NotificationPage())),
-                          trailing: on == 0
-                              ? '已关'
-                              : p.dndOn
-                                  ? '免打扰中'
-                                  : '开 $on 类');
-                    },
-                  ),
+                  _cardNav(
+                      context,
+                      Icons.auto_awesome_outlined,
+                      '生图生视频',
+                      '填自己的钥匙，聊天里就能生成图片和视频',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const MediaGenPage()))),
                 ],
-              ),
-            ),
-            TideSectionTitle('陪伴习惯',
-                padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: AnimatedBuilder(
-                animation: AppPrefs.I,
-                builder: (_, __) => Column(
-                  children: [
-                    // 离线不知道开关真假时压暗禁用，不假报「关」
-                    _switch(
-                        context,
-                        Icons.waving_hand_outlined,
-                        '主动找你',
-                        _proactive == null ? '连上引擎后才能改' : '早、中、晚各一次；关了就不打扰',
-                        _proactive == true,
-                        (_proactive == null || _proactiveBusy)
-                            ? null
-                            : (v) => _setProactive(v)),
-                    _line(context),
-                    _switch(
-                        context,
-                        Icons.touch_app_outlined,
-                        '拍一拍',
-                        '双击聊天里对方的头像拍一拍',
-                        AppPrefs.I.patEnabled,
-                        (v) => AppPrefs.I.setPatEnabled(v)),
-                    _line(context),
-                    _switch(
-                        context,
-                        Icons.view_agenda_outlined,
-                        '分条显示',
-                        '长回复拆成几条慢慢发；关掉就整段显示',
-                        AppPrefs.I.splitReplies,
-                        (v) => AppPrefs.I.setSplitReplies(v)),
-                    _line(context),
-                    _switch(
-                        context,
-                        Icons.mic_none_rounded,
-                        '发语音条',
-                        '说话时直接发录音，不转成文字',
-                        AppPrefs.I.voiceAsMessage,
-                        (v) => AppPrefs.I.setVoiceAsMessage(v)),
-                    _line(context),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 11),
-                      child: Row(
-                        children: [
-                          _ic(context, Icons.speed_rounded),
-                          const SizedBox(width: XiSpace.md),
-                          Expanded(
-                            child: Text('回复节奏',
-                                style: TextStyle(
-                                    fontSize: XiType.body,
-                                    fontWeight: FontWeight.w500,
-                                    color: xi.text)),
-                          ),
-                          for (final (label, v) in [
-                            ('快', 0.6),
-                            ('标准', 1.0),
-                            ('慢', 1.4)
-                          ])
-                            Padding(
-                              padding: const EdgeInsets.only(left: 6),
-                              child: ChoiceChip(
-                                label: Text(label,
-                                    style: const TextStyle(
-                                        fontSize: XiType.label)),
-                                visualDensity: VisualDensity.compact,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
-                                showCheckmark: false,
-                                selected:
-                                    (AppPrefs.I.replyPace - v).abs() < 0.01,
-                                onSelected: (_) => AppPrefs.I.setReplyPace(v),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
             TideSectionTitle('权限与隐私',
@@ -564,14 +415,6 @@ class _SettingsPageState extends State<SettingsPage> {
                       '盲人模式、简单模式',
                       () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const AccessibilityPage()))),
-                  _line(context),
-                  _cardNav(
-                      context,
-                      Icons.favorite_border_rounded,
-                      '关心我的日常',
-                      '生活提醒、手机操控（默认关）',
-                      () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const LifeAssistantPage()))),
                 ],
               ),
             ),
@@ -616,6 +459,14 @@ class _SettingsPageState extends State<SettingsPage> {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
+                  _cardNav(
+                      context,
+                      Icons.travel_explore_rounded,
+                      '浏览器',
+                      '查资料、看网页，发给角色一起看',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const BrowserPage()))),
+                  _line(context),
                   ExpansionTile(
                     shape: const Border(),
                     collapsedShape: const Border(),
@@ -664,50 +515,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         () => Navigator.of(context)
                             .push(MaterialPageRoute(
                                 builder: (_) => const CloudSyncPage()))
-                            .then((_) => setState(() => _cloudCfg = CloudSyncStore.load())),
+                            .then((_) => setState(
+                                () => _cloudCfg = CloudSyncStore.load())),
                         trailing: snap.data?.enabled == true ? '已开启' : '未开启'),
-                  ),
-                  _line(context),
-                  ExpansionTile(
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    dense: true,
-                    tilePadding: const EdgeInsets.symmetric(horizontal: 14),
-                    childrenPadding: EdgeInsets.zero,
-                    leading: _ic(context, Icons.build_outlined),
-                    title: Text('文件、插件与任务',
-                        style: TextStyle(
-                            fontSize: XiType.body,
-                            fontWeight: FontWeight.w500,
-                            color: xi.text)),
-                    subtitle: Text('普通聊天用不到，需要时再展开',
-                        style: TextStyle(
-                            fontSize: XiType.caption, color: xi.muted)),
-                    children: [
-                      _cardNav(
-                          context,
-                          Icons.folder_outlined,
-                          '文件',
-                          '看看工作区里有什么',
-                          () => Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => const FilesPage()))),
-                      _line(context),
-                      _cardNav(
-                          context,
-                          Icons.extension_outlined,
-                          '插件与技能',
-                          null,
-                          () => Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => const PluginsPage()))),
-                      _line(context),
-                      _cardNav(
-                          context,
-                          Icons.schedule_rounded,
-                          '定时任务',
-                          null,
-                          () => Navigator.of(context).push(MaterialPageRoute(
-                              builder: (_) => const TasksPage()))),
-                    ],
                   ),
                 ],
               ),
@@ -730,7 +540,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             context,
                             Icons.terminal_rounded,
                             '专业模式',
-                            '工作区、日志与诊断；平时不用开',
+                            '文件、插件、任务和日志诊断；平时不用开',
                             p.professionalMode,
                             (v) => p.setProfessionalMode(v)),
                         if (p.professionalMode) ...[

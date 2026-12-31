@@ -300,6 +300,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        XiWebViewPlugin.register(flutterEngine)
+        XiVideoViewPlugin.register(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "xi/audio")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -446,7 +448,7 @@ class MainActivity : FlutterActivity() {
                         val kind = call.argument<String>("kind") ?: "file"
                         val intent = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply {
                             addCategory(android.content.Intent.CATEGORY_OPENABLE)
-                            type = if (kind == "image") "image/*" else "*/*"
+                            type = when (kind) { "image" -> "image/*"; "video" -> "video/*"; "audio" -> "audio/*"; else -> "*/*" }
                         }
                         pendingPickResult = result
                         try {

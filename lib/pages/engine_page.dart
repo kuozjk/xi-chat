@@ -284,10 +284,10 @@ class _EnginePageState extends State<EnginePage> {
           const SizedBox(height: 16),
           // 第二块：重启单独一块
           TideCard(
-            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: Row(children: [
               TideIconCircle(
-                  child: Icon(Icons.restart_alt, size: 18, color: xi.primary)),
+                  child: Icon(Icons.restart_alt, size: 16, color: xi.primary)),
               const SizedBox(width: 12),
               Expanded(
                   child: Column(
@@ -345,14 +345,14 @@ class _RestartPill extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.45,
       child: Container(
-        height: 40,
+        height: 34,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(999),
           gradient: LinearGradient(colors: [xi.primary, xi.accent]),
           boxShadow: [
             BoxShadow(
                 color: xi.primary.withValues(alpha: 0.35),
-                blurRadius: 14,
+                blurRadius: 8,
                 offset: const Offset(0, 4))
           ],
         ),
@@ -363,7 +363,7 @@ class _RestartPill extends StatelessWidget {
             borderRadius: BorderRadius.circular(999),
             onTap: onTap,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
+              padding: const EdgeInsets.symmetric(horizontal: 13),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(999),
                 gradient: LinearGradient(
@@ -375,12 +375,12 @@ class _RestartPill extends StatelessWidget {
                     ]),
               ),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.restart_alt, size: 16, color: xi.primary),
+                Icon(Icons.restart_alt, size: 14, color: xi.primary),
                 const SizedBox(width: 6),
                 Text('重启',
                     style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
                         color: xi.text,
                         letterSpacing: 1)),
               ]),

@@ -1,8 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/services.dart';
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../audio/xi_notify.dart';
+import '../audio/xi_audio.dart';
+import '../picker/xi_picker.dart';
+import '../widgets/media_attachments.dart';
+import '../character/character_switch.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
 import '../theme/app_prefs.dart';
@@ -16,7 +22,6 @@ import '../memory/local_memory.dart';
 import 'our_days_page.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
-import 'model_page.dart';
 import 'persona_page.dart';
 import 'memory_page.dart';
 import '../widgets/glass.dart';
@@ -1101,7 +1106,11 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     try {
       await XiApi.I.momentNew(
           characterId: CharacterStore.I.profile.id,
-          characterName: CharacterStore.I.profile.name);
+          characterName: CharacterStore.I.profile.name,
+          voiceMode: AppPrefs.I.replyVoice && AppPrefs.I.ttsMode != 'system'
+              ? AppPrefs.I.ttsMode
+              : '',
+          voice: customVoiceName(CharacterStore.I.profile.voiceId));
       if (mounted) {
         setState(() => _busy = true);
         _watch();
@@ -1119,30 +1128,16 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       _offlineHint();
       return;
     }
-    final ctl = TextEditingController();
-    final text = await showGlassDialog<String>(
+    final result = await showGlassDialog<(String, List<Map<String, dynamic>>)>(
       context: context,
-      builder: (ctx) => XiDialog(
-        icon: Icons.dynamic_feed_outlined,
-        title: const Text('发一条动态'),
-        content: TextField(
-          controller: ctl,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(hintText: '说点什么…'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
-              child: const Text('发')),
-        ],
-      ),
+      builder: (ctx) => const _MomentComposer(),
     );
-    if (text == null || text.isEmpty) return;
+    if (result == null) return;
+    final (text, atts) = result;
+    if (text.isEmpty && atts.isEmpty) return;
     try {
-      await XiApi.I.momentPost(text, characterId: CharacterStore.I.profile.id);
+      await XiApi.I.momentPost(text,
+          characterId: CharacterStore.I.profile.id, attachments: atts);
       await _load();
     } catch (e) {
       if (mounted) {
@@ -1380,11 +1375,19 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                   ],
                                 ),
                                 const SizedBox(height: 10),
-                                Text((m['text'] ?? '').toString(),
-                                    style: TextStyle(
-                                        fontSize: 15,
-                                        height: 1.5,
-                                        color: xi.text)),
+                                if ((m['text'] ?? '').toString().isNotEmpty)
+                                  Text((m['text'] ?? '').toString(),
+                                      style: TextStyle(
+                                          fontSize: 15,
+                                          height: 1.5,
+                                          color: xi.text)),
+                                MediaAttachments(
+                                  attachments: ((m['attachments'] as List?) ??
+                                          const [])
+                                      .whereType<Map>()
+                                      .map((e) => Map<String, dynamic>.from(e))
+                                      .toList(),
+                                ),
                                 const SizedBox(height: 6),
                                 Row(
                                   children: [
@@ -1434,6 +1437,187 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 }
 
+/// 发动态：文字 + 图片/视频/语音/文件附件（先上传拿到附件再发）。
+class _MomentComposer extends StatefulWidget {
+  const _MomentComposer();
+  @override
+  State<_MomentComposer> createState() => _MomentComposerState();
+}
+
+class _MomentComposerState extends State<_MomentComposer> {
+  final _ctl = TextEditingController();
+  final List<Map<String, dynamic>> _atts = [];
+  bool _busy = false;
+  bool _recording = false;
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  void _hint(String msg) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  Future<void> _add(String kind) async {
+    if (_atts.length >= 9) {
+      _hint('一条动态最多带 9 个附件');
+      return;
+    }
+    final f = await XiPicker.pick(kind);
+    if (f == null || !mounted) return;
+    final b64 = (f['base64'] ?? '').toString();
+    if (b64.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final att = await XiApi.I.upload(
+          name: (f['name'] ?? 'file').toString(),
+          mime: (f['mime'] ?? 'application/octet-stream').toString(),
+          base64Data: b64);
+      if (mounted) setState(() => _atts.add(att));
+    } catch (e) {
+      _hint('没加上：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _record() async {
+    if (!_recording) {
+      final ok = await XiAudio.startRecord();
+      if (!ok) {
+        _hint('麦克风没允许，说不了话');
+        return;
+      }
+      setState(() => _recording = true);
+      return;
+    }
+    setState(() {
+      _recording = false;
+      _busy = true;
+    });
+    try {
+      final path = await XiAudio.stopRecord();
+      if (path == null) {
+        _hint('没录上，多说一会儿');
+        return;
+      }
+      final bytes = await File(path).readAsBytes();
+      if (bytes.length < 2000) {
+        _hint('太短了，多说一会儿');
+        return;
+      }
+      final att = await XiApi.I.upload(
+          name: 'voice-${DateTime.now().millisecondsSinceEpoch}.wav',
+          mime: 'audio/wav',
+          base64Data: base64Encode(bytes));
+      if (mounted) setState(() => _atts.add(att));
+    } catch (e) {
+      _hint('语音没加上：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _addBtn(IconData icon, String label, VoidCallback? onTap) {
+    final xi = context.xi;
+    return OutlinedButton.icon(
+      onPressed: onTap,
+      icon: Icon(icon, size: 16, color: xi.primary),
+      label: Text(label, style: TextStyle(fontSize: 12, color: xi.text)),
+      style: OutlinedButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        side: BorderSide(color: xi.line),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return XiDialog(
+      icon: Icons.dynamic_feed_outlined,
+      title: const Text('发一条动态'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            controller: _ctl,
+            autofocus: true,
+            maxLines: 3,
+            decoration: const InputDecoration(hintText: '说点什么…'),
+          ),
+          if (_atts.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (var i = 0; i < _atts.length; i++)
+                  Chip(
+                    avatar: Icon(
+                        switch (attachmentKind(_atts[i])) {
+                          'image' => Icons.image_outlined,
+                          'video' => Icons.videocam_outlined,
+                          'voice' => Icons.graphic_eq_rounded,
+                          _ => Icons.insert_drive_file_outlined,
+                        },
+                        size: 15,
+                        color: xi.primary),
+                    label: Text((_atts[i]['name'] ?? '附件').toString(),
+                        style: const TextStyle(fontSize: 11)),
+                    onDeleted:
+                        _busy ? null : () => setState(() => _atts.removeAt(i)),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _addBtn(Icons.photo_outlined, '图片',
+                  _busy ? null : () => _add('image')),
+              _addBtn(Icons.videocam_outlined, '视频',
+                  _busy ? null : () => _add('video')),
+              _addBtn(
+                  _recording ? Icons.stop_rounded : Icons.mic_none_rounded,
+                  _recording ? '停下' : '语音',
+                  _busy && !_recording ? null : _record),
+              _addBtn(Icons.insert_drive_file_outlined, '文件',
+                  _busy ? null : () => _add('file')),
+            ],
+          ),
+          if (_busy)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text('正在上传…',
+                  style: TextStyle(fontSize: 11, color: xi.muted)),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context),
+            child: const Text('算了')),
+        FilledButton(
+            onPressed: _busy
+                ? null
+                : () =>
+                    Navigator.pop(context, (_ctl.text.trim(), List.of(_atts))),
+            child: const Text('发')),
+      ],
+    );
+  }
+}
+
 class _MeTab extends StatefulWidget {
   const _MeTab();
 
@@ -1443,7 +1627,6 @@ class _MeTab extends StatefulWidget {
 
 class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
   Map<String, String>? _mood;
-  String _modelLabel = '';
   // 没数完之前是 null，界面显示「…」，不先报一个假的 0 条
   int? _memCount;
   bool _memRemoteKnown = false;
@@ -1500,7 +1683,6 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           _mood = null;
-          _modelLabel = '';
           _memCount = null;
           _memRemoteKnown = false;
           _daysCount = null;
@@ -1557,22 +1739,13 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
             .catchError((_) => null),
       ]);
       if (!mounted || cid != CharacterStore.I.profile.id) return;
-      final moodJ = results[0], modelJ = results[1], memJ = results[2];
+      final moodJ = results[0], memJ = results[2];
       Map<String, String>? mood;
       if (moodJ != null) {
         mood = {
           'mood': (moodJ['mood'] ?? '').toString(),
           'energy': (moodJ['energy'] ?? '').toString(),
         };
-      }
-      var modelLabel = _modelLabel;
-      final sel = modelJ?['selected'];
-      if (sel is Map) {
-        final m = (sel['model'] ?? '').toString();
-        final provider = (sel['provider'] ?? '').toString();
-        modelLabel = m.isEmpty
-            ? provider
-            : (m.length > 18 ? '${m.substring(0, 18)}…' : m);
       }
       if (memJ != null) {
         final remote = (memJ['items'] as List? ?? const [])
@@ -1603,9 +1776,8 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
             : _togetherDays(ts.reduce((a, b) => a < b ? a : b));
       }
       setState(() {
-        // 离线/拉不到就清掉旧心情和旧模型名，不拿过期数据冒充此刻
+        // 离线/拉不到就清掉旧心情，不拿过期数据冒充此刻
         _mood = mood;
-        _modelLabel = modelJ == null ? '' : modelLabel;
         _memCount = count;
         _memRemoteKnown = memJ != null;
         _daysCount = days;
@@ -1768,9 +1940,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  GestureDetector(
-                    onTap: () => _open(const CharactersPage()),
-                    child: Container(
+                  Container(
                       padding: const EdgeInsets.all(18),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(24),
@@ -1827,8 +1997,6 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                                   ],
                                 ),
                               ),
-                              const Icon(Icons.chevron_right,
-                                  color: XiBrand.mist2),
                             ],
                           ),
                           const SizedBox(height: 14),
@@ -1843,7 +2011,6 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                                   fontSize: 11, color: XiBrand.mist2)),
                         ],
                       ),
-                    ),
                   ),
                   const SizedBox(height: 12),
                   TideCard(
@@ -1877,17 +2044,6 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  TideCard(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.diamond_outlined, size: 16)),
-                      title: '模型',
-                      trailingText: _modelLabel.isEmpty ? '管理' : _modelLabel,
-                      onTap: () => _open(const ModelPage()),
-                    ),
-                  ),
                   TideSectionTitle('角色与记忆',
                       padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                   TideCard(
@@ -1898,6 +2054,8 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                           leading: TideIconCircle(
                               child: Icon(Icons.people_outline, size: 16)),
                           title: '全部角色',
+                          subtitle:
+                              '主角色「${CharacterStore.I.mainCharacter.name}」，打开默认是他',
                           trailingText:
                               '${CharacterStore.I.characters.length} 个',
                           onTap: () => _open(const CharactersPage()),

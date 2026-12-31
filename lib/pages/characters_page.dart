@@ -10,8 +10,6 @@ import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 import '../xi_paths.dart';
-import 'memory_page.dart';
-import 'persona_page.dart';
 
 /// 角色头像：有图用图，没有用首字渐变圆。
 /// 文件在不在只查一次（别每次重绘同步查磁盘），图按显示尺寸解码。
@@ -164,9 +162,18 @@ class CharactersPage extends StatelessWidget {
     }
   }
 
+  Future<void> _setMain(BuildContext context, CharacterProfile ch) async {
+    final ok = await CharacterStore.I.setMain(ch.id);
+    if (ok && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已设为主要：打开应用默认就是「${ch.name}」，列表里也置顶')));
+    }
+  }
+
   Future<void> _onMenu(
       BuildContext context, CharacterProfile ch, String v) async {
     if (v == 'switch') await _switch(context, ch);
+    if (v == 'main' && context.mounted) await _setMain(context, ch);
     if (v == 'edit' && context.mounted) await _edit(context, ch);
     if (v == 'duplicate') {
       final copy = await CharacterStore.I.duplicate(ch.id);
@@ -195,6 +202,9 @@ class CharactersPage extends StatelessWidget {
       // 切换行内已有胶囊、当前角色已有「编辑资料」胶囊，
       // 菜单不再重复，只留复制/删除（非当前角色的编辑保留）。
       itemBuilder: (_) => [
+        if (!CharacterStore.I.isMain(ch.id))
+          xiPopupMenuItem(
+              value: 'main', icon: Icons.star_rounded, label: '设为主要'),
         if (!isActive)
           xiPopupMenuItem(
               value: 'edit', icon: Icons.edit_outlined, label: '编辑资料'),
@@ -311,6 +321,16 @@ class CharactersPage extends StatelessWidget {
             children: [
               const TideCapsuleTag('当前角色',
                   filled: true, icon: Icons.check_rounded),
+              const SizedBox(width: 8),
+              if (CharacterStore.I.isMain(ch.id))
+                const TideCapsuleTag('主角色', icon: Icons.star_rounded)
+              else
+                TidePillButton(
+                  label: '设为主要',
+                  small: true,
+                  primary: false,
+                  onTap: () => _setMain(context, ch),
+                ),
               const Spacer(),
               TidePillButton(
                 label: '编辑资料',
@@ -320,6 +340,11 @@ class CharactersPage extends StatelessWidget {
               ),
             ],
           ),
+          if (CharacterStore.I.isMain(ch.id)) ...[
+            const SizedBox(height: 10),
+            Text('主要就是他：打开应用默认是他，技能和记忆都全；其他角色是辅助。',
+                style: TextStyle(fontSize: 11, height: 1.5, color: xi.muted)),
+          ],
         ],
       ),
     );
@@ -343,13 +368,22 @@ class CharactersPage extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(ch.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: xi.text)),
+                      Row(children: [
+                        Flexible(
+                          child: Text(ch.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: xi.text)),
+                        ),
+                        if (CharacterStore.I.isMain(ch.id)) ...[
+                          const SizedBox(width: 8),
+                          const TideCapsuleTag('主角色',
+                              small: true, icon: Icons.star_rounded),
+                        ],
+                      ]),
                       const SizedBox(height: 4),
                       Text(_metaOf(ch),
                           maxLines: 1,
@@ -515,7 +549,8 @@ class CharactersPage extends StatelessWidget {
                 const SizedBox(height: 14),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text('每个角色的人设、记忆、聊天和动态都分开保存，切换不会弄丢原来的。',
+                  child: Text(
+                      '主角色置顶、打开应用默认就是他；每个角色的人设、记忆、聊天和动态都分开保存，切换不会弄丢原来的。',
                       style: TextStyle(
                           fontSize: 11, height: 1.5, color: xi.muted)),
                 ),
@@ -683,40 +718,10 @@ class CharacterEditPage extends StatelessWidget {
                       .showSnackBar(const SnackBar(content: Text('已保存'))),
                 ),
                 const SizedBox(height: 22),
-                if (isActive) ...[
-                  TideSectionTitle('陪伴资料',
-                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
-                  TideCard(
-                    radius: 30,
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Column(children: [
-                      TideListTile(
-                        leading: TideIconCircle(
-                            child: const Icon(Icons.face_outlined, size: 16)),
-                        title: '人设',
-                        subtitle: '${ch.name}现在是什么样的人',
-                        onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                                builder: (_) => const PersonaPage())),
-                      ),
-                      Divider(
-                          height: 1, color: xi.line, indent: 58, endIndent: 14),
-                      TideListTile(
-                        leading: TideIconCircle(
-                            child: const Icon(Icons.psychology_outlined,
-                                size: 16)),
-                        title: '记忆',
-                        subtitle: '${ch.name}记着的事',
-                        onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute(
-                                builder: (_) => const MemoryPage())),
-                      ),
-                    ]),
-                  ),
-                ] else
+                if (!isActive)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: Text('这是其他角色的资料；切换到它之后，才能编辑它的人设和记忆。',
+                    child: Text('这是其他角色的资料；切换到它之后，在「我的」里编辑它的人设和记忆。',
                         style: TextStyle(
                             fontSize: 12, height: 1.5, color: xi.muted)),
                   ),
@@ -911,7 +916,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
           ),
         ),
         const SizedBox(height: 22),
-        TideSectionTitle('声音', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+        TideSectionTitle('角色音色', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
         TideCard(
           radius: 30,
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),

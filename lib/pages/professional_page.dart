@@ -7,7 +7,6 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
-import 'engine_page.dart';
 import 'files_page.dart';
 import 'plugins_page.dart';
 import 'tasks_page.dart';
@@ -194,9 +193,6 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
                 _line(context),
                 _nav(context, Icons.schedule_rounded, '定时任务', '查看和新建任务',
                     () => _open(const TasksPage())),
-                _line(context),
-                _nav(context, Icons.memory_rounded, '本机引擎', '启动、停止和重启',
-                    () => _open(const EnginePage())),
               ]),
             ),
             TideSectionTitle('日志与诊断',

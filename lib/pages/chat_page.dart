@@ -18,11 +18,14 @@ import 'permission_page.dart';
 import 'voice_call_page.dart';
 import 'model_page.dart';
 import 'engine_page.dart';
+import 'browser_page.dart';
+import 'media_gen_page.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/tide_markdown.dart';
 import '../widgets/glass.dart';
+import '../widgets/media_attachments.dart';
 import '../xi_paths.dart';
 
 /// 工具步骤卡的真实状态文案：有步骤失败/没跑完时绝不写「已完成」。
@@ -143,9 +146,11 @@ String localizedStepSummary(String summary, {String? language}) {
   final low = s.toLowerCase();
   if (low.contains('sandbox')) return '这一步被拦下了，没做成';
   if (low.contains('aborted') || low.contains('cancel')) return '这一步停下了';
-  if (low.contains('permission') || low.contains('denied')) return '没有权限，这一步没做成';
+  if (low.contains('permission') || low.contains('denied'))
+    return '没有权限，这一步没做成';
   if (low.contains('not found') || low.contains('no such')) return '没找到要用的东西';
-  if (low.contains('timeout') || low.contains('timed out')) return '等太久了，这一步没做成';
+  if (low.contains('timeout') || low.contains('timed out'))
+    return '等太久了，这一步没做成';
   return '这一步没做成';
 }
 
@@ -159,8 +164,7 @@ String localizedApprovalReason(String reason, {String? language}) {
 
 /// 语音气泡只显示人话，不露文件名/存档说明（历史消息也一样）。
 String displayChatText(String text) {
-  var t = text.replaceAll(
-      RegExp(r'\[语音消息[^\]]*\]'), '');
+  var t = text.replaceAll(RegExp(r'\[语音消息[^\]]*\]'), '');
   t = t.replaceAll(RegExp(r'voice-[A-Za-z0-9._-]+\.(?:wav|m4a|mp3|webm)'), '');
   return t.trim();
 }
@@ -740,6 +744,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final Set<String> _approvalSeen = {};
   final Set<String> _approvalAnnounced = {};
   final Set<String> _blindReadIds = {};
+  final Set<String> _voiceStripDone = {};
+  final Set<String> _transcriptOpen = {};
   _Msg? _quote;
   String? _perm;
   bool _offline = false;
@@ -2126,12 +2132,57 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               time: DateTime.now().millisecondsSinceEpoch),
           forceSystem: true);
     }
+    if (role == 'assistant' && !live && text.trim().isNotEmpty) {
+      _maybeMakeVoiceStrip(id, text);
+    }
     if (role == 'assistant' && text.trim().isNotEmpty && !_resumed) {
       final t = text.trim();
       final preview = t.length > 80 ? t.substring(0, 80) + '…' : t;
       XiNotify.show(CharacterStore.I.profile.name, preview);
     }
     _maybeFollow();
+  }
+
+  /// 回复语音条：回复落盘后合成真音频挂到这条消息上（引擎存附件，
+  /// 重进聊天还在），气泡里就是一条能点的语音条，不是朗读按钮。
+  /// 手机自带声音合成不了文件，开着也如实不做（设置页已写明）。
+  Future<void> _maybeMakeVoiceStrip(String id, String text) async {
+    if (!AppPrefs.I.replyVoice || AppPrefs.I.ttsMode == 'system') return;
+    if (id.isEmpty || id.startsWith('local-') || id.startsWith('sys-')) return;
+    final existing = _msgs.where((m) => m.id == id).firstOrNull;
+    if (existing != null &&
+        existing.attachments.any((a) => attachmentKind(a) == 'voice')) {
+      return;
+    }
+    if (!_voiceStripDone.add(id)) return;
+    try {
+      final j = await XiApi.I.tts(id,
+          mode: AppPrefs.I.ttsMode,
+          voice: customVoiceName(CharacterStore.I.profile.voiceId));
+      final att = j['attachment'];
+      if (att is! Map || !mounted) return;
+      final attMap = Map<String, dynamic>.from(att);
+      setState(() {
+        final i = _msgs.indexWhere((m) => m.id == id);
+        if (i < 0) return;
+        final m = _msgs[i];
+        if (m.attachments.any((a) => attachmentKind(a) == 'voice')) return;
+        _msgs[i] = _Msg(
+            id: m.id,
+            role: m.role,
+            text: m.text,
+            time: m.time,
+            pending: m.pending,
+            attachments: [...m.attachments, attMap]);
+      });
+      _maybeFollow();
+    } catch (e) {
+      _voiceStripDone.remove(id);
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('这条回复的语音条没做成：$e')));
+      }
+    }
   }
 
   List<String> _split(String text) {
@@ -3172,6 +3223,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               TideListTile(
                 leading: TideIconCircle(
                     size: 36,
+                    child: Icon(Icons.videocam_outlined,
+                        size: XiIconSize.md, color: xi.primary)),
+                title: '视频',
+                subtitle: '发视频，它会抽画面和声音一起看',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pickAttachment('video');
+                },
+              ),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
                     child: Icon(Icons.insert_drive_file_outlined,
                         size: XiIconSize.md, color: xi.primary)),
                 title: '文件',
@@ -3181,11 +3244,79 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   _pickAttachment('file');
                 },
               ),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
+                    child: Icon(Icons.travel_explore_rounded,
+                        size: XiIconSize.md, color: xi.primary)),
+                title: '浏览器查资料',
+                subtitle: '搜一搜、看网页，发给角色一起看',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openBrowser();
+                },
+              ),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
+                    child: Icon(Icons.auto_awesome_outlined,
+                        size: XiIconSize.md, color: xi.primary)),
+                title: '生成图片',
+                subtitle: '写一句话，生成一张图发出去',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _generateMedia('image');
+                },
+              ),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
+                    child: Icon(Icons.movie_outlined,
+                        size: XiIconSize.md, color: xi.primary)),
+                title: '生成视频',
+                subtitle: '写一句话，生成一段视频发出去',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _generateMedia('video');
+                },
+              ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _openBrowser() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => BrowserPage(
+        onSendToCharacter: (text) {
+          // 只回填输入框，用户确认后再发，不替用户直接发送
+          final cur = _controller.text.trim();
+          _controller.text = cur.isEmpty ? text : '$cur\n\n$text';
+          _controller.selection =
+              TextSelection.collapsed(offset: _controller.text.length);
+        },
+      ),
+    ));
+  }
+
+  /// 生成图片/视频：真生成完附件放进输入框，和相册选图一样确认再发。
+  Future<void> _generateMedia(String kind) async {
+    if (_pendingAtts.length >= 8) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('一次最多带 8 个附件')));
+      return;
+    }
+    final att = await showMediaGenerateDialog(context, kind);
+    if (!mounted || att == null || (att['id'] ?? '').toString().isEmpty) {
+      return;
+    }
+    setState(() => _pendingAtts.add(att));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(kind == 'video'
+            ? '视频生成好了，已放进输入框'
+            : '图片生成好了，已放进输入框')));
   }
 
   Future<void> _pickAttachment(String kind) async {
@@ -3836,9 +3967,47 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (shown.isNotEmpty) _msgText(shown, mine),
                       if (showAttachments)
-                        for (final a in m.attachments) _attView(a, mine),
+                        for (final a in m.attachments
+                            .where((a) => attachmentKind(a) == 'voice'))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: VoiceStrip(attachment: a, mine: mine),
+                          ),
+                      if (shown.isNotEmpty &&
+                          !(showAttachments &&
+                              m.attachments
+                                  .any((a) => attachmentKind(a) == 'voice') &&
+                              !_transcriptOpen.contains(m.id)))
+                        _msgText(shown, mine),
+                      if (showAttachments &&
+                          shown.isNotEmpty &&
+                          m.attachments
+                              .any((a) => attachmentKind(a) == 'voice'))
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() {
+                            if (!_transcriptOpen.remove(m.id)) {
+                              _transcriptOpen.add(m.id);
+                            }
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                                _transcriptOpen.contains(m.id) ? '收起文字' : '转文字',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: mine ? xi.onMine : xi.muted)),
+                          ),
+                        ),
+                      if (showAttachments)
+                        MediaAttachments(
+                          attachments: m.attachments
+                              .where((a) => attachmentKind(a) != 'voice')
+                              .toList(),
+                          mine: mine,
+                          onOpenFile: _openFile,
+                        ),
                     ],
                   ),
                 ),
@@ -3999,7 +4168,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     try {
       final j = await XiApi.I.tts(m.id,
-          mode: AppPrefs.I.ttsMode == 'system' ? 'deepseek' : AppPrefs.I.ttsMode,
+          mode:
+              AppPrefs.I.ttsMode == 'system' ? 'deepseek' : AppPrefs.I.ttsMode,
           voice: customVoiceName(CharacterStore.I.profile.voiceId));
       final att = j['attachment'];
       final attId = att is Map ? (att['id'] ?? '').toString() : '';
@@ -4050,16 +4220,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final path = await XiAudio.stopRecord();
       if (path == null) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('没录上，按住多说一会儿')));
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('没录上，按住多说一会儿')));
         }
         return;
       }
       final bytes = await File(path).readAsBytes();
       if (bytes.length < 2000) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('太短了，按住多说一会儿')));
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('太短了，按住多说一会儿')));
         }
         return;
       }
@@ -4164,139 +4334,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         mine: mine, color: mine ? xi.onMine : xi.text, fontSize: 15);
   }
 
-  Widget _attView(Map<String, dynamic> a, bool mine) {
-    final kind = (a['kind'] ?? '').toString();
-    final mime = (a['mime'] ?? '').toString();
-    final name = (a['name'] ?? '文件').toString();
-    final id = (a['id'] ?? '').toString();
-    final isImage = kind == 'image' || mime.startsWith('image/');
-    if (kind == 'voice' || mime.startsWith('audio/')) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: GestureDetector(
-          onTap: () => XiAudio.play(
-            '${XiApi.base}/api/att?id=$id',
-            cookie: XiApi.I.cookie,
-          ),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color:
-                  mine ? Colors.white.withValues(alpha: 0.15) : context.xi.bg,
-              borderRadius: BorderRadius.circular(24),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.graphic_eq,
-                    size: 16,
-                    color: mine ? context.xi.onMine : context.xi.primary),
-                const SizedBox(width: 6),
-                Text('语音 · 点一下听',
-                    style: TextStyle(
-                        fontSize: 13,
-                        color: mine ? context.xi.onMine : context.xi.text)),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-    if (isImage) {
-      return Padding(
-        padding: const EdgeInsets.only(top: 6),
-        child: GestureDetector(
-          onTap: () => _openImage(id),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: Image.network(
-              '${XiApi.base}/api/att?id=$id',
-              headers: {'cookie': XiApi.I.cookie ?? ''},
-              width: 200,
-              cacheWidth: 600, // 气泡里按显示宽解码，滚动不卡
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Container(
-                width: 200,
-                height: 120,
-                color: context.xi.soft,
-                child:
-                    Icon(Icons.broken_image_outlined, color: context.xi.muted),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-    // 普通文件：点开预览/下载（不能预览的类型在打开页写明原因）
-    final size = fileSizeLabel(a['size'] ?? a['bytes'] ?? a['fileSize']);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => _openFile(a),
-      child: Container(
-        margin: const EdgeInsets.only(top: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: mine ? Colors.white.withValues(alpha: 0.15) : context.xi.bg,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.insert_drive_file_outlined,
-                size: 16, color: mine ? context.xi.onMine : context.xi.primary),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(size.isEmpty ? name : '$name · $size',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: mine ? context.xi.onMine : context.xi.text)),
-            ),
-            const SizedBox(width: 6),
-            Text('点开看',
-                style: TextStyle(
-                    fontSize: 11,
-                    color: mine ? context.xi.onMine : context.xi.muted)),
-          ],
-        ),
-      ),
-    );
-  }
-
   void _openFile(Map<String, dynamic> a) {
     Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => ChatFilePreviewPage(attachment: a)));
-  }
-
-  void _openImage(String id) {
-    final url = '${XiApi.base}/api/att?id=$id';
-    final headers = {'cookie': XiApi.I.cookie ?? ''};
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => GlassRoot(
-          child: Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: const Text('图片')),
-        body: Center(
-          child: InteractiveViewer(
-            maxScale: 4,
-            child: Image.network(
-              url,
-              headers: headers,
-              loadingBuilder: (_, child, progress) => progress == null
-                  ? child
-                  : const Center(
-                      child: CircularProgressIndicator(color: Colors.white)),
-              errorBuilder: (_, __, ___) =>
-                  const Text('图片打不开', style: TextStyle(color: Colors.white70)),
-            ),
-          ),
-        ),
-      )),
-    ));
   }
 
   Widget _typing() {

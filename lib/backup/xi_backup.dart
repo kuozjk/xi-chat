@@ -18,6 +18,7 @@ class XiBackup {
   static Map<String, dynamic> localPart() => {
         'characters': {
           'activeId': CharacterStore.I.activeId,
+          'mainId': CharacterStore.I.mainId,
           'list': CharacterStore.I.characters.map((c) => c.toJson()).toList(),
         },
         'localMemories': LocalMemoryStore.items.map((e) => e.toJson()).toList(),
@@ -88,8 +89,9 @@ class XiBackup {
           .whereType<Map>()
           .map((e) => CharacterProfile.fromJson(Map<String, dynamic>.from(e)))
           .toList();
-      final r = await CharacterStore.I
-          .mergeBackup(incoming, (chars['activeId'] ?? '').toString());
+      final r = await CharacterStore.I.mergeBackup(
+          incoming, (chars['activeId'] ?? '').toString(),
+          backupMainId: (chars['mainId'] ?? '').toString());
       added = r.$1;
       updated = r.$2;
       characterNames = incoming.map((c) => c.name).toList();

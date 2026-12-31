@@ -84,6 +84,9 @@ class AppPrefs extends ChangeNotifier {
   bool get reduceMotion => _reduceMotion;
   bool _voiceAsMessage = false;
   bool get voiceAsMessage => _voiceAsMessage;
+  // 角色回复带真语音条（合成音频存成附件），不是点一下朗读
+  bool _replyVoice = false;
+  bool get replyVoice => _replyVoice;
   double _replyPace = 1.0;
   double get replyPace => _replyPace;
   bool _simpleMode = false;
@@ -154,6 +157,7 @@ class AppPrefs extends ChangeNotifier {
     _patEnabled = j['patEnabled'] != false;
     _reduceMotion = j['reduceMotion'] == true;
     _voiceAsMessage = j['voiceAsMessage'] == true;
+    _replyVoice = j['replyVoice'] == true;
     final rp = (j['replyPace'] as num?)?.toDouble() ?? 1.0;
     _replyPace = rp.clamp(0.5, 1.6);
     _simpleMode = j['simpleMode'] == true;
@@ -194,6 +198,7 @@ class AppPrefs extends ChangeNotifier {
         'patEnabled': _patEnabled,
         'reduceMotion': _reduceMotion,
         'voiceAsMessage': _voiceAsMessage,
+        'replyVoice': _replyVoice,
         'replyPace': _replyPace,
         'simpleMode': _simpleMode,
         'blindMode': _blindMode,
@@ -293,6 +298,12 @@ class AppPrefs extends ChangeNotifier {
 
   Future<void> setVoiceAsMessage(bool v) async {
     _voiceAsMessage = v;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setReplyVoice(bool v) async {
+    _replyVoice = v;
     notifyListeners();
     await _save();
   }

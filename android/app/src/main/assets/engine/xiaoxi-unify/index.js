@@ -117,6 +117,31 @@ export function apply(ctx, rawConfig = {}) {
     }, 'xiaoxi-unify: plan section')
 
     webCtx.effect(() => {
+      let sp = null
+      try { sp = webCtx.get?.('systemPrompt') || webCtx.systemPrompt || null } catch { sp = null }
+      if (!sp || typeof sp.section !== 'function') return () => {}
+      let off = null
+      try {
+        off = sp.section({
+          name: 'xiaoxi-unify:media-gen',
+          order: 10320,
+          text: () => {
+            const mg = plugin.store.state.mediaGen || {}
+            const img = Boolean(mg.image?.baseURL && mg.image?.model)
+            const vid = Boolean(mg.video?.baseURL && mg.video?.model)
+            if (!img && !vid) {
+              return '\n\n[生图生视频] 应用已经适配了各家生图/生视频模型（OpenAI、通义万相、豆包、硅基流动、Gemini 等），但用户还没配置。用户想生成图片或视频时，不要说你不会；请他去「设置 → 数据与工具 → 生图生视频」选一家填自己的钥匙，配好后在聊天附件菜单点「生成图片/生成视频」就能生成。\n'
+            }
+            const kinds = [img ? '图片' : '', vid ? '视频' : ''].filter(Boolean).join('和')
+            return `\n\n[生图生视频] 用户已配置${kinds}生成。用户想生成时，帮他把描述写好，并请他在聊天附件菜单点「生成${img ? '图片' : '视频'}」把描述粘进去生成；不要声称你已经生成了还没生成的图或视频。\n`
+          },
+          interpolate: false,
+        })
+      } catch { off = null }
+      return () => { try { if (typeof off === 'function') off() } catch { /* ignore */ } }
+    }, 'xiaoxi-unify: media-gen section')
+
+    webCtx.effect(() => {
       const off = webCtx.on('approval/request', (req, next) => handleApprovalRequest(plugin, req, next))
       return () => {
         try { if (typeof off === 'function') off() } catch { /* ignore */ }

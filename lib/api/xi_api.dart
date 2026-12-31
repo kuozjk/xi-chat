@@ -449,6 +449,15 @@ class XiApi {
   Future<Map<String, dynamic>> voiceTest(Map<String, dynamic> body) =>
       _post('/api/voice/test', body, timeout: longTimeout);
 
+  // 生图 / 生视频：引擎适配各家协议，钥匙只存引擎凭据
+  Future<Map<String, dynamic>> mediaGen() => _get('/api/media-gen');
+  Future<Map<String, dynamic>> mediaGenSave(Map<String, dynamic> body) =>
+      _post('/api/media-gen/save', body);
+  Future<Map<String, dynamic>> mediaGenGenerate(Map<String, dynamic> body) =>
+      _post('/api/media-gen/generate', body);
+  Future<Map<String, dynamic>> mediaGenJob(String id) =>
+      _get('/api/media-gen/job?id=${Uri.encodeQueryComponent(id)}');
+
   Future<Map<String, dynamic>> models() => _get('/api/models');
 
   Future<Map<String, dynamic>> currentModel() => _get('/api/model');
@@ -646,10 +655,13 @@ class XiApi {
       _post('/api/channels/auth/cancel', {'key': key});
 
   Future<Map<String, dynamic>> momentPost(String text,
-          {String characterId = ''}) =>
+          {String characterId = '',
+          List<Map<String, dynamic>> attachments = const []}) =>
       _post('/api/moment/new', {
         'text': text,
-        if (characterId.isNotEmpty) 'characterId': characterId
+        if (characterId.isNotEmpty) 'characterId': characterId,
+        if (attachments.isNotEmpty)
+          'attachments': attachments.map((a) => {'id': a['id']}).toList(),
       });
 
   Future<Map<String, dynamic>> savePersona(String name, String text) =>
@@ -678,10 +690,16 @@ class XiApi {
   }
 
   Future<Map<String, dynamic>> momentNew(
-          {String characterId = '', String characterName = ''}) =>
+          {String characterId = '',
+          String characterName = '',
+          String voiceMode = '',
+          String voice = ''}) =>
       _post('/api/moment/new', {
         if (characterId.isNotEmpty) 'characterId': characterId,
         if (characterName.isNotEmpty) 'characterName': characterName,
+        // 开了回复语音条时，角色动态也带一条真语音
+        if (voiceMode.isNotEmpty) 'voiceMode': voiceMode,
+        if (voice.isNotEmpty) 'voice': voice,
       });
 
   Future<Map<String, dynamic>> momentLike(String id,

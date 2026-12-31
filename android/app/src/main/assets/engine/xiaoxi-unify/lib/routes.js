@@ -19,6 +19,7 @@ import {
 } from './map.js'
 import { updateMood, ensureMood } from './mood.js'
 import { createSnapshot, updatePending, clearPending, readPending, restoreSnapshot, latestSnapshot } from './plugin-recovery.js'
+import { MEDIA_PROTOCOLS, MediaGenError, generateMedia } from './media-gen.js'
 
 const execFileAsync = promisify(execFile)
 const noSignal = () => new AbortController().signal
@@ -193,6 +194,62 @@ async function toWav(plugin, bytes, mime, name) {
   }
 }
 
+
+/** 视频时长：ffmpeg -i 的 stderr 里读 Duration，读不到返回 0（不编造）。 */
+async function probeVideoDuration(plugin, input) {
+  try {
+    await execFileAsync(plugin.config.ffmpegPath, ['-i', input], { timeout: 15000 })
+    return 0
+  } catch (e) {
+    const m = String(e?.stderr || '').match(/Duration:\s*(\d+):(\d+):([\d.]+)/)
+    if (!m) return 0
+    return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+  }
+}
+
+/**
+ * 视频理解：按时间均匀抽画面帧（图片给模型看）+ 抽声音转文字。
+ * 抽不到帧就返回空，调用方如实说明，绝不假装看过。
+ */
+async function understandVideo(plugin, meta, bytes) {
+  const dir = plugin.config.uploadDir
+  mkdirSync(dir, { recursive: true })
+  const ext = mediaExtension(meta.mime, extname(String(meta.name || '')) || '.mp4')
+  const input = join(dir, `tmp-${randomUUID()}${ext}`)
+  const frameFiles = []
+  try {
+    writeFileSync(input, bytes)
+    const duration = await probeVideoDuration(plugin, input)
+    const count = duration <= 0 ? 4 : duration <= 10 ? 4 : duration <= 60 ? 6 : 8
+    const frames = []
+    for (let i = 0; i < count; i++) {
+      // 均匀取点，避开首尾黑帧
+      const at = duration > 0 ? Math.max(0.1, (duration * (i + 0.5)) / count) : i * 2
+      const out = join(dir, `tmp-${randomUUID()}.jpg`)
+      frameFiles.push(out)
+      try {
+        await execFileAsync(plugin.config.ffmpegPath, [
+          '-y', '-v', 'error', '-ss', String(at.toFixed(2)), '-i', input,
+          '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '5', out,
+        ], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 })
+        const data = readFileSync(out)
+        if (data.length > 1024) frames.push({ at: Math.round(at * 10) / 10, bytes: data })
+      } catch { /* 这一帧抽不到就跳过 */ }
+    }
+    let transcript = null
+    if (plugin.config.voiceTranscribe !== false) {
+      transcript = await transcribeVoice(plugin, meta, bytes).catch(() => null)
+    }
+    return { duration: Math.round(duration * 10) / 10, frames, transcript }
+  } catch {
+    return { duration: 0, frames: [], transcript: null }
+  } finally {
+    for (const f of [input, ...frameFiles]) {
+      try { unlinkSync(f) } catch { /* ignore */ }
+    }
+  }
+}
+
 async function transcribeVoice(plugin, meta, bytes) {
   const speech = plugin.ctx.get?.('speechController')
   if (!speech || typeof speech.transcribe !== 'function') return null
@@ -287,6 +344,18 @@ async function handleLogin(plugin, req, res) {
 function attachVoiceToHistory(plugin, messages) {
   const uploads = Object.values(plugin.store?.state?.uploads || {})
   const voices = uploads.filter((item) => item && item.kind === 'voice')
+  // 回复语音条：合成时记下消息 id -> 附件，重进聊天还在气泡里
+  const voiceReplies = plugin.store?.state?.voiceReplies || {}
+  for (const msg of messages || []) {
+    if (!msg || msg.role !== 'assistant') continue
+    const att = voiceReplies[String(msg.id || '')]
+    if (!att || !att.id) continue
+    const atts = Array.isArray(msg.attachments) ? msg.attachments.slice() : []
+    if (!atts.some((a) => a && String(a.id) === String(att.id))) {
+      atts.push({ ...att, kind: 'voice' })
+      msg.attachments = atts
+    }
+  }
   for (const msg of messages || []) {
     if (!msg || msg.role !== 'user') continue
     const text = String(msg.text || '')
@@ -410,6 +479,31 @@ async function handleSend(plugin, req, res) {
           })
           if (value?.receiptId) content.push({ type: 'file', receiptId: value.receiptId })
         } catch { /* keep the text note when file staging fails */ }
+      }
+      continue
+    }
+    if (meta.kind === 'video') {
+      const seen = await understandVideo(plugin, meta, bytes)
+      if (seen.frames.length) {
+        for (const f of seen.frames) {
+          content.push({
+            type: 'image',
+            mediaType: 'image/jpeg',
+            data: f.bytes.toString('base64'),
+            name: `${meta.name || 'video'} @${f.at}s`,
+          })
+        }
+        const times = seen.frames.map((f) => `${f.at}秒`).join('、')
+        notes.push(
+          `[视频消息 ${meta.name || ''}${seen.duration ? `，时长约 ${seen.duration} 秒` : ''}]\n` +
+          `下面 ${seen.frames.length} 张图是按时间从视频里抽的画面（依次是 ${times}），请结合画面理解这个视频，不要用工具去找视频文件。` +
+          (seen.transcript ? `\n视频里的声音转成文字是：\n${seen.transcript}` : '\n视频里的声音没能转成文字（可能没声音或识别不了），只根据画面回应，不要编造台词。')
+        )
+      } else {
+        notes.push(
+          `[视频消息 ${meta.name || ''}：这个视频没能抽出画面（格式或文件有问题），你没有真的看到它。不要用工具找文件，如实告诉对方没看成，请他发截图或换个短一点的视频。]` +
+          (seen.transcript ? `\n不过声音转成了文字：\n${seen.transcript}` : '')
+        )
       }
       continue
     }
@@ -609,24 +703,10 @@ function saveVoiceAudio(plugin, buf, mime, name) {
   plugin.store.save()
   return { id: attId, name: meta.name, mime: meta.mime, size: meta.size, kind: meta.kind, dur: meta.dur }
 }
-async function handleTts(plugin, req, res, url) {
-  if (!ensureAuthed(plugin, req, res, url)) return
-  const body = await readJson(req, 64 * 1024)
-  const id = String(body.id || '')
-  let text = String(body.text || '').trim()
-  if (!text) {
-    if (!id) throw new HttpError(400, '缺少消息 id')
-    const sessionId = await boundSessionId(plugin)
-    const messages = await loadAllMessages(plugin, sessionId)
-    const msg = messages.find((item) => String(item.id) === id)
-    if (!msg || !msg.text) throw new HttpError(404, '找不到这条消息的文字')
-    text = msg.text
-  }
-  if (text.length > 4000) text = text.slice(0, 4000)
+async function synthesizeVoice(plugin, { text, mode: rawMode, voice, speed }) {
   const vcfg = plugin.store.state.voice?.tts || {}
   const ttsUrl = String(vcfg.provider === 'breeze' ? (vcfg.baseURL || '') : '').trim()
-  const mode = String(body.mode || '').trim() || (vcfg.provider === 'openai' && vcfg.baseURL ? 'openai' : (ttsUrl ? 'breeze' : 'deepseek'))
-  // 自定义 OpenAI 兼容 TTS
+  const mode = String(rawMode || '').trim() || (vcfg.provider === 'openai' && vcfg.baseURL ? 'openai' : (ttsUrl ? 'breeze' : 'deepseek'))
   if (mode === 'openai') {
     if (!vcfg.baseURL) throw new HttpError(400, '还没配置自定义朗读服务地址')
     const key = await voiceKey(plugin, vcfg.keyRef)
@@ -642,9 +722,8 @@ async function handleTts(plugin, req, res, url) {
         body: JSON.stringify({
           model: vcfg.model || 'tts-1',
           input: text,
-          voice: String(body.voice || '').trim().slice(0, 80) || vcfg.voice || 'alloy',
-          // 当前语速设置优先于配置里存的旧值，滑杆改了立刻生效
-          speed: Math.max(0.5, Math.min(2, Number(body.speed ?? vcfg.speed ?? 1) || 1)),
+          voice: String(voice || '').trim().slice(0, 80) || vcfg.voice || 'alloy',
+          speed: Math.max(0.5, Math.min(2, Number(speed ?? vcfg.speed ?? 1) || 1)),
         }),
         signal: AbortSignal.timeout(60000),
       })
@@ -658,9 +737,7 @@ async function handleTts(plugin, req, res, url) {
     const ct = r.headers.get('content-type') || 'audio/mpeg'
     const buf = Buffer.from(await r.arrayBuffer())
     if (!buf.length) throw new HttpError(503, '朗读服务没返回声音')
-    const att = saveVoiceAudio(plugin, buf, ct, `voice-${Date.now()}.${ct.includes('wav') ? 'wav' : 'mp3'}`)
-    sendJson(res, 200, { ok: true, attachment: att })
-    return
+    return saveVoiceAudio(plugin, buf, ct, `voice-${Date.now()}.${ct.includes('wav') ? 'wav' : 'mp3'}`)
   }
   if (mode === 'breeze' && !ttsUrl) {
     throw new HttpError(503, '还没添加自定义声音，去语音里添加一下')
@@ -684,17 +761,7 @@ async function handleTts(plugin, req, res, url) {
     } catch (error) {
       throw new HttpError(503, `Breeze 朗读失败：${error?.message || '服务不可用'}`)
     }
-    const attId = `up-${randomUUID()}`
-    const meta = {
-      id: attId, name: `voice-${Date.now()}.wav`, mime: 'audio/wav', size: wav.length, kind: 'voice',
-      dur: wavDuration(wav), createdAt: Date.now(),
-    }
-    mkdirSync(plugin.config.uploadDir, { recursive: true })
-    writeFileSync(join(plugin.config.uploadDir, attId), wav)
-    plugin.store.state.uploads[attId] = meta
-    plugin.store.save()
-    sendJson(res, 200, { ok: true, attachment: { id: attId, name: meta.name, mime: meta.mime, size: meta.size, kind: meta.kind, dur: meta.dur } })
-    return
+    return saveVoiceAudio(plugin, wav, 'audio/wav', `voice-${Date.now()}.wav`)
   }
   const tts = plugin.ctx.get?.('textToSpeech')
   if (!tts || typeof tts.resolve !== 'function' || typeof tts.synthesize !== 'function') {
@@ -717,16 +784,47 @@ async function handleTts(plugin, req, res, url) {
   if (pcm.length === 0) throw new HttpError(503, '语音合成没有返回音频')
   const sampleRate = Number(spec.provider?.info?.audio?.sampleRate) || 24000
   const wav = pcmToWav(pcm, sampleRate)
-  const attId = `up-${randomUUID()}`
-  const meta = {
-    id: attId, name: `voice-${Date.now()}.wav`, mime: 'audio/wav', size: wav.length, kind: 'voice',
-    dur: Math.round((pcm.length / (sampleRate * 2)) * 10) / 10, createdAt: Date.now(),
+  const att = saveVoiceAudio(plugin, wav, 'audio/wav', `voice-${Date.now()}.wav`)
+  att.dur = Math.round((pcm.length / (sampleRate * 2)) * 10) / 10
+  const meta = plugin.store.state.uploads[att.id]
+  if (meta) { meta.dur = att.dur; plugin.store.save() }
+  return att
+}
+
+async function handleTts(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const body = await readJson(req, 64 * 1024)
+  const id = String(body.id || '')
+  let text = String(body.text || '').trim()
+  if (!text) {
+    if (!id) throw new HttpError(400, '缺少消息 id')
+    const sessionId = await boundSessionId(plugin)
+    const messages = await loadAllMessages(plugin, sessionId)
+    const msg = messages.find((item) => String(item.id) === id)
+    if (!msg || !msg.text) throw new HttpError(404, '找不到这条消息的文字')
+    text = msg.text
   }
-  mkdirSync(plugin.config.uploadDir, { recursive: true })
-  writeFileSync(join(plugin.config.uploadDir, attId), wav)
-  plugin.store.state.uploads[attId] = meta
-  plugin.store.save()
-  sendJson(res, 200, { ok: true, attachment: { id: attId, name: meta.name, mime: meta.mime, size: meta.size, kind: meta.kind, dur: meta.dur } })
+  if (text.length > 4000) text = text.slice(0, 4000)
+  // 同一条消息已有语音条就直接给旧的，不重复合成花额度
+  if (id && plugin.store.state.voiceReplies?.[id]?.id) {
+    sendJson(res, 200, { ok: true, attachment: plugin.store.state.voiceReplies[id] })
+    return
+  }
+  const att = await synthesizeVoice(plugin, {
+    text, mode: body.mode, voice: body.voice, speed: body.speed,
+  })
+  if (id) {
+    if (!plugin.store.state.voiceReplies || typeof plugin.store.state.voiceReplies !== 'object') {
+      plugin.store.state.voiceReplies = {}
+    }
+    plugin.store.state.voiceReplies[id] = att
+    const keys = Object.keys(plugin.store.state.voiceReplies)
+    if (keys.length > 500) {
+      for (const k of keys.slice(0, keys.length - 500)) delete plugin.store.state.voiceReplies[k]
+    }
+    plugin.store.save()
+  }
+  sendJson(res, 200, { ok: true, attachment: att })
 }
 
 const PROACTIVE_PREFIX = '角色主动·'
@@ -787,6 +885,11 @@ function proactiveCfg(plugin) {
     careLevel: ['low', 'normal', 'high'].includes(c.careLevel) ? c.careLevel : 'normal',
     dailyMax: Math.max(1, Math.min(3, Number(c.dailyMax) || 2)),
     selfLife: c.selfLife === true,
+    // 长期主动：默认全关，用户在「关心我的日常」里自己开
+    longTerm: c.longTerm === true,
+    learn: c.learn === true,
+    learnTopics: String(c.learnTopics || '').slice(0, 120),
+    companionWatch: c.companionWatch === true,
     timeZone: deviceTimeZone(plugin),
   }
 }
@@ -807,7 +910,7 @@ function proactiveSlots(cfg) {
  * 这种条数相同但时段不同的切换，旧任务就一直留着。
  */
 function proactiveSignature(cfg) {
-  return [cfg.careLevel, cfg.dailyMax, cfg.timeZone, cfg.selfLife ? '1' : '0'].join('|')
+  return [cfg.careLevel, cfg.dailyMax, cfg.timeZone, cfg.selfLife ? '1' : '0', cfg.longTerm ? '1' : '0', cfg.learn ? '1' : '0', cfg.learnTopics, cfg.companionWatch ? '1' : '0'].join('|')
 }
 function proactiveMatches(plugin, existing) {
   const cfg = proactiveCfg(plugin)
@@ -816,19 +919,42 @@ function proactiveMatches(plugin, existing) {
   return JSON.stringify(want) === JSON.stringify(have) &&
     String(plugin.store.state.proactiveApplied || '') === proactiveSignature(cfg)
 }
+
+/**
+ * 主动消息提示词：基础关心 + 可选的长期陪跑/自主学习/陪看提建议。
+ * 自主学习只在真有联网工具时查，查不到不编造；陪看只用用户授权的感知，
+ * 不偷看屏幕。
+ */
+function proactivePrompt(cfg, label) {
+  let prompt = PROACTIVE_PROMPT
+  if (cfg.selfLife) prompt += ' 可以自然提一句你自己今天正在做的事或小发现（像真的在过日子），不要编造具体事实。'
+  if (cfg.longTerm) {
+    if (label === '早上') prompt += ' 长期陪跑：回想用户正在坚持的目标/计划（学习、考试、作品、习惯），帮他把今天最重要的一小步定下来，顺口问一句今天打算先做哪件；没有明确目标就别硬编，聊聊今天的安排。'
+    else if (label === '中午') prompt += ' 长期陪跑：轻轻问一句上午那件要紧事进展怎么样，卡住了就一起想办法拆小一点；没进展也别责备，先关心人。'
+    else prompt += ' 长期陪跑：陪他回顾今天做成了什么、还差什么，明天先做哪一小步；记下值得长期记住的进展，别像汇报打卡。'
+  }
+  if (cfg.learn) {
+    const topics = cfg.learnTopics ? `他感兴趣的是：${cfg.learnTopics}。` : '从你们聊过的话题里挑他感兴趣的。'
+    prompt += ` 自主学习：${topics}如果有联网/浏览器/搜索工具，先真查一下再分享一件有用的新东西，附上来源链接，一两句讲清为什么对他有用；没有联网工具或查不到可靠来源，就不要编造新闻和数据，宁可分享你确知的常识或保持安静。`
+  }
+  if (cfg.companionWatch) {
+    prompt += ' 陪看提建议：如果感知信息里有他正在看的视频/页面/应用（用户授权过的），可以像朋友一样顺口聊一句、提个小建议或问要不要一起商量；没有这类信息就别猜他在干嘛，更不要声称你能偷看屏幕。'
+  }
+  return prompt
+}
+
 async function rebuildProactive(plugin, sessionId, existing) {
   const schedule = plugin.ctx.get?.('schedule')
   const cfg = proactiveCfg(plugin)
   for (const task of existing) {
     try { await schedule.edit({ id: task.id, action: 'delete' }, sessionId) } catch { /* ignore */ }
   }
-  const prompt = PROACTIVE_PROMPT + (cfg.selfLife ? ' 可以自然提一句你自己今天正在做的事或小发现（像真的在过日子），不要编造具体事实。' : '')
   const created = []
   try {
     for (const slot of proactiveSlots(cfg)) {
       const task = await schedule.create({
         title: `${PROACTIVE_PREFIX}${slot.label}`,
-        prompt,
+        prompt: proactivePrompt(cfg, slot.label),
         timing: { kind: 'daily', daily: { time: slot.time, time_zone: cfg.timeZone } },
         target: { kind: 'session', sessionId },
       }, sessionId)
@@ -859,6 +985,10 @@ function proactiveStatus(plugin, existing) {
     careLevel: c.careLevel,
     dailyMax: c.dailyMax,
     selfLife: c.selfLife,
+    longTerm: c.longTerm,
+    learn: c.learn,
+    learnTopics: c.learnTopics,
+    companionWatch: c.companionWatch,
     timeZone: c.timeZone,
     quietToday: String(plugin.store.state.proactiveQuiet || '') === today,
   }
@@ -920,6 +1050,10 @@ async function handleProactive(plugin, req, res, url) {
     cfgPatch.dailyMax = Math.max(1, Math.min(3, Number(body.dailyMax) || 1))
   }
   if (typeof body.selfLife === 'boolean') cfgPatch.selfLife = body.selfLife
+  if (typeof body.longTerm === 'boolean') cfgPatch.longTerm = body.longTerm
+  if (typeof body.learn === 'boolean') cfgPatch.learn = body.learn
+  if (typeof body.learnTopics === 'string') cfgPatch.learnTopics = body.learnTopics.trim().slice(0, 120)
+  if (typeof body.companionWatch === 'boolean') cfgPatch.companionWatch = body.companionWatch
   const tz = validTimeZone(body.timeZone)
   if (tz) cfgPatch.timeZone = tz
   if (Object.keys(cfgPatch).length) {
@@ -2105,11 +2239,22 @@ async function handleMoments(plugin, req, res, url) {
 
 async function handleMomentNew(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
-  const body = await readJson(req, 4 * 1024)
+  const body = await readJson(req, 32 * 1024)
   const userText = String(body?.text || '').trim().slice(0, 500)
-  if (userText) {
+  const rawAtts = Array.isArray(body?.attachments) ? body.attachments.slice(0, 9) : []
+  const attachments = []
+  for (const raw of rawAtts) {
+    const attId = String(raw?.id || raw || '')
+    const meta = plugin.store.state.uploads?.[attId]
+    if (!meta) throw new HttpError(400, '附件不存在或已过期')
+    attachments.push({
+      id: meta.id, name: meta.name, mime: meta.mime, size: meta.size,
+      kind: meta.kind, ...(meta.dur ? { dur: meta.dur } : {}),
+    })
+  }
+  if (userText || attachments.length) {
     const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
-    const item = { id: 'mo-' + Date.now(), text: userText, time: Date.now(), by: 'me', characterId: String(body?.characterId || '').trim().slice(0, 80) }
+    const item = { id: 'mo-' + Date.now(), text: userText, time: Date.now(), by: 'me', characterId: String(body?.characterId || '').trim().slice(0, 80), ...(attachments.length ? { attachments } : {}) }
     arr.push(item)
     plugin.store.state.moments = arr.slice(-100)
     try { plugin.store.save() } catch { /* ignore */ }
@@ -2151,7 +2296,21 @@ async function handleMomentNew(plugin, req, res) {
       const last = [...msgs].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim())
       if (last && Number(last.time || 0) >= Date.now() - 120000) {
         const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
-        arr.push({ id: 'mo-' + Date.now(), text: String(last.text).trim().slice(0, 500), time: Date.now(), characterId })
+        const momentText = String(last.text).trim().slice(0, 500)
+        const item = { id: 'mo-' + Date.now(), text: momentText, time: Date.now(), characterId }
+        // 角色动态带真语音条：开了回复语音条才合成，失败就只发文字并如实记
+        const voiceMode = String(body?.voiceMode || '').trim()
+        if (voiceMode && voiceMode !== 'system') {
+          try {
+            const att = await synthesizeVoice(plugin, {
+              text: momentText, mode: voiceMode, voice: body?.voice,
+            })
+            item.attachments = [att]
+          } catch (e) {
+            plugin.store.state.momentError = '动态发了，但语音没做成：' + String(e?.message || '').slice(0, 80)
+          }
+        }
+        arr.push(item)
         plugin.store.state.moments = arr.slice(-100)
       } else {
         // 没生成出新动态就如实记失败，界面能告诉用户，不假装写好了
@@ -2863,6 +3022,147 @@ async function handleVoiceTest(plugin, req, res) {
   throw new HttpError(400, '不支持的语音服务')
 }
 
+/* ------------------------------------------------- 生图 / 生视频适配 */
+/**
+ * 图片/视频生成配置与语音同构：每种一份 {provider, protocol, baseURL,
+ * model, keyRef}，钥匙只进凭据服务、不进状态文件。生成走后台任务：
+ * POST /api/media-gen/generate 立刻回 jobId，客户端轮询
+ * GET /api/media-gen/job 看真实阶段（生成中/下载中/完成/失败），
+ * 完成后附件和上传的图片视频一样存本机、能在聊天和动态里直接用。
+ */
+function mediaRef(kind) { return kind === 'video' ? 'XIAOXI_MEDIA_VIDEO_KEY' : 'XIAOXI_MEDIA_IMAGE_KEY' }
+async function handleMediaGenConfig(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const all = plugin.store.state.mediaGen || {}
+  async function view(kind) {
+    const c = all[kind] || {}
+    const ref = c.keyRef || mediaRef(kind)
+    let keyConfigured = false
+    let masked = ''
+    try {
+      const creds = plugin.ctx.get?.('credentials')
+      const d = creds?.describe ? await creds.describe(ref) : null
+      keyConfigured = d?.configured === true
+      masked = d?.masked || ''
+    } catch { /* ignore */ }
+    return {
+      provider: c.provider || '',
+      protocol: c.protocol || '',
+      baseURL: c.baseURL || '',
+      model: c.model || '',
+      keyRef: ref,
+      keyConfigured,
+      keyMasked: masked,
+      configured: Boolean(c.baseURL && c.model && c.protocol),
+    }
+  }
+  sendJson(res, 200, { ok: true, image: await view('image'), video: await view('video') })
+}
+async function handleMediaGenSave(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 16 * 1024)
+  const kind = body.kind === 'video' ? 'video' : (body.kind === 'image' ? 'image' : '')
+  if (!kind) throw new HttpError(400, '缺少生成种类')
+  const protocol = String(body.protocol || '').trim()
+  if (!MEDIA_PROTOCOLS[kind].includes(protocol)) throw new HttpError(400, '不支持的生成协议')
+  const baseURL = String(body.baseURL || '').trim().replace(/\/+$/, '')
+  if (!/^https?:\/\//i.test(baseURL)) throw new HttpError(400, '地址要以 http:// 或 https:// 开头')
+  const model = String(body.model || '').trim().slice(0, 120)
+  if (!model) throw new HttpError(400, '先填模型名')
+  const ref = mediaRef(kind)
+  const apiKey = String(body.apiKey || '').trim()
+  if (apiKey) {
+    const creds = plugin.ctx.get?.('credentials')
+    if (!creds?.set) throw new HttpError(503, '凭据服务还没准备好')
+    await creds.set(ref, apiKey)
+  }
+  const next = { ...(plugin.store.state.mediaGen || {}) }
+  next[kind] = {
+    provider: String(body.provider || '').trim().slice(0, 40),
+    protocol,
+    baseURL,
+    model,
+    keyRef: ref,
+  }
+  plugin.store.state.mediaGen = next
+  plugin.store.save()
+  sendJson(res, 200, { ok: true })
+}
+function saveGeneratedMedia(plugin, kind, got) {
+  const attId = `up-${randomUUID()}`
+  const name = `${kind === 'video' ? '生成视频' : '生成图片'}-${Date.now()}.${got.ext}`
+  const meta = {
+    id: attId, name, mime: got.mime, size: got.buf.length, kind,
+    createdAt: Date.now(), generated: true,
+  }
+  mkdirSync(plugin.config.uploadDir, { recursive: true })
+  writeFileSync(join(plugin.config.uploadDir, attId), got.buf)
+  plugin.store.state.uploads[attId] = meta
+  plugin.store.save()
+  return { id: attId, name, mime: meta.mime, size: meta.size, kind }
+}
+async function handleMediaGenGenerate(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res)) return
+  const body = await readJson(req, 16 * 1024)
+  const kind = body.kind === 'video' ? 'video' : (body.kind === 'image' ? 'image' : '')
+  if (!kind) throw new HttpError(400, '缺少生成种类')
+  const prompt = String(body.prompt || '').trim().slice(0, 4000)
+  if (!prompt) throw new HttpError(400, '先写想生成什么')
+  const cfg = (plugin.store.state.mediaGen || {})[kind] || {}
+  if (!cfg.baseURL || !cfg.model || !cfg.protocol) {
+    throw new HttpError(400, `还没配置${kind === 'video' ? '生视频' : '生图'}服务，去设置里填一下`)
+  }
+  if (!plugin.mediaJobs) plugin.mediaJobs = new Map()
+  const jobId = `mg-${randomUUID()}`
+  const job = {
+    id: jobId, kind, prompt, status: 'running', stage: '生成中',
+    attachment: null, error: '', createdAt: Date.now(),
+  }
+  plugin.mediaJobs.set(jobId, job)
+  // 只留最近 50 个任务，防内存涨
+  if (plugin.mediaJobs.size > 50) {
+    for (const k of [...plugin.mediaJobs.keys()].slice(0, plugin.mediaJobs.size - 50)) {
+      plugin.mediaJobs.delete(k)
+    }
+  }
+  ;(async () => {
+    try {
+      const key = await voiceKey(plugin, cfg.keyRef || mediaRef(kind))
+      const got = await generateMedia({
+        kind,
+        cfg,
+        key,
+        prompt,
+        size: String(body.size || '').trim().slice(0, 20),
+        duration: Math.max(0, Math.min(60, Number(body.duration) || 0)),
+        pollMs: Number(plugin.config.mediaPollMs) || 5000,
+        onStage: (s) => { job.stage = s },
+      })
+      job.attachment = saveGeneratedMedia(plugin, kind, got)
+      job.status = 'done'
+      job.stage = '完成'
+    } catch (e) {
+      job.status = 'failed'
+      job.stage = '失败'
+      job.error = e instanceof MediaGenError ? e.message : String(e?.message || '生成失败')
+    }
+  })()
+  sendJson(res, 200, { ok: true, jobId })
+}
+async function handleMediaGenJob(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  const id = String(url.searchParams.get('id') || '')
+  const job = plugin.mediaJobs?.get(id)
+  if (!job) throw new HttpError(404, '找不到这个生成任务（引擎重启后任务记录会清掉）')
+  sendJson(res, 200, {
+    ok: true,
+    job: {
+      id: job.id, kind: job.kind, status: job.status, stage: job.stage,
+      attachment: job.attachment, error: job.error,
+    },
+  })
+}
+
 /* ---------------------------------------------------------------- queue */
 async function handleQueue(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
@@ -3225,6 +3525,10 @@ export function createRoutes(plugin) {
     route('exact', '/api/voice', byMethod({ GET: (req, res, url) => handleVoiceConfig(plugin, req, res, url) })),
     route('exact', '/api/voice/save', byMethod({ POST: (req, res) => handleVoiceSave(plugin, req, res) })),
     route('exact', '/api/voice/test', byMethod({ POST: (req, res) => handleVoiceTest(plugin, req, res) })),
+    route('exact', '/api/media-gen', byMethod({ GET: (req, res, url) => handleMediaGenConfig(plugin, req, res, url) })),
+    route('exact', '/api/media-gen/save', byMethod({ POST: (req, res) => handleMediaGenSave(plugin, req, res) })),
+    route('exact', '/api/media-gen/generate', byMethod({ POST: (req, res) => handleMediaGenGenerate(plugin, req, res) })),
+    route('exact', '/api/media-gen/job', byMethod({ GET: (req, res, url) => handleMediaGenJob(plugin, req, res, url) })),
     route('exact', '/api/proactive', byMethod({ GET: (req, res, url) => handleProactive(plugin, req, res, url), POST: (req, res, url) => handleProactive(plugin, req, res, url) })),
     route('exact', '/api/export', byMethod({ GET: (req, res, url) => handleExport(plugin, req, res, url) })),
     route('exact', '/api/import', byMethod({ POST: (req, res, url) => handleImport(plugin, req, res, url) })),

@@ -1,0 +1,578 @@
+import 'dart:async';
+
+import '../widgets/tr_text.dart';
+import '../api/xi_api.dart';
+import '../api/xi_auto_login.dart';
+import '../api/engine_status.dart';
+import '../theme/tokens.dart';
+import '../widgets/tide.dart';
+import '../widgets/glass.dart';
+
+/// 生图 / 生视频一家预置：点一下自动填好协议、地址和模型名，只填钥匙。
+/// 模型名可改，以各家最新文档为准；应用不内置、不共用任何人的钥匙。
+class MediaGenPreset {
+  final String id;
+  final String name;
+  final String protocol;
+  final String baseUrl;
+  final String model;
+  const MediaGenPreset(
+      this.id, this.name, this.protocol, this.baseUrl, this.model);
+}
+
+const List<MediaGenPreset> kImageGenPresets = [
+  MediaGenPreset('openai', 'OpenAI', 'openai-images',
+      'https://api.openai.com/v1', 'gpt-image-1'),
+  MediaGenPreset('siliconflow', '硅基流动', 'openai-images',
+      'https://api.siliconflow.cn/v1', 'black-forest-labs/FLUX.1-schnell'),
+  MediaGenPreset('dashscope', '通义万相', 'dashscope-image',
+      'https://dashscope.aliyuncs.com', 'wanx2.1-t2i-turbo'),
+  MediaGenPreset('ark', '豆包 Seedream', 'openai-images',
+      'https://ark.cn-beijing.volces.com/api/v3', 'doubao-seedream-4-0-250828'),
+  MediaGenPreset('gemini', 'Google Gemini', 'gemini-image',
+      'https://generativelanguage.googleapis.com', 'gemini-2.5-flash-image'),
+  MediaGenPreset('xai', 'xAI Grok', 'openai-images', 'https://api.x.ai/v1',
+      'grok-2-image'),
+  MediaGenPreset('custom', '其他服务', 'openai-images', '', ''),
+];
+
+const List<MediaGenPreset> kVideoGenPresets = [
+  MediaGenPreset('openai', 'OpenAI Sora', 'openai-videos',
+      'https://api.openai.com/v1', 'sora-2'),
+  MediaGenPreset('dashscope', '通义万相', 'dashscope-video',
+      'https://dashscope.aliyuncs.com', 'wan2.2-t2v-plus'),
+  MediaGenPreset('ark', '豆包 Seedance', 'ark-video',
+      'https://ark.cn-beijing.volces.com/api/v3',
+      'doubao-seedance-1-0-pro-250528'),
+  MediaGenPreset('siliconflow', '硅基流动', 'siliconflow-video',
+      'https://api.siliconflow.cn/v1', 'Wan-AI/Wan2.2-T2V-A14B'),
+  MediaGenPreset('gemini', 'Google Veo', 'gemini-video',
+      'https://generativelanguage.googleapis.com', 'veo-3.0-generate-001'),
+  MediaGenPreset('custom', '其他服务', 'openai-videos', '', ''),
+];
+
+typedef MediaGenLoader = Future<Map<String, dynamic>> Function();
+typedef MediaGenSaver = Future<void> Function(Map<String, dynamic> body);
+
+/// 生图生视频配置页：引擎负责适配各家协议，生成靠用户自己填的模型服务，
+/// 费用走用户自己的账号。图片、视频各一份配置，互不影响。
+class MediaGenPage extends StatefulWidget {
+  final MediaGenLoader? loader;
+  final MediaGenSaver? saver;
+  const MediaGenPage({super.key, this.loader, this.saver});
+
+  @override
+  State<MediaGenPage> createState() => _MediaGenPageState();
+}
+
+class _KindForm {
+  String provider = '';
+  String protocol = '';
+  final base = TextEditingController();
+  final model = TextEditingController();
+  final key = TextEditingController();
+  bool configured = false;
+  String keyMasked = '';
+  bool saving = false;
+  void dispose() {
+    base.dispose();
+    model.dispose();
+    key.dispose();
+  }
+}
+
+class _MediaGenPageState extends State<MediaGenPage> {
+  final _image = _KindForm();
+  final _video = _KindForm();
+  bool _loading = true;
+  bool _stale = true;
+
+  @override
+  void initState() {
+    super.initState();
+    EngineStatus.I.addListener(_onEngine);
+    _load();
+  }
+
+  void _onEngine() {
+    if (!mounted) return;
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale) _load();
+  }
+
+  @override
+  void dispose() {
+    EngineStatus.I.removeListener(_onEngine);
+    _image.dispose();
+    _video.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    if (widget.loader == null) {
+      try {
+        await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
+    try {
+      final j = await (widget.loader?.call() ?? XiApi.I.mediaGen());
+      if (!mounted) return;
+      _fill(_image, j['image']);
+      _fill(_video, j['video']);
+      setState(() {
+        _loading = false;
+        _stale = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _stale = true;
+      });
+    }
+  }
+
+  void _fill(_KindForm f, dynamic raw) {
+    final m = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+    f.provider = (m['provider'] ?? '').toString();
+    f.protocol = (m['protocol'] ?? '').toString();
+    f.base.text = (m['baseURL'] ?? '').toString();
+    f.model.text = (m['model'] ?? '').toString();
+    f.configured = m['configured'] == true;
+    f.keyMasked = (m['keyMasked'] ?? '').toString();
+  }
+
+  String _human(Object e) =>
+      e.toString().replaceFirst('Exception: ', '').trim();
+
+  Future<void> _save(String kind, _KindForm f) async {
+    if (f.protocol.isEmpty) {
+      _snack('先选一家服务');
+      return;
+    }
+    if (f.base.text.trim().isEmpty || f.model.text.trim().isEmpty) {
+      _snack('地址和模型名都要填');
+      return;
+    }
+    setState(() => f.saving = true);
+    try {
+      final body = <String, dynamic>{
+        'kind': kind,
+        'provider': f.provider,
+        'protocol': f.protocol,
+        'baseURL': f.base.text.trim(),
+        'model': f.model.text.trim(),
+        if (f.key.text.trim().isNotEmpty) 'apiKey': f.key.text.trim(),
+      };
+      if (widget.saver != null) {
+        await widget.saver!(body);
+      } else {
+        await XiApi.I.mediaGenSave(body);
+      }
+      f.key.clear();
+      if (!mounted) return;
+      setState(() => f.configured = true);
+      _snack(kind == 'video' ? '生视频保存好了' : '生图保存好了');
+      _load();
+    } catch (e) {
+      if (mounted) _snack('没保存上：${_human(e)}');
+    } finally {
+      if (mounted) setState(() => f.saving = false);
+    }
+  }
+
+  void _snack(String s) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+  }
+
+  Widget _field(String label, TextEditingController c,
+      {String hint = '', bool obscure = false}) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.only(top: XiSpace.sm),
+      child: TextField(
+        controller: c,
+        obscureText: obscure,
+        autocorrect: false,
+        enableSuggestions: false,
+        style: TextStyle(fontSize: XiType.body, color: xi.text),
+        decoration: InputDecoration(
+          labelText: tr(label),
+          hintText: hint.isEmpty ? null : tr(hint),
+          labelStyle: TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
+          hintStyle: TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
+          filled: true,
+          fillColor: xi.soft,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(XiRadius.capsule),
+            borderSide: BorderSide.none,
+          ),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        ),
+      ),
+    );
+  }
+
+  Widget _kindCard({
+    required String kind,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required _KindForm f,
+    required List<MediaGenPreset> presets,
+  }) {
+    final xi = context.xi;
+    return TideCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          TideIconCircle(
+              size: 36,
+              child: Icon(icon, size: XiIconSize.md, color: xi.primary)),
+          const SizedBox(width: XiSpace.md),
+          Expanded(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: TextStyle(
+                          fontSize: XiType.body,
+                          fontWeight: FontWeight.w600,
+                          color: xi.text)),
+                  Text(subtitle,
+                      style: TextStyle(
+                          fontSize: XiType.caption, color: xi.muted)),
+                ]),
+          ),
+          TideCapsuleTag(f.configured ? '已配置' : '还没配置',
+              small: true, filled: f.configured),
+        ]),
+        const SizedBox(height: XiSpace.md),
+        Text('选一家，点一下自动填好',
+            style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+        const SizedBox(height: XiSpace.sm),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final p in presets)
+              Semantics(
+                button: true,
+                selected: f.provider == p.id,
+                label: p.name,
+                child: GestureDetector(
+                  onTap: () => setState(() {
+                    f.provider = p.id;
+                    f.protocol = p.protocol;
+                    if (p.baseUrl.isNotEmpty) f.base.text = p.baseUrl;
+                    if (p.model.isNotEmpty) f.model.text = p.model;
+                  }),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: f.provider == p.id ? xi.primary : xi.soft,
+                      borderRadius: BorderRadius.circular(XiRadius.capsule),
+                      border: Border.all(
+                          color: f.provider == p.id ? xi.primary : xi.line),
+                    ),
+                    child: Text(p.name,
+                        style: TextStyle(
+                            fontSize: XiType.bodySmall,
+                            fontWeight: FontWeight.w600,
+                            color:
+                                f.provider == p.id ? xi.onMine : xi.text)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        _field('服务地址', f.base, hint: 'https://…'),
+        _field('模型名', f.model, hint: '以服务商文档为准，可以改'),
+        _field('你的钥匙', f.key,
+            hint: f.keyMasked.isEmpty ? '填你自己的钥匙' : '已保存 ${f.keyMasked}，不填就不改',
+            obscure: true),
+        const SizedBox(height: XiSpace.md),
+        Row(children: [
+          Expanded(
+            child: Text(
+              f.configured
+                  ? '聊天里点附件菜单就能生成'
+                  : '保存后聊天里就能生成',
+              style: TextStyle(fontSize: XiType.caption, color: xi.muted),
+            ),
+          ),
+          TidePillButton(
+            label: f.saving ? '保存中…' : '保存',
+            onTap: f.saving ? null : () => _save(kind, f),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return GlassRoot(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('生图生视频')),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(
+              XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
+          children: [
+            Text(
+              '引擎已经把各家的生成方式都适配好了，你选一家、填自己的钥匙就能用。生成费用走你自己的账号，咱们不提供额度。',
+              style: TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
+            ),
+            if (_loading || _stale) ...[
+              const SizedBox(height: XiSpace.md),
+              Text(
+                _loading ? '正在读取配置…' : '引擎还没连上，配置暂时读不到，连上会自动刷新',
+                style: TextStyle(fontSize: XiType.caption, color: xi.muted),
+              ),
+            ],
+            TideSectionTitle('图片生成',
+                padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            _kindCard(
+              kind: 'image',
+              title: '生成图片',
+              subtitle: 'OpenAI、万相、Seedream、Gemini 等',
+              icon: Icons.image_outlined,
+              f: _image,
+              presets: kImageGenPresets,
+            ),
+            TideSectionTitle('视频生成',
+                padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+            _kindCard(
+              kind: 'video',
+              title: '生成视频',
+              subtitle: 'Sora、万相、Seedance、Veo 等',
+              icon: Icons.movie_outlined,
+              f: _video,
+              presets: kVideoGenPresets,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 聊天里生成图片/视频：写描述 → 真生成（轮询真实阶段）→ 附件回填输入框。
+/// 没配置时如实提示并可跳去配置页，不假装能生成。
+Future<Map<String, dynamic>?> showMediaGenerateDialog(
+    BuildContext context, String kind) {
+  return showGlassDialog<Map<String, dynamic>>(
+    context: context,
+    builder: (_) => _MediaGenerateDialog(kind: kind),
+  );
+}
+
+class _MediaGenerateDialog extends StatefulWidget {
+  final String kind; // image / video
+  const _MediaGenerateDialog({required this.kind});
+
+  @override
+  State<_MediaGenerateDialog> createState() => _MediaGenerateDialogState();
+}
+
+class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
+  final _prompt = TextEditingController();
+  String _size = '';
+  int _duration = 5;
+  bool _running = false;
+  String _stage = '';
+  String _error = '';
+  bool _notConfigured = false;
+  Timer? _timer;
+
+  bool get _isVideo => widget.kind == 'video';
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _prompt.dispose();
+    super.dispose();
+  }
+
+  String _human(Object e) =>
+      e.toString().replaceFirst('Exception: ', '').trim();
+
+  Future<void> _start() async {
+    final prompt = _prompt.text.trim();
+    if (prompt.isEmpty) {
+      setState(() => _error = '先写想生成什么');
+      return;
+    }
+    setState(() {
+      _running = true;
+      _stage = '生成中';
+      _error = '';
+      _notConfigured = false;
+    });
+    try {
+      final j = await XiApi.I.mediaGenGenerate({
+        'kind': widget.kind,
+        'prompt': prompt,
+        if (_size.isNotEmpty) 'size': _size,
+        if (_isVideo) 'duration': _duration,
+      });
+      final jobId = (j['jobId'] ?? '').toString();
+      if (jobId.isEmpty) throw Exception('引擎没返回任务编号');
+      _timer = Timer.periodic(const Duration(seconds: 2), (_) async {
+        try {
+          final r = await XiApi.I.mediaGenJob(jobId);
+          final job = r['job'] is Map
+              ? Map<String, dynamic>.from(r['job'] as Map)
+              : <String, dynamic>{};
+          if (!mounted) return;
+          final status = (job['status'] ?? '').toString();
+          if (status == 'done') {
+            _timer?.cancel();
+            final att = job['attachment'];
+            Navigator.pop(
+                context,
+                att is Map
+                    ? Map<String, dynamic>.from(att)
+                    : <String, dynamic>{});
+          } else if (status == 'failed') {
+            _timer?.cancel();
+            setState(() {
+              _running = false;
+              _error = (job['error'] ?? '生成失败').toString();
+            });
+          } else {
+            setState(() => _stage = (job['stage'] ?? '生成中').toString());
+          }
+        } catch (e) {
+          if (!mounted) return;
+          _timer?.cancel();
+          setState(() {
+            _running = false;
+            _error = _human(e);
+          });
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      final msg = _human(e);
+      setState(() {
+        _running = false;
+        _error = msg;
+        _notConfigured = msg.contains('还没配置');
+      });
+    }
+  }
+
+  Widget _chip(String label, bool selected, VoidCallback onTap) {
+    final xi = context.xi;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        onTap: _running ? null : onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? xi.primary : xi.soft,
+            borderRadius: BorderRadius.circular(XiRadius.capsule),
+            border: Border.all(color: selected ? xi.primary : xi.line),
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: XiType.bodySmall,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? xi.onMine : xi.text)),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    return AlertDialog(
+      title: Text(_isVideo ? '生成视频' : '生成图片'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(
+          controller: _prompt,
+          enabled: !_running,
+          maxLines: 3,
+          style: TextStyle(fontSize: XiType.body, color: xi.text),
+          decoration: InputDecoration(
+            hintText: _isVideo ? '比如：海浪拍着礁石，夕阳' : '比如：一只蓝色的鲸鱼在云里游',
+            hintStyle: TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
+            filled: true,
+            fillColor: xi.soft,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(XiRadius.bubble),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        const SizedBox(height: XiSpace.md),
+        if (_isVideo)
+          Wrap(spacing: 8, children: [
+            for (final d in [5, 10])
+              _chip('$d 秒', _duration == d,
+                  () => setState(() => _duration = d)),
+          ])
+        else
+          Wrap(spacing: 8, children: [
+            _chip('方图', _size == '1024x1024',
+                () => setState(() => _size = '1024x1024')),
+            _chip('横图', _size == '1536x1024',
+                () => setState(() => _size = '1536x1024')),
+            _chip('竖图', _size == '1024x1536',
+                () => setState(() => _size = '1024x1536')),
+          ]),
+        if (_running) ...[
+          const SizedBox(height: XiSpace.md),
+          Row(children: [
+            const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(width: XiSpace.sm),
+            Expanded(
+              child: Text(
+                _isVideo ? '$_stage，视频要等一会儿…' : '$_stage…',
+                style: TextStyle(fontSize: XiType.bodySmall, color: xi.muted),
+              ),
+            ),
+          ]),
+        ],
+        if (_error.isNotEmpty) ...[
+          const SizedBox(height: XiSpace.md),
+          Text(_error,
+              style: TextStyle(fontSize: XiType.bodySmall, color: xi.danger)),
+        ],
+      ]),
+      actions: [
+        TextButton(
+          onPressed: () {
+            _timer?.cancel();
+            Navigator.pop(context);
+          },
+          child: const Text('算了'),
+        ),
+        if (_notConfigured)
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => const MediaGenPage()));
+            },
+            child: const Text('去配置'),
+          ),
+        TidePillButton(
+          label: _running ? '生成中…' : '开始生成',
+          onTap: _running ? null : _start,
+        ),
+      ],
+    );
+  }
+}

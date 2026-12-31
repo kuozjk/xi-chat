@@ -483,7 +483,7 @@ class _VoicePageState extends State<VoicePage> {
               ],
               // 日常一步操作：点一下选声音，试听、调语速都在这一张卡里。
               // 自定义地址/钥匙等术语只在底部「高级设置」里出现。
-              TideSectionTitle('角色的声音',
+              TideSectionTitle('朗读服务',
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
               TideCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
