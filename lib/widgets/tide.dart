@@ -24,7 +24,6 @@ class TideCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final xi = context.xi;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final body = Container(
       padding: padding,
@@ -58,13 +57,18 @@ class TideCard extends StatelessWidget {
     );
     return Padding(
       padding: margin ?? EdgeInsets.zero,
-      child: onTap == null ? body : GestureDetector(onTap: onTap, child: body),
+      child: onTap == null
+          ? body
+          : Semantics(
+              button: true,
+              child: GestureDetector(onTap: onTap, child: body)),
     );
   }
 }
 
 /// 圆底图标。
 class TideIconCircle extends StatelessWidget {
+  // 装饰图标：读屏/朗读跳过，意思由旁边标题说清
   final Widget child;
   final double size;
   final Color? background;
@@ -81,7 +85,8 @@ class TideIconCircle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return Container(
+    return ExcludeSemantics(
+        child: Container(
       width: size,
       height: size,
       alignment: Alignment.center,
@@ -100,7 +105,7 @@ class TideIconCircle extends StatelessWidget {
           child: child,
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -136,7 +141,7 @@ class TidePillButton extends StatelessWidget {
       style: TextStyle(fontSize: small ? 12 : 14, fontWeight: FontWeight.w600, color: fg),
     );
     if (primary) {
-      return Opacity(opacity: onTap == null ? 0.45 : 1, child: SizedBox(
+      return Semantics(button: true, enabled: onTap != null, label: label, child: Opacity(opacity: onTap == null ? 0.45 : 1, child: SizedBox(
         height: h,
         child: DecoratedBox(
           decoration: ShapeDecoration(
@@ -155,9 +160,9 @@ class TidePillButton extends StatelessWidget {
             ),
           ),
         ),
-      ));
+      )));
     }
-    return Opacity(opacity: onTap == null ? 0.45 : 1, child: SizedBox(
+    return Semantics(button: true, enabled: onTap != null, label: label, child: Opacity(opacity: onTap == null ? 0.45 : 1, child: SizedBox(
       height: h,
       child: OutlinedButton(
         onPressed: onTap,
@@ -169,7 +174,7 @@ class TidePillButton extends StatelessWidget {
         ),
         child: child,
       ),
-    ));
+    )));
   }
 }
 
@@ -186,8 +191,11 @@ class TideSectionTitle extends StatelessWidget {
     final xi = context.xi;
     return Padding(
       padding: padding,
-      child: Text(text,
-          style: TextStyle(fontSize: 12, color: xi.muted, fontWeight: FontWeight.w500)),
+      child: Semantics(
+          header: true,
+          child: Text(text,
+              style: TextStyle(
+                  fontSize: 12, color: xi.muted, fontWeight: FontWeight.w500))),
     );
   }
 }
@@ -216,7 +224,13 @@ class TideListTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return InkWell(
+    return MergeSemantics(
+        child: Semantics(
+      button: onTap != null,
+      label: [title, subtitle, trailingText]
+          .where((e) => e != null && e.isNotEmpty)
+          .join('，'),
+      child: InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(XiRadius.small),
       child: Padding(
@@ -253,7 +267,7 @@ class TideListTile extends StatelessWidget {
           ],
         ),
       ),
-    );
+    )));
   }
 }
 

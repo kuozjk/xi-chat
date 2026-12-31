@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -247,10 +248,22 @@ class AppPrefs extends ChangeNotifier {
     await _save();
   }
 
-  Future<void> _save() async {
-    try {
-      await _file.writeAsString(jsonEncode(_toJson()));
-    } catch (_) {}
+  Future<void> _saveChain = Future.value();
+
+  // 多个开关连着改时串行落盘，避免并发写同一文件互相截断成空文件
+  Future<void> _save() {
+    final data = jsonEncode(_toJson());
+    // 保存链固定在 root zone 跑：调用方在什么 zone（界面回调/测试
+    // fake-async）都不影响落盘完成，后续 await 不会等一个永远
+    // 不被泵送的 zone。
+    return Zone.root.run(() {
+      _saveChain = _saveChain.then((_) async {
+        try {
+          await _file.writeAsString(data, flush: true);
+        } catch (_) {}
+      });
+      return _saveChain;
+    });
   }
 
   Future<void> setSystemTts(bool v) async {

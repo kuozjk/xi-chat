@@ -490,11 +490,17 @@ PopupMenuItem<T> xiPopupMenuItem<T>({
 class XiSwitch extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
-  const XiSwitch({super.key, required this.value, required this.onChanged});
+  final String? label;
+  const XiSwitch(
+      {super.key, required this.value, required this.onChanged, this.label});
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
+    return Semantics(
+        toggled: value,
+        enabled: onChanged != null,
+        label: label ?? '开关',
+        child: SizedBox(
       width: XiControl.switchWidth,
       height: XiControl.switchHeight,
       child: Transform.scale(
@@ -505,6 +511,6 @@ class XiSwitch extends StatelessWidget {
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
       ),
-    );
+    ));
   }
 }

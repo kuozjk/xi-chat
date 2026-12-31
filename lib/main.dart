@@ -7,6 +7,7 @@ import 'pages/splash_page.dart';
 import 'theme/app_prefs.dart';
 import 'theme/theme_controller.dart';
 import 'theme/tokens.dart';
+import 'widgets/blind_read.dart';
 import 'xi_paths.dart';
 
 Future<void> main() async {
@@ -59,12 +60,13 @@ class XiApp extends StatelessWidget {
         ],
         builder: (context, child) {
           final mq = MediaQuery.of(context);
-          final scale = AppPrefs.I.simpleMode
+          // 简单/盲人模式字至少放大一档，界面简单有重点
+          final scale = (AppPrefs.I.simpleMode || AppPrefs.I.blindMode)
               ? (AppPrefs.I.textScale < 1.25 ? 1.25 : AppPrefs.I.textScale)
               : AppPrefs.I.textScale;
           return MediaQuery(
             data: mq.copyWith(textScaler: TextScaler.linear(scale)),
-            child: child!,
+            child: BlindReadOverlay(child: child!),
           );
         },
         home: const SplashPage(),

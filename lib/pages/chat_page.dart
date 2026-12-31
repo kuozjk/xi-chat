@@ -690,6 +690,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _loadingOlder = false;
   int? _olderBefore;
   final Set<String> _approvalSeen = {};
+  final Set<String> _approvalAnnounced = {};
+  final Set<String> _blindReadIds = {};
   _Msg? _quote;
   String? _perm;
   bool _offline = false;
@@ -1592,6 +1594,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           final id = (a['id'] ?? '').toString();
           if (id.isNotEmpty) _approvalSeen.add(id);
         }
+        // 已经在等点头的事也要读：盲人模式下不能只靠实时事件，
+        // 进聊天/重连时拉到的待审批同样要出声（每条只读一次）。
+        if (AppPrefs.I.blindMode) {
+          for (final a in fresh) {
+            _announceApproval(a);
+          }
+        }
         setState(() {
           _approvals
             ..clear()
@@ -1622,15 +1631,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _approvals.add(a);
       _hadApproval = true;
     });
-    if (AppPrefs.I.blindMode) {
-      final tool = _toolLabel((a['toolName'] ?? '').toString());
-      final reason = (a['displayReason'] ?? '').toString().isNotEmpty
-          ? (a['displayReason']).toString()
-          : (a['reason'] ?? '').toString();
-      XiAudio.speakSystem(
-          '需要你点头：$tool。${reason.isEmpty ? '' : '$reason。'}可以选择允许这一次、这个聊天里都行，或者不许。');
-    }
+    if (AppPrefs.I.blindMode) _announceApproval(a);
     _maybeFollow();
+  }
+
+  void _announceApproval(Map<String, dynamic> a) {
+    final id = (a['id'] ?? '').toString();
+    if (id.isNotEmpty && !_approvalAnnounced.add(id)) return;
+    final tool = _toolLabel((a['toolName'] ?? '').toString());
+    final reason = (a['displayReason'] ?? '').toString().isNotEmpty
+        ? (a['displayReason']).toString()
+        : (a['reason'] ?? '').toString();
+    // 手机自带声音直读：不靠引擎/Breeze 钥匙，离线也要出声
+    XiAudio.speakSystem(
+        '需要你点头：$tool。${reason.isEmpty ? '' : '$reason。'}可以选择允许这一次、这个聊天里都行，或者不许。');
   }
 
   Future<void> _loadPerm() async {
@@ -2051,12 +2065,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (role == 'assistant' &&
         !live &&
         text.trim().isNotEmpty &&
-        AppPrefs.I.blindMode) {
-      _readAloud(_Msg(
-          id: id,
-          role: role,
-          text: text,
-          time: DateTime.now().millisecondsSinceEpoch));
+        AppPrefs.I.blindMode &&
+        _blindReadIds.add(id)) {
+      // 盲人模式自动朗读走手机自带声音：以前跟着语音设置走 Breeze，
+      // 引擎没连上/没钥匙就静默没反应。每条只读一次，防流式+落盘重复读。
+      _readAloud(
+          _Msg(
+              id: id,
+              role: role,
+              text: text,
+              time: DateTime.now().millisecondsSinceEpoch),
+          forceSystem: true);
     }
     if (role == 'assistant' && text.trim().isNotEmpty && !_resumed) {
       final t = text.trim();
@@ -3915,9 +3934,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _readAloud(_Msg m) async {
+  Future<void> _readAloud(_Msg m, {bool forceSystem = false}) async {
     if (m.text.trim().isEmpty) return;
-    if (AppPrefs.I.systemTts) {
+    if (forceSystem || AppPrefs.I.systemTts) {
       final ok = await XiAudio.speakSystem(m.text);
       if (!ok && mounted) {
         ScaffoldMessenger.of(context)
