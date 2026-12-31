@@ -36,15 +36,14 @@ class PluginsCache {
     }
   }
 
-  static Future<void> save({
+  /// 写完回读验落盘，没存上回 false。
+  static Future<bool> save({
     required List<Map<String, dynamic>> plugins,
     required List<Map<String, dynamic>> skills,
   }) async {
     try {
-      final f = XiPaths.file('plugins_cache.json');
-      await f.parent.create(recursive: true);
-      final tmp = XiPaths.file('plugins_cache.json.tmp');
-      await tmp.writeAsString(
+      return await XiPaths.writeVerified(
+        'plugins_cache.json',
         jsonEncode({
           'plugins': plugins
               .take(300)
@@ -73,11 +72,11 @@ class PluginsCache {
                     'description': e['description'],
                     'whenToUse': e['whenToUse'],
                   })
-              .toList(),
+                .toList(),
         }),
-        flush: true,
       );
-      await tmp.rename(f.path);
-    } catch (_) {}
+    } catch (_) {
+      return false;
+    }
   }
 }

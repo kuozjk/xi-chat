@@ -337,18 +337,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await tester.drag(find.byType(Scrollable).last, const Offset(0, -500), warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 400));
-    // 角色音色简化后：标题大白话、只留三种选择、自定义音色名可填。
-    expect(find.text('这个角色用什么声音'), findsOneWidget);
-    expect(find.textContaining('只能把回复念出来'), findsOneWidget);
-    expect(find.textContaining('发语音条'), findsWidgets);
-    expect(find.text('手机自带'), findsOneWidget);
-    expect(find.text('DeepSeek'), findsOneWidget);
-    expect(find.text('自定义声音'), findsOneWidget);
-    expect(find.text('自定义音色名（不懂就别填）'), findsOneWidget);
-    expect(
-        find.byWidgetPredicate(
-            (w) => w is EditableText && w.controller.text == 'alloy'),
-        findsOneWidget);
+    // 声音只有一个权威处（声音设置）：编辑资料只展示当前声音并指路，
+    // 不再重复放三种选择和自定义音色名输入框。
+    expect(find.text('这个角色的声音'), findsOneWidget);
+    expect(find.textContaining('声音只在声音设置里改'), findsOneWidget);
+    expect(find.text('去声音设置'), findsOneWidget);
+    expect(find.text('自定义音色名（不懂就别填）'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
     tester.takeException();

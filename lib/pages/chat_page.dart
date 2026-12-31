@@ -807,7 +807,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!_resumed && _draftReady) {
       _draftTimer?.cancel();
       try {
-        XiPaths.file(_draftName).writeAsString(_controller.text);
+        XiPaths.writeVerified(_draftName, _controller.text);
       } catch (_) {}
     }
   }
@@ -878,7 +878,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _engineRetry?.cancel();
     if (_draftReady) {
       try {
-        XiPaths.file(_draftName).writeAsString(_controller.text);
+        XiPaths.writeVerified(_draftName, _controller.text);
       } catch (_) {}
     }
     _controller.removeListener(_onDraftChanged);
@@ -912,7 +912,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 400), () {
       try {
-        XiPaths.file(_draftName).writeAsString(_controller.text);
+        XiPaths.writeVerified(_draftName, _controller.text);
       } catch (_) {}
     });
   }
@@ -1365,7 +1365,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _draftTimer?.cancel();
     if (_draftReady) {
       try {
-        XiPaths.file(_draftName).writeAsString(_controller.text);
+        XiPaths.writeVerified(_draftName, _controller.text);
       } catch (_) {}
     }
     _sessionGen++;
@@ -2549,7 +2549,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final keepProgress = _status == 'thinking' || _approvals.isNotEmpty;
     _controller.clear();
     try {
-      XiPaths.file(_draftName).writeAsString('');
+      XiPaths.writeVerified(_draftName, '');
     } catch (_) {}
     final now = DateTime.now().millisecondsSinceEpoch;
     final localId = 'local-$now';

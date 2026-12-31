@@ -19,7 +19,8 @@ class SessionCache {
     }
   }
 
-  static Future<void> save(
+  /// 写完回读验落盘；没存上回 false（离线列表可能不是最新，界面别假报）。
+  static Future<bool> save(
       String characterId, List<Map<String, dynamic>> items) async {
     try {
       final f = XiPaths.file('sessions_cache.json');
@@ -36,24 +37,25 @@ class SessionCache {
                 'updatedAt': e['updatedAt'],
               })
           .toList();
-      await f.parent.create(recursive: true);
-      final tmp = XiPaths.file('sessions_cache.json.tmp');
-      await tmp.writeAsString(jsonEncode(all), flush: true);
-      await tmp.rename(f.path);
-    } catch (_) {}
+      return await XiPaths.writeVerified(
+          'sessions_cache.json', jsonEncode(all));
+    } catch (_) {
+      return false;
+    }
   }
 
-  /// 删除角色时清掉它的会话列表缓存，不留孤儿。
-  static Future<void> removeCharacter(String characterId) async {
+  /// 删除角色时清掉它的会话列表缓存，不留孤儿。验落盘回真假。
+  static Future<bool> removeCharacter(String characterId) async {
     try {
       final f = XiPaths.file('sessions_cache.json');
-      if (!await f.exists()) return;
+      if (!await f.exists()) return true;
       final j = jsonDecode(await f.readAsString());
-      if (j is! Map || !j.containsKey(characterId)) return;
+      if (j is! Map || !j.containsKey(characterId)) return true;
       final all = Map<String, dynamic>.from(j)..remove(characterId);
-      final tmp = XiPaths.file('sessions_cache.json.tmp');
-      await tmp.writeAsString(jsonEncode(all), flush: true);
-      await tmp.rename(f.path);
-    } catch (_) {}
+      return await XiPaths.writeVerified(
+          'sessions_cache.json', jsonEncode(all));
+    } catch (_) {
+      return false;
+    }
   }
 }

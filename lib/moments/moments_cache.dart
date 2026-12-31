@@ -3,7 +3,8 @@ import '../xi_paths.dart';
 
 /// 本机动态缓存：按角色隔离，离线/引擎未就绪时动态页先显示本机动态，不转圈不清空。
 /// 附件元数据一并存，离线重进不只剩文字；离线删掉的动态记成待办
-/// （hiddenByCharacter），连上引擎后补删，刷新不会复活。
+/// （hiddenByCharacter），离线改动态/删评论记成待办操作
+/// （pendingOpsByCharacter），连上引擎后补同步，刷新不会复活旧内容。
 class MomentsCache {
   static Map<String, dynamic> _readRoot() {
     try {
@@ -73,22 +74,139 @@ class MomentsCache {
     return hidden ? back.contains(id) : !back.contains(id);
   }
 
+  // ---------- 离线待办：改动态 / 删评论 ----------
+  static List<Map<String, dynamic>> _opsOf(
+      Map<String, dynamic> root, String characterId) {
+    final by = root['__pendingOpsByCharacter'];
+    if (by is! Map) return const [];
+    return ((by[characterId] as List?) ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  static String opKey(Map<String, dynamic> op) =>
+      '${op['type']}|${op['id']}|${op['commentId'] ?? ''}|${op['commentTime'] ?? ''}|${op['commentText'] ?? ''}';
+
+  /// 还没同步到引擎的离线操作（按角色隔离）。
+  static Future<List<Map<String, dynamic>>> pendingOps(
+          String characterId) async =>
+      _opsOf(_readRoot(), characterId);
+
+  static Future<bool> _writeOps(
+      String characterId, List<Map<String, dynamic>> ops) async {
+    final root = _readRoot();
+    final by = root['__pendingOpsByCharacter'] is Map
+        ? Map<String, dynamic>.from(root['__pendingOpsByCharacter'] as Map)
+        : <String, dynamic>{};
+    by[characterId] = ops;
+    root['__pendingOpsByCharacter'] = by;
+    if (!await _writeRoot(root)) return false;
+    final back = await pendingOps(characterId);
+    return back.length == ops.length &&
+        back.map(opKey).toSet().containsAll(ops.map(opKey));
+  }
+
+  /// 离线改动态：记待办（同一条只留最新一次），验落盘才回 true。
+  static Future<bool> setPendingEdit(
+      String characterId, String id, String text) async {
+    if (id.isEmpty) return false;
+    final ops = (await pendingOps(characterId))
+        .where((o) => !(o['type'] == 'edit' && o['id'] == id))
+        .toList()
+      ..add({'type': 'edit', 'id': id, 'text': text});
+    return _writeOps(characterId, ops);
+  }
+
+  /// 离线删评论：记待办，验落盘才回 true。
+  static Future<bool> addPendingCommentDelete(String characterId, String id,
+      {String commentId = '', int? commentTime, String commentText = ''}) async {
+    if (id.isEmpty) return false;
+    final op = <String, dynamic>{
+      'type': 'commentDelete',
+      'id': id,
+      'commentId': commentId,
+      'commentTime': commentTime,
+      'commentText': commentText,
+    };
+    final ops = await pendingOps(characterId);
+    if (ops.any((o) => opKey(o) == opKey(op))) return true;
+    return _writeOps(characterId, [...ops, op]);
+  }
+
+  /// 引擎确认同步完一条待办后清掉它。
+  static Future<bool> clearPendingOp(
+      String characterId, Map<String, dynamic> op) async {
+    final ops = (await pendingOps(characterId))
+        .where((o) => opKey(o) != opKey(op))
+        .toList();
+    return _writeOps(characterId, ops);
+  }
+
+  /// 把待办套到一份动态列表上（本机先显示改后/删后的样子，
+  /// 引擎那份还没同步时刷新也不会把旧内容顶回来）。
+  static Future<List<Map<String, dynamic>>> applyPendingOps(
+      String characterId, List<Map<String, dynamic>> items) async {
+    final ops = await pendingOps(characterId);
+    if (ops.isEmpty) return items;
+    var out = items.map((e) => Map<String, dynamic>.from(e)).toList();
+    for (final op in ops) {
+      final id = (op['id'] ?? '').toString();
+      if (op['type'] == 'edit') {
+        out = [
+          for (final e in out)
+            if ((e['id'] ?? '').toString() == id)
+              {...e, 'text': (op['text'] ?? '').toString()}
+            else
+              e,
+        ];
+      } else if (op['type'] == 'commentDelete') {
+        out = [
+          for (final e in out)
+            if ((e['id'] ?? '').toString() == id)
+              {
+                ...e,
+                'comments': ((e['comments'] as List?) ?? const [])
+                    .whereType<Map>()
+                    .where((c) => !_commentMatches(c, op))
+                    .toList(),
+              }
+            else
+              e,
+        ];
+      }
+    }
+    return out;
+  }
+
+  static bool _commentMatches(Map c, Map<String, dynamic> op) {
+    final cid = (op['commentId'] ?? '').toString();
+    if (cid.isNotEmpty && (c['id'] ?? '').toString() == cid) return true;
+    final time = (op['commentTime'] as num?)?.toInt();
+    return time != null &&
+        (c['time'] as num?)?.toInt() == time &&
+        (c['text'] ?? '').toString() ==
+            (op['commentText'] ?? '').toString();
+  }
+
   static Future<List<Map<String, dynamic>>> load(String characterId) async {
     final root = _readRoot();
     final hidden = _hiddenOf(root, characterId);
     final list = root[characterId];
     if (list is! List) return const [];
-    return list
+    final items = list
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .where((e) => !hidden.contains((e['id'] ?? '').toString()))
         .toList();
+    return applyPendingOps(characterId, items);
   }
 
   static Future<bool> save(
-      String characterId, List<Map<String, dynamic>> items) async {
+      String characterId, List<Map<String, dynamic>> items0) async {
     final root = _readRoot();
     final hidden = _hiddenOf(root, characterId);
+    final items = await applyPendingOps(characterId, items0);
     root[characterId] = items
         .where((e) => !hidden.contains((e['id'] ?? '').toString()))
         .map((e) => {
@@ -120,6 +238,12 @@ class MomentsCache {
     final by = root['__hiddenByCharacter'];
     if (by is Map && by.containsKey(characterId)) {
       root['__hiddenByCharacter'] = Map<String, dynamic>.from(by)
+        ..remove(characterId);
+      changed = true;
+    }
+    final ops = root['__pendingOpsByCharacter'];
+    if (ops is Map && ops.containsKey(characterId)) {
+      root['__pendingOpsByCharacter'] = Map<String, dynamic>.from(ops)
         ..remove(characterId);
       changed = true;
     }

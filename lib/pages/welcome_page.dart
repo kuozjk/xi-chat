@@ -53,7 +53,8 @@ class _WelcomePageState extends State<WelcomePage> {
   /// 半路退出/被杀也不丢：每步选择落盘，下次打开接着选。
   void _saveDraft() {
     try {
-      XiPaths.file('xi_welcome_draft.json').writeAsStringSync(
+      XiPaths.writeVerifiedSync(
+          'xi_welcome_draft.json',
           jsonEncode({
             'step': _step,
             'tpl': _tpl,
@@ -64,8 +65,7 @@ class _WelcomePageState extends State<WelcomePage> {
             'notifyOn': _notifyOn,
             'voiceId': _voiceId,
             'mode': _mode,
-          }),
-          flush: true);
+          }));
     } catch (_) {}
   }
 
@@ -198,7 +198,14 @@ class _WelcomePageState extends State<WelcomePage> {
     await AppPrefs.I.setNotifyNew(_notifyOn);
     await _applyMode(_mode);
     await AppPrefs.I.setTtsMode(_voiceId);
-    await CharacterStore.I.save();
+    if (!await CharacterStore.I.save()) {
+      // 没落盘就不假装设置好了、也不标记看过欢迎页，留在这里重试
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('没存上，再点一次开始')));
+      }
+      return;
+    }
     if (_notifyOn) await XiNotify.request();
     var permApplied = false;
     try {
@@ -212,12 +219,12 @@ class _WelcomePageState extends State<WelcomePage> {
     if (!permApplied) {
       // 离线选的权限不丢：存待办，引擎连上自动补上（见 XiAutoLogin）
       try {
-        await XiPaths.file('xi_pending_permission')
-            .writeAsString(_perms[_perm].$1, flush: true);
+        await XiPaths.writeVerified(
+            'xi_pending_permission', _perms[_perm].$1);
       } catch (_) {}
     }
     try {
-      await XiPaths.file('xi_welcome_seen').writeAsString('1', flush: true);
+      await XiPaths.writeVerified('xi_welcome_seen', '1');
       final draft = XiPaths.file('xi_welcome_draft.json');
       if (await draft.exists()) await draft.delete();
     } catch (_) {}

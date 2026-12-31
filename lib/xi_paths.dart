@@ -21,6 +21,34 @@ class XiPaths {
 
   static File file(String name) => File('$dir/$name');
 
+  /// 原子写 + 回读验落盘：先写临时文件再改名，读回来逐字对上才回 true。
+  /// 保存类代码统一走这里，没存上回 false，不许上层假报「存好了」。
+  static Future<bool> writeVerified(String name, String data) async {
+    try {
+      final f = file(name);
+      await f.parent.create(recursive: true);
+      final tmp = file('$name.tmp');
+      await tmp.writeAsString(data, flush: true);
+      await tmp.rename(f.path);
+      return await f.readAsString() == data;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static bool writeVerifiedSync(String name, String data) {
+    try {
+      final f = file(name);
+      f.parent.createSync(recursive: true);
+      final tmp = file('$name.tmp');
+      tmp.writeAsStringSync(data, flush: true);
+      tmp.renameSync(f.path);
+      return f.readAsStringSync() == data;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static const _names = [
     'xi_welcome_seen',
     'xi_theme.json',

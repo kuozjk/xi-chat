@@ -89,12 +89,17 @@ class _BrowserPageState extends State<BrowserPage> {
   @override
   void initState() {
     super.initState();
-    _loadStore();
     final initial = widget.initialInput.trim();
-    if (initial.isNotEmpty) {
+    // 先恢复上次的标签/历史/收藏，再处理带进来的地址：
+    // 有恢复的标签就不覆盖它，新开一个标签打开。
+    _loadStore().then((_) {
+      if (!mounted || initial.isEmpty) return;
+      if (_tabs.any((t) => t.url.isNotEmpty)) {
+        _newTab();
+      }
       _input.text = initial;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _submit(initial));
-    }
+      _submit(initial);
+    });
   }
 
   @override
@@ -117,7 +122,13 @@ class _BrowserPageState extends State<BrowserPage> {
       _findOpen = false;
       _syncInput();
     });
+    _persistTabs();
     if (url.isNotEmpty) _openUrl(url);
+  }
+
+  /// 标签存本机：退出重进还在（网址/标题/电脑版/缩放/当前标签）。
+  void _persistTabs() {
+    _saveStore();
   }
 
   void _switchTab(int i) {
@@ -128,6 +139,7 @@ class _BrowserPageState extends State<BrowserPage> {
       _findCount = 0;
       _syncInput();
     });
+    _persistTabs();
   }
 
   void _closeTab(int i) {
@@ -139,6 +151,7 @@ class _BrowserPageState extends State<BrowserPage> {
       if (_active >= _tabs.length) _active = _tabs.length - 1;
       _syncInput();
     });
+    _persistTabs();
   }
 
   // ---------- 本机历史/收藏 ----------
@@ -156,19 +169,51 @@ class _BrowserPageState extends State<BrowserPage> {
                 })
             .where((e) => e['url']!.isNotEmpty)
             .toList();
+        final savedTabs = (j['tabs'] as List? ?? const [])
+            .whereType<Map>()
+            .take(20)
+            .toList();
         setState(() {
           _history = parse(j['history']);
           _bookmarks = parse(j['bookmarks']);
+          if (savedTabs.isNotEmpty) {
+            _tabs
+              ..clear()
+              ..addAll(savedTabs.map((e) {
+                final t = _Tab(_nextId++);
+                t.url = (e['url'] ?? '').toString();
+                t.title = (e['title'] ?? '').toString();
+                t.desktop = e['desktop'] == true;
+                t.zoom = ((e['zoom'] as num?)?.toInt() ?? 100)
+                    .clamp(50, 200);
+                return t;
+              }));
+            _active = ((j['activeTab'] as num?)?.toInt() ?? 0)
+                .clamp(0, _tabs.length - 1);
+            _syncInput();
+          }
         });
       }
     } catch (_) {}
   }
 
-  /// 写完回读验落盘，失败返回 false 不假报收藏好
+  /// 写完回读验落盘，失败返回 false 不假报收藏好。标签一并存。
   Future<bool> _saveStore() async {
     try {
-      final data =
-          jsonEncode({'history': _history, 'bookmarks': _bookmarks});
+      final data = jsonEncode({
+        'history': _history,
+        'bookmarks': _bookmarks,
+        'tabs': [
+          for (final t in _tabs)
+            {
+              'url': t.url,
+              'title': t.title,
+              'desktop': t.desktop,
+              'zoom': t.zoom,
+            },
+        ],
+        'activeTab': _active,
+      });
       await _storeFile.writeAsString(data, flush: true);
       return await _storeFile.readAsString() == data;
     } catch (_) {
@@ -248,6 +293,7 @@ class _BrowserPageState extends State<BrowserPage> {
         tab.url = '';
         _syncInput();
       });
+      _persistTabs();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -433,6 +479,7 @@ class _BrowserPageState extends State<BrowserPage> {
       return;
     }
     setState(() => tab.desktop = !tab.desktop);
+    _persistTabs();
     await _webAction('setDesktopMode', {'enabled': tab.desktop});
     _snack(tab.desktop ? '电脑版网页' : '手机版网页');
   }
@@ -444,6 +491,7 @@ class _BrowserPageState extends State<BrowserPage> {
       return;
     }
     setState(() => tab.zoom = percent.clamp(50, 200));
+    _persistTabs();
     await _webAction('setZoom', {'percent': tab.zoom});
   }
 
@@ -455,7 +503,10 @@ class _BrowserPageState extends State<BrowserPage> {
     _webAction('find', {'query': q.trim()});
   }
 
-  void _showList(String title, List<Map<String, String>> items) {
+  /// 历史/收藏列表：历史可单条删、也可清空，删完验落盘，
+  /// 没存上退回原样并明说，不假报删好了。
+  void _showList(String title, List<Map<String, String>> items,
+      {bool deletable = false}) {
     final xi = context.xi;
     showModalBottomSheet<void>(
       context: context,
@@ -463,51 +514,90 @@ class _BrowserPageState extends State<BrowserPage> {
       isScrollControlled: true,
       constraints:
           BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.92),
-      builder: (ctx) => SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(12),
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          decoration: BoxDecoration(
-            color: Theme.of(ctx).brightness == Brightness.dark
-                ? XiBrand.deepSea2
-                : Colors.white,
-            borderRadius: BorderRadius.circular(XiRadius.sheet),
-          ),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(title,
-                style: TextStyle(
-                    fontSize: XiType.title,
-                    fontWeight: FontWeight.w700,
-                    color: xi.text)),
-            const SizedBox(height: XiSpace.sm),
-            if (items.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text('还没有', style: TextStyle(color: xi.muted)),
-              )
-            else
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final e in items)
-                      TideListTile(
-                        leading: TideIconCircle(
-                            size: 34,
-                            child: Icon(Icons.language_rounded,
-                                size: XiIconSize.md, color: xi.primary)),
-                        title: e['title'] ?? '',
-                        subtitle: e['url'],
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _openUrl(e['url'] ?? '');
-                        },
-                      ),
-                  ],
-                ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          Future<void> removeWhere(bool Function(Map<String, String>) test,
+              String doneMsg) async {
+            final before = List<Map<String, String>>.from(_history);
+            setState(() => _history = _history.where((e) => !test(e)).toList());
+            setSheet(() {});
+            if (!await _saveStore()) {
+              if (mounted) setState(() => _history = before);
+              setSheet(() {});
+              _snack('没删成，历史还是原来的，再试一次');
+              return;
+            }
+            _snack(doneMsg);
+          }
+
+          final shown = deletable ? _history : items;
+          return SafeArea(
+            child: Container(
+              margin: const EdgeInsets.all(12),
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              decoration: BoxDecoration(
+                color: Theme.of(ctx).brightness == Brightness.dark
+                    ? XiBrand.deepSea2
+                    : Colors.white,
+                borderRadius: BorderRadius.circular(XiRadius.sheet),
               ),
-          ]),
-        ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(title,
+                        style: TextStyle(
+                            fontSize: XiType.title,
+                            fontWeight: FontWeight.w700,
+                            color: xi.text)),
+                  ),
+                  if (deletable && shown.isNotEmpty)
+                    TextButton(
+                      onPressed: () => removeWhere((_) => true, '历史清空了'),
+                      child: const Text('清空全部'),
+                    ),
+                ]),
+                const SizedBox(height: XiSpace.sm),
+                if (shown.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('还没有', style: TextStyle(color: xi.muted)),
+                  )
+                else
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final e in shown)
+                          TideListTile(
+                            leading: TideIconCircle(
+                                size: 34,
+                                child: Icon(Icons.language_rounded,
+                                    size: XiIconSize.md, color: xi.primary)),
+                            title: e['title'] ?? '',
+                            subtitle: e['url'],
+                            showChevron: !deletable,
+                            trailing: deletable
+                                ? IconButton(
+                                    tooltip: '删掉这条历史',
+                                    icon: Icon(Icons.delete_outline_rounded,
+                                        size: 20, color: xi.muted),
+                                    onPressed: () => removeWhere(
+                                        (x) => x['url'] == e['url'],
+                                        '这条历史删掉了'),
+                                  )
+                                : null,
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _openUrl(e['url'] ?? '');
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+              ]),
+            ),
+          );
+        },
       ),
     );
   }
@@ -540,7 +630,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 if (v == 'zoomIn') _setZoom(tab.zoom + 10);
                 if (v == 'zoomOut') _setZoom(tab.zoom - 10);
                 if (v == 'zoomReset') _setZoom(100);
-                if (v == 'history') _showList('历史记录', _history);
+                if (v == 'history') _showList('历史记录', _history, deletable: true);
                 if (v == 'bookmarks') _showList('收藏', _bookmarks);
                 if (v == 'copy') {
                   if (tab.url.isEmpty) {

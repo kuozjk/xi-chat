@@ -829,6 +829,9 @@ class ImportApplier {
           await dir.create(recursive: true);
           final file = File('${dir.path}/${profile.id}.${pc.avatarExt}');
           await file.writeAsBytes(pc.avatarBytes!, flush: true);
+          if (await file.length() != pc.avatarBytes!.length) {
+            throw StateError('avatar write incomplete');
+          }
           profile.avatarPath = file.path;
         } catch (_) {
           warnings.add('「${pc.name}」的头像没存上，导入后可重新选');

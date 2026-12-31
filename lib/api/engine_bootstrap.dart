@@ -58,9 +58,9 @@ class EngineBootstrap {
   /// 引擎真连上后落标记；之后打开不再进首次准备界面。
   static Future<void> markReadyOnce() async {
     try {
-      await XiPaths.file(readyOnceFile).writeAsString(
+      await XiPaths.writeVerified(
+        readyOnceFile,
         DateTime.now().millisecondsSinceEpoch.toString(),
-        flush: true,
       );
     } catch (_) {}
   }

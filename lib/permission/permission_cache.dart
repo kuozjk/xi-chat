@@ -35,10 +35,8 @@ class PermissionCache {
     required List<Map<String, dynamic>> log,
   }) async {
     try {
-      final f = XiPaths.file('permission_cache.json');
-      await f.parent.create(recursive: true);
-      final tmp = XiPaths.file('permission_cache.json.tmp');
-      await tmp.writeAsString(
+      return await XiPaths.writeVerified(
+        'permission_cache.json',
         jsonEncode({
           'current': current,
           'defaultPreset': defaultPreset,
@@ -51,10 +49,7 @@ class PermissionCache {
                 'displayReason': e['displayReason'] ?? '',
               }).toList(),
         }),
-        flush: true,
       );
-      await tmp.rename(f.path);
-      return true;
     } catch (_) {
       return false;
     }

@@ -16,7 +16,6 @@ class CharacterTemplate {
   final String relation;
   final String desc;
   final String selfCall;
-  final bool adultOnly;
   final String body;
 
   /// 模板自带头像（应用内资源路径）；空 = 没有，用首字圆。
@@ -29,7 +28,6 @@ class CharacterTemplate {
     required this.desc,
     required this.selfCall,
     required this.body,
-    this.adultOnly = false,
     this.avatarAsset = '',
   });
 }
@@ -190,6 +188,10 @@ class CharacterProfile {
   String avatarPath;
   String voiceId;
 
+  /// 自定义音色名单独记一份：切到手机自带/DeepSeek 时 voiceId 会变成
+  /// 那种方式，音色名不能跟着被抹掉，切回自定义声音时还要用它。
+  String savedCustomVoice;
+
   /// 该角色拥有的聊天会话 id（会话隔离：列表只显示当前角色的）。
   List<String> sessionIds;
 
@@ -210,6 +212,7 @@ class CharacterProfile {
     required this.personaText,
     this.avatarPath = '',
     this.voiceId = '',
+    this.savedCustomVoice = '',
     List<String>? sessionIds,
     this.activeSessionId = '',
     this.version = 1,
@@ -259,6 +262,7 @@ class CharacterProfile {
           personaText: personaText,
           avatarPath: avatarPath,
           voiceId: voiceId,
+          savedCustomVoice: savedCustomVoice,
           sessionIds: keepSessions ? List.of(sessionIds) : <String>[],
           activeSessionId: keepSessions ? activeSessionId : '',
           version: version,
@@ -310,6 +314,7 @@ class CharacterProfile {
         'personaText': personaText,
         'avatarPath': avatarPath,
         'voiceId': voiceId,
+        'savedCustomVoice': savedCustomVoice,
         'sessionIds': sessionIds,
         'activeSessionId': activeSessionId,
         'version': version,
@@ -325,6 +330,7 @@ class CharacterProfile {
         personaText: _migrateXiPersona(j),
         avatarPath: (j['avatarPath'] ?? '').toString(),
         voiceId: (j['voiceId'] ?? '').toString(),
+        savedCustomVoice: (j['savedCustomVoice'] ?? '').toString(),
         sessionIds: (j['sessionIds'] as List? ?? const [])
             .map((e) => e.toString())
             .where((e) => e.isNotEmpty)
@@ -491,11 +497,21 @@ class CharacterStore extends ChangeNotifier {
       final back = jsonDecode(await f.readAsString());
       final list = back is Map ? back['characters'] : null;
       if (list is! List) return false;
-      final ids = list
-          .whereType<Map>()
-          .map((e) => (e['id'] ?? '').toString())
-          .toSet();
-      return _characters.every((c) => ids.contains(c.id));
+      // 验落盘不只看 id 在不在：名字/称呼/声音/人设读回来对上才算存好
+      final byId = <String, Map>{
+        for (final e in list.whereType<Map>())
+          (e['id'] ?? '').toString(): e,
+      };
+      return _characters.every((c) {
+        final e = byId[c.id];
+        return e != null &&
+            (e['name'] ?? '').toString() == c.name &&
+            (e['callUser'] ?? '').toString() == c.callUser &&
+            (e['voiceId'] ?? '').toString() == c.voiceId &&
+            (e['savedCustomVoice'] ?? '').toString() ==
+                c.savedCustomVoice &&
+            (e['personaText'] ?? '').toString() == c.personaText;
+      });
     } catch (_) {
       return false;
     }
@@ -741,7 +757,11 @@ class CharacterStore extends ChangeNotifier {
   /// 很久以前记的相关事也能被想起，不只靠最近 30 条。
   /// 推引擎：真推成了回 true；没登录/推失败回 false，不吞成假成功。
   Future<bool> applyToEngine({bool force = false, String query = ''}) async {
-    if (_applied && !force && query.isEmpty) return true;
+    // 已推过就不再推——除非日常感知摘要过期了：陪看提建议靠摘要，
+    // 只在发消息时刷新会让定时主动消息拿着几小时前的旧摘要。
+    if (_applied && !force && query.isEmpty && !SenseContext.needsRefresh) {
+      return true;
+    }
     if (!XiApi.I.loggedIn) return false;
     try {
       await XiApi.I.savePersona(
@@ -749,7 +769,8 @@ class CharacterStore extends ChangeNotifier {
           profile.composedPersona() +
               LocalMemoryStore.promptText(
                   characterId: profile.id, query: query) +
-              await SenseContext.promptText());
+              await SenseContext.promptText(
+                  force: SenseContext.needsRefresh));
       _applied = true;
       return true;
     } catch (_) {

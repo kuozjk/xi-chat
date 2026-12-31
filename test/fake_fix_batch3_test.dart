@@ -16,7 +16,6 @@ import 'package:xi_chat/pages/chat_page.dart';
 import 'package:xi_chat/pages/home_page.dart';
 import 'package:xi_chat/pages/our_days_page.dart';
 import 'package:xi_chat/pages/persona_page.dart';
-import 'package:xi_chat/theme/app_prefs.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/xi_paths.dart';
 
@@ -205,7 +204,7 @@ void main() {
     expect(chatMessageMatches('明天见', '  '), isFalse);
   });
 
-  testWidgets('人设页改名字称呼声音：落盘验读回，离线明说', (tester) async {
+  testWidgets('人设页只改人设：名字去编辑资料、声音去声音设置', (tester) async {
     tester.view.physicalSize = const Size(780, 1688);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
@@ -218,33 +217,31 @@ void main() {
     });
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('名字、称呼和声音'), findsOneWidget);
-    expect(find.text('和「全部角色」里编辑、语音页选声音是同一处设置，在哪改都一样。'),
-        findsOneWidget);
-    await tester.enterText(
-        find.widgetWithText(TextField, '阿澜'), '阿澜澜');
-    await tester.enterText(find.widgetWithText(TextField, '你'), '哥');
-    await tester.tap(find.text('DeepSeek'));
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.ensureVisible(find.text('保存名字、称呼和声音'));
+    expect(find.textContaining('人设只在这一页改'), findsOneWidget);
+    expect(find.text('保存名字、称呼和声音'), findsNothing);
+    expect(find.text('编辑资料'), findsOneWidget);
+    expect(find.text('声音设置'), findsOneWidget);
+    // 去编辑资料改名字称呼，保存落盘；声音不被这里覆盖
+    await tester.ensureVisible(find.text('编辑资料'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('编辑资料'));
+    await tester.pumpAndSettle();
+    expect(find.text('基本资料'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, '阿澜澜');
+    await tester.enterText(find.byType(TextField).at(1), '哥');
+    await tester.ensureVisible(find.text('保存修改'));
     await tester.runAsync(() async {
-      await tester.tap(find.text('保存名字、称呼和声音'));
+      await tester.tap(find.text('保存修改'));
       await Future.delayed(const Duration(milliseconds: 600));
     });
     await tester.pump(const Duration(milliseconds: 400));
-    // 文件里真存了新名字/称呼/声音，全局朗读方式同步
     final chars = jsonDecode(
         File('${XiPaths.dir}/characters.json').readAsStringSync()) as Map;
     final entry = (chars['characters'] as List)
         .firstWhere((e) => e['id'] == 'char-a') as Map;
     expect(entry['name'], '阿澜澜');
     expect(entry['callUser'], '哥');
-    expect(entry['voiceId'], 'deepseek');
-    final prefs = jsonDecode(
-        File('${XiPaths.dir}/xi_prefs.json').readAsStringSync()) as Map;
-    expect(prefs['ttsMode'], 'deepseek');
-    expect(AppPrefs.I.ttsMode, 'deepseek');
-    expect(find.textContaining('已存在本机'), findsOneWidget,
-        reason: '离线不假报已同步引擎');
+    expect(entry['voiceId'], 'system', reason: '编辑资料不碰声音');
     await tester.pumpWidget(const SizedBox());
     tester.takeException();
   });

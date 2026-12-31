@@ -217,7 +217,7 @@ class AppPrefs extends ChangeNotifier {
 
   /// 从备份恢复设置。权限类开关（手机操控/通知摘要/使用时长/生活提醒）
   /// 不跟着备份文件打开——恢复后要用户自己重新开，避免备份文件静默开权限。
-  Future<void> importSettings(Map<String, dynamic> j) async {
+  Future<bool> importSettings(Map<String, dynamic> j) async {
     final keep = <String, dynamic>{
       'phoneControl': _phoneControl,
       'notifyDigest': _notifyDigest,
@@ -227,8 +227,9 @@ class AppPrefs extends ChangeNotifier {
     };
     _applyJson({...j, ...keep});
     notifyListeners();
-    await _save();
+    final ok = await _save();
     await _syncReminderGate();
+    return ok;
   }
 
   static const _remCh = MethodChannel('xi/audio');
@@ -247,16 +248,22 @@ class AppPrefs extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> setTextScale(double v) async {
+  Future<bool> setTextScale(double v) async {
     _textScale = v.clamp(0.9, 1.4);
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> _saveChain = Future.value();
+  Future<bool> _saveChain = Future.value(true);
 
-  // 多个开关连着改时串行落盘，避免并发写同一文件互相截断成空文件
-  Future<void> _save() {
+  /// 最近一次保存是否真落盘（写完回读对上才算）。界面报「存好了」前看它，
+  /// 或直接用各 setter 的返回值；没存上不许假报。
+  bool lastSaveOk = true;
+
+  // 多个开关连着改时串行落盘，避免并发写同一文件互相截断成空文件。
+  // 写完回读逐字对上才回 true；写失败/对不上回 false，不吞成假成功。
+  Future<bool> _save() {
     final data = jsonEncode(_toJson());
     // 保存链固定在 root zone 跑：调用方在什么 zone（界面回调/测试
     // fake-async）都不影响落盘完成，后续 await 不会等一个永远
@@ -264,227 +271,264 @@ class AppPrefs extends ChangeNotifier {
     return Zone.root.run(() {
       _saveChain = _saveChain.then((_) async {
         try {
-          await _file.writeAsString(data, flush: true);
-        } catch (_) {}
+          await _file.parent.create(recursive: true);
+          final tmp = XiPaths.file('xi_prefs.json.tmp');
+          await tmp.writeAsString(data, flush: true);
+          await tmp.rename(_file.path);
+          lastSaveOk = await _file.readAsString() == data;
+        } catch (_) {
+          lastSaveOk = false;
+        }
+        return lastSaveOk;
       });
       return _saveChain;
     });
   }
 
-  Future<void> setSystemTts(bool v) async {
+  Future<bool> setSystemTts(bool v) async {
     _systemTts = v;
     _ttsMode = v ? 'system' : 'deepseek';
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setSplitReplies(bool v) async {
+  Future<bool> setSplitReplies(bool v) async {
     _splitReplies = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setPatEnabled(bool v) async {
+  Future<bool> setPatEnabled(bool v) async {
     _patEnabled = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setReduceMotion(bool v) async {
+  Future<bool> setReduceMotion(bool v) async {
     _reduceMotion = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setVoiceAsMessage(bool v) async {
+  Future<bool> setVoiceAsMessage(bool v) async {
     _voiceAsMessage = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setReplyVoice(bool v) async {
+  Future<bool> setReplyVoice(bool v) async {
     _replyVoice = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setReplyPace(double v) async {
+  Future<bool> setReplyPace(double v) async {
     _replyPace = v.clamp(0.5, 1.6);
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setSimpleMode(bool v) async {
+  Future<bool> setSimpleMode(bool v) async {
     _simpleMode = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setBlindMode(bool v) async {
+  Future<bool> setBlindMode(bool v) async {
     _blindMode = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setProfessionalMode(bool v) async {
+  Future<bool> setProfessionalMode(bool v) async {
     _professionalMode = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setNotifyNew(bool v) async {
+  Future<bool> setNotifyNew(bool v) async {
     _notifyNew = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setNotifyAlert(bool v) async {
+  Future<bool> setNotifyAlert(bool v) async {
     _notifyAlert = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setNotifyRemind(bool v) async {
+  Future<bool> setNotifyRemind(bool v) async {
     _notifyRemind = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
     await _syncReminderGate();
-  }
+    return ok;}
 
-  Future<void> setLifeReminders(bool v) async {
+  Future<bool> setLifeReminders(bool v) async {
     _lifeReminders = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
     await _syncReminderGate();
-  }
+    return ok;}
 
-  Future<void> setUsageStats(bool v) async {
+  Future<bool> setUsageStats(bool v) async {
     _usageStats = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setTokenMode(String v) async {
+  Future<bool> setTokenMode(String v) async {
     _tokenMode = ['save', 'balance', 'quality'].contains(v) ? v : 'balance';
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setNotifyDigest(bool v) async {
+  Future<bool> setNotifyDigest(bool v) async {
     _notifyDigest = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setTtsMode(String v) async {
+  Future<bool> setTtsMode(String v) async {
     _ttsMode =
         ['system', 'breeze', 'deepseek', 'openai'].contains(v) ? v : 'system';
     _systemTts = _ttsMode == 'system';
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setTtsSpeed(double v) async {
+  Future<bool> setTtsSpeed(double v) async {
     _ttsSpeed = v.clamp(0.5, 2.0);
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setAsrMode(String v) async {
+  Future<bool> setAsrMode(String v) async {
     _asrMode = ['auto', 'deepseek', 'openai'].contains(v) ? v : 'auto';
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setAsrLang(String v) async {
+  Future<bool> setAsrLang(String v) async {
     _asrLang = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setCallAutoRead(bool v) async {
+  Future<bool> setCallAutoRead(bool v) async {
     _callAutoRead = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setCallBargeIn(bool v) async {
+  Future<bool> setCallBargeIn(bool v) async {
     _callBargeIn = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setCallSpeakShort(bool v) async {
+  Future<bool> setCallSpeakShort(bool v) async {
     _callSpeakShort = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setCallHandsFree(bool v) async {
+  Future<bool> setCallHandsFree(bool v) async {
     _callHandsFree = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setCallThinkTone(bool v) async {
+  Future<bool> setCallThinkTone(bool v) async {
     _callThinkTone = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setCallBg(bool v) async {
+  Future<bool> setCallBg(bool v) async {
     _callBg = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setPhoneControl(bool v) async {
+  Future<bool> setPhoneControl(bool v) async {
     _phoneControl = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setSensitiveApps(String v) async {
+  Future<bool> setSensitiveApps(String v) async {
     _sensitiveApps = customSensitiveApps(v).join(',');
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setLanguage(String v) async {
+  Future<bool> setLanguage(String v) async {
     _language = ['zh_CN', 'zh_TW', 'en'].contains(v) ? v : 'zh_CN';
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setDndOn(bool v) async {
+  Future<bool> setDndOn(bool v) async {
     _dndOn = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
     await _syncReminderGate();
-  }
+    return ok;}
 
-  Future<void> setDndStart(int v) async {
+  Future<bool> setDndStart(int v) async {
     _dndStart = v.clamp(0, 23);
     notifyListeners();
-    await _save();
+    final ok = await _save();
     await _syncReminderGate();
-  }
+    return ok;}
 
-  Future<void> setDndEnd(int v) async {
+  Future<bool> setDndEnd(int v) async {
     _dndEnd = v.clamp(0, 23);
     notifyListeners();
-    await _save();
+    final ok = await _save();
     await _syncReminderGate();
-  }
+    return ok;}
 
-  Future<void> setAttachHintSeen() async {
+  Future<bool> setAttachHintSeen() async {
     _attachHintSeen = true;
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 
-  Future<void> setCallPauseMs(int v) async {
+  Future<bool> setCallPauseMs(int v) async {
     _callPauseMs = v;
     notifyListeners();
-    await _save();
+    final ok = await _save();
+    return ok;
   }
 }

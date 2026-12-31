@@ -53,14 +53,17 @@ class LocalMemoryStore {
     }
   }
 
-  static Future<void> _save() async {
-    final f = _file;
-    // 小文件同步落盘：点了保存立刻真存好，不等异步队列。
-    f.parent.createSync(recursive: true);
-    final tmp = File('${f.path}.tmp');
-    tmp.writeAsStringSync(jsonEncode(_items.map((e) => e.toJson()).toList()),
-        flush: true);
-    tmp.renameSync(f.path);
+  /// 小文件同步落盘 + 回读验：点了保存立刻真存好，不等异步队列；
+  /// 没存上回 false，调用方不许假报记住了。
+  static bool _save() => XiPaths.writeVerifiedSync(
+      'local_memories.json',
+      jsonEncode(_items.map((e) => e.toJson()).toList()));
+
+  static void _saveOrThrow(List<LocalMemoryItem> before) {
+    if (!_save()) {
+      _items = before; // 没落盘就退回旧的，界面和文件一致
+      throw StateError('没存上，再试一次');
+    }
   }
 
   static List<LocalMemoryItem> forCharacter(String characterId) =>
@@ -75,13 +78,15 @@ class LocalMemoryStore {
         text: text.trim(),
         createdAt: now,
         updatedAt: now);
+    final before = _items;
     _items = [item, ..._items];
-    await _save();
+    _saveOrThrow(before);
     return item;
   }
 
   static Future<void> update(String id, String text) async {
     final now = DateTime.now().millisecondsSinceEpoch;
+    final before = _items;
     _items = [
       for (final e in _items)
         if (e.id == id)
@@ -94,12 +99,13 @@ class LocalMemoryStore {
         else
           e,
     ];
-    await _save();
+    _saveOrThrow(before);
   }
 
   static Future<void> remove(String id) async {
+    final before = _items;
     _items = _items.where((e) => e.id != id).toList();
-    await _save();
+    _saveOrThrow(before);
   }
 
   /// 复制角色时把记忆一起复制到新角色：新 id、独立增删，互不影响。
@@ -116,8 +122,9 @@ class LocalMemoryStore {
             createdAt: src[i].createdAt,
             updatedAt: src[i].updatedAt),
     ];
+    final before = _items;
     _items = [...copies, ..._items];
-    await _save();
+    _saveOrThrow(before);
     return copies.length;
   }
 
@@ -126,7 +133,9 @@ class LocalMemoryStore {
     final before = _items.length;
     _items = _items.where((e) => e.characterId != characterId).toList();
     final removed = before - _items.length;
-    if (removed > 0) await _save();
+    if (removed > 0 && !_save()) {
+      throw StateError('没存上，再试一次');
+    }
     return removed;
   }
 
@@ -166,7 +175,9 @@ class LocalMemoryStore {
       byId[item.id] = item;
       changed++;
     }
-    if (changed > 0) await _save();
+    if (changed > 0 && !_save()) {
+      throw StateError('没存上，再试一次');
+    }
     return changed;
   }
 

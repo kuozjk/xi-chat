@@ -5,6 +5,8 @@ import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
 import '../audio/xi_audio.dart';
+import '../character/character.dart';
+import '../life/sense_context.dart';
 import '../life/sensitive_apps.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
@@ -756,7 +758,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 subtitle: (!AppPrefs.I.usageStats &&
                         !AppPrefs.I.notifyDigest)
                     ? '还没开下面的日常感知：现在拿不到你在看什么，开了感知才有摘要可参考'
-                    : '只参考你允许的日常感知摘要（用得久的应用/通知），拿不到正在看的视频或页面；没摘要就明说不知道，不会猜',
+                    : '只参考你允许的日常感知摘要（用得久的应用/通知），摘要每几分钟自动刷新；拿不到正在看的视频或页面，没摘要就明说不知道，不会猜',
                 value: cfg?['companionWatch'] == true,
                 onChanged: editable
                     ? (v) => _saveProactive({'companionWatch': v})
@@ -901,7 +903,13 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 subtitle: '看哪个 App 用了多久，会告诉角色',
                 value: p.usageStats,
                 onChanged: (v) async {
-                  await p.setUsageStats(v);
+                  if (!await p.setUsageStats(v)) {
+                    _snack('没存上，开关还是原来的，再试一次');
+                    return;
+                  }
+                  // 开/关都立刻刷新摘要推给引擎：关掉不留旧摘要在人设里
+                  SenseContext.invalidate();
+                  CharacterStore.I.applyToEngine(force: true);
                   if (v) _loadUsage();
                 },
               ),
@@ -913,7 +921,12 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 subtitle: '验证码、银行、支付跳过，其余会告诉角色',
                 value: p.notifyDigest,
                 onChanged: (v) async {
-                  await p.setNotifyDigest(v);
+                  if (!await p.setNotifyDigest(v)) {
+                    _snack('没存上，开关还是原来的，再试一次');
+                    return;
+                  }
+                  SenseContext.invalidate();
+                  CharacterStore.I.applyToEngine(force: true);
                   // 开/关都同步原生：关了立刻停采集并清掉已记的
                   _loadNotif();
                 },

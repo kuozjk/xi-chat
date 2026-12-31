@@ -81,7 +81,7 @@ void main() {
         find.byType(ProfessionalPage), 'goldens/professional-mode.png');
   });
 
-  testWidgets('简单模式隐藏专业入口', (tester) async {
+  testWidgets('简单模式下专业模式开着仍能看见并关掉', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -96,7 +96,9 @@ void main() {
       await tester.drag(find.byType(ListView), const Offset(0, -600));
       await tester.pump(const Duration(milliseconds: 200));
     }
-    expect(find.text('专业模式'), findsNothing);
+    // 专业模式还开着：开关必须露出来能关掉；工作区入口简单模式下不露
+    expect(find.text('专业模式'), findsWidgets);
+    expect(find.textContaining('专业模式还开着'), findsOneWidget);
     expect(find.text('工作区与诊断'), findsNothing);
     await tester.runAsync(() => AppPrefs.I.setSimpleMode(false));
     await tester.runAsync(() => AppPrefs.I.setProfessionalMode(false));

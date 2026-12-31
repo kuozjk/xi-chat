@@ -589,13 +589,14 @@ void main() {
     expect(find.textContaining('不新建'), findsWidgets);
   });
 
-  testWidgets('角色页有导入入口', (tester) async {
+  testWidgets('角色页只指路导入去设置（唯一权威入口）', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(app(const CharactersPage()));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('导入角色 / 记忆'), findsOneWidget);
+    expect(find.text('导入角色 / 记忆去设置里'), findsOneWidget);
+    expect(find.textContaining('导入只有一处'), findsOneWidget);
     await expectGoldenFile(
         find.byType(CharactersPage), 'goldens/characters-import-entry.png');
   });

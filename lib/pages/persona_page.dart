@@ -1,15 +1,13 @@
-import 'dart:convert';
 import '../widgets/tr_text.dart';
 import '../api/engine_status.dart';
 import '../api/xi_api.dart';
 import '../character/character_switch.dart';
-import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../character/character.dart';
 import '../widgets/glass.dart';
-import '../xi_paths.dart';
-import 'characters_page.dart' show CharacterAvatar;
+import 'characters_page.dart' show CharacterAvatar, CharacterEditForm;
+import 'voice_page.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key});
@@ -24,14 +22,8 @@ class _PersonaPageState extends State<PersonaPage> {
   String _text = ''; // 已替换占位符的展示文本，永不把 {name} 之类漏给用户
   String _mode = '';
   String _loadedCharacterId = '';
-  // 名字/称呼/声音与角色编辑、语音页同一份数据：名字称呼存角色档案，
-  // 声音三选一存角色 voiceId 并同步全局朗读方式，不新增第二份状态。
-  final _nameCtl = TextEditingController();
-  final _callCtl = TextEditingController();
-  final _customVoiceCtl = TextEditingController();
-  String _voiceChoice = 'system';
-  bool _savingBasic = false;
-  String _basicError = '';
+  // 人设只在这里改；名字/称呼/头像在「全部角色 → 编辑资料」，
+  // 声音在「聊天设置 → 声音」，这里只展示并给入口，不再重复编辑。
 
   @override
   void initState() {
@@ -43,9 +35,6 @@ class _PersonaPageState extends State<PersonaPage> {
   @override
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
-    _nameCtl.dispose();
-    _callCtl.dispose();
-    _customVoiceCtl.dispose();
     super.dispose();
   }
 
@@ -54,17 +43,6 @@ class _PersonaPageState extends State<PersonaPage> {
     if (mounted && CharacterStore.I.profile.id != _loadedCharacterId) {
       _load();
     }
-  }
-
-  String _choiceOf(String voiceId) {
-    if (voiceId == 'deepseek') return 'deepseek';
-    if (voiceId == 'openai' || voiceId == 'breeze' || isCustomVoiceId(voiceId)) {
-      return 'openai';
-    }
-    if (voiceId == 'system') return 'system';
-    // 还没给这个角色选过声音：显示语音页当前正在用的那一种。
-    final mode = AppPrefs.I.ttsMode;
-    return mode == 'breeze' ? 'openai' : mode;
   }
 
   void _load() {
@@ -77,39 +55,7 @@ class _PersonaPageState extends State<PersonaPage> {
       _callUser = ch.callUser;
       _text = ch.displayPersona();
       _mode = ch.template.name;
-      _nameCtl.text = ch.name;
-      _callCtl.text = ch.callUser;
-      _voiceChoice = _choiceOf(ch.voiceId);
-      _customVoiceCtl.text = isCustomVoiceId(ch.voiceId) ? ch.voiceId : '';
-      _basicError = '';
     });
-  }
-
-  /// 保存后读回本机文件验一遍：角色档案和全局声音都对得上才算存好。
-  Future<bool> _verifySaved(String characterId, String name, String callUser,
-      String voiceId) async {
-    try {
-      final j = jsonDecode(
-          await XiPaths.file('characters.json').readAsString());
-      final list = j is Map ? j['characters'] : null;
-      if (list is! List) return false;
-      Map? entry;
-      for (final e in list) {
-        if (e is Map && (e['id'] ?? '').toString() == characterId) entry = e;
-      }
-      if (entry == null ||
-          (entry['name'] ?? '').toString() != name ||
-          (entry['callUser'] ?? '').toString() != callUser ||
-          (entry['voiceId'] ?? '').toString() != voiceId) {
-        return false;
-      }
-      final prefs = jsonDecode(
-          await XiPaths.file('xi_prefs.json').readAsString());
-      return prefs is Map &&
-          (prefs['ttsMode'] ?? '').toString() == ttsModeForVoiceId(voiceId);
-    } catch (_) {
-      return false;
-    }
   }
 
   void _snack(String msg) {
@@ -128,52 +74,6 @@ class _PersonaPageState extends State<PersonaPage> {
     return pushed
         ? okText
         : '已存在本机，但这次没同步到引擎；下一条发送前会自动再同步，没同步前可能还是旧的';
-  }
-
-  Future<void> _saveBasic() async {
-    if (_savingBasic) return;
-    final name = _nameCtl.text.trim();
-    final callUser = _callCtl.text.trim();
-    if (name.isEmpty || callUser.isEmpty) {
-      setState(() => _basicError =
-          name.isEmpty ? '名字不能空着，给它起个名字吧' : '称呼不能空着，比如填「你」');
-      return;
-    }
-    final ch = CharacterStore.I.profile;
-    final oldName = ch.name, oldCall = ch.callUser, oldVoice = ch.voiceId;
-    final custom = _customVoiceCtl.text.trim();
-    // 原来用自己添加的 Breeze 声音、又没填自定义音色名：保持原样不抹掉。
-    final voiceId = _voiceChoice == 'openai'
-        ? (custom.isNotEmpty
-            ? custom
-            : (oldVoice == 'breeze' ? 'breeze' : 'openai'))
-        : _voiceChoice;
-    setState(() {
-      _savingBasic = true;
-      _basicError = '';
-    });
-    ch.name = name;
-    ch.callUser = callUser;
-    ch.voiceId = voiceId;
-    final saved = await CharacterStore.I.save();
-    await applyCharacterVoice(ch);
-    final verified =
-        saved && await _verifySaved(ch.id, name, callUser, voiceId);
-    if (!mounted) return;
-    setState(() => _savingBasic = false);
-    if (!verified) {
-      // 没落盘就不假报：把界面和档案都退回旧值。
-      ch.name = oldName;
-      ch.callUser = oldCall;
-      ch.voiceId = oldVoice;
-      await CharacterStore.I.persistOnly();
-      await applyCharacterVoice(ch);
-      _load();
-      _snack('没存上，刚才的修改没生效，再试一次');
-      return;
-    }
-    _load();
-    _snack(await _engineNote('已保存，下一条回复就按新的名字、称呼和声音来'));
   }
 
   Future<void> _edit() async {
@@ -224,48 +124,9 @@ class _PersonaPageState extends State<PersonaPage> {
     return out;
   }
 
-  /// 与角色编辑同一套声音胶囊：选中渐变+对勾，不用系统 Chip 的动画。
-  Widget _voiceCapsule(BuildContext context, (String, String) v) {
-    final xi = context.xi;
-    final selected = _voiceChoice == v.$1;
-    return GestureDetector(
-      onTap: () => setState(() => _voiceChoice = v.$1),
-      child: Container(
-        height: 42,
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          gradient:
-              selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
-          color: selected ? null : xi.soft,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-              color: selected ? Colors.transparent : xi.line, width: 0.8),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (selected) ...[
-            const Icon(Icons.check_rounded, size: 16, color: Colors.white),
-            const SizedBox(width: 4),
-          ],
-          Flexible(
-              child: Text(
-              switch (v.$1) {
-                'system' => '手机自带',
-                'deepseek' => 'DeepSeek',
-                _ => '自定义声音',
-              },
-              style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: selected ? xi.onMine : xi.text),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis)),
-        ]),
-      ),
-    );
-  }
-
-  Widget _basicCard(BuildContext context) {
+  /// 身份信息只展示：改名字/称呼/头像去编辑资料，改声音去声音设置，
+  /// 每样只有一个地方能改，不再几处互相覆盖。
+  Widget _identityCard(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
     return TideCard(
@@ -276,60 +137,48 @@ class _PersonaPageState extends State<PersonaPage> {
             style: TextStyle(
                 fontSize: 16, fontWeight: FontWeight.w700, color: xi.text)),
         const SizedBox(height: 6),
-        Text('和「全部角色」里编辑、语音页选声音是同一处设置，在哪改都一样。',
+        Text(
+            '现在叫「${ch.name}」，称呼你「${ch.callUser}」，声音是${voiceLabelOf(ch.voiceId)}。'
+            '人设只在这一页改；名字、称呼、头像在编辑资料里改，声音在声音设置里改。',
             style: TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
         const SizedBox(height: 14),
-        TextField(
-          controller: _nameCtl,
-          decoration: const InputDecoration(
-              labelText: '角色名字', hintText: '给它起个名字'),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _callCtl,
-          decoration: const InputDecoration(
-              labelText: '它怎么称呼你', hintText: '比如：你'),
-        ),
-        const SizedBox(height: 16),
-        Text('这个角色用什么声音',
-            style: TextStyle(
-                fontSize: 13, fontWeight: FontWeight.w600, color: xi.text)),
-        const SizedBox(height: 8),
         Row(children: [
-          for (var i = 0; i < kVoiceOptions.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            Expanded(child: _voiceCapsule(context, kVoiceOptions[i])),
-          ],
-        ]),
-        const SizedBox(height: 8),
-        Text(
-            _voiceChoice == 'system'
-                ? '手机自带只能把回复念出来，不能发语音条。'
-                : (_voiceChoice == 'deepseek'
-                    ? '能发语音条；没配好时去「我的 → 语音」里看。'
-                    : (ch.voiceId == 'breeze' &&
-                            _customVoiceCtl.text.trim().isEmpty
-                        ? '正在用你自己添加的声音；改地址或钥匙去「我的 → 语音」。'
-                        : '用你自己的声音服务；没配好时去「我的 → 语音」里填。')),
-            style: TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
-        if (_voiceChoice == 'openai') ...[
-          const SizedBox(height: 12),
-          TextField(
-            controller: _customVoiceCtl,
-            decoration: const InputDecoration(
-                labelText: '自定义音色名（不懂就别填）',
-                hintText: '服务商给的音色名；留空就用默认声音'),
+          Expanded(
+            child: TidePillButton(
+              label: '编辑资料',
+              primary: false,
+              onTap: () async {
+                await Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(title: const Text('编辑资料')),
+                    body: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                      children: [
+                        CharacterEditForm(
+                          character: CharacterStore.I.profile,
+                          onSaved: () => Navigator.of(context).pop(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ));
+                _load();
+              },
+            ),
           ),
-        ],
-        if (_basicError.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Text(_basicError,
-              style: TextStyle(fontSize: 12, color: xi.danger)),
-        ],
-        const SizedBox(height: 16),
-        TidePillButton(
-            label: _savingBasic ? '保存中…' : '保存名字、称呼和声音',
-            onTap: _savingBasic ? null : _saveBasic),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TidePillButton(
+              label: '声音设置',
+              primary: false,
+              onTap: () async {
+                await Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const VoicePage()));
+                _load();
+              },
+            ),
+          ),
+        ]),
       ]),
     );
   }
@@ -377,7 +226,7 @@ class _PersonaPageState extends State<PersonaPage> {
             ]),
           ),
           const SizedBox(height: 18),
-          _basicCard(context),
+          _identityCard(context),
           const SizedBox(height: 18),
           // 人设内容：按段分组，每组一张卡 + 胶囊小标题
           for (final s in sections) ...[

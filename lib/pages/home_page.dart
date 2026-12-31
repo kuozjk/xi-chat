@@ -54,8 +54,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   StreamSubscription<Map<String, dynamic>>? _evSub;
   Timer? _evRetry;
   Timer? _bannerTimer;
+  Timer? _senseTimer;
   String _bannerText = '';
   bool _resumed = true;
+
+  /// 陪看摘要自动刷新：开了日常感知时，应用开着每 5 分钟把新摘要
+  /// 推给引擎（applyToEngine 只在摘要过期时真推）；没开感知什么都不做。
+  void _refreshSense() {
+    if (!AppPrefs.I.usageStats && !AppPrefs.I.notifyDigest) return;
+    XiAutoLogin.ensure().then((_) => CharacterStore.I.applyToEngine());
+  }
 
   @override
   void initState() {
@@ -66,6 +74,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _listenEvents();
     AppPrefs.I.addListener(_onPrefs);
     _checkOpenChat();
+    _senseTimer =
+        Timer.periodic(const Duration(minutes: 5), (_) => _refreshSense());
   }
 
   Future<void> _checkOpenChat() async {
@@ -90,6 +100,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _evSub?.cancel();
     _evRetry?.cancel();
     _bannerTimer?.cancel();
+    _senseTimer?.cancel();
     super.dispose();
   }
 
@@ -99,6 +110,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (_resumed) {
       _listenEvents();
       _checkOpenChat();
+      _refreshSense(); // 回到前台先把陪看摘要刷成新的
     }
   }
 
@@ -312,6 +324,8 @@ class _TideNavBar extends StatelessWidget {
                               ),
                               const SizedBox(height: 1),
                               Text(items[i].$3,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: simple ? 13 : 10,
                                     color: index == i ? xi.primary : xi.muted,
@@ -736,8 +750,12 @@ class _ChatsTabState extends State<_ChatsTab> {
                       children: [
                         Icon(Icons.search, size: 18, color: xi.muted),
                         const SizedBox(width: 8),
-                        Text('搜聊天名字或最近说的话…',
-                            style: TextStyle(fontSize: 14, color: xi.muted)),
+                        Flexible(
+                            child: Text('搜聊天名字或最近说的话…',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style:
+                                    TextStyle(fontSize: 14, color: xi.muted))),
                       ],
                     ),
                   ),
@@ -789,7 +807,8 @@ class _ChatsTabState extends State<_ChatsTab> {
                           const SizedBox(height: 2),
                           const SizedBox(height: 4),
                           Row(children: [
-                            TideCapsuleTag(
+                            Flexible(
+                                child: TideCapsuleTag(
                               EngineStatus.I.isChecking
                                   ? '确认中 · 本机数据'
                                   : EngineStatus.I.label(),
@@ -797,7 +816,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                               icon: _loggedIn
                                   ? Icons.cloud_done_outlined
                                   : Icons.cloud_off_outlined,
-                            ),
+                            )),
                             const SizedBox(width: 6),
                             Flexible(
                                 child: Text(ch.relation,
@@ -1031,7 +1050,10 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     } catch (_) {}
     if (!mounted || cid != CharacterStore.I.profile.id) return;
     try {
-      if (_connected) await _flushPendingDeletes(cid);
+      if (_connected) {
+        await _flushPendingDeletes(cid);
+        await _flushPendingOps(cid);
+      }
       final j = await _fetchMoments();
       if (!mounted || cid != CharacterStore.I.profile.id) return;
       final items = await _withoutPending(
@@ -1122,8 +1144,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   void _snack(String msg) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(msg)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
@@ -1141,10 +1162,38 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   Future<List<Map<String, dynamic>>> _withoutPending(
       String cid, List<Map<String, dynamic>> items) async {
     final pending = await MomentsCache.pendingDeletes(cid);
-    if (pending.isEmpty) return items;
-    return items
-        .where((m) => !pending.contains((m['id'] ?? '').toString()))
-        .toList();
+    final kept = pending.isEmpty
+        ? items
+        : items
+            .where((m) => !pending.contains((m['id'] ?? '').toString()))
+            .toList();
+    // 离线改/删评论的待办套上去，刷新不把旧内容顶回来
+    return MomentsCache.applyPendingOps(cid, kept);
+  }
+
+  /// 离线改动态/删评论连上后补同步引擎；没同步成的继续留待办，
+  /// 本机显示的还是改后样子，不复活。
+  Future<void> _flushPendingOps(String cid) async {
+    for (final op in await MomentsCache.pendingOps(cid)) {
+      try {
+        if (op['type'] == 'edit') {
+          await XiApi.I.momentEdit(
+              (op['id'] ?? '').toString(), (op['text'] ?? '').toString(),
+              characterId: cid);
+        } else if (op['type'] == 'commentDelete') {
+          await XiApi.I.momentCommentDelete(
+            (op['id'] ?? '').toString(),
+            characterId: cid,
+            commentId: (op['commentId'] ?? '').toString(),
+            commentTime: (op['commentTime'] as num?)?.toInt(),
+            commentText: (op['commentText'] ?? '').toString(),
+          );
+        } else {
+          continue;
+        }
+        await MomentsCache.clearPendingOp(cid, op);
+      } catch (_) {}
+    }
   }
 
   Future<void> _deleteMoment(Map<String, dynamic> m) async {
@@ -1155,9 +1204,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         icon: Icons.delete_outline,
         danger: true,
         title: const Text('删掉这条动态？'),
-        content: Text(text.isEmpty
-            ? '删掉后找不回来，评论也一起没了。'
-            : '$text\n\n删掉后找不回来，评论也一起没了。'),
+        content: Text(
+            text.isEmpty ? '删掉后找不回来，评论也一起没了。' : '$text\n\n删掉后找不回来，评论也一起没了。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -1178,8 +1226,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       return;
     }
     if (mounted) {
-      setState(() =>
-          _items = _items.where((e) => (e['id'] ?? '').toString() != id).toList());
+      setState(() => _items =
+          _items.where((e) => (e['id'] ?? '').toString() != id).toList());
     }
     if (_offline) {
       _snack('已在本机删掉，连上引擎后会自动同步删除，不会再冒出来');
@@ -1195,10 +1243,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 
   Future<void> _editMoment(Map<String, dynamic> m) async {
-    if (_offline) {
-      _snack('引擎还没连上，动态暂时改不了，连上再试');
-      return;
-    }
+    // 离线也能改：先记本机待办，连上自动同步，不用等引擎。
     final ctl = TextEditingController(text: (m['text'] ?? '').toString());
     var error = '';
     final res = await showGlassDialog<String>(
@@ -1216,8 +1261,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
               if (error.isNotEmpty) setLocal(() => error = '');
             },
             decoration: InputDecoration(
-                hintText: '说点什么…',
-                errorText: error.isEmpty ? null : error),
+                hintText: '说点什么…', errorText: error.isEmpty ? null : error),
           ),
           actions: [
             TextButton(
@@ -1225,7 +1269,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
             FilledButton(
                 onPressed: () {
                   final v = ctl.text.trim();
-                  final hasAtts = (m['attachments'] as List?)?.isNotEmpty == true;
+                  final hasAtts =
+                      (m['attachments'] as List?)?.isNotEmpty == true;
                   if (v.isEmpty && !hasAtts) {
                     setLocal(() => error = '动态不能改成空的');
                     return;
@@ -1240,9 +1285,26 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     Future<void>.delayed(const Duration(milliseconds: 500), ctl.dispose);
     if (res == null || !mounted) return;
     final cid = CharacterStore.I.profile.id;
+    final mid = (m['id'] ?? '').toString();
+    if (_offline) {
+      if (!await MomentsCache.setPendingEdit(cid, mid, res)) {
+        _snack('没改成，再试一次');
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          _items = [
+            for (final e in _items)
+              if ((e['id'] ?? '').toString() == mid) {...e, 'text': res} else e,
+          ];
+        });
+      }
+      await MomentsCache.save(cid, _items);
+      _snack('已在本机改好，连上引擎后会自动同步，不会变回去');
+      return;
+    }
     try {
-      final j = await XiApi.I.momentEdit((m['id'] ?? '').toString(), res,
-          characterId: cid);
+      final j = await XiApi.I.momentEdit(mid, res, characterId: cid);
       if (!mounted) return;
       setState(() {
         _items = [
@@ -1262,10 +1324,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   Future<void> _deleteComment(
       Map<String, dynamic> m, Map<String, dynamic> c) async {
-    if (_offline) {
-      _snack('引擎还没连上，评论暂时删不了，连上再试');
-      return;
-    }
+    // 离线也能删：先记本机待办，连上自动同步。
     final ok = await showGlassDialog<bool>(
       context: context,
       builder: (ctx) => XiDialog(
@@ -1285,6 +1344,24 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     );
     if (ok != true || !mounted) return;
     final cid = CharacterStore.I.profile.id;
+    if (_offline) {
+      final marked = await MomentsCache.addPendingCommentDelete(
+        cid,
+        (m['id'] ?? '').toString(),
+        commentId: (c['id'] ?? '').toString(),
+        commentTime: (c['time'] as num?)?.toInt(),
+        commentText: (c['text'] ?? '').toString(),
+      );
+      if (!marked) {
+        _snack('没删成，再试一次');
+        return;
+      }
+      final applied = await MomentsCache.applyPendingOps(cid, _items);
+      if (mounted) setState(() => _items = applied);
+      await MomentsCache.save(cid, _items);
+      _snack('已在本机删掉，连上引擎后会自动同步，不会再冒出来');
+      return;
+    }
     try {
       final j = await XiApi.I.momentCommentDelete(
         (m['id'] ?? '').toString(),
@@ -1462,7 +1539,8 @@ class _DiscoverTabState extends State<_DiscoverTab> {
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 16, 8),
               child: Row(children: [
-                TideCapsuleTag(
+                Flexible(
+                    child: TideCapsuleTag(
                   EngineStatus.I.isChecking
                       ? '连接中'
                       : EngineStatus.I.label(offlineSuffix: '本机动态'),
@@ -1470,7 +1548,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                   icon: _connected
                       ? Icons.cloud_done_outlined
                       : Icons.cloud_off_outlined,
-                ),
+                )),
                 const SizedBox(width: 6),
                 Flexible(
                     child: Text('${ch.name}的动态',
@@ -1661,14 +1739,12 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                         ),
                                         IconButton(
                                           tooltip: '删掉这条评论',
-                                          visualDensity:
-                                              VisualDensity.compact,
+                                          visualDensity: VisualDensity.compact,
                                           constraints: const BoxConstraints(
                                               minWidth: 32, minHeight: 32),
                                           padding: EdgeInsets.zero,
                                           onPressed: () => _deleteComment(
-                                              m,
-                                              Map<String, dynamic>.from(c)),
+                                              m, Map<String, dynamic>.from(c)),
                                           icon: Icon(Icons.close_rounded,
                                               size: 15, color: xi.muted),
                                         ),
@@ -2108,7 +2184,11 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
               decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
             ),
             const SizedBox(width: 6),
-            Text(label, style: TextStyle(fontSize: 12, color: xi.muted)),
+            Flexible(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: xi.muted))),
           ],
         ),
         const SizedBox(height: 6),
@@ -2180,8 +2260,12 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                                 color: _online ? XiBrand.mint : XiBrand.warning,
                                 shape: BoxShape.circle)),
                         const SizedBox(width: 8),
-                        Text(_statusLabel,
-                            style: TextStyle(fontSize: 12, color: xi.muted)),
+                        Flexible(
+                            child: Text(_statusLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style:
+                                    TextStyle(fontSize: 12, color: xi.muted))),
                         const SizedBox(width: 8),
                         GestureDetector(
                             onTap: _refresh,
@@ -2195,76 +2279,78 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                   ),
                   const SizedBox(height: 12),
                   Container(
-                      padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(24),
-                        gradient: const LinearGradient(
-                            colors: [XiBrand.deepSea2, XiBrand.mineDeep]),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              CharacterAvatar(character: ch, size: 60),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(ch.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                  fontSize: 20,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Colors.white)),
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      gradient: const LinearGradient(
+                          colors: [XiBrand.deepSea2, XiBrand.mineDeep]),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            CharacterAvatar(character: ch, size: 60),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(ch.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 20,
+                                                fontWeight: FontWeight.w700,
+                                                color: Colors.white)),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                          child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(24),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 10, vertical: 3),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white,
-                                            borderRadius:
-                                                BorderRadius.circular(24),
-                                          ),
-                                          child: Text(ch.relation,
-                                              style: const TextStyle(
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: XiBrand.mineDeep)),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                        ch.sessionIds.isEmpty
-                                            ? '还没有聊天记录，发一句就开始'
-                                            : '和你聊过 ${ch.sessionIds.length} 个对话',
-                                        style: const TextStyle(
-                                            fontSize: 12,
-                                            color: XiBrand.mist2)),
-                                  ],
-                                ),
+                                        child: Text(ch.relation,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: XiBrand.mineDeep)),
+                                      )),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                      ch.sessionIds.isEmpty
+                                          ? '还没有聊天记录，发一句就开始'
+                                          : '和你聊过 ${ch.sessionIds.length} 个对话',
+                                      style: const TextStyle(
+                                          fontSize: 12, color: XiBrand.mist2)),
+                                ],
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 14),
-                          _wave(context),
-                          const SizedBox(height: 8),
-                          Text(
-                              [
-                                if (mood.isNotEmpty) '心情 $mood',
-                                if (energy.isNotEmpty) '精神 $energy',
-                              ].join(' · '),
-                              style: const TextStyle(
-                                  fontSize: 11, color: XiBrand.mist2)),
-                        ],
-                      ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        _wave(context),
+                        const SizedBox(height: 8),
+                        Text(
+                            [
+                              if (mood.isNotEmpty) '心情 $mood',
+                              if (energy.isNotEmpty) '精神 $energy',
+                            ].join(' · '),
+                            style: const TextStyle(
+                                fontSize: 11, color: XiBrand.mist2)),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 12),
                   TideCard(
@@ -2308,8 +2394,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
                           leading: TideIconCircle(
                               child: Icon(Icons.people_outline, size: 16)),
                           title: '全部角色',
-                          subtitle:
-                              '主角色「${CharacterStore.I.mainCharacter.name}」，打开默认是他；和消息页「切换角色」是同一页',
+                          subtitle: '切换、新建、编辑角色都在这里；消息页点角色卡也是到这一页',
                           trailingText:
                               '${CharacterStore.I.characters.length} 个',
                           onTap: () => _open(const CharactersPage()),

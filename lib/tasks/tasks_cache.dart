@@ -18,12 +18,11 @@ class TasksCache {
     }
   }
 
-  static Future<void> save(List<Map<String, dynamic>> items) async {
+  /// 写完回读验落盘，没存上回 false。
+  static Future<bool> save(List<Map<String, dynamic>> items) async {
     try {
-      final f = XiPaths.file('tasks_cache.json');
-      await f.parent.create(recursive: true);
-      final tmp = XiPaths.file('tasks_cache.json.tmp');
-      await tmp.writeAsString(
+      return await XiPaths.writeVerified(
+        'tasks_cache.json',
         jsonEncode({
           'items': items
               .take(300)
@@ -37,11 +36,11 @@ class TasksCache {
                     'active': e['active'],
                     'scheduledAt': e['scheduledAt'],
                   })
-              .toList(),
+                .toList(),
         }),
-        flush: true,
       );
-      await tmp.rename(f.path);
-    } catch (_) {}
+    } catch (_) {
+      return false;
+    }
   }
 }

@@ -22,6 +22,10 @@ class CloudSyncConfig {
   DateTime? lastSyncAt;
   String lastDirection; // upload / download / ''
 
+  /// 上次同步那份备份的内容指纹（不含导出时间）。
+  /// 只比时间会被另一台设备时钟不准骗过去：内容变了就该先问用户。
+  String lastSyncFingerprint;
+
   CloudSyncConfig({
     this.enabled = false,
     this.url = '',
@@ -30,6 +34,7 @@ class CloudSyncConfig {
     this.folder = 'XiCore',
     this.lastSyncAt,
     this.lastDirection = '',
+    this.lastSyncFingerprint = '',
   });
 
   bool get filled =>
@@ -45,6 +50,7 @@ class CloudSyncConfig {
         'folder': folder.trim().isEmpty ? 'XiCore' : folder.trim(),
         'lastSyncAt': lastSyncAt?.toUtc().toIso8601String(),
         'lastDirection': lastDirection,
+        'lastSyncFingerprint': lastSyncFingerprint,
       };
 
   factory CloudSyncConfig.fromJson(Map<String, dynamic> j) => CloudSyncConfig(
@@ -55,6 +61,7 @@ class CloudSyncConfig {
         folder: (j['folder'] ?? 'XiCore').toString(),
         lastSyncAt: DateTime.tryParse((j['lastSyncAt'] ?? '').toString()),
         lastDirection: (j['lastDirection'] ?? '').toString(),
+        lastSyncFingerprint: (j['lastSyncFingerprint'] ?? '').toString(),
       );
 
   /// 说人话的校验；空列表 = 能用。只走 https，免得密码在路上被看。
@@ -123,10 +130,16 @@ class CloudSyncException implements Exception {
   String toString() => message;
 }
 
-/// 云端已有更新的一份，覆盖前先问用户。
+/// 云端那份和上次同步的不一样（更新，或内容被另一台设备改过），
+/// 覆盖前先问用户。
 class CloudConflictException extends CloudSyncException {
   final DateTime? remoteAt;
-  const CloudConflictException(this.remoteAt) : super('云端有一份更新的备份，覆盖会把它换掉');
+
+  /// true = 内容指纹对不上（不只是时间新）：可能是另一台设备传的，
+  /// 哪怕它的时间看起来更旧也不能静默覆盖。
+  final bool contentChanged;
+  const CloudConflictException(this.remoteAt, {this.contentChanged = false})
+      : super('云端那份和上次同步的不一样，覆盖会把它换掉');
 }
 
 class WebDavClient {
@@ -216,17 +229,52 @@ class WebDavClient {
 DateTime? backupExportedAt(Map<String, dynamic>? b) =>
     b == null ? null : DateTime.tryParse((b['exportedAt'] ?? '').toString());
 
+/// 备份内容指纹：去掉导出时间、键排序后做双哈希。
+/// 只用来判断「是不是上次同步的那份」，不是安全校验。
+String backupFingerprint(Map<String, dynamic> b) {
+  Object? canon(Object? v, {bool top = false}) {
+    if (v is Map) {
+      final keys = v.keys.map((e) => e.toString()).toList()..sort();
+      return {
+        for (final k in keys)
+          if (!(top && k == 'exportedAt')) k: canon(v[k]),
+      };
+    }
+    if (v is List) return v.map((e) => canon(e)).toList();
+    return v;
+  }
+
+  final bytes = utf8.encode(jsonEncode(canon(b, top: true)));
+  var fnv = 0x811c9dc5;
+  var djb = 5381;
+  for (final byte in bytes) {
+    fnv = ((fnv ^ byte) * 0x01000193) & 0xffffffff;
+    djb = ((djb * 33) ^ byte) & 0xffffffff;
+  }
+  return '${fnv.toRadixString(16)}-${djb.toRadixString(16)}-${bytes.length}';
+}
+
+/// 云端那份是不是和上次同步的不一样（该先问用户再覆盖）。
+/// 有指纹比指纹；旧版本没存指纹时退回比时间，不误报。
+bool cloudRemoteConflicts(CloudSyncConfig c, Map<String, dynamic>? remote) {
+  if (remote == null) return false;
+  if (c.lastSyncFingerprint.isNotEmpty) {
+    return backupFingerprint(remote) != c.lastSyncFingerprint;
+  }
+  final remoteAt = backupExportedAt(remote);
+  return c.lastSyncAt == null ||
+      (remoteAt != null && remoteAt.isAfter(c.lastSyncAt!));
+}
+
 /// 上传：先看云端是不是更新的一份，是就抛冲突让界面问用户。
 Future<String> cloudUpload(CloudSyncConfig c,
     {bool force = false, WebDavClient? client}) async {
   final dav = client ?? WebDavClient(c);
   if (!force) {
     final remote = await dav.downloadBackup();
-    final remoteAt = backupExportedAt(remote);
-    if (remote != null &&
-        (c.lastSyncAt == null ||
-            (remoteAt != null && remoteAt.isAfter(c.lastSyncAt!)))) {
-      throw CloudConflictException(remoteAt);
+    if (cloudRemoteConflicts(c, remote)) {
+      throw CloudConflictException(backupExportedAt(remote),
+          contentChanged: c.lastSyncFingerprint.isNotEmpty);
     }
   }
   await XiAutoLogin.ensure();
@@ -240,6 +288,7 @@ Future<String> cloudUpload(CloudSyncConfig c,
   await dav.uploadBackup(backup);
   c.lastSyncAt = backupExportedAt(backup) ?? DateTime.now();
   c.lastDirection = 'upload';
+  c.lastSyncFingerprint = backupFingerprint(backup);
   await CloudSyncStore.save(c);
   return engine != null
       ? '同步好了：全部角色、本机记忆、设置和引擎数据都在你的网盘里（不含钥匙）'
@@ -287,6 +336,7 @@ Future<String> cloudDownloadRestore(
   if (local != null) unawaited(switchCharacter(CharacterStore.I.activeId));
   c.lastSyncAt = backupExportedAt(backup) ?? DateTime.now();
   c.lastDirection = 'download';
+  c.lastSyncFingerprint = backupFingerprint(backup);
   await CloudSyncStore.save(c);
   final parts = <String>[
     if (local != null)

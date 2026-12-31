@@ -12,6 +12,7 @@ import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 import '../xi_paths.dart';
+import 'voice_page.dart';
 
 /// 角色头像：用户自己的图优先；没有时用模板自带头像
 /// （官方模板「汐」的定版图）；再没有用首字渐变圆。
@@ -196,9 +197,6 @@ class CharactersPage extends StatelessWidget {
     }
     if (v == 'export' && context.mounted) {
       await ImportExportUi.exportCharacterPack(context, ch);
-    }
-    if (v == 'import' && context.mounted) {
-      await ImportExportUi.importFromFile(context);
     }
     if (v == 'delete' && context.mounted) await _delete(context, ch);
   }
@@ -518,10 +516,11 @@ class CharactersPage extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 14),
+                // 导入只有一个权威入口：设置 → 导入 / 从备份恢复。
+                // 这里只指路，不再重复放一个导入动作。
                 TideCard(
                   radius: 30,
                   padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-                  onTap: () => ImportExportUi.importFromFile(context),
                   child: Row(
                     children: [
                       Container(
@@ -541,20 +540,18 @@ class CharactersPage extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('导入角色 / 记忆',
+                            Text('导入角色 / 记忆去设置里',
                                 style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w700,
                                     color: xi.text)),
                             const SizedBox(height: 4),
-                            Text('选文件先预览，角色包、旧备份、旧人设都能导',
+                            Text('导入只有一处：「设置 → 导入 / 从备份恢复」，选文件先预览',
                                 style:
                                     TextStyle(fontSize: 12, color: xi.muted)),
                           ],
                         ),
                       ),
-                      Icon(Icons.chevron_right_rounded,
-                          size: 22, color: xi.muted),
                     ],
                   ),
                 ),
@@ -768,15 +765,12 @@ class CharacterEditForm extends StatefulWidget {
 class _CharacterEditFormState extends State<CharacterEditForm> {
   late final _nameCtl = TextEditingController(text: widget.character.name);
   late final _callCtl = TextEditingController(text: widget.character.callUser);
-  late final _voiceCtl = TextEditingController(text: widget.character.voiceId);
-  late String _voiceId = widget.character.voiceId;
   bool _busy = false;
 
   @override
   void dispose() {
     _nameCtl.dispose();
     _callCtl.dispose();
-    _voiceCtl.dispose();
     super.dispose();
   }
 
@@ -790,9 +784,17 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
       final name = (picked?['name'] ?? 'avatar.png').toString();
       final ext = name.contains('.') ? name.split('.').last : 'png';
       final file = File('${dir.path}/${widget.character.id}.$ext');
-      await file.writeAsBytes(base64Decode(b64), flush: true);
+      final bytes = base64Decode(b64);
+      await file.writeAsBytes(bytes, flush: true);
+      if (await file.length() != bytes.length) {
+        throw StateError('avatar write incomplete');
+      }
+      final oldPath = widget.character.avatarPath;
       widget.character.avatarPath = file.path;
-      await CharacterStore.I.persistOnly();
+      if (!await CharacterStore.I.persistOnly()) {
+        widget.character.avatarPath = oldPath;
+        throw StateError('avatar path not saved');
+      }
       if (mounted) setState(() {});
     } catch (_) {
       if (mounted) {
@@ -808,15 +810,8 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
     final ch = widget.character;
     if (_nameCtl.text.trim().isNotEmpty) ch.name = _nameCtl.text.trim();
     if (_callCtl.text.trim().isNotEmpty) ch.callUser = _callCtl.text.trim();
-    ch.voiceId = _voiceCtl.text.trim().isNotEmpty &&
-            !kVoiceOptions.any((v) => v.$1 == _voiceId)
-        ? _voiceCtl.text.trim()
-        : _voiceId;
+    // 声音不在这里改（唯一权威是声音设置），保存不碰 voiceId。
     final saved = await CharacterStore.I.save();
-    // 当前角色保存后立刻应用，包括自定义音色标识（走自定义服务）
-    if (CharacterStore.I.profile.id == ch.id) {
-      await applyCharacterVoice(ch);
-    }
     if (!mounted) return;
     setState(() => _busy = false);
     if (!saved) {
@@ -852,54 +847,10 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
     );
   }
 
-  Widget _voiceCapsule(BuildContext context, (String, String) v) {
-    final xi = context.xi;
-    final selected = _voiceId == v.$1 || (_voiceId == 'breeze' && v.$1 == 'openai');
-    return GestureDetector(
-      onTap: () => setState(() {
-        _voiceId = v.$1;
-        _voiceCtl.text = v.$1;
-      }),
-      child: Container(
-        height: 42,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          gradient:
-              selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
-          color: selected ? null : xi.soft,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-              color: selected ? Colors.transparent : xi.line, width: 0.8),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (selected) ...[
-              const Icon(Icons.check_rounded, size: 16, color: Colors.white),
-              const SizedBox(width: 4),
-            ],
-            Flexible(
-              child: Text(switch (v.$1) {'system' => '手机自带','deepseek' => 'DeepSeek','openai' => '自定义声音',_ => v.$2},
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: selected ? xi.onMine : xi.text)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = widget.character;
-    final showVoiceId =
-        _voiceId == 'openai' || !kVoiceOptions.any((v) => v.$1 == _voiceId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -954,39 +905,30 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
           ),
         ),
         const SizedBox(height: 22),
-        TideSectionTitle('这个角色用什么声音', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-          child: Text('手机自带只能把回复念出来；DeepSeek 和自定义声音还能在聊天里发语音条。没配好时去「我的 → 语音」里选。',
-              style: TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
-        ),
+        TideSectionTitle('这个角色的声音', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
         TideCard(
           radius: 30,
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 3.4,
-                children: [
-                  for (final v in kVoiceOptions) _voiceCapsule(context, v),
-                ],
-              ),
-              if (showVoiceId) ...[
-                const SizedBox(height: 16),
-                _label(context, '自定义音色名（不懂就别填）'),
-                TextField(
-                  controller: _voiceCtl,
-                  onChanged: (v) => setState(() => _voiceId = v.trim()),
-                  decoration: const InputDecoration(
-                      hintText: '服务商给的音色名，如 alloy；留空就用默认声音'),
-                ),
-              ],
+              Text('现在是${voiceLabelOf(ch.voiceId)}。声音只在声音设置里改，这里不重复改，免得几处互相覆盖。',
+                  style: TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
+              const SizedBox(height: 12),
+              if (CharacterStore.I.profile.id == ch.id)
+                TidePillButton(
+                  label: '去声音设置',
+                  primary: false,
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const VoicePage()));
+                    if (mounted) setState(() {});
+                  },
+                )
+              else
+                Text('先切换到这个角色，再去「聊天设置 → 声音」里改它的声音。',
+                    style:
+                        TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
             ],
           ),
         ),

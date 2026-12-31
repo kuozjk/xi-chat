@@ -153,8 +153,9 @@ class XiApi {
       lastError = null;
       EngineStatus.I.reportConnected();
       try {
-        await _store
-            .writeAsString(jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
+        await XiPaths.writeVerified(
+            'xi_auth_${Uri.parse(_base).port}.json',
+            jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
       } catch (_) {}
       return true;
     } catch (e) {
@@ -216,7 +217,7 @@ class XiApi {
     I._restoreFuture = null;
     EngineStatus.I.reset();
     try {
-      await XiPaths.file('xi_base.txt').writeAsString(b);
+      await XiPaths.writeVerified('xi_base.txt', b);
     } catch (_) {}
   }
 

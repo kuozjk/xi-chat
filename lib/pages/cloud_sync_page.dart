@@ -24,6 +24,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
   bool _loaded = false;
   DateTime? _lastSyncAt;
   String _lastDirection = '';
+  String _lastSyncFingerprint = '';
   bool _dirty = false;
 
   @override
@@ -53,6 +54,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
     _folder.text = c.folder;
     _lastSyncAt = c.lastSyncAt;
     _lastDirection = c.lastDirection;
+    _lastSyncFingerprint = c.lastSyncFingerprint;
   }
 
   @override
@@ -72,6 +74,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
         folder: _folder.text,
         lastSyncAt: _lastSyncAt,
         lastDirection: _lastDirection,
+        lastSyncFingerprint: _lastSyncFingerprint,
       );
 
   void _say(String s) {
@@ -135,6 +138,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
         setState(() {
           _lastSyncAt = c.lastSyncAt;
           _lastDirection = c.lastDirection;
+          _lastSyncFingerprint = c.lastSyncFingerprint;
         });
       }
     } on CloudSyncException catch (e) {
@@ -162,6 +166,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
         setState(() {
           _lastSyncAt = c.lastSyncAt;
           _lastDirection = c.lastDirection;
+          _lastSyncFingerprint = c.lastSyncFingerprint;
         });
       }
       _say(msg);
@@ -171,16 +176,16 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (_) => XiDialog(
-          title: const Text('云端有一份更新的'),
+          title: const Text('云端那份和上次同步的不一样'),
           content: Text(
-              '${at == null ? '云端那份' : '${at.month}月${at.day}日 ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} 那份'}备份比上次同步新，可能是另一台设备传的。覆盖会把它换掉。'),
+              '${at == null ? '云端那份' : '${at.month}月${at.day}日 ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')} 那份'}备份${e.contentChanged ? '内容和你上次同步的那份对不上' : '比上次同步新'}，可能是另一台设备传的。直接覆盖会把它换掉，那台设备上的改动就没了。建议先下载恢复看看，再决定。'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(context, false),
                 child: const Text('算了')),
             TextButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('就覆盖')),
+                child: const Text('不管了，就覆盖')),
           ],
         ),
       );
@@ -206,7 +211,10 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
           context: context,
           builder: (_) => XiDialog(
             title: const Text('从网盘恢复？'),
-            content: Text(cloudBackupSummary(backup)),
+            content: Text(cloudBackupSummary(backup) +
+                (cloudRemoteConflicts(c, backup)
+                    ? '\n\n注意：云端这份和你上次同步的不一样，可能是另一台设备传的。恢复是合并，不会删掉你现在的东西。'
+                    : '')),
             actions: [
               TextButton(
                   onPressed: () => Navigator.pop(context, false),

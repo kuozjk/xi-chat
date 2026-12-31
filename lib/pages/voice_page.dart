@@ -82,7 +82,9 @@ class _VoicePageState extends State<VoicePage> {
     }
   }
 
-  /// 选声音：全局朗读方式和当前角色的声音一起存，重启/切角色不丢。
+  /// 选声音（声音设置的唯一权威处）：全局朗读方式和当前角色的声音
+  /// 一起存，重启/切角色不丢。切到手机自带/DeepSeek 不抹掉角色的
+  /// 自定义音色名（单独记在 savedCustomVoice，切回自定义还能用）。
   /// DeepSeek 先探活，确认引擎朗读真能用才切，不假报。
   Future<void> _selectVoice(String mode) async {
     if (mode == 'deepseek') {
@@ -97,9 +99,15 @@ class _VoicePageState extends State<VoicePage> {
         return;
       }
     }
-    await AppPrefs.I.setTtsMode(mode);
-    CharacterStore.I.profile.voiceId = mode;
-    await CharacterStore.I.persistOnly();
+    final ch = CharacterStore.I.profile;
+    if (isCustomVoiceId(ch.voiceId)) ch.savedCustomVoice = ch.voiceId;
+    final prefsOk = await AppPrefs.I.setTtsMode(mode);
+    ch.voiceId = mode;
+    final charOk = await CharacterStore.I.persistOnly();
+    if (!prefsOk || !charOk) {
+      _snack('没存上，声音还是原来的，再试一次');
+      return;
+    }
     if (mode == 'deepseek') _snack('切到 DeepSeek 声音了，确认能用');
   }
 
@@ -174,8 +182,13 @@ class _VoicePageState extends State<VoicePage> {
     final modelCtl = TextEditingController(
         text: (cur['model'] ?? (kind == 'tts' ? 'tts-1' : 'whisper-1'))
             .toString());
+    final savedVoice = CharacterStore.I.profile.savedCustomVoice;
     final voiceCtl = TextEditingController(
-        text: (cur['voice'] ?? (kind == 'tts' ? 'alloy' : '')).toString());
+        text: (cur['voice'] ??
+                (kind == 'tts'
+                    ? (savedVoice.isNotEmpty ? savedVoice : 'alloy')
+                    : ''))
+            .toString());
     final keyCtl = TextEditingController();
     bool busy = false;
     // 小白添加：选服务自动填地址/模型，只填钥匙；Breeze 是自备服务，只填地址+钥匙
@@ -254,7 +267,13 @@ class _VoicePageState extends State<VoicePage> {
                   : (voiceCtl.text.trim().isNotEmpty
                       ? voiceCtl.text.trim()
                       : svcType);
-              await CharacterStore.I.persistOnly();
+              if (isCustomVoiceId(ch.voiceId)) {
+                ch.savedCustomVoice = ch.voiceId;
+              }
+              if (!await CharacterStore.I.persistOnly()) {
+                fail('没存上，读回来对不上，再试一次');
+                return;
+              }
             } else {
               await AppPrefs.I.setAsrMode(provider);
             }
@@ -523,7 +542,7 @@ class _VoicePageState extends State<VoicePage> {
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                child: Text('这里选“用哪种声音说话”。手机自带不用联网、只能朗读；DeepSeek 和自定义声音还能发语音条。每个角色用哪一种，在角色资料里选。',
+                child: Text('声音只在这里改（当前角色）。手机自带不用联网、只能朗读；DeepSeek 和自定义声音还能发语音条。切走自定义声音不会丢音色名，切回来还在。',
                     style: TextStyle(
                         fontSize: XiType.caption,
                         height: 1.45,

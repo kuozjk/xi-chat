@@ -359,7 +359,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                     ),
                     _line(context),
                     _nav(context, Icons.record_voice_over_outlined, '声音',
-                        '选声音、试听、自定义声音', const VoicePage()),
+                        '声音只在这里改：选声音、试听、自定义声音', const VoicePage()),
                   ]),
                 ),
                 TideSectionTitle('提醒与勿扰',

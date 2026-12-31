@@ -538,7 +538,7 @@ class _SettingsPageState extends State<SettingsPage>
                   ),
                   _line(context),
                   _cardNav(context, Icons.file_download_outlined, '导入 / 从备份恢复',
-                      '选文件先预览：角色包、旧备份、旧人设/记忆都能导', _restoreBackup),
+                      '导入只有这一处：选文件先预览，角色包、旧备份、旧人设/记忆都能导', _restoreBackup),
                   _line(context),
                   FutureBuilder<CloudSyncConfig>(
                     future: _cloudCfg,
@@ -557,12 +557,15 @@ class _SettingsPageState extends State<SettingsPage>
                 ],
               ),
             ),
-            // 专业模式：默认关；简单模式下整段隐藏，普通使用不打扰。
+            // 专业模式：默认关。简单模式下平时不露；但专业模式还开着时
+            // 必须能看见并关掉，不能藏到关不掉。
             AnimatedBuilder(
               animation: AppPrefs.I,
               builder: (_, __) {
                 final p = AppPrefs.I;
-                if (p.simpleMode) return const SizedBox.shrink();
+                if (p.simpleMode && !p.professionalMode) {
+                  return const SizedBox.shrink();
+                }
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -575,10 +578,18 @@ class _SettingsPageState extends State<SettingsPage>
                             context,
                             Icons.terminal_rounded,
                             '专业模式',
-                            '文件、插件、任务和日志诊断；平时不用开',
-                            p.professionalMode,
-                            (v) => p.setProfessionalMode(v)),
-                        if (p.professionalMode) ...[
+                            p.simpleMode
+                                ? '专业模式还开着；简单模式下先在这里关掉，工作区入口关掉简单模式后才显示'
+                                : '文件、插件、任务和日志诊断；平时不用开',
+                            p.professionalMode, (v) async {
+                          if (!await p.setProfessionalMode(v) &&
+                              context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text('没存上，开关还是原来的，再试一次')));
+                          }
+                        }),
+                        if (p.professionalMode && !p.simpleMode) ...[
                           _line(context),
                           _cardNav(
                               context,

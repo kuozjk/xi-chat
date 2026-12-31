@@ -275,12 +275,15 @@ class TideListTile extends StatelessWidget {
                       ),
                     ),
                     if (trailingText != null)
-                      Padding(
+                      Flexible(
+                          child: Padding(
                         padding: const EdgeInsets.only(left: 8),
                         child: Text(trailingText!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                                 fontSize: XiType.label, color: xi.muted)),
-                      ),
+                      )),
                     if (trailing != null) trailing!,
                     if (onTap != null && showChevron)
                       Icon(Icons.chevron_right,

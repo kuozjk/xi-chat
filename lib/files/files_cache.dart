@@ -24,18 +24,17 @@ class FilesCache {
     }
   }
 
-  static Future<void> save(
+  /// 写完回读验落盘，没存上回 false。
+  static Future<bool> save(
       Map<String, List<Map<String, dynamic>>> listings) async {
     try {
-      final f = XiPaths.file('files_cache.json');
-      await f.parent.create(recursive: true);
-      final tmp = XiPaths.file('files_cache.json.tmp');
       // 只留最近的若干目录，避免缓存无限长
       final entries = listings.entries.toList();
       final kept = entries.length > 20
           ? entries.sublist(entries.length - 20)
           : entries;
-      await tmp.writeAsString(
+      return await XiPaths.writeVerified(
+        'files_cache.json',
         jsonEncode({
           for (final e in kept)
             e.key: e.value
@@ -49,9 +48,9 @@ class FilesCache {
                     })
                 .toList(),
         }),
-        flush: true,
       );
-      await tmp.rename(f.path);
-    } catch (_) {}
+    } catch (_) {
+      return false;
+    }
   }
 }

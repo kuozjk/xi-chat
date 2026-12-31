@@ -457,6 +457,12 @@ class _MediaGenPageState extends State<MediaGenPage> {
   }
 }
 
+/// 哪些协议不吃尺寸/时长（引擎适配器里根本没传这个参数）：
+/// 选了也不生效，界面必须明说并禁用，不能让用户以为选了有用。
+bool mediaSizeIgnored(String protocol) => protocol == 'gemini-image';
+bool mediaDurationIgnored(String protocol) =>
+    protocol == 'siliconflow-video';
+
 /// 聊天里生成图片/视频：写描述 → 真生成（轮询真实阶段）→ 附件回填输入框。
 /// 没配置时如实提示并可跳去配置页，不假装能生成。
 Future<Map<String, dynamic>?> showMediaGenerateDialog(
@@ -484,8 +490,34 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
   String _error = '';
   bool _notConfigured = false;
   Timer? _timer;
+  String _protocol = ''; // 当前配置的协议；没拉到是空，提示按未知说
+  bool _protocolKnown = false;
 
   bool get _isVideo => widget.kind == 'video';
+  bool get _sizeIgnored => mediaSizeIgnored(_protocol);
+  bool get _durationIgnored => mediaDurationIgnored(_protocol);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProtocol();
+  }
+
+  Future<void> _loadProtocol() async {
+    try {
+      final j = await XiApi.I.mediaGen();
+      final cfg = j[widget.kind];
+      if (!mounted) return;
+      setState(() {
+        _protocol =
+            cfg is Map ? (cfg['protocol'] ?? '').toString() : '';
+        _protocolKnown = true;
+        if (_sizeIgnored) _size = '';
+      });
+    } catch (_) {
+      if (mounted) setState(() => _protocolKnown = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -563,14 +595,15 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
     }
   }
 
-  Widget _chip(String label, bool selected, VoidCallback onTap) {
+  Widget _chip(String label, bool selected, VoidCallback? onTap) {
     final xi = context.xi;
+    final enabled = !_running && onTap != null;
     return Semantics(
       button: true,
       selected: selected,
       label: label,
       child: GestureDetector(
-        onTap: _running ? null : onTap,
+        onTap: enabled ? onTap : null,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
@@ -582,7 +615,9 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
               style: TextStyle(
                   fontSize: XiType.bodySmall,
                   fontWeight: FontWeight.w600,
-                  color: selected ? xi.onMine : xi.text)),
+                  color: !enabled
+                      ? xi.muted
+                      : (selected ? xi.onMine : xi.text))),
         ),
       ),
     );
@@ -615,21 +650,35 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
         if (_isVideo)
           Wrap(spacing: 8, children: [
             for (final d in [5, 10])
-              _chip(
-                  '$d 秒', _duration == d, () => setState(() => _duration = d)),
+              _chip('$d 秒', _duration == d,
+                  _durationIgnored ? null : () => setState(() => _duration = d)),
           ])
         else
           Wrap(spacing: 8, children: [
             _chip('方图', _size == '1024x1024',
-                () => setState(() => _size = '1024x1024')),
+                _sizeIgnored ? null : () => setState(() => _size = '1024x1024')),
             _chip('横图', _size == '1536x1024',
-                () => setState(() => _size = '1536x1024')),
+                _sizeIgnored ? null : () => setState(() => _size = '1536x1024')),
             _chip('竖图', _size == '1024x1536',
-                () => setState(() => _size = '1024x1536')),
+                _sizeIgnored ? null : () => setState(() => _size = '1024x1536')),
           ]),
+        const SizedBox(height: XiSpace.sm),
+        Text(
+            _isVideo
+                ? (_durationIgnored
+                    ? '你现在用的这个视频服务不吃时长设置，选了也不生效，会按它自己的默认时长生成。'
+                    : (_protocolKnown
+                        ? '时长会传给服务；服务支不支持以它为准，生成的秒数可能略有出入。'
+                        : '还没确认你用的服务支不支持时长，选了也可能按它默认来。'))
+                : (_sizeIgnored
+                    ? '你现在用的这个生图服务不吃尺寸设置，选了也不生效，会按它自己的默认尺寸生成。'
+                    : (_protocolKnown
+                        ? '尺寸会传给服务；服务支不支持以它为准，实际大小可能略有出入。'
+                        : '还没确认你用的服务支不支持尺寸，选了也可能按它默认来。')),
+            style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
         if (_running) ...[
           const SizedBox(height: XiSpace.md),
-          Text('点算了只是关掉这个框，引擎可能继续生成',
+          Text('生成已经交出去了，关掉这个框不会取消：引擎会继续生成，可能继续扣你服务商的额度，生成好的也不会回到这里。',
               style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
           Row(children: [
             const SizedBox(
@@ -653,11 +702,32 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
       ]),
       actions: [
         TextButton(
-          onPressed: () {
+          onPressed: () async {
+            final navigator = Navigator.of(context);
+            if (_running) {
+              // 明说取消不了：确认了才关，不让用户以为点算了就停了
+              final ok = await showGlassDialog<bool>(
+                context: context,
+                builder: (ctx) => XiDialog(
+                  title: const Text('关掉不会取消生成'),
+                  content: const Text(
+                      '生成已经交出去了，关掉这个框只是不再等它：引擎会继续生成，可能继续扣你服务商的额度，生成好的也不会回到这里。要继续等，还是关掉不管了？'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('继续等')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('关掉不管了')),
+                  ],
+                ),
+              );
+              if (ok != true || !mounted) return;
+            }
             _timer?.cancel();
-            Navigator.pop(context);
+            navigator.pop();
           },
-          child: const Text('算了'),
+          child: Text(_running ? '关掉（不会取消）' : '算了'),
         ),
         if (_notConfigured)
           TextButton(

@@ -7,7 +7,6 @@ import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
-import '../backup/import_export_ui.dart';
 import '../our_days/memory_sync.dart';
 import '../our_days/our_days_cache.dart';
 
@@ -386,13 +385,7 @@ class _MemoryPageState extends State<MemoryPage> {
               tooltip: '刷新记忆',
               onPressed: _retrying ? null : _retry,
               icon: const Icon(Icons.refresh_rounded)),
-          IconButton(
-              tooltip: '导入记忆 / 角色包（和设置里的导入是同一处）',
-              onPressed: () async {
-                await ImportExportUi.importFromFile(context);
-                if (mounted) await _load();
-              },
-              icon: const Icon(Icons.file_download_outlined)),
+          // 导入只有一个权威入口：设置 → 导入 / 从备份恢复，这里不重复放。
           IconButton(
               tooltip: '让角色记住一件事',
               onPressed: () => _edit(),

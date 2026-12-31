@@ -29,7 +29,8 @@ class ThemeController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> set(ThemeMode m) async {
+  /// 写完回读对上才回 true；没存上回 false，界面不许假报已保存。
+  Future<bool> set(ThemeMode m) async {
     _mode = m;
     notifyListeners();
     try {
@@ -38,7 +39,14 @@ class ThemeController extends ChangeNotifier {
         ThemeMode.dark => 'dark',
         _ => 'system',
       };
-      await _file.writeAsString(jsonEncode({'mode': name, 'v': 3}));
-    } catch (_) {}
+      final data = jsonEncode({'mode': name, 'v': 3});
+      await _file.parent.create(recursive: true);
+      final tmp = XiPaths.file('xi_theme.json.tmp');
+      await tmp.writeAsString(data, flush: true);
+      await tmp.rename(_file.path);
+      return await _file.readAsString() == data;
+    } catch (_) {
+      return false;
+    }
   }
 }
