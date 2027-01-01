@@ -68,7 +68,11 @@ class LocalMemoryStore {
 
   static List<LocalMemoryItem> forCharacter(String characterId) =>
       _items.where((e) => e.characterId == characterId).toList()
-        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        // 稳定次序：更新时间相同按 id 排，避免同分抖动让注入字节每轮变。
+        ..sort((a, b) {
+          final d = b.updatedAt.compareTo(a.updatedAt);
+          return d != 0 ? d : a.id.compareTo(b.id);
+        });
 
   static Future<LocalMemoryItem> add(String text, {String? characterId}) async {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -214,30 +218,59 @@ class LocalMemoryStore {
     final ranked = all.where((e) => score(e) > 0).toList()
       ..sort((a, b) {
         final d = score(b).compareTo(score(a));
-        return d != 0 ? d : b.updatedAt.compareTo(a.updatedAt);
+        if (d != 0) return d;
+        final t = b.updatedAt.compareTo(a.updatedAt);
+        return t != 0 ? t : a.id.compareTo(b.id);
       });
     return ranked.take(limit).toList();
   }
 
-  /// 注入人设的记忆文本。带 [query]（本轮用户的话）时先放召回的相关记忆
-  /// （哪怕是很久以前记的、不在最近 30 条里），再补最近的，合计有上限；
-  /// 不带 query 时放最近 30 条。
+  /// 记忆注入预算（上下文优化 B）：相关 ≤8 + 最近 ≤5，整块 ≤600 字，
+  /// 单条截 120 字。以前恒定塞满 30 条约 985 字/轮，现在更少且更相关。
+  static const promptMaxRelevant = 8;
+  static const promptMaxRecent = 5;
+  static const promptMaxChars = 600;
+  static const promptMaxItemChars = 120;
+
+  static String _clip(String text) {
+    final t = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    return t.length <= promptMaxItemChars
+        ? t
+        : '${t.substring(0, promptMaxItemChars)}…';
+  }
+
+  /// 注入人设的记忆文本（动态段）：先相关召回、再补最近，合计有字数上限；
+  /// 不带 query 时只放最近的。排序稳定，同一输入逐字节一致。
   static String promptText({String? characterId, String query = ''}) {
     final cid = characterId ?? 'default';
     final recent = forCharacter(cid);
     if (recent.isEmpty) return '';
-    final picked = <LocalMemoryItem>[];
+    final relevant = <LocalMemoryItem>[];
     final seen = <String>{};
     if (query.trim().isNotEmpty) {
-      for (final e in recall(query, characterId: cid, limit: 12)) {
-        if (seen.add(e.id)) picked.add(e);
+      for (final e
+          in recall(query, characterId: cid, limit: promptMaxRelevant)) {
+        if (seen.add(e.id)) relevant.add(e);
       }
     }
+    final fresh = <LocalMemoryItem>[];
     for (final e in recent) {
-      if (picked.length >= 30) break;
-      if (seen.add(e.id)) picked.add(e);
+      if (fresh.length >= promptMaxRecent) break;
+      if (seen.add(e.id)) fresh.add(e);
     }
-    if (picked.isEmpty) return '';
-    return '\n\n你记得的关于用户的事（自然地用，不要逐条念）：\n${picked.map((e) => '- ${e.text}').join('\n')}';
+    const header = '\n\n你记得的关于用户的事（自然地用，不要逐条念）：\n';
+    String render(List<LocalMemoryItem> a, List<LocalMemoryItem> b) =>
+        '$header${[...a, ...b].map((e) => '- ${_clip(e.text)}').join('\n')}';
+    // 超预算先从最近的尾巴 trim，再 trim 相关的尾巴（相关优先保留）。
+    while (fresh.isNotEmpty &&
+        render(relevant, fresh).length > promptMaxChars) {
+      fresh.removeLast();
+    }
+    while (relevant.isNotEmpty &&
+        render(relevant, fresh).length > promptMaxChars) {
+      relevant.removeLast();
+    }
+    if (relevant.isEmpty && fresh.isEmpty) return '';
+    return render(relevant, fresh);
   }
 }

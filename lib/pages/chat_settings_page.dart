@@ -2,6 +2,7 @@ import '../widgets/tr_text.dart';
 import '../api/engine_status.dart';
 import '../api/key_status.dart';
 import '../api/xi_api.dart';
+import '../chat/context_status.dart';
 import '../api/xi_auto_login.dart';
 import '../audio/xi_audio.dart';
 import '../life/proactive_cache.dart';
@@ -32,6 +33,8 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   String _loadError = '';
   bool _proactiveStale = true; // 显示本机缓存、后台对齐中
   final _staleRetry = StaleRetry();
+  Map<String, dynamic>? _ctxStatus;
+  bool _ctxBusy = false;
 
   @override
   void initState() {
@@ -70,9 +73,20 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     await _load();
   }
 
+  Future<void> _loadContext() async {
+    try {
+      final st = await XiApi.I.compactStatus(force: true);
+      if (mounted) setState(() => _ctxStatus = st);
+    } catch (_) {
+      // 拉不到就显示「还没拉到」，不编数字、不挡其他设置
+      if (mounted) setState(() => _ctxStatus = null);
+    }
+  }
+
   Future<void> _load() async {
     if (_loading) return;
     _loading = true;
+    _loadContext();
     KeyStatus.I.refresh();
     try {
       if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
@@ -394,6 +408,70 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                     _nav(context, Icons.record_voice_over_outlined, '声音',
                         '声音只在这里改：选声音、试听、自定义声音', const VoicePage()),
                   ]),
+                ),
+                TideSectionTitle('上下文与用量',
+                    padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
+                TideCard(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ContextStatusView(status: _ctxStatus),
+                      const SizedBox(height: 8),
+                      Text('自动压缩档位（发送前超阈值先压，失败照常发）：',
+                          style:
+                              TextStyle(fontSize: 12, color: xi.muted)),
+                      const SizedBox(height: 6),
+                      TokenModeChips(
+                        value: p.tokenMode,
+                        onChanged: (mode) async {
+                          await applyTokenMode(mode,
+                              syncEngine: (m) async =>
+                                  XiApi.I.setTokenMode(m));
+                          await _loadContext();
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        FilledButton(
+                          onPressed: _ctxBusy ||
+                                  _ctxStatus?['available'] != true
+                              ? null
+                              : () async {
+                                  setState(() => _ctxBusy = true);
+                                  final messenger =
+                                      ScaffoldMessenger.of(context);
+                                  try {
+                                    final j = await XiApi.I.compact();
+                                    if (mounted) {
+                                      setState(() => _ctxStatus = j);
+                                      messenger.showSnackBar(SnackBar(
+                                          content: Text(
+                                              (j['message'] ?? '好了')
+                                                  .toString())));
+                                    }
+                                  } catch (e) {
+                                    if (mounted) {
+                                      messenger.showSnackBar(SnackBar(
+                                          content:
+                                              Text('压缩没成：${_err(e)}')));
+                                    }
+                                  } finally {
+                                    if (mounted) {
+                                      setState(() => _ctxBusy = false);
+                                    }
+                                  }
+                                },
+                          child: Text(_ctxBusy ? '压缩中…' : '立即压缩'),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton(
+                            onPressed: _loadContext,
+                            child: const Text('刷新用量')),
+                      ]),
+                    ],
+                  ),
                 ),
                 TideSectionTitle('提醒与勿扰',
                     padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),

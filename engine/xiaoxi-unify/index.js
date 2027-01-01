@@ -70,7 +70,7 @@ export function apply(ctx, rawConfig = {}) {
       try {
         off = sp.section({
           name: 'xiaoxi-unify:mood',
-          order: 10300,
+          order: 10390,
           text: () => moodPromptText(plugin),
           interpolate: false,
         })
@@ -84,19 +84,45 @@ export function apply(ctx, rawConfig = {}) {
       if (!sp || typeof sp.section !== 'function') return () => {}
       let off = null
       try {
+        // 静态段：人设+称呼，order 靠前、逐字节稳定，吃服务商前缀缓存。
+        // 旧数据没有 staticText 时整段 text 算静态（动态段为空），行为不变。
         off = sp.section({
           name: 'xiaoxi-unify:persona-override',
           order: 10250,
           text: () => {
             const o = plugin.store.state.personaOverride
-            if (!o || typeof o !== 'object' || !o.text) return ''
-            return `\n\n[用户最新修改的汐人设·优先覆盖之前的人设设定]\n名字：${o.name || '汐'}\n${String(o.text)}\n`
+            if (!o || typeof o !== 'object') return ''
+            const staticText = typeof o.staticText === 'string' && o.staticText ? o.staticText : o.text
+            if (!staticText) return ''
+            return `\n\n[用户最新修改的汐人设·优先覆盖之前的人设设定]\n名字：${o.name || '汐'}\n${String(staticText)}\n`
           },
           interpolate: false,
         })
       } catch { off = null }
       return () => { try { if (typeof off === 'function') off() } catch { /* ignore */ } }
     }, 'xiaoxi-unify: persona override section')
+
+    webCtx.effect(() => {
+      let sp = null
+      try { sp = webCtx.get?.('systemPrompt') || webCtx.systemPrompt || null } catch { sp = null }
+      if (!sp || typeof sp.section !== 'function') return () => {}
+      let off = null
+      try {
+        // 动态段：记忆+感知，order 最后——它每轮变也只失效它自己之后，
+        // 前面的静态人设/历史前缀仍可命中缓存。
+        off = sp.section({
+          name: 'xiaoxi-unify:persona-dynamic',
+          order: 10400,
+          text: () => {
+            const o = plugin.store.state.personaOverride
+            if (!o || typeof o !== 'object' || !o.dynamicText) return ''
+            return `\n${String(o.dynamicText)}\n`
+          },
+          interpolate: false,
+        })
+      } catch { off = null }
+      return () => { try { if (typeof off === 'function') off() } catch { /* ignore */ } }
+    }, 'xiaoxi-unify: persona dynamic section')
 
     webCtx.effect(() => {
       let sp = null

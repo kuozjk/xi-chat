@@ -2,6 +2,7 @@ import 'dart:math' show sin;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../audio/xi_audio.dart';
@@ -12,6 +13,8 @@ import '../api/engine_status.dart';
 import '../chat/chat_delete.dart';
 import '../chat/message_split.dart';
 import '../chat/model_error.dart';
+import '../chat/context_status.dart';
+import '../chat/chat_extras.dart';
 import '../chat/session_cache.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
@@ -21,6 +24,7 @@ import 'permission_page.dart';
 import 'voice_call_page.dart';
 import 'model_page.dart';
 import 'engine_page.dart';
+import 'favorites_page.dart';
 import 'browser_page.dart';
 import 'media_gen_page.dart';
 import '../theme/app_prefs.dart';
@@ -858,6 +862,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final Map<String, GlobalKey> _msgKeys = {};
   bool _retrying = false;
   Map<String, String>? _mood;
+  // 离线排队/未读定位
+  bool _flushingOutbox = false;
+  String? _firstUnreadId;
+  int _firstUnreadCount = 0;
+  bool _unreadCaptured = false;
 
   @override
   void initState() {
@@ -896,6 +905,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!_scroll.hasClients) return;
     final d = _scroll.position.maxScrollExtent - _scroll.offset;
     _nearBottom = d < 80;
+    if (_nearBottom && _firstUnreadId != null && mounted) {
+      setState(() {
+        _firstUnreadId = null;
+        _firstUnreadCount = 0;
+      });
+    }
     final show = d > 140;
     if (show != _showJump && mounted) setState(() => _showJump = show);
     // 滑到顶部时才自动加载更早的消息
@@ -943,6 +958,47 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   void _onEngineStatus() {
     if (mounted) setState(() {});
+    if (EngineStatus.I.isConnected) _flushOutbox();
+  }
+
+  /// 离线排队自动发：连上引擎且会话就绪时，把本会话排队的消息按序发出去；
+  /// 发失败留队（不丢），下次连上再试。requestId 不变，防重复。
+  Future<void> _flushOutbox() async {
+    if (_flushingOutbox || !_sessionReady || _sessionBlocked) return;
+    if (_sessionId.isEmpty) return;
+    final items = OutboxStore.forSession(_sessionId);
+    if (items.isEmpty) return;
+    _flushingOutbox = true;
+    try {
+      for (final item in items) {
+        if (!mounted || !_sessionReady) break;
+        try {
+          await CharacterStore.I.applyToEngine(
+              query: (item['text'] ?? '').toString(), skipIfUnchanged: true);
+          await XiApi.I.send((item['text'] ?? '').toString(),
+              attachments: _atts(item['attachments']),
+              quote: item['quote'] is Map
+                  ? Map<String, dynamic>.from(item['quote'] as Map)
+                  : null,
+              tokenMode: AppPrefs.I.tokenMode,
+              requestId: (item['id'] ?? '').toString());
+          OutboxStore.remove((item['id'] ?? '').toString());
+          if (mounted) {
+            setState(() =>
+                _msgs.removeWhere((m) => m.id == item['localId']));
+          }
+        } catch (_) {
+          OutboxStore.bumpTries((item['id'] ?? '').toString());
+          break; // 还没连稳，剩下的留队，不逐条撞
+        }
+      }
+      if (mounted) {
+        await _reload();
+        await _loadQueue();
+      }
+    } finally {
+      _flushingOutbox = false;
+    }
   }
 
   @override
@@ -1258,55 +1314,59 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Future<void> _compactDialog() async {
     bool busy = false;
     String status = '';
-    bool available = true;
-    int? triggerPercent;
-    int? keepPercent;
+    Map<String, dynamic>? st;
     try {
-      final st = await XiApi.I.compactStatus();
-      available = st['available'] == true;
-      triggerPercent = (st['triggerPercent'] as num?)?.toInt();
-      keepPercent = (st['keepPercent'] as num?)?.toInt();
+      st = await XiApi.I.compactStatus(force: true);
     } catch (_) {
-      available = false;
+      st = null;
     }
+    if (!mounted) return;
     await showGlassDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => XiDialog(
           title: const Text('上下文与压缩'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                  available
-                      ? (triggerPercent != null
-                          ? '自动压缩：上下文用到约 $triggerPercent% 时，引擎会自动把旧对话收成摘要${keepPercent != null ? '，保留最近约 $keepPercent% 的内容' : ''}。'
-                          : '自动压缩：上下文快满时，引擎会自动把旧对话收成摘要，保留最近的内容。（这台引擎没报具体比例，就不乱写数字了。）')
-                      : '当前这台引擎版本还没启用上下文压缩（自动和手动都暂时不可用）；升级自带运行环境后就能用。现在不影响聊天，长期记忆也照样单独保存。',
-                  style:
-                      TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.text)),
-              const SizedBox(height: 6),
-              Text('压缩只改“聊天上下文”，不会删长期记忆：人设、记忆、我们的日子、动态都单独保存；开新聊天也共用同一份记忆。',
-                  style: TextStyle(
-                      fontSize: 12, height: 1.4, color: ctx.xi.muted)),
-              const SizedBox(height: 6),
-              Text('想让角色牢牢记住的事，直接说“记住：……”或去记忆页手动加一条。',
-                  style: TextStyle(
-                      fontSize: 12, height: 1.4, color: ctx.xi.muted)),
-              if (status.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(status,
-                      style: TextStyle(fontSize: 12, color: ctx.xi.primary)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ContextStatusView(status: st),
+                const SizedBox(height: 8),
+                Text('自动压缩档位（发送前超阈值先压，失败照常发）：',
+                    style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+                const SizedBox(height: 6),
+                TokenModeChips(
+                  value: AppPrefs.I.tokenMode,
+                  onChanged: (mode) async {
+                    await applyTokenMode(mode,
+                        syncEngine: (m) async => XiApi.I.setTokenMode(m));
+                    try {
+                      final fresh = await XiApi.I.compactStatus(force: true);
+                      setS(() => st = fresh);
+                    } catch (_) {
+                      setS(() {});
+                    }
+                  },
                 ),
-            ],
+                const SizedBox(height: 6),
+                Text('想让角色牢牢记住的事，直接说“记住：……”或去记忆页手动加一条。',
+                    style: TextStyle(
+                        fontSize: 12, height: 1.4, color: ctx.xi.muted)),
+                if (status.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(status,
+                        style: TextStyle(fontSize: 12, color: ctx.xi.primary)),
+                  ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
                 onPressed: busy ? null : () => Navigator.pop(ctx),
                 child: const Text('关')),
-            if (available)
+            if (st?['available'] == true)
               FilledButton(
                 onPressed: busy
                     ? null
@@ -1321,6 +1381,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           setS(() {
                             busy = false;
                             status = msg;
+                            st = j;
                           });
                           await _reload();
                         } catch (e) {
@@ -1639,7 +1700,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _offline = false;
     });
     // 正在看这个聊天：清掉它自己的未读（总数扣减），之后它来的
-    // 新消息不计未读；别的聊天的未读不动。
+    // 新消息不计未读；别的聊天的未读不动。清之前先记下条数，
+    // 历史拉回来后定位第一条未读。
+    if (!_unreadCaptured) {
+      _unreadCaptured = true;
+      _firstUnreadCount = XiNotify.unreadFor(_sessionId);
+    }
     XiNotify.setOpenChat(_sessionId);
     _markDraftReady();
     await _reload();
@@ -1653,6 +1719,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _loadGoal();
     _loadMood();
     _loadQueue();
+    _flushOutbox(); // 上次没发出去排队的，连上就自动发
   }
 
   /// 离线空态重试 / 菜单刷新：重新切会话，成功才拉历史。
@@ -1931,15 +1998,30 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final oldLen = <String, int>{
         for (final e in _parts.entries) e.key: e.value.length
       };
-      final msgs = list.map(_toMsg).toList();
+      final hidden = HiddenMessages.forSession(_sessionId);
+      final msgs =
+          list.map(_toMsg).where((m) => !hidden.contains(m.id)).toList();
       final pending = _msgs.where((m) => m.pending).toList();
+      final queuedIds =
+          OutboxStore.forSession(_sessionId).map((e) => e['localId']).toSet();
       final merged = <_Msg>[...msgs];
       for (final p in pending) {
         final covered = msgs.any((m) =>
             m.role == p.role &&
             m.text == p.text &&
             (m.time - p.time).abs() < 120000);
-        if (!covered && _status != 'idle') merged.add(p);
+        // 离线排队中的气泡留着（标排队中），不被历史刷新冲掉
+        if (!covered && (_status != 'idle' || queuedIds.contains(p.id))) {
+          merged.add(p);
+        }
+      }
+      // 第一条未读：最后 N 条对方消息的第一条（N=进聊天前的未读数）
+      if (_firstUnreadId == null && _firstUnreadCount > 0) {
+        final theirs = msgs.where((m) => m.role == 'assistant').toList();
+        if (theirs.isNotEmpty) {
+          final idx = theirs.length - _firstUnreadCount;
+          _firstUnreadId = theirs[idx < 0 ? 0 : idx].id;
+        }
       }
       // 对账：历史里的 id 和流式/落盘事件的 id 可能不一样，
       // 同角色、同文案、时间接近的算同一条，显示进度接着走，
@@ -2284,7 +2366,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .map(_toMsg)
-          .where((m) => !_msgs.any((x) => x.id == m.id))
+          .where((m) =>
+              !_msgs.any((x) => x.id == m.id) &&
+              !HiddenMessages.forSession(_sessionId).contains(m.id))
           .toList();
       final keepExtent =
           _scroll.hasClients ? _scroll.position.maxScrollExtent : null;
@@ -2714,7 +2798,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _pendingAtts.clear();
       });
       try {
-        await XiApi.I.send(text, attachments: atts, quote: quote, steer: false);
+        await XiApi.I.send(text,
+            attachments: atts,
+            quote: quote,
+            steer: false,
+            tokenMode: AppPrefs.I.tokenMode,
+            requestId: localId);
         await _loadQueue();
         if (mounted) {
           ScaffoldMessenger.of(context)
@@ -2761,7 +2850,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final gen = _sessionGen;
     final characterId = _boundCharacterId;
     try {
-      await CharacterStore.I.applyToEngine(force: true, query: text);
+      // 发送前哈希没变不重推人设（静态段稳定吃缓存）
+      await CharacterStore.I.applyToEngine(query: text, skipIfUnchanged: true);
       if (!_isCurrentSession(gen, characterId) || !_sessionReady) {
         // 等待期间切了角色：这条不能发进新角色会话，原文还回输入框
         if (mounted) {
@@ -2777,23 +2867,54 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
         return;
       }
-      await XiApi.I.send(text, attachments: atts, quote: quote, steer: steer);
+      await XiApi.I.send(text,
+          attachments: atts,
+          quote: quote,
+          steer: steer,
+          tokenMode: AppPrefs.I.tokenMode,
+          requestId: localId);
       await _loadQueue();
     } catch (e) {
+      // 离线/超时/引擎没回话：进离线排队落盘，连上自动发，不丢消息；
+      // 气泡留着标排队中。明确被拒（参数/权限类）才还回输入框。
+      final kind = e is XiApiException ? e.kind : XiErrorKind.unknown;
+      final queueable = kind == XiErrorKind.network ||
+          kind == XiErrorKind.timeout ||
+          kind == XiErrorKind.notReady ||
+          kind == XiErrorKind.server;
+      final queued = queueable &&
+          _sessionId.isNotEmpty &&
+          OutboxStore.add({
+            'id': localId,
+            'localId': localId,
+            'sessionId': _sessionId,
+            'text': text,
+            'attachments': atts,
+            if (quote != null) 'quote': quote,
+            'createdAt': now,
+            'tries': 0,
+          });
       if (mounted) {
         setState(() {
-          _msgs.removeWhere((m) => m.id == localId);
-          _parts.remove(localId);
-          _shown.remove(localId);
-          if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
-          // 发送失败复位「正在输入」：本轮没发出去就不是在思考。
-          // keepProgress 时上一轮还在真跑，状态由那一轮的事件收尾，不动。
+          if (!queued) {
+            _msgs.removeWhere((m) => m.id == localId);
+            _parts.remove(localId);
+            _shown.remove(localId);
+            if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
+          }
           if (!keepProgress) _status = 'idle';
         });
-        if (_controller.text.trim().isEmpty) _controller.text = text;
-        final fe = classifyModelError('$e');
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('没发出去：${fe.title} · ${fe.detail}')));
+        if (queued) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: const Text('没发出去，已排队——连上引擎就自动发，不用重打'),
+            action: SnackBarAction(label: '现在重试', onPressed: _flushOutbox),
+          ));
+        } else {
+          if (_controller.text.trim().isEmpty) _controller.text = text;
+          final fe = classifyModelError('$e');
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('没发出去：${fe.title} · ${fe.detail}')));
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -3178,8 +3299,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               runSpacing: 4,
               children: [
                 TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const ModelPage())),
+                  onPressed: () {
+                    if (_failedAction == '立即压缩') {
+                      _compactDialog();
+                    } else {
+                      Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const ModelPage()));
+                    }
+                  },
                   child:
                       Text(_failedAction, style: const TextStyle(fontSize: 12)),
                 ),
@@ -3565,7 +3692,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               const SizedBox(width: 6),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 110),
-                child: Text(name,
+                child: Text(
+                    (a['size'] as num?) != null && (a['size'] as num) > 0
+                        ? '$name · ${AttachmentSize.human(a['size'] as num)}'
+                        : name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: xi.text)),
@@ -3733,17 +3863,109 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         content: Text(kind == 'video' ? '视频生成好了，已放进输入框' : '图片生成好了，已放进输入框')));
   }
 
+  /// 图片发送前压缩：长边压到 1600 再编码；压完不比原图小就用原图，
+  /// 不假装压了。返回 (base64, mime, 压缩后字节) 或 null=压不了用原图。
+  Future<(String, String, int)?> _compressImage(String b64) async {
+    try {
+      final bytes = base64Decode(b64);
+      final codec = await ui.instantiateImageCodec(bytes, targetWidth: 1600);
+      final frame = await codec.getNextFrame();
+      final img = frame.image;
+      if (img.width <= 1600 && bytes.length < 800 * 1024) return null;
+      final data = await img.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) return null;
+      final out = data.buffer.asUint8List();
+      if (out.length >= bytes.length) return null;
+      return (base64Encode(out), 'image/png', out.length);
+    } catch (_) {
+      return null; // 压不了就原图发，不挡发送
+    }
+  }
+
   Future<void> _pickAttachment(String kind) async {
     final f = await XiPicker.pick(kind);
     if (f == null || !mounted) return;
-    final name = (f['name'] ?? 'file').toString();
-    final mime = (f['mime'] ?? 'application/octet-stream').toString();
-    final b64 = (f['base64'] ?? '').toString();
+    var name = (f['name'] ?? 'file').toString();
+    var mime = (f['mime'] ?? 'application/octet-stream').toString();
+    var b64 = (f['base64'] ?? '').toString();
     if (b64.isEmpty) return;
     if (_pendingAtts.length >= 8) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('一次最多带 8 个附件')));
       return;
+    }
+    // 文件大小提前提示：上传前就算好，超上限直接拦、大文件先确认，
+    // 不等传半天被引擎拒。
+    final sizeBytes = AttachmentSize.bytesFromBase64(b64);
+    if (sizeBytes > AttachmentSize.engineLimitBytes) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              '这个文件 ${AttachmentSize.human(sizeBytes)}，超过上限 ${AttachmentSize.human(AttachmentSize.engineLimitBytes)}，发不了，换个小一点的')));
+      return;
+    }
+    final isImage = kind == 'image' || mime.startsWith('image/');
+    if (isImage && sizeBytes > 800 * 1024) {
+      final compressed = await _compressImage(b64);
+      if (!mounted) return;
+      if (compressed != null) {
+        final choice = await showGlassDialog<String>(
+          context: context,
+          builder: (ctx) => XiDialog(
+            title: const Text('图片有点大'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.memory(base64Decode(compressed.$1),
+                      height: 160, fit: BoxFit.cover),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                    '原图 ${AttachmentSize.human(sizeBytes)}，压缩后 ${AttachmentSize.human(compressed.$3)}（长边 1600，看着基本一样、发得快也省额度）',
+                    style: TextStyle(
+                        fontSize: 12, height: 1.4, color: ctx.xi.text)),
+              ],
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('取消')),
+              TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'original'),
+                  child: const Text('原图发送')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, 'compressed'),
+                  child: const Text('压缩后发送')),
+            ],
+          ),
+        );
+        if (!mounted || choice == null) return;
+        if (choice == 'compressed') {
+          b64 = compressed.$1;
+          mime = compressed.$2;
+          if (!name.toLowerCase().endsWith('.png')) name = '$name.png';
+        }
+      }
+    } else if (sizeBytes > AttachmentSize.warnBytes) {
+      final ok = await showGlassDialog<bool>(
+        context: context,
+        builder: (ctx) => XiDialog(
+          title: const Text('文件比较大'),
+          content: Text(
+              '这个文件 ${AttachmentSize.human(sizeBytes)}，上传要等一会儿，也更费流量。还要发吗？',
+              style: TextStyle(fontSize: 12, height: 1.4, color: ctx.xi.text)),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('先不发')),
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('还是发')),
+          ],
+        ),
+      );
+      if (!mounted || ok != true) return;
     }
     setState(() => _busy = true);
     try {
@@ -3993,6 +4215,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     .then((_) => _loadPerm());
               }
               if (v == 'export') _exportChat();
+              if (v == 'favorites') {
+                Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const FavoritesPage()));
+              }
               if (v == 'refresh') _refreshSession();
               if (v == 'delete-chat') _deleteCurrentChat();
             },
@@ -4001,6 +4227,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             itemBuilder: (_) => [
               _topMenuItem('perm', Icons.verified_user_outlined, '权限'),
               _topMenuItem('export', Icons.save_alt_rounded, '导出聊天记录'),
+              _topMenuItem('favorites', Icons.star_border_rounded, '我的收藏'),
               _topMenuItem('refresh', Icons.refresh_rounded, '刷新'),
               const PopupMenuDivider(height: XiSpace.sm),
               _topMenuItem('advanced', Icons.tune_rounded, '高级功能…',
@@ -4243,6 +4470,36 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ),
             ],
           ),
+          if (_firstUnreadId != null && _firstUnreadCount > 0)
+            Positioned(
+              left: 12,
+              bottom: 92,
+              child: Material(
+                color: context.xi.primary,
+                elevation: 3,
+                shape: const StadiumBorder(),
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: () {
+                    final target = _msgs
+                        .where((m) => m.id == _firstUnreadId)
+                        .firstOrNull;
+                    setState(() {
+                      _firstUnreadId = null;
+                      _firstUnreadCount = 0;
+                    });
+                    if (target != null) _jumpToMessage(target);
+                  },
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    child: Text('$_firstUnreadCount 条未读 · 看第一条',
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.white)),
+                  ),
+                ),
+              ),
+            ),
           if (_showJump)
             Positioned(
               right: 12,
@@ -4448,14 +4705,135 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               if (mine && m.pending)
                 Padding(
                   padding: const EdgeInsets.only(right: 4, bottom: 2),
-                  child: Text('发送中…',
+                  child: Text(
+                      OutboxStore.forSession(_sessionId)
+                              .any((e) => e['localId'] == m.id)
+                          ? '已排队，连上自动发'
+                          : '发送中…',
                       style: TextStyle(fontSize: 10, color: xi.muted)),
+                ),
+              // 链接防钓鱼：只显示真域名和风险提示，点开先看清再决定，
+              // 不自动打开、不联网抓预览。
+              for (final url in LinkSafety.extractUrls(shown))
+                Padding(
+                  padding: const EdgeInsets.only(top: 2, bottom: 2),
+                  child: GestureDetector(
+                    onTap: () => _linkDialog(url),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: xi.soft,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: xi.line),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(
+                            LinkSafety.assess(url).$2.isEmpty
+                                ? Icons.link_rounded
+                                : Icons.warning_amber_rounded,
+                            size: 13,
+                            color: LinkSafety.assess(url).$2.isEmpty
+                                ? xi.muted
+                                : xi.danger),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                              LinkSafety.assess(url).$2.isEmpty
+                                  ? '链接 · ${LinkSafety.assess(url).$1}'
+                                  : '可疑链接 · ${LinkSafety.assess(url).$1}，点开看清再说',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: LinkSafety.assess(url).$2.isEmpty
+                                      ? xi.muted
+                                      : xi.danger)),
+                        ),
+                      ]),
+                    ),
+                  ),
                 ),
             ],
           ),
         ),
       ],
     );
+  }
+
+  void _linkDialog(String url) {
+    final (host, warnings) = LinkSafety.assess(url);
+    showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        title: Text(warnings.isEmpty ? '打开这个链接？' : '这个链接有点可疑'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('真域名：$host',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: warnings.isEmpty ? ctx.xi.text : ctx.xi.danger)),
+            const SizedBox(height: 6),
+            SelectableText(url,
+                style: TextStyle(fontSize: 11, color: ctx.xi.muted)),
+            for (final w in warnings)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('⚠ $w',
+                    style: TextStyle(fontSize: 12, color: ctx.xi.danger)),
+              ),
+            if (warnings.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('没看出明显问题，但不等于保证安全；要输密码/验证码的页面先停一下。',
+                    style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('不打开')),
+          TextButton(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: url));
+                Navigator.pop(ctx);
+              },
+              child: const Text('复制链接')),
+          FilledButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                final ok = await XiAudio.openUrl(url);
+                if (!ok && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('没打开成，可以复制链接自己粘贴')));
+                }
+              },
+              child: const Text('打开')),
+        ],
+      ),
+    );
+  }
+
+  /// 重新生成：把这条回复前面的用户原话再发一遍（新一轮，不删旧回复）。
+  Future<void> _regenerate(_Msg m) async {
+    final idx = _msgs.indexWhere((x) => x.id == m.id);
+    String? prompt;
+    for (var i = idx - 1; i >= 0; i--) {
+      if (_msgs[i].role == 'user' && _msgs[i].text.trim().isNotEmpty) {
+        prompt = _msgs[i].text.trim();
+        break;
+      }
+    }
+    if (prompt == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('找不到这条回复对应的原话，没法重新生成')));
+      return;
+    }
+    _controller.text = prompt;
+    await _send();
   }
 
   void _showMsgMenu(_Msg m) {
@@ -4558,6 +4936,70 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     _readAloud(m);
                   },
                 ),
+              if (hasText && m.role == 'assistant')
+                TideListTile(
+                  leading: TideIconCircle(
+                      size: 36,
+                      child: Icon(Icons.refresh_rounded,
+                          size: XiIconSize.md, color: context.xi.primary)),
+                  title: '重新生成',
+                  subtitle: '把你上一句再发一遍，旧回复不删',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _regenerate(m);
+                  },
+                ),
+              if (hasText)
+                TideListTile(
+                  leading: TideIconCircle(
+                      size: 36,
+                      child: Icon(
+                          FavoriteMessages.isFavorite(m.id)
+                              ? Icons.star_rounded
+                              : Icons.star_border_rounded,
+                          size: XiIconSize.md,
+                          color: context.xi.primary)),
+                  title: FavoriteMessages.isFavorite(m.id) ? '取消收藏' : '收藏',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    try {
+                      final nowFav = FavoriteMessages.toggle({
+                        'id': m.id,
+                        'sessionId': _sessionId,
+                        'role': m.role,
+                        'text': m.text,
+                        'time': m.time,
+                        'savedAt': DateTime.now().millisecondsSinceEpoch,
+                      });
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text(nowFav ? '收藏好了，在「我的收藏」里看' : '已取消收藏')));
+                    } catch (_) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('收藏没存上，再试一次')));
+                    }
+                  },
+                ),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
+                    child: Icon(Icons.delete_outline_rounded,
+                        size: XiIconSize.md, color: context.xi.danger)),
+                title: '删除这条',
+                subtitle: '只在本机隐藏；引擎记录只追加，真删不掉，不骗你',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  final ok = HiddenMessages.hide(_sessionId, m.id);
+                  if (ok) {
+                    setState(() {
+                      _msgs.removeWhere((x) => x.id == m.id);
+                      _parts.remove(m.id);
+                      _shown.remove(m.id);
+                    });
+                  }
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(ok ? '已在本机隐藏这条' : '没隐藏成，再试一次')));
+                },
+              ),
             ],
           ),
         ),
@@ -4743,8 +5185,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             .showSnackBar(const SnackBar(content: Text('没听清，再说一次')));
         return;
       }
-      _controller.text = text.trim();
-      await _send();
+      // 转文字先放进输入框，用户改好再发，不替他直接发出去
+      final cur = _controller.text.trim();
+      _controller.text = cur.isEmpty ? text.trim() : '$cur${text.trim()}';
+      _controller.selection =
+          TextSelection.collapsed(offset: _controller.text.length);
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('转成文字了，改好点发送就行')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)

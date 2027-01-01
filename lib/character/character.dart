@@ -355,6 +355,21 @@ class CharacterStore extends ChangeNotifier {
   String _mainId = '';
   bool _applied = false;
 
+  /// 上次推给引擎的人设内容哈希（静态+动态）：发送前没变就不重推，
+  /// 省一次请求，也避免系统提示无谓变字节失效前缀缓存。
+  String _lastPushedHash = '';
+  String _lastPushedCharacterId = '';
+
+  /// 稳定哈希（FNV-1a）：同一内容逐字节同值，不依赖随机种子。
+  static String personaHash(String name, String staticText, String dynamicText) {
+    var h = 0xcbf29ce484222325;
+    for (final unit in '$name\u0000$staticText\u0000$dynamicText'.codeUnits) {
+      h ^= unit;
+      h = (h * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    return (h & 0x7FFFFFFFFFFFFFFF).toRadixString(16);
+  }
+
   /// 全部角色，主角色置顶，其余保持原有顺序。
   List<CharacterProfile> get characters {
     final main = mainCharacter;
@@ -798,7 +813,10 @@ class CharacterStore extends ChangeNotifier {
   /// [query] 是本轮用户刚说的话：带上时按相关性召回记忆再注入，
   /// 很久以前记的相关事也能被想起，不只靠最近 30 条。
   /// 推引擎：真推成了回 true；没登录/推失败回 false，不吞成假成功。
-  Future<bool> applyToEngine({bool force = false, String query = ''}) async {
+  /// [skipIfUnchanged] 发送前用：内容哈希没变就不重推（静态段逐字节
+  /// 稳定吃缓存，动态段真变了才推）。显式保存/切角色等 force 调用不跳过。
+  Future<bool> applyToEngine(
+      {bool force = false, String query = '', bool skipIfUnchanged = false}) async {
     // 已推过就不再推——除非日常感知摘要过期了：陪看提建议靠摘要，
     // 只在发消息时刷新会让定时主动消息拿着几小时前的旧摘要。
     if (_applied && !force && query.isEmpty && !SenseContext.needsRefresh) {
@@ -806,13 +824,23 @@ class CharacterStore extends ChangeNotifier {
     }
     if (!XiApi.I.loggedIn) return false;
     try {
-      await XiApi.I.savePersona(
-          profile.name,
-          profile.composedPersona() +
-              LocalMemoryStore.promptText(
-                  characterId: profile.id, query: query) +
-              await SenseContext.promptText(force: SenseContext.needsRefresh));
+      // 静态段=人设+称呼；动态段=记忆+感知。拆开推，引擎里动态段 order 最后。
+      final staticText = profile.composedPersona();
+      final dynamicText = LocalMemoryStore.promptText(
+              characterId: profile.id, query: query) +
+          await SenseContext.promptText(force: SenseContext.needsRefresh);
+      final hash = personaHash(profile.name, staticText, dynamicText);
+      if (skipIfUnchanged &&
+          _applied &&
+          _lastPushedCharacterId == profile.id &&
+          _lastPushedHash == hash) {
+        return true;
+      }
+      await XiApi.I.savePersona(profile.name, staticText + dynamicText,
+          staticText: staticText, dynamicText: dynamicText);
       _applied = true;
+      _lastPushedHash = hash;
+      _lastPushedCharacterId = profile.id;
       return true;
     } catch (_) {
       _applied = false;

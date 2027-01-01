@@ -426,11 +426,17 @@ class XiApi {
   Future<Map<String, dynamic>> send(String text,
       {List<Map<String, dynamic>>? attachments,
       Map<String, dynamic>? quote,
-      bool? steer}) async {
+      bool? steer,
+      String? tokenMode,
+      String? requestId}) async {
     final body = <String, dynamic>{
       'text': text,
       'client': 'app',
-      'async': true
+      'async': true,
+      // tokenMode 随发送带给引擎做自动压缩阈值；requestId 让离线排队
+      // 重发用同一个 id，引擎若去重就不会发两遍。
+      if (tokenMode != null && tokenMode.isNotEmpty) 'tokenMode': tokenMode,
+      if (requestId != null && requestId.isNotEmpty) 'requestId': requestId,
     };
     if (steer != null) body['steer'] = steer;
     if (attachments != null && attachments.isNotEmpty) {
@@ -547,10 +553,14 @@ class XiApi {
         timeout: longTimeout);
   }
 
-  Future<Map<String, dynamic>> compactStatus() =>
-      _get('/api/compact', timeout: fastTimeout);
+  Future<Map<String, dynamic>> compactStatus({bool force = false}) =>
+      _get('/api/compact', timeout: fastTimeout, force: force);
   Future<Map<String, dynamic>> compact() =>
       _post('/api/compact', {}, timeout: longTimeout);
+
+  /// 只同步 tokenMode 档位到引擎（不触发压缩），返回同一份上下文状态。
+  Future<Map<String, dynamic>> setTokenMode(String mode) =>
+      _post('/api/compact', {'tokenMode': mode, 'compact': false});
 
   Future<Map<String, dynamic>> goalGet() =>
       _get('/api/goal', timeout: fastTimeout);
@@ -798,8 +808,14 @@ class XiApi {
           'attachments': attachments.map((a) => {'id': a['id']}).toList(),
       });
 
-  Future<Map<String, dynamic>> savePersona(String name, String text) =>
-      _post('/api/persona', {'name': name, 'text': text});
+  Future<Map<String, dynamic>> savePersona(String name, String text,
+          {String? staticText, String? dynamicText}) =>
+      _post('/api/persona', {
+        'name': name,
+        'text': text,
+        if (staticText != null) 'staticText': staticText,
+        if (dynamicText != null) 'dynamicText': dynamicText,
+      });
 
   Future<Map<String, dynamic>> pat() => _post('/api/pat', {});
 

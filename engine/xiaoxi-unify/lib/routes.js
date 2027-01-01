@@ -15,7 +15,7 @@ import {
   HttpError, sendJson, sendError, readJson, parseDataUrl, toHttpFailure, clampInt, escapeHtml,
 } from './http.js'
 import {
-  mapEvent, mapHistoryRecords, mapToolRecords, textFromStreamRecords, streamDeltaText, streamMessageId,
+  mapEvent, mapHistoryRecords, mapToolRecords, textFromStreamRecords, streamDeltaText, streamMessageId, usageFromEvent,
 } from './map.js'
 import { updateMood, ensureMood } from './mood.js'
 import { createSnapshot, updatePending, clearPending, readPending, restoreSnapshot, latestSnapshot } from './plugin-recovery.js'
@@ -125,6 +125,303 @@ async function sessionState(plugin, sessionId) {
     return await plugin.ctx.sessionController.state({ sessionId }, noSignal())
   } catch {
     return null
+  }
+}
+
+/* ------------------------------------------------- context usage / compact */
+/**
+ * 上下文用量与自动压缩（我们这层能做的部分，全部 fail-open）：
+ * - 真实 usage：assistant/message 事件带的 usage 透传并存插件状态；
+ * - 没有真实值就按历史消息字数估算（中文 1 字≈1 token，保守口径），
+ *   并明确标 source:'estimate'，不装真实；
+ * - 发送前超阈值（tokenMode 三档）且冷却外，先调引擎 compactNow
+ *   （不行退 /compact 命令）再发；压缩失败照常发送，不挡聊天、不丢对话；
+ * - 模型窗口只在 resolveModelInfo 真探到时才报，探不到报 null。
+ */
+export const TOKEN_MODE_WINDOW_RATIO = { save: 0.5, balance: 0.65, quality: 0.8 }
+export const TOKEN_MODE_CHAR_THRESHOLD = { save: 24000, balance: 40000, quality: 64000 }
+export const COMPACT_COOLDOWN_MS = 5 * 60 * 1000
+export const COMPACT_COOLDOWN_SENDS = 10
+
+export function normalizeTokenMode(v) {
+  return ['save', 'balance', 'quality'].includes(String(v || '')) ? String(v) : 'balance'
+}
+
+function ctxState(plugin) {
+  const s = plugin.store.state
+  if (!s.context || typeof s.context !== 'object') {
+    s.context = { tokenMode: 'balance', usage: {}, lastCompact: null, sendsSinceCompact: 999 }
+  }
+  const c = s.context
+  c.tokenMode = normalizeTokenMode(c.tokenMode)
+  if (!c.usage || typeof c.usage !== 'object') c.usage = {}
+  if (!Number.isFinite(c.sendsSinceCompact)) c.sendsSinceCompact = 999
+  return c
+}
+
+function recordUsage(plugin, sessionId, usage, seq) {
+  if (!sessionId || !usage) return
+  const c = ctxState(plugin)
+  const prev = c.usage[sessionId] || {}
+  if (Number.isFinite(seq) && Number(prev.lastSeq) === Number(seq)) return
+  c.usage[sessionId] = {
+    lastInput: usage.input || 0,
+    lastOutput: usage.output || 0,
+    ...(usage.cacheRead !== undefined ? { lastCacheRead: usage.cacheRead } : {}),
+    cumulativeInput: (Number(prev.cumulativeInput) || 0) + (usage.input || 0),
+    cumulativeOutput: (Number(prev.cumulativeOutput) || 0) + (usage.output || 0),
+    turns: (Number(prev.turns) || 0) + 1,
+    lastSeq: Number.isFinite(seq) ? Number(seq) : (prev.lastSeq ?? null),
+    updatedAt: Date.now(),
+  }
+  try { plugin.store.save() } catch { /* ignore */ }
+}
+
+/** Scan the latest history page for a real usage record (bounded, fail-open). */
+async function scanLatestUsage(plugin, sessionId) {
+  try {
+    const page = await plugin.ctx.sessionController.events({
+      address: { kind: 'session', sessionId },
+      maxMessages: 100,
+    }, noSignal())
+    const records = page?.records || []
+    for (let i = records.length - 1; i >= 0; i--) {
+      const ev = records[i]?.event
+      const usage = usageFromEvent(ev)
+      if (usage) {
+        recordUsage(plugin, sessionId, usage, Number(ev.seq))
+        return usage
+      }
+    }
+  } catch { /* fail-open: estimate path will say so */ }
+  return null
+}
+
+/**
+ * Current context size: real last-turn input+output when we have it and it
+ * postdates the last compaction; otherwise a labelled character estimate.
+ */
+async function estimateContext(plugin, sessionId) {
+  const c = ctxState(plugin)
+  const u = c.usage[sessionId]
+  const lastCompactAt = Number(c.lastCompact?.at) || 0
+  if (u && Number(u.lastInput) > 0 && Number(u.updatedAt) >= lastCompactAt) {
+    return {
+      tokens: Number(u.lastInput) + (Number(u.lastOutput) || 0),
+      source: 'real',
+      input: Number(u.lastInput) || 0,
+      output: Number(u.lastOutput) || 0,
+      cumulativeInput: Number(u.cumulativeInput) || 0,
+      cumulativeOutput: Number(u.cumulativeOutput) || 0,
+      turns: Number(u.turns) || 0,
+      updatedAt: Number(u.updatedAt) || null,
+      ...(u.lastCacheRead !== undefined ? { cacheRead: Number(u.lastCacheRead) || 0 } : {}),
+    }
+  }
+  // 本机状态里没有新鲜真实值时，先扫一遍最近历史里的 usage
+  // （重连/重启后 SSE 没记到的也能拿真实值）；60 秒内不重复扫。
+  const lastScan = plugin._ctxUsageScan
+  if (!lastScan || lastScan.sessionId !== sessionId || Date.now() - lastScan.at >= 60 * 1000) {
+    plugin._ctxUsageScan = { sessionId, at: Date.now() }
+    await scanLatestUsage(plugin, sessionId)
+    const u2 = c.usage[sessionId]
+    if (u2 && Number(u2.lastInput) > 0 && Number(u2.updatedAt) >= lastCompactAt) {
+      return estimateContext(plugin, sessionId)
+    }
+  }
+  const cache = plugin._ctxEstimate
+  if (cache && cache.sessionId === sessionId && Date.now() - cache.at < 60 * 1000) {
+    return { tokens: cache.tokens, source: 'estimate', capped: cache.capped, updatedAt: cache.at }
+  }
+  let tokens = 0
+  let capped = false
+  try {
+    const msgs = await loadAllMessages(plugin, sessionId, 200, 10)
+    capped = msgs.length >= 2000
+    tokens = msgs.reduce((n, m) => n + String(m?.text || '').length, 0)
+    tokens += String(plugin.store.state.personaOverride?.text || '').length
+  } catch { /* unknown stays 0/estimate; caller labels it */ }
+  plugin._ctxEstimate = { sessionId, at: Date.now(), tokens, capped }
+  return { tokens, source: 'estimate', capped, updatedAt: Date.now() }
+}
+
+function findWindowValue(obj, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 2) return null
+  const keys = ['contextWindow', 'contextLength', 'maxContextTokens', 'maxInputTokens',
+    'inputTokenLimit', 'contextTokens', 'windowTokens', 'maxTokens']
+  for (const k of keys) {
+    const v = Number(obj[k])
+    if (Number.isFinite(v) && v >= 4096) return Math.round(v)
+  }
+  for (const v of Object.values(obj)) {
+    if (v && typeof v === 'object') {
+      const found = findWindowValue(v, depth + 1)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+/** Model context window, only when the engine really reports one. */
+async function probeContextWindow(plugin, sessionId) {
+  try {
+    const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
+    const current = agent?.model?.current?.() || null
+    const provider = String(current?.provider || current?.providerId || '')
+    const model = String(current?.model || current?.modelId || current?.id || '')
+    if (!provider || !model) return null
+    const key = `${provider}/${model}`
+    const cache = plugin._ctxWindow
+    if (cache && cache.key === key && Date.now() - cache.at < 10 * 60 * 1000) return cache.window
+    const llm = plugin.ctx.get?.('llm')
+    let window = null
+    if (llm && typeof llm.resolveModelInfo === 'function') {
+      window = findWindowValue(await llm.resolveModelInfo(provider, model))
+    }
+    plugin._ctxWindow = { key, at: Date.now(), window }
+    return window
+  } catch {
+    return null
+  }
+}
+
+function compactThreshold(tokenMode, window) {
+  const mode = normalizeTokenMode(tokenMode)
+  if (window) {
+    return { tokens: Math.floor(window * TOKEN_MODE_WINDOW_RATIO[mode]), percent: Math.round(TOKEN_MODE_WINDOW_RATIO[mode] * 100) }
+  }
+  return { tokens: TOKEN_MODE_CHAR_THRESHOLD[mode], percent: null }
+}
+
+function compactParts(plugin, sessionId) {
+  const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
+  const compaction = agent?.ctx?.get?.('compaction') ?? agent?.ctx?.compaction ?? plugin.ctx.get?.('compaction')
+  const commands = plugin.ctx.get?.('commands')
+  let viaCommand = false
+  let available = !!(agent && compaction && typeof compaction.compactNow === 'function')
+  if (!available && agent && commands && typeof commands.execute === 'function') {
+    available = true
+    viaCommand = true
+  }
+  return { agent, compaction, commands, available, viaCommand }
+}
+
+/**
+ * Run one compaction (manual or auto). Never throws; records the outcome in
+ * plugin state so the UI can show 上次压缩时间/结果/是否自动触发.
+ * 保留最近原文 + 早期摘要是引擎 compactNow 的形态，我们只负责触发时机。
+ */
+async function runCompact(plugin, sessionId, { auto = false } = {}) {
+  const c = ctxState(plugin)
+  const { agent, compaction, commands, available, viaCommand } = compactParts(plugin, sessionId)
+  const finish = (result) => {
+    c.lastCompact = { at: Date.now(), auto: auto === true, ...result }
+    c.sendsSinceCompact = 0
+    if (result.compacted) {
+      plugin._ctxEstimate = null
+      const u = c.usage[sessionId]
+      if (u) { u.lastInput = 0; u.lastOutput = 0 }
+    }
+    try { plugin.store.save() } catch { /* ignore */ }
+    return result
+  }
+  if (!available) {
+    return finish({
+      ok: false, compacted: false, errorKind: 'unavailable',
+      message: '这台引擎版本还没启用上下文压缩，升级自带运行环境后就能用；现在不影响聊天，记忆照样单独保存',
+    })
+  }
+  try {
+    if (viaCommand) {
+      const r = await commands.execute(agent, '/compact', [], noSignal())
+      if (!r) {
+        return finish({ ok: false, compacted: false, errorKind: 'unavailable', message: '引擎现在不认 /compact 命令（更新引擎环境后再试）' })
+      }
+      if (String(r.result?.kind || '') === 'success') {
+        return finish({ ok: true, compacted: true, message: r.result?.text || '压缩好了：旧对话收成了摘要，长期记忆不会丢' })
+      }
+      return finish({ ok: false, compacted: false, errorKind: 'rejected', message: r.result?.text || '现在没压成' })
+    }
+    const result = await compaction.compactNow(agent, noSignal(), `xi-chat-${randomUUID()}`)
+    if (!result) {
+      return finish({ ok: true, compacted: false, message: '现在内容还不多，不用压缩' })
+    }
+    return finish({ ok: true, compacted: true, message: '压缩好了：旧对话收成了摘要，长期记忆不会丢' })
+  } catch (e) {
+    const msg = String(e?.message || '')
+    if (msg.toLowerCase().includes('busy')) {
+      return finish({ ok: false, compacted: false, errorKind: 'busy', message: '她这会儿正忙，等这一轮说完再压缩' })
+    }
+    if (msg.includes('no safe') || msg.includes('not smaller')) {
+      return finish({ ok: false, compacted: false, errorKind: 'nothing', message: '现在没有能压缩的旧内容' })
+    }
+    return finish({ ok: false, compacted: false, errorKind: 'failed', message: '压缩没成：' + msg.slice(0, 120) })
+  }
+}
+
+/**
+ * 发送前自动压缩检查。任何一步失败都照常发送（fail-open，不丢对话）。
+ * 返回本次是否尝试了自动压缩及其结果（没尝试回 null）。
+ */
+async function maybeAutoCompact(plugin, sessionId, body) {
+  try {
+    const c = ctxState(plugin)
+    if (body && typeof body.tokenMode === 'string') {
+      const mode = normalizeTokenMode(body.tokenMode)
+      if (mode !== c.tokenMode) { c.tokenMode = mode; try { plugin.store.save() } catch { /* ignore */ } }
+    }
+    const state = await sessionState(plugin, sessionId)
+    if (state?.running) return null
+    c.sendsSinceCompact = (Number(c.sendsSinceCompact) || 0) + 1
+    const usage = await estimateContext(plugin, sessionId)
+    const window = await probeContextWindow(plugin, sessionId)
+    const threshold = compactThreshold(c.tokenMode, window)
+    if (!(usage.tokens > threshold.tokens)) return null
+    const lastAt = Number(c.lastCompact?.at) || 0
+    if (Date.now() - lastAt < COMPACT_COOLDOWN_MS) return null
+    if (c.sendsSinceCompact < COMPACT_COOLDOWN_SENDS) return null
+    const result = await runCompact(plugin, sessionId, { auto: true })
+    return { attempted: true, usageTokens: usage.tokens, usageSource: usage.source, thresholdTokens: threshold.tokens, ...result }
+  } catch {
+    return null
+  }
+}
+
+async function contextStatusPayload(plugin, sessionId) {
+  const c = ctxState(plugin)
+  const { compaction, available } = compactParts(plugin, sessionId)
+  const cfg = compaction?.config || compaction?.options || compaction || {}
+  const num = (...keys) => {
+    for (const k of keys) {
+      const v = Number(cfg?.[k])
+      if (Number.isFinite(v) && v > 0) return v <= 1 ? Math.round(v * 100) : Math.round(v)
+    }
+    return null
+  }
+  const triggerPercent = num('triggerPercent', 'thresholdPercent', 'triggerRatio', 'thresholdRatio', 'threshold')
+  const keepPercent = num('keepPercent', 'retainPercent', 'keepRatio', 'retainRatio')
+  await scanLatestUsage(plugin, sessionId)
+  const usage = await estimateContext(plugin, sessionId)
+  const window = await probeContextWindow(plugin, sessionId)
+  const threshold = compactThreshold(c.tokenMode, window)
+  return {
+    ok: true,
+    available,
+    ...(triggerPercent ? { triggerPercent } : {}),
+    ...(keepPercent ? { keepPercent } : {}),
+    usage,
+    window: window || null,
+    windowKnown: Boolean(window),
+    tokenMode: c.tokenMode,
+    thresholdTokens: threshold.tokens,
+    thresholdPercent: threshold.percent,
+    lastCompact: c.lastCompact || null,
+    sendsSinceCompact: c.sendsSinceCompact,
+    autoCompact: {
+      enabled: true,
+      cooldownMinutes: Math.round(COMPACT_COOLDOWN_MS / 60000),
+      cooldownSends: COMPACT_COOLDOWN_SENDS,
+    },
   }
 }
 
@@ -689,8 +986,13 @@ async function handleSend(plugin, req, res) {
     ? 'queue'
     : (hasPendingApproval && body.steer !== true ? 'queue' : (body.steer === true || running ? 'steer' : 'queue'))
   const requestId = makeRequestId(body)
+  // 发送前自动压缩：超阈值且冷却外先压再发；失败照常发送，不挡聊天。
+  const autoCompact = !running ? await maybeAutoCompact(plugin, sessionId, body) : null
   await plugin.ctx.sessionController.prompt({ requestId, sessionId, mode, content }, noSignal())
-  sendJson(res, 200, { ok: true, queued: true, steer: mode === 'steer', id: requestId })
+  sendJson(res, 200, {
+    ok: true, queued: true, steer: mode === 'steer', id: requestId,
+    ...(autoCompact ? { autoCompact } : {}),
+  })
 }
 
 async function handleCancel(plugin, req, res, url) {
@@ -2126,6 +2428,7 @@ async function handleEvents(plugin, req, res, url) {
 
   function emitDurable(entry) {
     if (!entry || entry.type !== 'event' || !entry.event) return
+    try { recordUsage(plugin, sessionId, usageFromEvent(entry.event), Number(entry.event.seq)) } catch { /* ignore */ }
     const mapped = mapEvent(entry.event, { hooks })
     if (!mapped) return
     if (mapped.type === 'message') write({ type: 'message', message: mapped.message })
@@ -2295,61 +2598,32 @@ async function handlePlan(plugin, req, res, url) {
 async function handleCompact(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const sessionId = await boundSessionId(plugin)
-  const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
-  const compaction = agent?.ctx?.get?.('compaction') ?? agent?.ctx?.compaction ?? plugin.ctx.get?.('compaction')
-  const commands = plugin.ctx.get?.('commands')
-  let viaCommand = false
-  let available = !!(agent && compaction && typeof compaction.compactNow === 'function')
-  if (!available && agent && commands && typeof commands.execute === 'function') {
-    available = true
-    viaCommand = true
-  }
   if (String(req.method || 'GET').toUpperCase() === 'GET') {
-    // 百分比只报引擎真给的配置，不写死猜测值；拿不到就不带，界面说人话。
-    const cfg = compaction?.config || compaction?.options || compaction || {}
-    const num = (...keys) => {
-      for (const k of keys) {
-        const v = Number(cfg?.[k])
-        if (Number.isFinite(v) && v > 0) return v <= 1 ? Math.round(v * 100) : Math.round(v)
-      }
-      return null
-    }
-    const triggerPercent = num('triggerPercent', 'thresholdPercent', 'triggerRatio', 'thresholdRatio', 'threshold')
-    const keepPercent = num('keepPercent', 'retainPercent', 'keepRatio', 'retainRatio')
-    sendJson(res, 200, {
-      ok: true, available,
-      ...(triggerPercent ? { triggerPercent } : {}),
-      ...(keepPercent ? { keepPercent } : {}),
-    })
+    // 用量/窗口/上次压缩都报真实状态：真实 usage 优先，估算标明估算，
+    // 窗口探不到报 null，界面明说不知道，不编数字。
+    sendJson(res, 200, await contextStatusPayload(plugin, sessionId))
     return
   }
-  if (!available) {
-    throw new HttpError(503, '这台引擎版本还没启用上下文压缩，升级自带运行环境后就能用；现在不影响聊天，记忆照样单独保存')
-  }
-  try {
-    if (viaCommand) {
-      const r = await commands.execute(agent, '/compact', [], noSignal())
-      if (!r) throw new HttpError(503, '引擎现在不认 /compact 命令（更新引擎环境后再试）')
-      const kind = String(r.result?.kind || '')
-      if (kind === 'success') {
-        sendJson(res, 200, { ok: true, compacted: true, message: r.result?.text || '压缩好了：旧对话收成了摘要，长期记忆不会丢' })
-        return
-      }
-      throw new HttpError(409, r.result?.text || '现在没压成')
-    }
-    const result = await compaction.compactNow(agent, noSignal(), `xi-chat-${randomUUID()}`)
-    if (!result) {
-      sendJson(res, 200, { ok: true, compacted: false, message: '现在内容还不多，不用压缩' })
+  const body = await readJson(req, 8 * 1024)
+  if (typeof body.tokenMode === 'string') {
+    const c = ctxState(plugin)
+    c.tokenMode = normalizeTokenMode(body.tokenMode)
+    try { plugin.store.save() } catch { /* ignore */ }
+    if (body.compact === false) {
+      sendJson(res, 200, await contextStatusPayload(plugin, sessionId))
       return
     }
-    sendJson(res, 200, { ok: true, compacted: true, message: '压缩好了：旧对话收成了摘要，长期记忆不会丢' })
-  } catch (e) {
-    if (e instanceof HttpError) throw e
-    const msg = String(e?.message || '')
-    if (msg.toLowerCase().includes('busy')) throw new HttpError(409, '她这会儿正忙，等这一轮说完再压缩')
-    if (msg.includes('no safe') || msg.includes('not smaller')) throw new HttpError(400, '现在没有能压缩的旧内容')
-    throw new HttpError(503, '压缩没成：' + msg.slice(0, 120))
   }
+  const result = await runCompact(plugin, sessionId, { auto: false })
+  if (!result.ok) {
+    const status = result.errorKind === 'busy' || result.errorKind === 'rejected' ? 409
+      : result.errorKind === 'nothing' ? 400 : 503
+    throw new HttpError(status, result.message)
+  }
+  sendJson(res, 200, {
+    ok: true, compacted: result.compacted, message: result.message,
+    ...(await contextStatusPayload(plugin, sessionId)),
+  })
 }
 
 /* ------------------------------------------------------------------ goal */
@@ -2897,10 +3171,18 @@ async function handlePersonaSave(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
   const body = await readJson(req, 64 * 1024)
   const name = String(body.name || '').trim().slice(0, 30)
-  const text = String(body.text || '').trim()
-  if (!text) throw new HttpError(400, '人设内容不能是空的')
-  if (text.length > 20000) throw new HttpError(413, '人设太长了（最多 2 万字）')
-  plugin.store.state.personaOverride = { name: name || '角色', text, updatedAt: Date.now() }
+  // 静态/动态拆段：staticText=人设+称呼（逐字节稳定，吃前缀缓存），
+  // dynamicText=记忆+感知（order 最后）。旧客户端只发 text 时整段算静态。
+  const hasSplit = typeof body.staticText === 'string' || typeof body.dynamicText === 'string'
+  const staticText = hasSplit ? String(body.staticText || '').trim() : String(body.text || '').trim()
+  const dynamicText = hasSplit ? String(body.dynamicText || '').trim() : ''
+  const text = dynamicText ? `${staticText}\n${dynamicText}` : staticText
+  if (!staticText) throw new HttpError(400, '人设内容不能是空的')
+  if (staticText.length > 20000 || text.length > 20000) throw new HttpError(413, '人设太长了（最多 2 万字）')
+  if (dynamicText.length > 6000) throw new HttpError(413, '记忆/感知段太长了')
+  plugin.store.state.personaOverride = {
+    name: name || '角色', text, staticText, dynamicText, updatedAt: Date.now(),
+  }
   plugin.store.save()
   sendJson(res, 200, { ok: true, name: name || '角色' })
 }

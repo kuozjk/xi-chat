@@ -9,6 +9,39 @@
  * Content blocks: { type:'text', text } | { type:'image', attachment } | { type:'file', attachment } | ...
  */
 
+/**
+ * Normalize a provider usage object (field names vary by provider/engine).
+ * Returns {input, output, total?, cacheRead?, cacheWrite?} or null when the
+ * event carries no usable numbers — callers must say "unknown", not invent.
+ */
+export function normalizeUsage(raw) {
+  if (!raw || typeof raw !== 'object') return null
+  const num = (...keys) => {
+    for (const k of keys) {
+      const v = Number(raw[k])
+      if (Number.isFinite(v) && v >= 0) return Math.round(v)
+    }
+    return null
+  }
+  const input = num('inputTokens', 'promptTokens', 'input_tokens', 'prompt_tokens', 'input')
+  const output = num('outputTokens', 'completionTokens', 'output_tokens', 'completion_tokens', 'output')
+  if (input === null && output === null) return null
+  const out = { input: input ?? 0, output: output ?? 0 }
+  const total = num('totalTokens', 'total_tokens', 'total')
+  if (total !== null) out.total = total
+  const cacheRead = num('cacheReadTokens', 'cache_read_input_tokens', 'cachedTokens', 'cacheRead')
+  if (cacheRead !== null) out.cacheRead = cacheRead
+  const cacheWrite = num('cacheWriteTokens', 'cache_creation_input_tokens', 'cacheWrite')
+  if (cacheWrite !== null) out.cacheWrite = cacheWrite
+  return out
+}
+
+/** Real usage attached to an assistant/message event, or null. */
+export function usageFromEvent(event) {
+  if (!event || event.type !== 'assistant/message') return null
+  return normalizeUsage(event.data?.usage) || normalizeUsage(event.data?.message?.usage)
+}
+
 function extractText(content) {
   if (!Array.isArray(content)) return ''
   let out = ''
@@ -98,6 +131,8 @@ export function mapEvent(event, options = {}) {
       if (!id) return null
       const message = { id, role: 'assistant', text, time: Number(time) || Date.now() }
       if (atts.length) message.attachments = atts
+      const usage = usageFromEvent(event)
+      if (usage) message.usage = usage
       return { type: 'message', message }
     }
     case 'turn/start':

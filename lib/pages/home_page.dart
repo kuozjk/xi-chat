@@ -27,6 +27,7 @@ import 'memory_page.dart';
 import '../widgets/glass.dart';
 import '../widgets/key_banner.dart';
 import '../chat/chat_delete.dart';
+import '../chat/chat_extras.dart';
 import '../chat/session_cache.dart';
 import '../moments/moments_cache.dart';
 import '../our_days/our_days_cache.dart';
@@ -677,6 +678,20 @@ class _ChatsTabState extends State<_ChatsTab> {
               TideListTile(
                 leading: TideIconCircle(
                     size: 36,
+                    child: Icon(
+                        PinnedChats.isPinned(sid)
+                            ? Icons.push_pin_rounded
+                            : Icons.push_pin_outlined,
+                        size: 18,
+                        color: xi.primary)),
+                title: PinnedChats.isPinned(sid) ? '取消置顶' : '置顶聊天',
+                subtitle: '置顶的排在列表最前（只在本机）',
+                showChevron: false,
+                onTap: () => Navigator.pop(ctx, 'pin'),
+              ),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
                     child: Icon(Icons.delete_outline_rounded,
                         size: 18, color: xi.danger)),
                 title: '删除聊天',
@@ -692,6 +707,16 @@ class _ChatsTabState extends State<_ChatsTab> {
     if (!mounted || action == null) return;
     if (action == 'rename') _rename(sid, title);
     if (action == 'delete') _deleteChat(item);
+    if (action == 'pin') {
+      final ok = PinnedChats.toggle(sid);
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(ok
+                ? (PinnedChats.isPinned(sid) ? '置顶了' : '已取消置顶')
+                : '没存上，再试一次')));
+      }
+    }
   }
 
   Future<void> _deleteChat(Map<String, dynamic> item) async {
@@ -785,6 +810,11 @@ class _ChatsTabState extends State<_ChatsTab> {
                               fontWeight: FontWeight.w600,
                               color: xi.text)),
                     ),
+                    if (PinnedChats.isPinned(sid)) ...[
+                      const SizedBox(width: 4),
+                      Icon(Icons.push_pin_rounded,
+                          size: 13, color: xi.primary),
+                    ],
                     const SizedBox(width: 8),
                     Text(_time(item['updatedAt']),
                         style: TextStyle(fontSize: 11, color: xi.muted)),
@@ -817,7 +847,9 @@ class _ChatsTabState extends State<_ChatsTab> {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
     final q = _query.trim();
-    final visible = _items.where((it) => chatSearchMatches(it, q)).toList();
+    final visible = PinnedChats.sortPinnedFirst(
+        _items.where((it) => chatSearchMatches(it, q)).toList(),
+        PinnedChats.all());
     return GlassRoot(
         child: Scaffold(
       backgroundColor: Colors.transparent,

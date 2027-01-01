@@ -125,8 +125,10 @@ ModelErrorInfo classifyModelError(String raw) {
       has(['length', 'long', 'window', 'too many tokens'])) {
     return (
       title: '这段对话太长了',
-      detail: '模型一次看不下这么多内容。开个新对话，或删掉一些旧消息再发。',
-      action: '去换模型',
+      // 旧消息删不掉（会话日志只追加），别给假选项：引导立即压缩/新对话。
+      detail: '模型一次看不下这么多内容。先点「立即压缩」把旧对话收成摘要再发；'
+          '还不行就开个新对话。长期记忆单独保存，不会丢。',
+      action: '立即压缩',
     );
   }
   if (s.contains('content') &&
