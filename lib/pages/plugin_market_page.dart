@@ -38,6 +38,7 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
   String _category = '全部';
   String _query = '';
   final _searchCtl = TextEditingController();
+  final _staleRetry = StaleRetry();
 
   @override
   void initState() {
@@ -79,8 +80,13 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
     await Future.wait([_load(), _loadCatalog('')]);
   }
 
+  String? _catalogPending;
+
   Future<void> _loadCatalog(String query) async {
-    if (_catalogBusy) return;
+    if (_catalogBusy) {
+      _catalogPending = query; // 搜索中又提交：排队，不吞掉新词
+      return;
+    }
     setState(() => _catalogBusy = true);
     try {
       final items = await PluginCatalog.search(query);
@@ -94,6 +100,9 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
       if (mounted) setState(() => _catalogOk = false);
     } finally {
       if (mounted) setState(() => _catalogBusy = false);
+      final pending = _catalogPending;
+      _catalogPending = null;
+      if (pending != null && mounted) _loadCatalog(pending);
     }
   }
 
@@ -129,15 +138,17 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
     return _sorted(merged);
   }
 
-  void _saveCache() {
-    PluginsCache.load()
-        .then((c) => PluginsCache.save(plugins: _items, skills: c.skills));
+  void _saveCache(List<Map<String, dynamic>> enginePlugins) {
+    // 只存引擎报的插件：以前把合并了线上目录的 _items 整份存进缓存，
+    // 插件页离线时会把没装的目录项也算成自己的插件，计数全错
+    PluginsCache.load().then(
+        (c) => PluginsCache.save(plugins: enginePlugins, skills: c.skills));
   }
 
   Future<void> _load() async {
     if (_busy) return;
     setState(() => _busy = true);
-    await XiAutoLogin.ensure();
+    if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
     List<Map<String, dynamic>>? plugins;
     try {
       final j = await XiApi.I.plugins();
@@ -150,7 +161,14 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
       _stale = plugins == null;
       _busy = false;
     });
-    if (plugins != null) _saveCache();
+    if (plugins != null) _saveCache(_sorted(plugins));
+    if (_stale) {
+      if (_staleRetry.claim()) {
+        _load();
+      } else if (EngineStatus.I.isOffline) {
+        XiAutoLogin.ensure();
+      }
+    }
     try {
       final r = await XiApi.I.pluginRecovery();
       if (mounted) {
@@ -367,7 +385,7 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
     });
     try {
       await XiApi.I.pluginToggle(name, enabled);
-      _saveCache();
+      _saveCache(_items.where(_isInstalled).toList());
     } catch (e) {
       if (mounted) setState(() => p['enabled'] = before);
       _snack('没改成：${_err(e)}');

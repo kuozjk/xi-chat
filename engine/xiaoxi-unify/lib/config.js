@@ -12,6 +12,8 @@ const DEFAULTS = {
   cookieName: 'xiaoxi_auth',
   stateFile: '/root/.dsh/xiaoxi-unify/state.json',
   uploadDir: '/root/.dsh/xiaoxi-unify/uploads',
+  // 本体记忆插件（fish-memory）按工作区存 ws_*.json 的目录
+  memoryDir: '/root/.dsh/fish-memory',
   maxBodyBytes: 80 * 1024 * 1024,
   maxUploadBytes: 64 * 1024 * 1024,
   streamAssistant: true,
@@ -34,6 +36,7 @@ export function resolveConfig(raw = {}) {
   config.publicDir = resolve(String(config.publicDir))
   config.stateFile = resolve(String(config.stateFile))
   config.uploadDir = resolve(String(config.uploadDir))
+  config.memoryDir = resolve(String(config.memoryDir || DEFAULTS.memoryDir))
   config.sessionId = String(config.sessionId || '').trim()
   config.cwd = String(config.cwd || '').trim()
   config.cookieName = String(config.cookieName || 'xiaoxi_auth').trim() || 'xiaoxi_auth'

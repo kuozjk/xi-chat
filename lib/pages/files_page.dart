@@ -28,6 +28,9 @@ class _FilesPageState extends State<FilesPage> {
   bool _stale = true;
   bool _busy = false;
   bool _acting = false;
+  int _loadGen = 0; // 导航代次：旧目录结果不许写进新目录
+  bool _loadPending = false; // 加载中又导航/重试：排队补拉，不吞掉
+  final _staleRetry = StaleRetry();
 
   @override
   void initState() {
@@ -56,31 +59,52 @@ class _FilesPageState extends State<FilesPage> {
   }
 
   Future<void> _load() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    await XiAutoLogin.ensure();
+    if (_busy) {
+      // 以前直接 return：加载中进文件夹/返回就永远不拉新目录，
+      // 还拿旧目录的 stale=false 冒充新目录已确认。现在排队补拉。
+      _loadPending = true;
+      return;
+    }
+    _busy = true;
+    if (mounted) setState(() {});
+    final gen = ++_loadGen;
+    final path = _stack.last.path; // 捕获路径，结果只写回这个目录
     try {
-      final j = await XiApi.I.files(_stack.last.path);
-      if (!mounted) return;
+      if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
+      final j = await XiApi.I.files(path);
       final items = (j['items'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
       final sorted = _sorted(items);
-      _cache[_stack.last.path] = sorted;
+      _cache[path] = sorted;
       FilesCache.save(_cache);
-      setState(() {
-        _items = sorted;
-        _stale = false;
-      });
+      if (mounted && gen == _loadGen && path == _stack.last.path) {
+        setState(() {
+          _items = sorted;
+          _stale = false;
+        });
+      }
     } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _stale = true;
-        _items = _sorted(_cache[_stack.last.path] ?? const []);
-      });
+      if (mounted && gen == _loadGen && path == _stack.last.path) {
+        setState(() {
+          _stale = true;
+          _items = _sorted(_cache[path] ?? const []);
+        });
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _busy = false;
+      if (mounted) setState(() {});
+      if (_loadPending) {
+        _loadPending = false;
+        _load();
+      } else if (mounted && _stale && path == _stack.last.path) {
+        if (_staleRetry.claim()) {
+          _load();
+        } else if (EngineStatus.I.isOffline) {
+          XiAutoLogin.ensure();
+        }
+      }
     }
   }
 
@@ -108,7 +132,11 @@ class _FilesPageState extends State<FilesPage> {
     final path = (item['path'] ?? '').toString();
     if (type == 'dir') {
       _stack.add((path: path, name: (item['name'] ?? '').toString()));
-      setState(() => _items = _sorted(_cache[path] ?? const []));
+      // 新目录先显示本机记录并标 stale，拉到最新才清
+      setState(() {
+        _items = _sorted(_cache[path] ?? const []);
+        _stale = true;
+      });
       _load();
     } else {
       _open(path, (item['name'] ?? '').toString(), item['size']);
@@ -118,7 +146,10 @@ class _FilesPageState extends State<FilesPage> {
   void _up() {
     if (_stack.length <= 1) return;
     _stack.removeLast();
-    setState(() => _items = _sorted(_cache[_stack.last.path] ?? const []));
+    setState(() {
+      _items = _sorted(_cache[_stack.last.path] ?? const []);
+      _stale = true;
+    });
     _load();
   }
 

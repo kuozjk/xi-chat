@@ -47,8 +47,7 @@ class XiApiException implements Exception {
     if (e is XiApiException) return e;
     if (e is TimeoutException) {
       // 单个接口等太久 ≠ 引擎没连上（聊天可能正连着），文案只说这一步。
-      return const XiApiException(
-          XiErrorKind.timeout, '等太久了，这一步没回话，点重试再试一次');
+      return const XiApiException(XiErrorKind.timeout, '等太久了，这一步没回话，点重试再试一次');
     }
     if (e is SocketException) {
       return const XiApiException(XiErrorKind.notReady, '连不上引擎，它可能还在启动');
@@ -75,6 +74,12 @@ class XiApi {
   }
 
   static const Duration defaultTimeout = Duration(seconds: 15);
+
+  /// 轻量本机读接口（心情/当前模型/会话/语音配置这类引擎内存里
+  /// 就有答案的）：8 秒还没回就是引擎忙/卡，不陪它等满 15 秒，
+  /// 页面先显示本机缓存。重接口（模型目录/渠道/账号/插件/技能/
+  /// 任务/记忆/动态/文件）服务端要查服务或扫文件，仍用 15 秒。
+  static const Duration fastTimeout = Duration(seconds: 8);
   static const Duration longTimeout = Duration(seconds: 120);
 
   /// 最近一次失败的人话原因（登录/连接），界面可直接展示。
@@ -95,6 +100,7 @@ class XiApi {
     I._cookie = null;
     I._restored = false;
     I._restoreFuture = null;
+    I._invalidateGetCache();
     EngineStatus.I.reset();
   }
 
@@ -127,13 +133,19 @@ class XiApi {
   Future<bool> login(String pin) async {
     final startedAt = DateTime.now();
     try {
+      // 登录接口只验暗号、回 cookie，是全引擎最轻的请求：每段 6 秒
+      // 足够。以前每段 15 秒串行，引擎卡住时一次登录最坏等 33 秒，
+      // 自动登录再拿存下的暗号重试一次就是一分钟，页面全堵在门外。
       final req = await _http
           .postUrl(Uri.parse('$_base/api/login'))
-          .timeout(defaultTimeout);
+          .timeout(const Duration(seconds: 6));
       req.headers.contentType = ContentType.json;
       req.write(jsonEncode({'pin': pin.trim()}));
-      final res = await req.close().timeout(defaultTimeout);
-      await res.transform(utf8.decoder).join().timeout(defaultTimeout);
+      final res = await req.close().timeout(const Duration(seconds: 6));
+      await res
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 6));
       if (res.statusCode != 200) {
         lastError = XiApiException.fromStatus(res.statusCode, null).message;
         if (!EngineStatus.I.isConnected) {
@@ -150,11 +162,11 @@ class XiApi {
         return false;
       }
       _cookie = sc.first.split(';').first;
+      _invalidateGetCache();
       lastError = null;
       EngineStatus.I.reportConnected();
       try {
-        await XiPaths.writeVerified(
-            'xi_auth_${Uri.parse(_base).port}.json',
+        await XiPaths.writeVerified('xi_auth_${Uri.parse(_base).port}.json',
             jsonEncode({'pin': pin.trim(), 'cookie': _cookie}));
       } catch (_) {}
       return true;
@@ -215,6 +227,7 @@ class XiApi {
     I._cookie = null;
     I._restored = true;
     I._restoreFuture = null;
+    I._invalidateGetCache();
     EngineStatus.I.reset();
     try {
       await XiPaths.writeVerified('xi_base.txt', b);
@@ -257,8 +270,7 @@ class XiApi {
           // 说明这一步没成并给重试。很久没成功过才判离线。
           final lastOk = EngineStatus.I.lastSuccessAt;
           final recentlyOk = lastOk != null &&
-              DateTime.now().difference(lastOk) <
-                  const Duration(seconds: 90);
+              DateTime.now().difference(lastOk) < const Duration(seconds: 90);
           if (timeout <= const Duration(seconds: 20) && !recentlyOk) {
             EngineStatus.I
                 .reportOffline(err.message, requestStartedAt: startedAt);
@@ -288,8 +300,95 @@ class XiApi {
     }
   }
 
+  // ---- GET 去重 + 短缓存 ----
+  //
+  // 页面打开慢的一大块是重复拉同一接口：启动时三个 tab 同时建
+  // （IndexedStack），我的页拉记忆/当前模型，记忆页/设置页/模型页
+  // 又各拉一遍；聊天设置和关心日常都拉主动状态，返回还要再拉；
+  // 钥匙状态每次引擎连上都拉渠道，模型页紧接着再拉。以前请求层
+  // 不去重、不缓存，引擎（手机上的单线程 Node）被同一接口打好几遍，
+  // 每遍还要等服务端查定时服务/扫记忆文件/逐个解析模型。
+  //
+  // - 并发去重：同一接口同时被多页要，只真发一次，大家等同一份。
+  // - 3 秒短缓存：只给下面这些读接口。任何写请求（_post/cancel）、
+  //   登录、换引擎、收到新消息事件都整表失效，所以改完立刻重拉
+  //   拿到的还是新值；3 秒只是把「打开页面这一波重复拉」合并掉。
+  // - 动态不进短缓存（写动态时 3 秒轮询要看 busy 变没变），
+  //   只做并发去重。历史/导出/备份体积大，不去重不缓存。
+  // - 每位调用方拿深拷贝，互改返回值不串扰；失败不缓存。
+  static const Duration _getCacheTtl = Duration(seconds: 3);
+  static const Set<String> _cacheableGetPaths = {
+    '/api/proactive',
+    '/api/model',
+    '/api/models',
+    '/api/channels',
+    '/api/channels/auth/flows',
+    '/api/account',
+    '/api/memory',
+    '/api/mood',
+    '/api/permission',
+    '/api/session',
+    '/api/sessions',
+    '/api/tasks',
+    '/api/plugins',
+    '/api/skills',
+    '/api/plugins/recovery',
+    '/api/voice',
+    '/api/files',
+    '/api/approvals',
+    '/api/compact',
+    '/api/goal',
+    '/api/plan',
+    '/api/queue',
+    '/api/media-gen',
+  };
+  final Map<String, Future<Map<String, dynamic>>> _getInFlight = {};
+  final Map<String, ({DateTime at, Map<String, dynamic> value})> _getCache = {};
+  int _getCacheGen = 0;
+
+  void _invalidateGetCache() {
+    _getCacheGen++;
+    _getCache.clear();
+  }
+
+  static Map<String, dynamic> _copyJson(Map<String, dynamic> j) =>
+      Map<String, dynamic>.from(jsonDecode(jsonEncode(j)) as Map);
+
   Future<Map<String, dynamic>> _get(String path,
-      {Duration timeout = defaultTimeout}) {
+      {Duration timeout = defaultTimeout, bool force = false}) {
+    final basePath = path.split('?').first;
+    final dedup = basePath != '/api/history' &&
+        basePath != '/api/export' &&
+        basePath != '/api/backup';
+    if (!dedup) return _getRaw(path, timeout);
+    final key = '$_base|$path|${_cookie ?? ''}|${timeout.inSeconds}';
+    final cacheable = _cacheableGetPaths.contains(basePath);
+    // force = 用户显式点重试/刷新：绕过短缓存真拉一次（结果仍回填缓存），
+    // 否则刚拉到的空结果会在 3 秒内把刷新挡成假刷新。
+    if (cacheable && !force) {
+      final hit = _getCache[key];
+      if (hit != null && DateTime.now().difference(hit.at) < _getCacheTtl) {
+        return Future<Map<String, dynamic>>.value(_copyJson(hit.value));
+      }
+    }
+    final running = _getInFlight[key];
+    if (running != null) return running.then(_copyJson);
+    final gen = _getCacheGen;
+    late final Future<Map<String, dynamic>> f;
+    f = _getRaw(path, timeout).then((j) {
+      // 请求飞行途中发生过写操作：这份可能是写前旧值，不进缓存。
+      if (cacheable && gen == _getCacheGen) {
+        _getCache[key] = (at: DateTime.now(), value: _copyJson(j));
+      }
+      return j;
+    }).whenComplete(() {
+      if (identical(_getInFlight[key], f)) _getInFlight.remove(key);
+    });
+    _getInFlight[key] = f;
+    return f.then(_copyJson);
+  }
+
+  Future<Map<String, dynamic>> _getRaw(String path, Duration timeout) {
     return _guard(() async {
       final req = await _http.getUrl(Uri.parse('$_base$path'));
       if (_cookie != null) req.headers.set('cookie', _cookie!);
@@ -368,6 +467,7 @@ class XiApi {
   }
 
   Future<void> cancel() async {
+    _invalidateGetCache();
     await _guard(() async {
       final req = await _http.postUrl(Uri.parse('$_base/api/cancel'));
       req.headers.contentType = ContentType.json;
@@ -382,6 +482,9 @@ class XiApi {
 
   Future<Map<String, dynamic>> _post(String path, Map<String, dynamic> body,
       {Duration timeout = defaultTimeout}) {
+    // 写请求可能改变任何读接口的结果（开关/模型/渠道/记忆/动态…），
+    // 短缓存整表失效；失败/超时也可能已在引擎落盘，同样失效。
+    _invalidateGetCache();
     return _guard(() async {
       final req = await _http.postUrl(Uri.parse('$_base$path'));
       req.headers.contentType = ContentType.json;
@@ -444,11 +547,13 @@ class XiApi {
         timeout: longTimeout);
   }
 
-  Future<Map<String, dynamic>> compactStatus() => _get('/api/compact');
+  Future<Map<String, dynamic>> compactStatus() =>
+      _get('/api/compact', timeout: fastTimeout);
   Future<Map<String, dynamic>> compact() =>
       _post('/api/compact', {}, timeout: longTimeout);
 
-  Future<Map<String, dynamic>> goalGet() => _get('/api/goal');
+  Future<Map<String, dynamic>> goalGet() =>
+      _get('/api/goal', timeout: fastTimeout);
   Future<Map<String, dynamic>> goalAction(Map<String, dynamic> body) =>
       _post('/api/goal', body);
 
@@ -457,14 +562,16 @@ class XiApi {
   Future<Map<String, dynamic>> restoreAll(Map<String, dynamic> data) =>
       _post('/api/restore', data, timeout: longTimeout);
 
-  Future<Map<String, dynamic>> voice() => _get('/api/voice');
+  Future<Map<String, dynamic>> voice() =>
+      _get('/api/voice', timeout: fastTimeout);
   Future<Map<String, dynamic>> voiceSave(Map<String, dynamic> body) =>
       _post('/api/voice/save', body);
   Future<Map<String, dynamic>> voiceTest(Map<String, dynamic> body) =>
       _post('/api/voice/test', body, timeout: longTimeout);
 
   // 生图 / 生视频：引擎适配各家协议，钥匙只存引擎凭据
-  Future<Map<String, dynamic>> mediaGen() => _get('/api/media-gen');
+  Future<Map<String, dynamic>> mediaGen() =>
+      _get('/api/media-gen', timeout: fastTimeout);
   Future<Map<String, dynamic>> mediaGenSave(Map<String, dynamic> body) =>
       _post('/api/media-gen/save', body);
   Future<Map<String, dynamic>> mediaGenDelete(String kind) =>
@@ -476,7 +583,8 @@ class XiApi {
 
   Future<Map<String, dynamic>> models() => _get('/api/models');
 
-  Future<Map<String, dynamic>> currentModel() => _get('/api/model');
+  Future<Map<String, dynamic>> currentModel() =>
+      _get('/api/model', timeout: fastTimeout);
 
   Future<void> setModel(String provider, String model,
       {String? reasoningEffort}) async {
@@ -510,7 +618,7 @@ class XiApi {
           timeout: const Duration(seconds: 180));
 
   Future<Map<String, dynamic>> pluginRecovery() =>
-      _get('/api/plugins/recovery');
+      _get('/api/plugins/recovery', timeout: fastTimeout);
 
   Future<void> pluginRollback() =>
       _post('/api/plugins/rollback', {}, timeout: const Duration(seconds: 120));
@@ -539,9 +647,8 @@ class XiApi {
   Future<Map<String, dynamic>> proactive() =>
       _get('/api/proactive', timeout: const Duration(seconds: 10));
 
-  Future<Map<String, dynamic>> setProactive(bool on) => _post(
-      '/api/proactive', {'on': on},
-      timeout: const Duration(seconds: 25));
+  Future<Map<String, dynamic>> setProactive(bool on) =>
+      _post('/api/proactive', {'on': on}, timeout: const Duration(seconds: 25));
 
   Future<Map<String, dynamic>> setProactiveCfg(Map<String, dynamic> body) =>
       _post('/api/proactive', body, timeout: const Duration(seconds: 25));
@@ -603,7 +710,8 @@ class XiApi {
     }(), const Duration(seconds: 60));
   }
 
-  Future<Map<String, dynamic>> approvals() => _get('/api/approvals');
+  Future<Map<String, dynamic>> approvals() =>
+      _get('/api/approvals', timeout: fastTimeout);
 
   Future<Map<String, dynamic>> answerApproval(String id, String decision) =>
       _post('/api/approval', {'id': id, 'decision': decision});
@@ -635,10 +743,12 @@ class XiApi {
   Future<List<int>> fileBytes(String path) =>
       _getBytes('/api/raw?path=${Uri.encodeQueryComponent(path)}');
 
-  Future<Map<String, dynamic>> mood() => _get('/api/mood');
+  Future<Map<String, dynamic>> mood() =>
+      _get('/api/mood', timeout: fastTimeout);
   Future<Map<String, dynamic>> channels() => _get('/api/channels');
 
-  Future<Map<String, dynamic>> queue() => _get('/api/queue');
+  Future<Map<String, dynamic>> queue() =>
+      _get('/api/queue', timeout: fastTimeout);
   Future<Map<String, dynamic>> queueAction(String itemId, String action) =>
       _post('/api/queue/action', {'itemId': itemId, 'action': action});
   Future<Map<String, dynamic>> channelModels(
@@ -667,9 +777,10 @@ class XiApi {
   Future<Map<String, dynamic>> channelDefault(Map<String, dynamic> body) =>
       _post('/api/channels/default', body);
   Future<Map<String, dynamic>> channelAuthFlows() =>
-      _get('/api/channels/auth/flows');
+      _get('/api/channels/auth/flows', timeout: fastTimeout);
   Future<Map<String, dynamic>> channelAuthState(String key) =>
-      _get('/api/channels/auth/state?key=${Uri.encodeQueryComponent(key)}');
+      _get('/api/channels/auth/state?key=${Uri.encodeQueryComponent(key)}',
+          timeout: fastTimeout);
   Future<Map<String, dynamic>> channelAuthStart(String key, String method) =>
       _post('/api/channels/auth/start', {'key': key, 'method': method});
   Future<Map<String, dynamic>> channelAuthAnswer(String key, String text) =>
@@ -692,12 +803,14 @@ class XiApi {
 
   Future<Map<String, dynamic>> pat() => _post('/api/pat', {});
 
-  Future<Map<String, dynamic>> plan() => _get('/api/plan');
+  Future<Map<String, dynamic>> plan() =>
+      _get('/api/plan', timeout: fastTimeout);
 
   Future<Map<String, dynamic>> setPlan(bool active) =>
       _post('/api/plan', {'active': active});
 
-  Future<Map<String, dynamic>> memory() => _get('/api/memory');
+  Future<Map<String, dynamic>> memory({bool force = false}) =>
+      _get('/api/memory', force: force);
 
   Future<Map<String, dynamic>> memoryDelete(String id) =>
       _post('/api/memory/delete', {'id': id});
@@ -767,11 +880,12 @@ class XiApi {
 
   Future<Map<String, dynamic>> permission() => _get('/api/permission');
 
-  Future<Map<String, dynamic>> setPermission(String preset) => _post(
-      '/api/permission', {'preset': preset},
-      timeout: const Duration(seconds: 25));
+  Future<Map<String, dynamic>> setPermission(String preset) =>
+      _post('/api/permission', {'preset': preset},
+          timeout: const Duration(seconds: 25));
 
-  Future<Map<String, dynamic>> sessionInfo() => _get('/api/session');
+  Future<Map<String, dynamic>> sessionInfo() =>
+      _get('/api/session', timeout: fastTimeout);
 
   Future<Map<String, dynamic>> sessionsRaw({String characterId = ''}) =>
       _get(characterId.isEmpty
@@ -796,6 +910,16 @@ class XiApi {
     await _post(
         '/api/session/rename', {'sessionId': sessionId, 'title': title});
   }
+
+  /// 删聊天（引擎侧）：幂等，重复删同一个也算成功，离线补删靠它。
+  /// 引擎确认落盘才回 200；旧引擎没有这个接口会回 404，
+  /// 调用方据此把删除留在待删队列里，不假报删完。
+  Future<Map<String, dynamic>> deleteSession(String sessionId,
+          {String characterId = ''}) =>
+      _post('/api/session/delete', {
+        'sessionId': sessionId,
+        if (characterId.isNotEmpty) 'characterId': characterId,
+      });
 
   /// SSE 事件流，自动重连（指数退避，上限 30 秒；连接阶段有超时）。
   Stream<Map<String, dynamic>> events() async* {
@@ -827,7 +951,15 @@ class XiApi {
           if (data.isEmpty) continue;
           try {
             final j = jsonDecode(data);
-            if (j is Map) yield Map<String, dynamic>.from(j);
+            if (j is Map) {
+              // 引擎主动推了新消息/标题/审批：记忆、心情、会话等
+              // 读缓存可能已变，失效后下一次打开拉最新，不等过期。
+              // 流式 update/status 不算，免得生成中把缓存反复打没。
+              if (const {'message', 'title', 'approval'}.contains(j['type'])) {
+                _invalidateGetCache();
+              }
+              yield Map<String, dynamic>.from(j);
+            }
           } catch (_) {}
         }
         EngineStatus.I.reportOffline('事件流断了，正在重连', requestStartedAt: startedAt);

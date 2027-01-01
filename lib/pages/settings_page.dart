@@ -44,6 +44,10 @@ class _SettingsPageState extends State<SettingsPage>
   String _engineState = '';
   String _modelLabel = '确认中';
   String _permLabel = '确认中';
+  bool _modelKnown = false;
+  bool _permKnown = false;
+  int _trailingGen = 0;
+  final _staleRetry = StaleRetry();
   Timer? _enginePoll;
   bool? _batteryFree;
   late Future<CloudSyncConfig> _cloudCfg = CloudSyncStore.load();
@@ -64,8 +68,9 @@ class _SettingsPageState extends State<SettingsPage>
   void _onEngineStatus() {
     if (!mounted) return;
     setState(() {});
-    // 刚连上而模型/权限还是未知：补拉，不停在离线旧态。
-    if (EngineStatus.I.isConnected && _modelLabel.isEmpty) {
+    // 刚连上而模型/权限还是未知：补拉。以前判 _modelLabel.isEmpty，
+    // 但它永远是「确认中/还没确认」非空，重连后永远不补拉。
+    if (EngineStatus.I.isConnected && (!_modelKnown || !_permKnown)) {
       _loadTrailing();
     }
   }
@@ -79,45 +84,81 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   Future<void> _loadTrailing() async {
-    try {
-      await XiAutoLogin.ensure();
-    } catch (_) {}
-    try {
-      final j = await XiApi.I.currentModel();
-      final sel = j['selected'];
-      if (mounted) {
-        if (sel is Map) {
-          final model = (sel['model'] ?? sel['modelId'] ?? '').toString();
-          final provider =
-              (sel['provider'] ?? sel['providerId'] ?? '').toString();
-          final label = model.isEmpty
-              ? '还没选'
-              : modelDisplayName(model, providerId: provider);
-          setState(() => _modelLabel =
-              label.length > 20 ? '${label.substring(0, 20)}…' : label);
-        } else {
-          setState(() => _modelLabel = '还没选');
-        }
-      }
-    } catch (_) {
-      if (mounted) setState(() => _modelLabel = '还没确认');
+    final gen = ++_trailingGen;
+    // 已连上直拉（模型/权限并行，不再串行等 ensure+两请求）；
+    // 没连上先走登录恢复。
+    if (!EngineStatus.I.isConnected) {
+      try {
+        await XiAutoLogin.ensure();
+      } catch (_) {}
     }
-    try {
-      final j = await XiApi.I.permission();
-      final p = (j['current'] ?? '').toString();
-      String label = '';
-      if (p.contains('read')) {
-        label = '只看看';
-      } else if (p.contains('workspace')) {
-        label = '先问我再动';
-      } else if (p.contains('danger')) {
-        label = '放手干';
-      }
-      if (mounted) {
-        setState(() => _permLabel = label.isEmpty ? '还没确认' : label);
-      }
-    } catch (_) {
-      if (mounted) setState(() => _permLabel = '还没确认');
+    await Future.wait([
+      () async {
+        try {
+          final j = await XiApi.I.currentModel();
+          final sel = j['selected'];
+          if (!mounted || gen != _trailingGen) return;
+          if (sel is Map) {
+            final model = (sel['model'] ?? sel['modelId'] ?? '').toString();
+            final provider =
+                (sel['provider'] ?? sel['providerId'] ?? '').toString();
+            final label = model.isEmpty
+                ? '还没选'
+                : modelDisplayName(model, providerId: provider);
+            setState(() {
+              _modelLabel =
+                  label.length > 20 ? '${label.substring(0, 20)}…' : label;
+              _modelKnown = true;
+            });
+          } else {
+            setState(() {
+              _modelLabel = '还没选';
+              _modelKnown = true;
+            });
+          }
+        } catch (_) {
+          if (mounted && gen == _trailingGen) {
+            setState(() {
+              _modelLabel = '还没确认';
+              _modelKnown = false;
+            });
+          }
+        }
+      }(),
+      () async {
+        try {
+          final j = await XiApi.I.permission();
+          final p = (j['current'] ?? '').toString();
+          String label = '';
+          if (p.contains('read')) {
+            label = '只看看';
+          } else if (p.contains('workspace')) {
+            label = '先问我再动';
+          } else if (p.contains('danger')) {
+            label = '放手干';
+          }
+          if (mounted && gen == _trailingGen) {
+            setState(() {
+              _permLabel = label.isEmpty ? '还没确认' : label;
+              _permKnown = label.isNotEmpty;
+            });
+          }
+        } catch (_) {
+          if (mounted && gen == _trailingGen) {
+            setState(() {
+              _permLabel = '还没确认';
+              _permKnown = false;
+            });
+          }
+        }
+      }(),
+    ]);
+    // 在途失败而引擎已连上：本代自动重试一次
+    if (mounted &&
+        gen == _trailingGen &&
+        (!_modelKnown || !_permKnown) &&
+        _staleRetry.claim()) {
+      _loadTrailing();
     }
   }
 
@@ -552,7 +593,11 @@ class _SettingsPageState extends State<SettingsPage>
                                 builder: (_) => const CloudSyncPage()))
                             .then((_) => setState(
                                 () => _cloudCfg = CloudSyncStore.load())),
-                        trailing: snap.data?.enabled == true ? '手动同步' : '未开启'),
+                        trailing: !snap.hasData
+                            ? '确认中'
+                            : snap.data?.enabled == true
+                                ? '手动同步'
+                                : '未开启'),
                   ),
                 ],
               ),

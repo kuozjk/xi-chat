@@ -26,6 +26,7 @@ import 'persona_page.dart';
 import 'memory_page.dart';
 import '../widgets/glass.dart';
 import '../widgets/key_banner.dart';
+import '../chat/chat_delete.dart';
 import '../chat/session_cache.dart';
 import '../moments/moments_cache.dart';
 import '../our_days/our_days_cache.dart';
@@ -71,6 +72,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // 新消息提醒开着才要通知权限；欢迎页/通知页关了就不弹权限框
     if (AppPrefs.I.notifyNew) XiNotify.request();
+    // 未读按聊天落盘，启动先读回来，行红点和底栏总数都靠它。
+    XiNotify.loadUnread();
     _listenEvents();
     AppPrefs.I.addListener(_onPrefs);
     _checkOpenChat();
@@ -157,7 +160,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (m['live'] == true) return;
     final text = (m['text'] ?? '').toString().trim();
     if (text.isEmpty) return;
-    if (XiNotify.chatOpen) return;
+    // 未读记到它所属的聊天头上；正打开看的就是这个聊天时 markUnread
+    // 自己会跳过。通知开关/勿扰只管弹不弹提醒，不影响未读数。
+    final chatId =
+        unreadChatIdForEvent(ev, CharacterStore.I.profile.activeSessionId);
+    // 已删聊天迟到的消息：不计未读、不弹提醒，删掉的不能冒回来。
+    if (SessionCache.isDeleted(chatId)) return;
+    XiNotify.markUnread(chatId, messageId: (m['id'] ?? '').toString());
+    // 正在看这个聊天（或聊天页刚打开、会话还没解析出来）就不弹提醒。
+    if (XiNotify.chatOpen &&
+        (XiNotify.openChatId.isEmpty || XiNotify.openChatId == chatId)) {
+      return;
+    }
     final preview = text.length > 80 ? '${text.substring(0, 80)}…' : text;
     XiNotify.show(CharacterStore.I.profile.name, preview);
     if (AppPrefs.I.notifyNew && !AppPrefs.I.inDnd) {
@@ -242,6 +256,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 }
 
+/// 未读红点（带数字）：聊天行显示该聊天的未读，底栏显示总未读。
+/// 0 条不占地方。
+class UnreadBadge extends StatelessWidget {
+  final int count;
+  const UnreadBadge({super.key, required this.count});
+
+  @override
+  Widget build(BuildContext context) {
+    if (count <= 0) return const SizedBox.shrink();
+    return Semantics(
+      label: '$count 条未读',
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 16),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        decoration: BoxDecoration(
+          color: context.xi.danger,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Text(count > 99 ? '99+' : '$count',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                fontSize: 10,
+                height: 1.1,
+                color: Colors.white,
+                fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+}
+
 class _TideNavBar extends StatelessWidget {
   final int index;
   final ValueChanged<int> onChanged;
@@ -299,25 +343,7 @@ class _TideNavBar extends StatelessWidget {
                                           : Positioned(
                                               right: -6,
                                               top: -3,
-                                              child: Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 4,
-                                                        vertical: 1),
-                                                decoration: BoxDecoration(
-                                                  color: xi.danger,
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
-                                                ),
-                                                child: Text(
-                                                    n > 99 ? '99+' : '$n',
-                                                    style: const TextStyle(
-                                                        fontSize: 10,
-                                                        height: 1.1,
-                                                        color: Colors.white,
-                                                        fontWeight:
-                                                            FontWeight.w600)),
-                                              ),
+                                              child: UnreadBadge(count: n),
                                             ),
                                     ),
                                 ],
@@ -427,11 +453,27 @@ class _ChatsTabState extends State<_ChatsTab> {
     super.initState();
     CharacterStore.I.addListener(_onCharacterChanged);
     EngineStatus.I.addListener(_onEngineStatus);
+    SessionCache.deletedIds.addListener(_onDeletedChanged);
     _load();
   }
 
   void _onCharacterChanged() {
     if (mounted) _load();
+  }
+
+  /// 聊天被删（本页/聊天内/补删都算）：列表立刻拿掉，绑定指向已删的
+  /// 一并清掉，不等下一次刷新。
+  void _onDeletedChanged() {
+    if (!mounted) return;
+    final deleted = SessionCache.deletedIds.value;
+    setState(() {
+      _items = _items
+          .where((e) => !deleted.contains((e['sessionId'] ?? '').toString()))
+          .toList();
+      if (deleted.contains(_bound)) {
+        _bound = CharacterStore.I.profile.activeSessionId;
+      }
+    });
   }
 
   void _onEngineStatus() {
@@ -445,6 +487,7 @@ class _ChatsTabState extends State<_ChatsTab> {
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
     EngineStatus.I.removeListener(_onEngineStatus);
+    SessionCache.deletedIds.removeListener(_onDeletedChanged);
     _retry?.cancel();
     _searchCtl.dispose();
     super.dispose();
@@ -482,12 +525,16 @@ class _ChatsTabState extends State<_ChatsTab> {
     } catch (_) {}
     if (!mounted) return;
     try {
+      // 离线删掉的聊天连上先补删引擎那份，再拉列表，不复活。
+      await ChatDelete.flushPending();
+      if (!mounted) return;
       final j =
           await XiApi.I.sessionsRaw(characterId: CharacterStore.I.profile.id);
       if (!mounted) return;
       final items = (j['items'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
+          .where((e) => !SessionCache.isDeleted(e['sessionId'].toString()))
           .toList();
       // 会话隔离：旧会话首次归给当前角色，之后只显示当前角色的会话
       await CharacterStore.I.claimLegacySessions(
@@ -498,11 +545,14 @@ class _ChatsTabState extends State<_ChatsTab> {
       if (!mounted) return;
       await SessionCache.save(CharacterStore.I.profile.id, mine);
       if (!mounted) return;
+      final bound = (j['bound'] ?? '').toString();
       setState(() {
         _stale = false;
         _loading = false;
         _items = mine;
-        _bound = (j['bound'] ?? '').toString();
+        _bound = SessionCache.isDeleted(bound)
+            ? CharacterStore.I.profile.activeSessionId
+            : bound;
       });
     } catch (_) {
       if (mounted) {
@@ -516,6 +566,12 @@ class _ChatsTabState extends State<_ChatsTab> {
   }
 
   Future<void> _open(String? sessionId) async {
+    if (sessionId != null && SessionCache.isDeleted(sessionId)) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('这个聊天已删除')));
+      _load();
+      return;
+    }
     if (sessionId != null) {
       await CharacterStore.I.registerSession(sessionId);
       try {
@@ -567,15 +623,103 @@ class _ChatsTabState extends State<_ChatsTab> {
       ),
     );
     if (next == null || next.isEmpty || next == title) return;
+    if (SessionCache.isDeleted(sessionId)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('这个聊天已删除，改不了名')));
+      }
+      _load();
+      return;
+    }
     try {
       await XiApi.I.renameSession(sessionId, next);
       _load();
-    } catch (_) {
+    } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('改名没成')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content:
+                Text('改名没成：${e is XiApiException ? e.message : '引擎没回话'}')));
       }
     }
+  }
+
+  /// 聊天行菜单（长按或点 …）：改名字、删除聊天都在这里。
+  Future<void> _chatMenu(Map<String, dynamic> item) async {
+    final xi = context.xi;
+    final sid = item['sessionId'].toString();
+    final title = (item['title'] ?? '').toString();
+    final action = await showGlassSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title.trim().isEmpty ? '新聊天' : title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: xi.text)),
+              const SizedBox(height: 10),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
+                    child:
+                        Icon(Icons.edit_outlined, size: 18, color: xi.primary)),
+                title: '改名字',
+                showChevron: false,
+                onTap: () => Navigator.pop(ctx, 'rename'),
+              ),
+              TideListTile(
+                leading: TideIconCircle(
+                    size: 36,
+                    child: Icon(Icons.delete_outline_rounded,
+                        size: 18, color: xi.danger)),
+                title: '删除聊天',
+                subtitle: '只删这个聊天的记录，角色和记忆不删',
+                showChevron: false,
+                onTap: () => Navigator.pop(ctx, 'delete'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'rename') _rename(sid, title);
+    if (action == 'delete') _deleteChat(item);
+  }
+
+  Future<void> _deleteChat(Map<String, dynamic> item) async {
+    final sid = item['sessionId'].toString();
+    if (!await ChatDelete.confirm(context,
+        title: (item['title'] ?? '').toString())) {
+      return;
+    }
+    if (!mounted) return;
+    final result = await ChatDelete.delete(
+      characterId: CharacterStore.I.profile.id,
+      sessionId: sid,
+      orderedSessionIds: _items.map((e) => e['sessionId'].toString()).toList(),
+    );
+    if (!mounted) return;
+    if (result.localOk) {
+      setState(() {
+        _items = _items.where((e) => e['sessionId'].toString() != sid).toList();
+        if (_bound == sid) {
+          _bound = result.fallbackSessionId.isNotEmpty
+              ? result.fallbackSessionId
+              : CharacterStore.I.profile.activeSessionId;
+        }
+      });
+    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(result.message)));
+    if (result.localOk) _load();
   }
 
   String _time(dynamic v) {
@@ -602,9 +746,29 @@ class _ChatsTabState extends State<_ChatsTab> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       onTap: () => _open(sid),
+      onLongPress: () => _chatMenu(item),
       child: Row(
         children: [
-          CharacterAvatar(character: ch, size: 40),
+          // 头像右上角是这个聊天自己的未读数，点进看完就清零。
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              CharacterAvatar(character: ch, size: 40),
+              ValueListenableBuilder<Map<String, int>>(
+                valueListenable: XiNotify.unreadByChat,
+                builder: (_, map, __) {
+                  final n = map[sid] ?? 0;
+                  return n <= 0
+                      ? const SizedBox.shrink()
+                      : Positioned(
+                          right: -4,
+                          top: -4,
+                          child: UnreadBadge(count: n),
+                        );
+                },
+              ),
+            ],
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -639,9 +803,8 @@ class _ChatsTabState extends State<_ChatsTab> {
             ),
           ),
           IconButton(
-            tooltip: '改名字',
-            onPressed: () => _rename(
-                item['sessionId'].toString(), (item['title'] ?? '').toString()),
+            tooltip: '聊天菜单：改名字、删除聊天',
+            onPressed: () => _chatMenu(item),
             icon: Icon(Icons.more_horiz, size: 20, color: xi.muted),
           ),
         ],

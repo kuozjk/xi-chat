@@ -26,6 +26,7 @@ class _VoicePageState extends State<VoicePage> {
   bool get _offline => EngineStatus.I.isOffline;
   bool _stale = true;
   bool _fetching = false;
+  final _staleRetry = StaleRetry();
 
   @override
   void initState() {
@@ -56,14 +57,23 @@ class _VoicePageState extends State<VoicePage> {
       await _loadInner();
     } finally {
       _fetching = false;
+      if (mounted && _stale) {
+        if (_staleRetry.claim()) {
+          _load();
+        } else if (EngineStatus.I.isOffline) {
+          XiAutoLogin.ensure();
+        }
+      }
     }
   }
 
   Future<void> _loadInner() async {
     if (mounted) setState(() => _loading = true);
-    try {
-      await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
-    } catch (_) {}
+    if (!EngineStatus.I.isConnected) {
+      try {
+        await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    }
     if (!mounted) return;
     try {
       final j = await XiApi.I.voice();
@@ -100,11 +110,19 @@ class _VoicePageState extends State<VoicePage> {
       }
     }
     final ch = CharacterStore.I.profile;
+    final oldMode = AppPrefs.I.ttsMode;
+    final oldVoiceId = ch.voiceId;
+    final oldSaved = ch.savedCustomVoice;
     if (isCustomVoiceId(ch.voiceId)) ch.savedCustomVoice = ch.voiceId;
     final prefsOk = await AppPrefs.I.setTtsMode(mode);
     ch.voiceId = mode;
     final charOk = await CharacterStore.I.persistOnly();
     if (!prefsOk || !charOk) {
+      // 回滚两处：以前 prefs 已切走还说「声音还是原来的」，状态对不上
+      await AppPrefs.I.setTtsMode(oldMode);
+      ch.voiceId = oldVoiceId;
+      ch.savedCustomVoice = oldSaved;
+      await CharacterStore.I.persistOnly();
       _snack('没存上，声音还是原来的，再试一次');
       return;
     }
@@ -259,9 +277,12 @@ class _VoicePageState extends State<VoicePage> {
               'speed': AppPrefs.I.ttsSpeed,
             });
             if (kind == 'tts') {
-              await AppPrefs.I.setTtsMode(svcType);
-              // 同步到当前角色：音色名存角色身上，切走再切回/重启都还是它
+              final oldMode = AppPrefs.I.ttsMode;
               final ch = CharacterStore.I.profile;
+              final oldVoiceId = ch.voiceId;
+              final oldSaved = ch.savedCustomVoice;
+              final prefsOk = await AppPrefs.I.setTtsMode(svcType);
+              // 同步到当前角色：音色名存角色身上，切走再切回/重启都还是它
               ch.voiceId = svcType == 'breeze'
                   ? 'breeze'
                   : (voiceCtl.text.trim().isNotEmpty
@@ -270,12 +291,20 @@ class _VoicePageState extends State<VoicePage> {
               if (isCustomVoiceId(ch.voiceId)) {
                 ch.savedCustomVoice = ch.voiceId;
               }
-              if (!await CharacterStore.I.persistOnly()) {
-                fail('没存上，读回来对不上，再试一次');
+              if (!prefsOk || !await CharacterStore.I.persistOnly()) {
+                // 本机两处回滚；引擎那份配置已存，如实说明不混报
+                await AppPrefs.I.setTtsMode(oldMode);
+                ch.voiceId = oldVoiceId;
+                ch.savedCustomVoice = oldSaved;
+                await CharacterStore.I.persistOnly();
+                fail('引擎那份存上了，但本机没切过去，声音还是原来的，再试一次');
                 return;
               }
             } else {
-              await AppPrefs.I.setAsrMode(provider);
+              if (!await AppPrefs.I.setAsrMode(provider)) {
+                fail('引擎那份存上了，但本机没切过去，再试一次');
+                return;
+              }
             }
             await _load();
             // 回读验落盘：地址/服务/钥匙状态对上了才报存好

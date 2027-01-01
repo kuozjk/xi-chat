@@ -8,6 +8,7 @@ import '../audio/xi_audio.dart';
 import '../character/character.dart';
 import '../life/sense_context.dart';
 import '../life/sensitive_apps.dart';
+import '../life/proactive_cache.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -35,6 +36,10 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   bool _proactiveChecked = false;
   bool _proactiveLoadFailed = false;
   bool _proactiveBusy = false;
+  // 显示的是本机缓存、还没和引擎对齐（进门即时显示，后台刷新）
+  bool _proactiveStale = true;
+  int _proactiveGen = 0; // 旧刷新结果不覆盖刚保存的新设置
+  final _staleRetry = StaleRetry();
 
   bool? _a11yOn;
 
@@ -52,14 +57,17 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     _loadReminders();
     _loadUsage();
     _loadNotif();
-    _loadProactive();
+    _initProactive();
     _loadA11y();
   }
 
   void _onEngineStatus() {
     if (!mounted) return;
     setState(() {});
-    if (EngineStatus.I.isConnected && _proactive == null) _loadProactive();
+    if (EngineStatus.I.isConnected &&
+        (_proactive == null || _proactiveStale)) {
+      _loadProactive();
+    }
   }
 
   @override
@@ -294,11 +302,29 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
 
   // ---------- 主动关心 ----------
 
+  /// 进门即时显示：先上本机上次确认的配置，后台再和引擎对齐。
+  /// 以前要等 ensure（登录+人设/模型同步）再等 proactive 请求，
+  /// 两段串行，点开「主动找你」长时间不知道开没开。
+  Future<void> _initProactive() async {
+    final cached = await ProactiveCache.load();
+    if (mounted && cached != null && _proactive == null) {
+      setState(() {
+        _proactive = cached;
+        _proactiveChecked = true;
+        _proactiveStale = true;
+      });
+    }
+    await _loadProactive();
+  }
+
   Future<void> _loadProactive() async {
+    final gen = ++_proactiveGen;
     Map<String, dynamic>? cfg;
     var failed = false;
     try {
-      await XiAutoLogin.ensure();
+      // 已连上就直接拉，不再串行等 ensure 的人设/模型同步；
+      // 没连上才走 ensure 登录恢复。
+      if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
       final j = await XiApi.I.proactive();
       final p = j['proactive'];
       cfg = p is Map ? Map<String, dynamic>.from(p) : null;
@@ -306,13 +332,20 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     } catch (_) {
       failed = true;
     }
-    if (!mounted) return;
+    if (!mounted || gen != _proactiveGen) return;
     setState(() {
-      // 拉不到不假装关着：保留未知状态，界面给重试
+      // 拉不到不假装关着：没缓存保留未知给重试；有缓存保留旧值但标 stale
       if (cfg != null) _proactive = cfg;
       _proactiveChecked = true;
+      _proactiveStale = failed;
       _proactiveLoadFailed = failed && _proactive == null;
     });
+    if (cfg != null) ProactiveCache.save(cfg);
+    // 在途失败而引擎已连上：本代自动重试一次，不等用户点
+    if (failed && _staleRetry.claim()) {
+      _loadProactive();
+      return;
+    }
     // 设备时区变了（出国/改系统时区）就同步给引擎，任务按新时区重建
     final tz = await XiAudio.deviceTimeZone();
     if (tz.isNotEmpty && cfg != null && cfg['timeZone'] != tz && mounted) {
@@ -344,10 +377,15 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
           if (!same) mismatch = true;
         }
       }
+      _proactiveGen++; // 在途旧刷新回来不许覆盖刚保存的设置
       setState(() {
         if (p is Map) _proactive = Map<String, dynamic>.from(p);
         _proactiveLoadFailed = false;
+        _proactiveStale = p is! Map;
       });
+      if (p is Map) {
+        ProactiveCache.save(Map<String, dynamic>.from(p));
+      }
       if (mismatch) {
         _snack('还没确认改好，显示的是引擎读回的设置，再点一次试试');
         _loadProactive();
@@ -638,8 +676,10 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 children: [
                   Expanded(
                     child: Text(
-                      !known
-                          ? (_proactiveLoadFailed
+                      known && _proactiveStale
+                          ? '下面是本机上次的设置，正在和引擎对齐'
+                          : !known
+                              ? (_proactiveLoadFailed
                               ? '主动状态没拉到，还不知道开没开，点重试'
                               : '正在确认主动状态…')
                           : !on
@@ -656,9 +696,9 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                     ),
                   ),
                   const SizedBox(width: XiSpace.md),
-                  if (!known)
+                  if (!known || _proactiveStale)
                     TidePillButton(
-                        label: '重试',
+                        label: _proactiveStale && known ? '对齐中…' : '重试',
                         small: true,
                         primary: false,
                         onTap: _proactiveBusy ? null : _loadProactive)

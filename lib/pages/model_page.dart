@@ -41,6 +41,7 @@ class _ModelPageState extends State<ModelPage> {
   @override
   void dispose() {
     EngineStatus.I.removeListener(_onEngineStatus);
+    KeyStatus.I.removeListener(_onKeyStatus);
     super.dispose();
   }
 
@@ -52,10 +53,21 @@ class _ModelPageState extends State<ModelPage> {
     }
   }
 
+  void _onKeyStatus() {
+    if (!mounted) return;
+    // 同步中/失败原因实时显示；同步成了且本页还记着待同步，
+    // 立刻重拉渠道变「已配置」，不用退出重进。
+    setState(() {});
+    if (KeyStatus.I.state == KeyState.ok && _localPendingSync && !_fetching) {
+      _load();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     EngineStatus.I.addListener(_onEngineStatus);
+    KeyStatus.I.addListener(_onKeyStatus);
     _load();
   }
 
@@ -73,9 +85,9 @@ class _ModelPageState extends State<ModelPage> {
 
   Future<void> _loadInner() async {
     final local = await LocalModelStore.load();
-    if (mounted && local != null) {
-      _localConfig = local.$1;
-      _localPendingSync = local.$2;
+    if (mounted) {
+      _localConfig = local?.$1;
+      _localPendingSync = local?.$2 ?? false;
     }
     try {
       await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
@@ -92,9 +104,15 @@ class _ModelPageState extends State<ModelPage> {
       });
       return;
     }
-    try {
-      await LocalModelStore.syncToEngineIfPending();
-    } catch (_) {}
+    // 走 KeyStatus 统一同步：成了通知横幅消失、失败留原因可重试。
+    // 同步后必须回读本机——以前只读同步前的状态，_localPendingSync
+    // 和 channelId 都是旧的，引擎已配好这里还显示待同步。
+    await KeyStatus.I.refresh();
+    final syncedLocal = await LocalModelStore.load();
+    if (mounted) {
+      _localConfig = syncedLocal?.$1;
+      _localPendingSync = syncedLocal?.$2 ?? false;
+    }
     setState(() {
       _loading = true;
       _error = '';
@@ -269,7 +287,6 @@ class _ModelPageState extends State<ModelPage> {
           current: _summaryEffort,
           targetEfforts: _effortsFor(provider, model),
           targetDefault: _effortDefaultFor(provider, model));
-
 
   /// 改思考等级（全应用唯一入口）：先让当前会话生效，再存住，
   /// 本机配置同模型时一并更新，免得下次同步把等级改回去。
@@ -860,18 +877,34 @@ class _ModelPageState extends State<ModelPage> {
 
   bool _presetConfigured(ModelProviderPreset p) {
     final c = _channelForPreset(p);
-    return c != null && c['keyConfigured'] == true;
+    if (c != null && c['keyConfigured'] == true) return true;
+    // 引擎渠道还没确认到（离线/加载中）时，本机记着已同步成功
+    // 就按已配置显示，不假报待同步；确认到引擎里真没有再改判。
+    return !_summaryKnown &&
+        !_localPendingSync &&
+        _localConfig != null &&
+        _localConfig!.providerId == p.id &&
+        _localConfig!.apiKey.trim().isNotEmpty;
   }
 
-  /// 钥匙只存本机、还没同步到引擎：不算已配置，明说待同步
+  /// 钥匙只存本机、还没同步到引擎：不算已配置，明说待同步。
+  /// 已同步过但引擎渠道里确认没有这把钥匙，同样要重新同步。
   bool _presetPending(ModelProviderPreset p) =>
       !_presetConfigured(p) &&
       _localConfig != null &&
       _localConfig!.providerId == p.id &&
-      _localConfig!.apiKey.trim().isNotEmpty;
+      _localConfig!.apiKey.trim().isNotEmpty &&
+      (_localPendingSync || _summaryKnown);
 
   String _presetSubtitle(ModelProviderPreset p) {
     if (_presetPending(p)) {
+      if (KeyStatus.I.syncing) return '同步中 · 正在把钥匙同步到引擎…';
+      if (KeyStatus.I.syncError.isNotEmpty) {
+        return '待同步 · 同步没成：${KeyStatus.I.syncError}，点上方重试同步';
+      }
+      if (_localPendingSync && EngineStatus.I.isConnected) {
+        return '待同步 · 引擎已连上，点上方重试同步';
+      }
       return _localPendingSync
           ? '待同步 · 钥匙存本机了，引擎连上会自动同步'
           : '待同步 · 引擎里还没这把钥匙，点进去保存同步';
@@ -1071,14 +1104,10 @@ class _ModelPageState extends State<ModelPage> {
           _summaryRow(
             Icons.repeat_rounded,
             '新对话',
-            !_summaryKnown
-                ? '引擎还没连上，还不能确认'
-                : (_fixed ? '固定默认' : '沿用上次'),
+            !_summaryKnown ? '引擎还没连上，还不能确认' : (_fixed ? '固定默认' : '沿用上次'),
             sub: !_summaryKnown
                 ? '连上引擎后这里会显示真的设置'
-                : (_fixed
-                    ? '每次新对话都用下面定的那个模型'
-                    : '新对话接着用上次选的模型'),
+                : (_fixed ? '每次新对话都用下面定的那个模型' : '新对话接着用上次选的模型'),
           ),
           _summaryRow(
             Icons.push_pin_outlined,
@@ -1260,6 +1289,27 @@ class _ModelPageState extends State<ModelPage> {
                 child: Text(_error,
                     style: TextStyle(fontSize: 12, color: xi.muted)),
               ),
+            if (KeyStatus.I.state == KeyState.pendingSync &&
+                EngineStatus.I.isConnected)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(children: [
+                  Expanded(
+                      child: Text(
+                          KeyStatus.I.syncing
+                              ? '正在把钥匙同步到引擎…'
+                              : KeyStatus.I.syncError.isNotEmpty
+                                  ? '钥匙同步没成：${KeyStatus.I.syncError}'
+                                  : '钥匙还没同步到引擎',
+                          style: TextStyle(fontSize: 12, color: xi.muted))),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed:
+                        KeyStatus.I.syncing || _loading ? null : () => _load(),
+                    child: Text(KeyStatus.I.syncing ? '同步中…' : '重试同步'),
+                  ),
+                ]),
+              ),
             _summaryCard(),
             const SizedBox(height: 12),
             _rememberFixedCard(),
@@ -1283,7 +1333,7 @@ class _ModelPageState extends State<ModelPage> {
                       subtitle: _presetSubtitle(kModelProviders[i]),
                       configured: _presetConfigured(kModelProviders[i]),
                       statusLabel: _presetPending(kModelProviders[i])
-                          ? '待同步'
+                          ? (KeyStatus.I.syncing ? '同步中' : '待同步')
                           : null,
                       onTap: () => _openPreset(kModelProviders[i]),
                     ),
@@ -1453,9 +1503,7 @@ class _ModelPageState extends State<ModelPage> {
                           (f['key'] ?? '').toString().contains('openai-codex')
                               ? 'ChatGPT（订阅）'
                               : 'Claude（订阅）',
-                      subtitle: _subSignedIn(f)
-                          ? '已经登录了'
-                          : '用订阅账号登录，不用填钥匙',
+                      subtitle: _subSignedIn(f) ? '已经登录了' : '用订阅账号登录，不用填钥匙',
                       configured: _subSignedIn(f),
                       statusLabel: _subSignedIn(f) ? '已登录' : '去登录',
                       avatarText: 'C',
@@ -1548,13 +1596,23 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
   String _msg = '';
   List<ModelOption> _fetched = [];
   ModelConfig? _loaded;
+  bool _loadedPendingSync = false;
 
   bool get _channelConfigured => widget.channel?['keyConfigured'] == true;
   bool get _localIsThis => _loaded?.providerId == widget.preset.id;
   bool get _configured => _channelConfigured;
+
+  /// 待同步只认本机 pendingSync 标记：已同步成功但传进来的渠道
+  /// 快照是旧的，不再误报待同步。
   bool get _pendingLocal =>
       !_channelConfigured &&
       _localIsThis &&
+      _loadedPendingSync &&
+      (_loaded?.apiKey.trim().isNotEmpty ?? false);
+  bool get _syncedButNotInEngine =>
+      !_channelConfigured &&
+      _localIsThis &&
+      !_loadedPendingSync &&
       (_loaded?.apiKey.trim().isNotEmpty ?? false);
 
   List<ModelOption> get _options =>
@@ -1595,11 +1653,32 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
     if (channelModels != null && channelModels.isNotEmpty) {
       _model.text = channelModels.first;
     }
+    KeyStatus.I.addListener(_onKeyStatus);
+    _loadLocal();
+  }
+
+  void _onKeyStatus() {
+    // 在本页停留时后台同步成了/失败了，状态文案实时跟上。
+    if (mounted) _loadLocal(keepForm: true);
+  }
+
+  void _loadLocal({bool keepForm = false}) {
     LocalModelStore.load().then((loaded) {
       if (!mounted || loaded == null) return;
       final c = loaded.$1;
       setState(() {
         _loaded = c;
+        _loadedPendingSync = loaded.$2;
+        if (keepForm) {
+          if (c.providerId == widget.preset.id) {
+            _msg = loaded.$2
+                ? (KeyStatus.I.syncError.isNotEmpty
+                    ? '同步没成：${KeyStatus.I.syncError}，点保存再试一次'
+                    : '已保存到本机，等引擎连上自动同步')
+                : '钥匙已同步到引擎，可以开始聊了';
+          }
+          return;
+        }
         if (c.providerId == widget.preset.id) {
           _base.text = c.baseUrl;
           _model.text = c.model;
@@ -1612,6 +1691,7 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
 
   @override
   void dispose() {
+    KeyStatus.I.removeListener(_onKeyStatus);
     _base.dispose();
     _model.dispose();
     _key.dispose();
@@ -1925,9 +2005,17 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                 _configured
                     ? '这家已经配好了。改钥匙就填新的保存；不填钥匙保存只换到下面选的模型。'
                     : _pendingLocal
-                        ? '钥匙存本机了，还没同步到引擎，引擎连上会自动同步，现在还不能算配好。'
-                        : '这家还没配。选模型、填你自己的钥匙，保存就能聊。',
-                label: _pendingLocal ? '待同步' : null),
+                        ? (KeyStatus.I.syncing
+                            ? '正在把钥匙同步到引擎…'
+                            : KeyStatus.I.syncError.isNotEmpty
+                                ? '钥匙同步没成：${KeyStatus.I.syncError}，点保存再试一次。'
+                                : '钥匙存本机了，还没同步到引擎，引擎连上会自动同步，现在还不能算配好。')
+                        : _syncedButNotInEngine
+                            ? '钥匙已同步过，但引擎里没查到这家，点保存重新同步。'
+                            : '这家还没配。选模型、填你自己的钥匙，保存就能聊。',
+                label: _pendingLocal
+                    ? (KeyStatus.I.syncing ? '同步中' : '待同步')
+                    : null),
             const SizedBox(height: 12),
             TideCard(
               child: Column(
@@ -2224,8 +2312,7 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
-        final mine =
-            list.where((c) => (c['id'] ?? '').toString() == channelId);
+        final mine = list.where((c) => (c['id'] ?? '').toString() == channelId);
         if (mine.isEmpty ||
             (!_isLocal && mine.first['keyConfigured'] != true)) {
           if (mounted) {

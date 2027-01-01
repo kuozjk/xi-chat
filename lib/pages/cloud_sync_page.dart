@@ -92,7 +92,10 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
           back.url == c.url &&
           back.username == c.username &&
           back.password == c.password &&
-          back.folder == c.folder;
+          back.folder == c.folder &&
+          back.lastDirection == c.lastDirection &&
+          back.lastSyncFingerprint == c.lastSyncFingerprint &&
+          back.lastSyncAt?.toUtc() == c.lastSyncAt?.toUtc();
       if (ok && mounted) setState(() => _dirty = false);
       return ok;
     } catch (_) {

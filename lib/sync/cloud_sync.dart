@@ -289,7 +289,15 @@ Future<String> cloudUpload(CloudSyncConfig c,
   c.lastSyncAt = backupExportedAt(backup) ?? DateTime.now();
   c.lastDirection = 'upload';
   c.lastSyncFingerprint = backupFingerprint(backup);
-  await CloudSyncStore.save(c);
+  var recorded = true;
+  try {
+    await CloudSyncStore.save(c);
+  } catch (_) {
+    recorded = false; // 已上传成功，只是本机同步记录没存上，别报没成
+  }
+  if (!recorded) {
+    return '已经传到网盘了，但本机同步记录没存上；下次上传可能会先问你覆盖不覆盖';
+  }
   return engine != null
       ? '同步好了：全部角色、本机记忆、设置和引擎数据都在你的网盘里（不含钥匙）'
       : '引擎没连上，只同步了本机部分：全部角色、本机记忆和设置（不含钥匙）';
@@ -337,8 +345,14 @@ Future<String> cloudDownloadRestore(
   c.lastSyncAt = backupExportedAt(backup) ?? DateTime.now();
   c.lastDirection = 'download';
   c.lastSyncFingerprint = backupFingerprint(backup);
-  await CloudSyncStore.save(c);
+  var partsNote = '';
+  try {
+    await CloudSyncStore.save(c);
+  } catch (_) {
+    partsNote = '本机同步记录没存上，下次同步可能会先问你';
+  }
   final parts = <String>[
+    if (partsNote.isNotEmpty) partsNote,
     if (local != null)
       '角色新增 ${local.charactersAdded}、更新 ${local.charactersUpdated}，'
           '本机记忆新增 ${local.memories} 条，现在陪你的是「${local.activeName}」',

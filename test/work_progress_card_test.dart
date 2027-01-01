@@ -190,4 +190,103 @@ void main() {
     expect(find.text('处理完了'), findsOneWidget);
     await shot(tester, 'work-progress-failed-done');
   });
+
+  group('步骤折叠：只露最新 3 步', () {
+    test('隐藏步数口径', () {
+      expect(toolStepsHiddenCount(0, expanded: false), 0);
+      expect(toolStepsHiddenCount(3, expanded: false), 0);
+      expect(toolStepsHiddenCount(7, expanded: false), 4);
+      expect(toolStepsHiddenCount(7, expanded: true), 0);
+    });
+
+    List<Map<String, dynamic>> manySteps(int n, {bool allDone = false}) => [
+          for (var i = 1; i <= n; i++) step('第$i件事', done: allDone || i < n),
+        ];
+
+    testWidgets('进行中 7 步：只露最新 3 步，点开看全部，再收起', (tester) async {
+      await tester.pumpWidget(wrap([
+        WorkProgressCard(
+          key: const ValueKey('card'),
+          steps: manySteps(7),
+          active: true,
+          onTap: () {},
+        ),
+      ]));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 最新 3 步在，前面 4 步折起来，并写明总数。
+      expect(find.text('第5件事'), findsOneWidget);
+      expect(find.text('第6件事'), findsOneWidget);
+      expect(find.text('第7件事'), findsOneWidget);
+      expect(find.text('第1件事'), findsNothing);
+      expect(find.text('第4件事'), findsNothing);
+      expect(find.textContaining('前面还有 4 步'), findsOneWidget);
+      expect(find.textContaining('共 7 步'), findsWidgets);
+
+      // 点开看全部。
+      await tester.tap(find.textContaining('前面还有 4 步'));
+      await tester.pump(const Duration(milliseconds: 100));
+      for (var i = 1; i <= 7; i++) {
+        expect(find.text('第$i件事'), findsOneWidget);
+      }
+      expect(find.textContaining('前面还有'), findsNothing);
+
+      // 收起，回到最新 3 步。
+      await tester.tap(find.textContaining('收起，只看最新 3 步'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('第1件事'), findsNothing);
+      expect(find.text('第7件事'), findsOneWidget);
+      expect(find.textContaining('前面还有 4 步'), findsOneWidget);
+    });
+
+    testWidgets('完成态同样只留最新 3 步 + 总数，展开/收起可用', (tester) async {
+      await tester.pumpWidget(wrap([
+        WorkProgressCard(
+          steps: manySteps(6, allDone: true),
+          active: false,
+          onTap: () {},
+        ),
+      ]));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('处理完了'), findsOneWidget);
+      expect(find.textContaining('共 6 步'), findsWidgets);
+      expect(find.text('第4件事'), findsOneWidget);
+      expect(find.text('第6件事'), findsOneWidget);
+      expect(find.text('第3件事'), findsNothing);
+      expect(find.textContaining('前面还有 3 步'), findsOneWidget);
+
+      await tester.tap(find.textContaining('前面还有 3 步'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('第1件事'), findsOneWidget);
+
+      await tester.tap(find.textContaining('收起，只看最新 3 步'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('第1件事'), findsNothing);
+      expect(find.text('第6件事'), findsOneWidget);
+    });
+
+    testWidgets('展开后这一轮做完，自动收回最新 3 步', (tester) async {
+      Widget card(bool active) => wrap([
+            WorkProgressCard(
+              key: const ValueKey('card'),
+              steps: manySteps(5, allDone: !active),
+              active: active,
+              onTap: () {},
+            ),
+          ]);
+      await tester.pumpWidget(card(true));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.textContaining('前面还有 2 步'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('第1件事'), findsOneWidget);
+
+      await tester.pumpWidget(card(false));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('处理完了'), findsOneWidget);
+      expect(find.text('第1件事'), findsNothing);
+      expect(find.text('第5件事'), findsOneWidget);
+      expect(find.textContaining('前面还有 2 步'), findsOneWidget);
+    });
+  });
 }

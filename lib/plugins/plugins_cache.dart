@@ -65,12 +65,17 @@ class PluginsCache {
                     'protectedCore': e['protectedCore'] == true,
                   })
               .toList(),
+          // enabled/toggleable/path 必须存：以前只存名字描述，离线重进
+          // 关着的技能显示成开着、可开关的显示成内置，开关也点不了
           'skills': skills
               .take(200)
               .map((e) => {
                     'name': e['name'],
                     'description': e['description'],
                     'whenToUse': e['whenToUse'],
+                    'enabled': e['enabled'] != false,
+                    'toggleable': e['toggleable'] == true,
+                    'path': e['path'],
                   })
                 .toList(),
         }),

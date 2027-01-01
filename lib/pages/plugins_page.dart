@@ -23,6 +23,7 @@ class _PluginsPageState extends State<PluginsPage> {
   bool _stale = true; // 下面是本机记录
   bool _busy = false;
   final Set<String> _toggling = {};
+  final _staleRetry = StaleRetry();
 
   @override
   void initState() {
@@ -56,7 +57,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _load() async {
     if (_busy) return;
     setState(() => _busy = true);
-    await XiAutoLogin.ensure();
+    if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
     // 插件和技能各自拉：一个失败不拖垮另一个，失败的那份保留本机记录
     List<Map<String, dynamic>>? plugins;
     List<Map<String, dynamic>>? skills;
@@ -83,6 +84,13 @@ class _PluginsPageState extends State<PluginsPage> {
     });
     if (plugins != null || skills != null) {
       PluginsCache.save(plugins: _items, skills: _skills);
+    }
+    if (_stale) {
+      if (_staleRetry.claim()) {
+        _load();
+      } else if (EngineStatus.I.isOffline) {
+        XiAutoLogin.ensure();
+      }
     }
   }
 

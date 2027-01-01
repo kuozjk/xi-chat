@@ -41,6 +41,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   bool _showEscape = false;
   String _status = '正在准备运行环境…';
   int _stage = 0;
+  int _elapsedSeconds = 0;
   DateTime _startedAt = DateTime.now();
   DateTime _statusEpoch = DateTime.now();
 
@@ -65,11 +66,27 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
           vsync: this, duration: const Duration(milliseconds: 600))
         ..forward();
     }
+    // 等待秒数从进页面就逐秒走，不等环境准备完、也不等步骤变化：
+    // 以前计时器在启动引擎之后才建、且只有逃生按钮出现时才刷新，
+    // 秒数会卡住不动、一步完成才一次跳十几秒。
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || _leaving) return;
+      final now = DateTime.now();
+      final readyStuck = _readySince != null &&
+          now.difference(_readySince!) >= _readyStuckAfter &&
+          !EngineStatus.I.isConnected;
+      setState(() {
+        _elapsedSeconds = now.difference(_startedAt).inSeconds;
+        _showEscape =
+            _failed || readyStuck || now.difference(_startedAt) >= _softTimeout;
+      });
+    });
     _begin();
   }
 
   Future<void> _begin() async {
     _startedAt = DateTime.now();
+    _elapsedSeconds = 0;
     _statusEpoch = _startedAt.subtract(const Duration(seconds: 2));
     await EngineBootstrap.startOwnEngineIfLocal();
     if (!mounted || _leaving) return;
@@ -84,20 +101,6 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     _connectTimer?.cancel();
     _connectTimer =
         Timer.periodic(const Duration(seconds: 1), (_) => _tryConnect());
-    _elapsedTimer?.cancel();
-    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || _leaving) return;
-      final now = DateTime.now();
-      final readyStuck = _readySince != null &&
-          now.difference(_readySince!) >= _readyStuckAfter &&
-          !EngineStatus.I.isConnected;
-      final showEscape = _failed ||
-          readyStuck ||
-          now.difference(_startedAt) >= _softTimeout;
-      if (showEscape != _showEscape) {
-        setState(() => _showEscape = showEscape);
-      }
-    });
     _tryConnect();
   }
 
@@ -200,6 +203,7 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
       _status = '正在重新启动引擎…';
       _stage = 2;
       _startedAt = DateTime.now();
+      _elapsedSeconds = 0;
       _statusEpoch = _startedAt.subtract(const Duration(seconds: 1));
       _readySince = null;
     });
@@ -245,9 +249,8 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   }
 
   String get _elapsedLabel {
-    final d = DateTime.now().difference(_startedAt);
-    final m = d.inMinutes;
-    final s = d.inSeconds % 60;
+    final m = _elapsedSeconds ~/ 60;
+    final s = _elapsedSeconds % 60;
     return '已等待 $m:${s.toString().padLeft(2, '0')}';
   }
 

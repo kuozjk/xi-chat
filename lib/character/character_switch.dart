@@ -1,5 +1,6 @@
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
+import '../chat/session_cache.dart';
 import '../theme/app_prefs.dart';
 import 'character.dart';
 
@@ -52,7 +53,8 @@ Future<void> switchCharacter(String id) async {
   try {
     await XiAutoLogin.ensure();
     if (!XiApi.I.loggedIn) return;
-    if (ch.activeSessionId.isNotEmpty) {
+    if (ch.activeSessionId.isNotEmpty &&
+        !SessionCache.isDeleted(ch.activeSessionId)) {
       await XiApi.I.setSession(ch.activeSessionId, characterId: ch.id);
     } else {
       final sid = await XiApi.I.newSession(characterId: ch.id);

@@ -59,6 +59,25 @@ function hideMomentSession(plugin, items) {
   return items.filter((item) => !hidden.has(String(item?.sessionId || '')))
 }
 
+/* 删除聊天：本体 sessionController 没有删除会话的方法、会话日志只追加，
+   底层记录删不掉。引擎侧删除 = 持久墓碑 deletedSessionIds：列表/快速列表
+   过滤、绑定解除、切换/改名拒绝，落盘读回验过才回成功。App 里这个聊天
+   从此不存在也不会复活；角色与记忆不在这里动。 */
+function deletedSessionIds(plugin) {
+  const raw = plugin.store.state.deletedSessionIds
+  return new Set((Array.isArray(raw) ? raw : []).map(String).filter(Boolean))
+}
+
+function isDeletedSession(plugin, sessionId) {
+  return deletedSessionIds(plugin).has(String(sessionId || ''))
+}
+
+function hideDeletedSessions(plugin, items) {
+  const deleted = deletedSessionIds(plugin)
+  if (!deleted.size) return items
+  return items.filter((item) => !deleted.has(String(item?.sessionId || '')))
+}
+
 function sessionCharacterMap(plugin) {
   if (!plugin.store.state.sessionCharacters || typeof plugin.store.state.sessionCharacters !== 'object') {
     plugin.store.state.sessionCharacters = {}
@@ -74,12 +93,13 @@ function claimSession(plugin, sessionId, characterId) {
 
 async function boundSessionId(plugin, options = {}) {
   const { config, store, ctx } = plugin
-  if (config.sessionId) return config.sessionId
-  if (!options.refresh && typeof store.state.sessionId === 'string' && store.state.sessionId) {
+  if (config.sessionId && !isDeletedSession(plugin, config.sessionId)) return config.sessionId
+  if (!options.refresh && typeof store.state.sessionId === 'string' && store.state.sessionId
+      && !isDeletedSession(plugin, store.state.sessionId)) {
     return store.state.sessionId
   }
   const list = await ctx.sessionController.list({}, noSignal())
-  const items = hideMomentSession(plugin, (list?.items || []).filter(isOrdinary))
+  const items = hideDeletedSessions(plugin, hideMomentSession(plugin, (list?.items || []).filter(isOrdinary)))
   const nonBlank = items.filter((item) => item.blank !== true)
   const preferred = config.cwd ? nonBlank.filter((item) => item.cwd === config.cwd) : nonBlank
   const chosen = preferred[0] || nonBlank[0] || items[0]
@@ -170,23 +190,137 @@ function mediaExtension(mime, fallback = '') {
   return table[String(mime || '').split(';')[0].trim().toLowerCase()] || fallback
 }
 
-/** Decode any FFmpeg-readable audio to 16 kHz mono PCM WAV; returns null on failure. */
+/**
+ * 把录音变成识别服务要的 16k 单声道 PCM16 WAV。
+ *
+ * 手机端录音本来就是 16k 单声道 WAV（MainActivity 的 AudioRecord），
+ * 但旧实现不管什么格式一律调 ffmpeg 转码；自带运行环境（proot rootfs）
+ * 里根本没装 ffmpeg，于是每条语音都在转码这步 ENOENT、报「音频转码失败」。
+ * 现在 WAV 在纯 JS 里解码/混单声道/重采样，不依赖任何外部工具；
+ * 只有 webm/m4a 这类压缩格式才走 ffmpeg，失败也说清是哪一步、怎么办。
+ *
+ * @returns {Promise<{wav: Buffer} | {error: string, status: number}>}
+ */
+function parseWav(bytes) {
+  if (!bytes || bytes.length < 44) return null
+  if (bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE') return null
+  let fmt = null
+  let data = null
+  let pos = 12
+  while (pos + 8 <= bytes.length) {
+    const id = bytes.toString('ascii', pos, pos + 4)
+    const size = bytes.readUInt32LE(pos + 4)
+    const start = pos + 8
+    const avail = Math.min(size, bytes.length - start)
+    if (avail < 0) break
+    if (id === 'fmt ' && avail >= 16) {
+      let format = bytes.readUInt16LE(start)
+      // WAVE_FORMAT_EXTENSIBLE：真格式在 SubFormat GUID 的头两字节
+      if (format === 0xfffe && avail >= 26) format = bytes.readUInt16LE(start + 24)
+      fmt = {
+        format,
+        channels: bytes.readUInt16LE(start + 2),
+        sampleRate: bytes.readUInt32LE(start + 4),
+        bitsPerSample: bytes.readUInt16LE(start + 14),
+      }
+    } else if (id === 'data') {
+      data = bytes.subarray(start, start + avail)
+    }
+    if (size > bytes.length - start) break // 声明长度超过实际字节：截断文件，停在这里
+    pos = start + size + (size % 2)
+  }
+  if (!fmt || !data) return null
+  return { ...fmt, data }
+}
+
+/** PCM/浮点 WAV → 16k 单声道 PCM16 WAV；不支持的编码返回 null（交给 ffmpeg）。 */
+function wavTo16kMono(parsed) {
+  const { format, channels, sampleRate, bitsPerSample, data } = parsed
+  if (channels < 1 || channels > 8 || sampleRate < 1000 || sampleRate > 384000) return null
+  const bytesPerSample = Math.ceil(bitsPerSample / 8)
+  if (![1, 2, 3, 4, 8].includes(bytesPerSample)) return null
+  if (format === 1 && ![8, 16, 24, 32].includes(bitsPerSample)) return null
+  if (format === 3 && ![32, 64].includes(bitsPerSample)) return null
+  if (format !== 1 && format !== 3) return null
+  const frameBytes = bytesPerSample * channels
+  const frames = Math.floor(data.length / frameBytes)
+  if (frames === 0) return Buffer.alloc(0)
+  const readSample = (off) => {
+    if (format === 3) return bitsPerSample === 32 ? data.readFloatLE(off) : data.readDoubleLE(off)
+    switch (bitsPerSample) {
+      case 8: return (data[off] - 128) / 128
+      case 16: return data.readInt16LE(off) / 32768
+      case 24: {
+        const v = data[off] | (data[off + 1] << 8) | (data[off + 2] << 16)
+        return (v & 0x800000 ? v - 0x1000000 : v) / 8388608
+      }
+      default: return data.readInt32LE(off) / 2147483648
+    }
+  }
+  const mono = new Float32Array(frames)
+  for (let i = 0; i < frames; i++) {
+    let sum = 0
+    for (let c = 0; c < channels; c++) sum += readSample(i * frameBytes + c * bytesPerSample)
+    mono[i] = sum / channels
+  }
+  const outFrames = Math.max(1, Math.round((frames * 16000) / sampleRate))
+  const pcm = Buffer.alloc(outFrames * 2)
+  for (let i = 0; i < outFrames; i++) {
+    const at = (i * sampleRate) / 16000
+    const lo = Math.min(frames - 1, Math.floor(at))
+    const hi = Math.min(frames - 1, lo + 1)
+    const v = mono[lo] + (mono[hi] - mono[lo]) * (at - lo)
+    const clamped = Math.max(-1, Math.min(1, Number.isFinite(v) ? v : 0))
+    pcm.writeInt16LE(Math.round(clamped * 32767), i * 2)
+  }
+  return pcmToWav(pcm, 16000)
+}
+
 async function toWav(plugin, bytes, mime, name) {
+  if (!bytes || bytes.length === 0) {
+    return { error: '录音是空的，没收到声音。按住多说一会儿再松手。', status: 400 }
+  }
+  const parsed = parseWav(bytes)
+  if (parsed) {
+    const wav = wavTo16kMono(parsed)
+    if (wav && wav.length > 44) return { wav }
+    if (wav) return { error: '录音太短，里面没有声音。按住多说一会儿再松手。', status: 400 }
+    // WAV 容器但编码少见（如 a-law）：落到下面的 ffmpeg 兜底
+  } else if (String(mime || '').toLowerCase().includes('wav') || String(name || '').toLowerCase().endsWith('.wav')) {
+    return { error: '录音文件不完整，识别不了。重新录一次；还不行就先打字发。', status: 400 }
+  }
   const dir = plugin.config.uploadDir
-  mkdirSync(dir, { recursive: true })
   const ext = mediaExtension(mime, extname(String(name || '')) || '.bin')
   const input = join(dir, `tmp-${randomUUID()}${ext}`)
   const output = join(dir, `tmp-${randomUUID()}.wav`)
   try {
+    mkdirSync(dir, { recursive: true })
     writeFileSync(input, bytes)
     await execFileAsync(plugin.config.ffmpegPath, [
       '-y', '-v', 'error', '-i', input, '-ac', '1', '-ar', '16000',
       '-c:a', 'pcm_s16le', '-map_metadata', '-1', '-fflags', '+bitexact',
       '-f', 'wav', output,
     ], { timeout: 30000, maxBuffer: 8 * 1024 * 1024 })
-    return readFileSync(output)
-  } catch {
-    return null
+    const wav = readFileSync(output)
+    if (wav.length <= 44) {
+      return { error: '录音太短，里面没有声音。按住多说一会儿再松手。', status: 400 }
+    }
+    return { wav }
+  } catch (e) {
+    if (e?.code === 'ENOENT') {
+      return {
+        // 文案控制在 60 字内：聊天页超过就只显示笼统话术，真因会被吞掉
+        error: '引擎没装转码工具（ffmpeg），这种格式转不了。去「语音」换自定义识别，或打字发。',
+        status: 503,
+      }
+    }
+    if (e?.killed || e?.code === 'ETIMEDOUT') {
+      return { error: '音频转码超时，录音可能太长。录短一点再试，或先打字发。', status: 503 }
+    }
+    return {
+      error: `音频转码没成：解不开这段录音（${String(mime || ext || '未知').slice(0, 24)}）。重新录一次再发。`,
+      status: 400,
+    }
   } finally {
     for (const file of [input, output]) {
       try { unlinkSync(file) } catch { /* ignore */ }
@@ -254,8 +388,9 @@ async function transcribeVoice(plugin, meta, bytes) {
   const speech = plugin.ctx.get?.('speechController')
   if (!speech || typeof speech.transcribe !== 'function') return null
   // DSH's speechController validates a WAV header; the browser records webm/mp4.
-  const wav = await toWav(plugin, bytes, meta.mime, meta.name)
-  if (!wav) return null
+  const converted = await toWav(plugin, bytes, meta.mime, meta.name)
+  if (!converted.wav) return null
+  const wav = converted.wav
   try {
     const transcript = await speech.transcribe({ audioBase64: wav.toString('base64') }, noSignal())
     const text = String(transcript?.text ?? '').trim()
@@ -641,17 +776,17 @@ async function handleAsr(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const body = await readJson(req, plugin.config.maxBodyBytes)
   const parsed = parseDataUrl(body.data)
-  const speech = plugin.ctx.get?.('speechController')
-  if (!speech || typeof speech.transcribe !== 'function') throw new HttpError(503, '本体的语音识别服务没有启用')
   const vcfg = plugin.store.state.voice?.asr || {}
   const mode = String(body.mode || '').trim() || (vcfg.provider === 'openai' && vcfg.baseURL ? 'openai' : 'auto')
   if (mode === 'openai') {
-    if (!vcfg.baseURL) throw new HttpError(400, '还没配置自定义识别服务地址')
+    if (!vcfg.baseURL) throw new HttpError(400, '还没配置自定义识别服务地址，去「语音」填好再试，或先打字发')
     const key = await voiceKey(plugin, vcfg.keyRef)
     const base = String(vcfg.baseURL).replace(/\/+$/, '')
     try {
       const fm = new FormData()
-      fm.append('file', new Blob([parsed.bytes], { type: parsed.mime || 'audio/wav' }), 'audio.bin')
+      // 文件名带真扩展名：不少识别服务靠它判断格式，audio.bin 会被直接拒
+      const ext = mediaExtension(parsed.mime, '.wav')
+      fm.append('file', new Blob([parsed.bytes], { type: parsed.mime || 'audio/wav' }), `audio${ext}`)
       fm.append('model', vcfg.model || 'whisper-1')
       const lang = String(body.lang || vcfg.lang || '').trim()
       if (lang) fm.append('language', lang)
@@ -672,13 +807,17 @@ async function handleAsr(plugin, req, res, url) {
       throw new HttpError(503, '识别服务连不上：' + (e?.message || '网络不通'))
     }
   }
-  const wav = await toWav(plugin, parsed.bytes, parsed.mime, 'audio.bin')
-  if (!wav) throw new HttpError(400, '音频转码失败')
+  const speech = plugin.ctx.get?.('speechController')
+  if (!speech || typeof speech.transcribe !== 'function') {
+    throw new HttpError(503, '引擎自带的语音识别没启用。去「语音」换自定义识别，或先打字发。')
+  }
+  const converted = await toWav(plugin, parsed.bytes, parsed.mime, `audio${mediaExtension(parsed.mime, '.bin')}`)
+  if (!converted.wav) throw new HttpError(converted.status || 400, converted.error)
   try {
-    const transcript = await speech.transcribe({ audioBase64: wav.toString('base64') }, noSignal())
+    const transcript = await speech.transcribe({ audioBase64: converted.wav.toString('base64') }, noSignal())
     sendJson(res, 200, { ok: true, text: String(transcript?.text ?? '') })
   } catch (error) {
-    throw new HttpError(503, `语音识别失败：${error?.message || '服务不可用'}`)
+    throw new HttpError(503, `录音转好了，但识别没认出来：${String(error?.message || '服务不可用').slice(0, 20)}。再录一次，或换自定义识别。`)
   }
 }
 
@@ -1161,7 +1300,7 @@ async function handleSessions(plugin, req, res, url) {
   const list = await plugin.ctx.sessionController.list({}, noSignal())
   const characterId = String(url.searchParams.get('characterId') || '').trim()
   const owners = sessionCharacterMap(plugin)
-  const items = hideMomentSession(plugin, (list?.items || []).filter(isOrdinary))
+  const items = hideDeletedSessions(plugin, hideMomentSession(plugin, (list?.items || []).filter(isOrdinary)))
     .filter((item) => !characterId || !owners[String(item.sessionId)] || owners[String(item.sessionId)] === characterId)
     .map((item) => ({
     sessionId: String(item.sessionId),
@@ -1188,7 +1327,8 @@ async function handleSession(plugin, req, res, url) {
   const body = await readJson(req, 64 * 1024)
   const next = String(body.sessionId || '').trim()
   if (!/^[\w:.-]{1,200}$/.test(next)) throw new HttpError(400, 'sessionId 不合法')
-  if (plugin.config.sessionId) throw new HttpError(409, 'sessionId 已在插件配置里固定，改 config.sessionId 再重载')
+  if (isDeletedSession(plugin, next)) throw new HttpError(410, '这个聊天已删除')
+  if (plugin.config.sessionId && !isDeletedSession(plugin, plugin.config.sessionId)) throw new HttpError(409, 'sessionId 已在插件配置里固定，改 config.sessionId 再重载')
   const list = await plugin.ctx.sessionController.list({}, noSignal())
   if (!(list?.items || []).some((item) => String(item.sessionId) === next)) throw new HttpError(404, '没有这个会话')
   plugin.store.state.sessionId = next
@@ -1584,10 +1724,11 @@ async function handleSessionsFast(plugin, req, res) {
       })
     } catch {}
   }
-  items.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+  const visible = hideDeletedSessions(plugin, items)
+  visible.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
   let bound = ''
   try { bound = await boundSessionId(plugin) } catch {}
-  sendJson(res, 200, { ok: true, bound, items: items.slice(0, 80), fast: true })
+  sendJson(res, 200, { ok: true, bound, items: visible.slice(0, 80), fast: true })
 }
 
 async function handleSessionRename(plugin, req, res) {
@@ -1596,11 +1737,60 @@ async function handleSessionRename(plugin, req, res) {
   const sessionId = String(body.sessionId || '').trim()
   const title = String(body.title || '').trim()
   if (!sessionId || !title) throw new HttpError(400, '需要会话 id 和标题')
+  if (isDeletedSession(plugin, sessionId)) throw new HttpError(410, '这个聊天已删除，改不了名')
   if (title.length > 60) throw new HttpError(400, '标题太长了')
   const controller = plugin.ctx.sessionController
   if (!controller || typeof controller.rename !== 'function') throw new HttpError(503, '会话服务还没准备好')
   const result = await controller.rename({ sessionId, title })
   sendJson(res, 200, { ok: true, result })
+}
+
+async function handleSessionDelete(plugin, req, res) {
+  if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  const body = await readJson(req, 64 * 1024)
+  const sessionId = String(body.sessionId || '').trim()
+  if (!/^[\w:.-]{1,200}$/.test(sessionId)) throw new HttpError(400, 'sessionId 不合法')
+  const alreadyDeleted = isDeletedSession(plugin, sessionId)
+  // 正在回复先停下（尽力而为）：删掉后迟到的回复不该再冒出来。
+  let cancelled = false
+  if (!alreadyDeleted) {
+    try {
+      const state = await sessionState(plugin, sessionId)
+      if (state?.running === true) {
+        plugin.ctx.sessionController.cancel({ sessionId })
+        cancelled = true
+      }
+    } catch { /* 停不下来也继续删，墓碑保证它不再出现 */ }
+  }
+  const prevBound = plugin.store.state.sessionId
+  const prevOwners = { ...sessionCharacterMap(plugin) }
+  const deleted = deletedSessionIds(plugin)
+  deleted.add(sessionId)
+  plugin.store.state.deletedSessionIds = [...deleted]
+  delete sessionCharacterMap(plugin)[sessionId]
+  if (plugin.store.state.sessionId === sessionId) plugin.store.state.sessionId = ''
+  // 落盘 + 读回验证：墓碑真存上了才算删掉，没存上回滚并如实报错。
+  let verified = false
+  if (plugin.store.save()) {
+    try {
+      const back = JSON.parse(readFileSync(plugin.store.file, 'utf8'))
+      verified = Array.isArray(back.deletedSessionIds)
+        && back.deletedSessionIds.map(String).includes(sessionId)
+        && back.sessionId !== sessionId
+    } catch { verified = false }
+  }
+  if (!verified) {
+    deleted.delete(sessionId)
+    plugin.store.state.deletedSessionIds = [...deleted]
+    plugin.store.state.sessionCharacters = prevOwners
+    plugin.store.state.sessionId = prevBound
+    plugin.store.save()
+    throw new HttpError(500, '删除记录没存上，聊天还没删掉，再试一次')
+  }
+  sendJson(res, 200, {
+    ok: true, sessionId, deleted: true, alreadyDeleted, cancelled,
+    bound: plugin.store.state.sessionId || '', mode: 'tombstone',
+  })
 }
 
 async function handleNewSession(plugin, req, res) {
@@ -2512,32 +2702,123 @@ async function handleMomentCommentDelete(plugin, req, res) {
   sendJson(res, 200, { ok: true, id, comments: m.comments })
 }
 
-/* --------------------------------------------------------------- memory del */
+/* ----------------------------------------------------------------- memory */
+/*
+ * 本体记忆插件（fish-memory）按会话工作区存文件：ws_<cwd 把 / 换成 ->.json。
+ * 旧实现写死了 ws_--root-workspace--.json 一个文件名：工作区不是
+ * /root/workspace（或还没聊出记忆、文件根本没生成）时 readFileSync 抛
+ * ENOENT，被一律报成 500「记忆文件读不出来」，记忆页就永远「已连接但
+ * 没拉到」、共 0 条，重试多少次都一样。
+ * 现在：扫记忆目录下全部 ws_*.json 合并（按 id 去重）；一个文件都没有
+ * 是真空、如实回空列表；文件在但内容坏了才报错，且绝不拿空数据覆盖它。
+ */
+const MEMORY_PREFERRED_FILE = 'ws_--root-workspace--.json'
+
+function memoryDirOf(plugin) {
+  return plugin.config.memoryDir || '/root/.dsh/fish-memory'
+}
+
+function preferredMemoryFile(plugin) {
+  return join(memoryDirOf(plugin), MEMORY_PREFERRED_FILE)
+}
+
+/** 记忆目录下全部 ws_*.json，首选文件排最前；目录不存在回空数组。 */
+function listMemoryFiles(plugin) {
+  let names
+  try {
+    names = readdirSync(memoryDirOf(plugin))
+  } catch {
+    return []
+  }
+  const files = names
+    .filter((n) => /^ws_.*\.json$/.test(n))
+    .sort((a, b) => (a === MEMORY_PREFERRED_FILE ? -1 : b === MEMORY_PREFERRED_FILE ? 1 : a.localeCompare(b)))
+  return files.map((n) => join(memoryDirOf(plugin), n))
+}
+
+/**
+ * 读一个记忆文件。文件不存在回 null（真空）；
+ * 文件在但解析不了抛 500 说清是坏了，不冒充空、也不许上层覆盖。
+ */
+function readMemoryFile(file) {
+  let raw
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (e) {
+    if (e?.code === 'ENOENT') return null
+    throw new HttpError(500, '记忆文件读不出来（引擎读不到那个文件），先别清数据，重启引擎再试；还不行就从备份恢复。')
+  }
+  try {
+    const j = JSON.parse(raw)
+    if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('not an object')
+    if (!Array.isArray(j.memories)) j.memories = []
+    return j
+  } catch {
+    throw new HttpError(500, '记忆文件内容坏了，没敢当成空的（怕把真记忆冲掉）。先从备份恢复，或重启引擎再试。')
+  }
+}
+
+function writeMemoryFile(file, j) {
+  mkdirSync(join(file, '..'), { recursive: true })
+  const tmp = `${file}.tmp-${Date.now()}-${randomUUID().slice(0, 8)}`
+  writeFileSync(tmp, JSON.stringify(j), 'utf8')
+  renameSync(tmp, file)
+}
+
+/** 合并全部工作区文件的记忆（原始条目），按 id 去重（无 id 按文字+时间）。 */
+function collectRawMemories(plugin) {
+  const files = listMemoryFiles(plugin)
+  const seen = new Set()
+  const out = []
+  for (const file of files) {
+    const j = readMemoryFile(file)
+    if (!j) continue
+    for (const m of j.memories) {
+      if (!m || typeof m !== 'object' || !String(m.text || '').trim()) continue
+      const key = String(m.id || '') || `${String(m.text).trim()}|${String(m.at || '')}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(m)
+    }
+  }
+  return { items: out, files: files.length }
+}
+
+function publicMemoryItem(m) {
+  return {
+    id: String(m.id || ''),
+    // characterId 必须带上：旧实现把它丢了，非主角色的记忆在客户端
+    // 全被角色隔离滤掉，看着像一条都没有。
+    characterId: String(m.characterId || ''),
+    text: String(m.text || ''),
+    at: m.at || null,
+    category: String(m.category || ''),
+    importance: typeof m.importance === 'number' ? m.importance : null,
+    tags: Array.isArray(m.tags) ? m.tags.slice(0, 6) : [],
+  }
+}
 
 async function handleMemoryDelete(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
   const body = await readJson(req, 8 * 1024)
   const id = String(body.id || '').trim()
   if (!id) throw new HttpError(400, '缺少记忆 id')
-  const file = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
-  let j
-  try {
-    j = JSON.parse(readFileSync(file, 'utf8'))
-  } catch {
-    throw new HttpError(500, '记忆文件读不出来')
+  for (const file of listMemoryFiles(plugin)) {
+    const j = readMemoryFile(file)
+    if (!j) continue
+    const idx = j.memories.findIndex((m) => String(m?.id || '') === id)
+    if (idx < 0) continue
+    const [m] = j.memories.splice(idx, 1)
+    m.deletedAt = new Date().toISOString()
+    if (!Array.isArray(j.deleted)) j.deleted = []
+    j.deleted.push(m)
+    writeMemoryFile(file, j)
+    sendJson(res, 200, { ok: true, id })
+    return
   }
-  const list = Array.isArray(j.memories) ? j.memories : []
-  const idx = list.findIndex((m) => String(m?.id || '') === id)
-  if (idx < 0) throw new HttpError(404, '没这条记忆')
-  const [m] = list.splice(idx, 1)
-  m.deletedAt = new Date().toISOString()
-  j.memories = list
-  if (!Array.isArray(j.deleted)) j.deleted = []
-  j.deleted.push(m)
-  const tmp = file + '.tmp-' + Date.now()
-  writeFileSync(tmp, JSON.stringify(j), 'utf8')
-  renameSync(tmp, file)
-  sendJson(res, 200, { ok: true, id })
+  // 全部文件都查过、确实没有：删除的目标状态已经达成。
+  // 回成功让客户端清掉离线补删待办，不再每次打开都重试一条不存在的。
+  sendJson(res, 200, { ok: true, id, alreadyGone: true })
 }
 
 async function handleMemoryAdd(plugin, req, res, url) {
@@ -2546,52 +2827,42 @@ async function handleMemoryAdd(plugin, req, res, url) {
   const text = String(body.text || '').trim()
   if (!text) throw new HttpError(400, '记忆内容不能是空的')
   if (text.length > 500) throw new HttpError(413, '一条最多 500 字')
-  const file = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
-  let j
-  try {
-    j = JSON.parse(readFileSync(file, 'utf8'))
-  } catch {
-    j = {}
-  }
-  if (!Array.isArray(j.memories)) j.memories = []
-  const category = String(body.category || '').trim().slice(0, 20)
+  const file = preferredMemoryFile(plugin)
+  // 文件不存在就新建（目录一起建）；文件坏了 readMemoryFile 会抛错，
+  // 不再像旧实现那样 catch 后拿 {} 覆盖、把原记忆冲掉。
+  const j = readMemoryFile(file) || { memories: [] }
   const item = {
     id: 'manual-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+    characterId: String(body.characterId || '').trim().slice(0, 80),
     text,
     at: new Date().toISOString(),
-    category,
+    category: String(body.category || '').trim().slice(0, 20),
     tags: ['手动'],
   }
   j.memories.push(item)
-  const tmp = file + '.tmp-' + Date.now()
-  writeFileSync(tmp, JSON.stringify(j), 'utf8')
-  renameSync(tmp, file)
+  writeMemoryFile(file, j)
   sendJson(res, 200, { ok: true, id: item.id })
 }
 
 async function handleMemoryClear(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const file = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
-  let j
-  try {
-    j = JSON.parse(readFileSync(file, 'utf8'))
-  } catch {
-    throw new HttpError(500, '记忆文件读不出来')
-  }
-  const list = Array.isArray(j.memories) ? j.memories : []
+  let cleared = 0
   const now = new Date().toISOString()
-  if (!Array.isArray(j.deleted)) j.deleted = []
-  for (const m of list) {
-    if (m && typeof m === 'object') {
-      m.deletedAt = now
-      j.deleted.push(m)
+  for (const file of listMemoryFiles(plugin)) {
+    const j = readMemoryFile(file)
+    if (!j || j.memories.length === 0) continue
+    if (!Array.isArray(j.deleted)) j.deleted = []
+    for (const m of j.memories) {
+      if (m && typeof m === 'object') {
+        m.deletedAt = now
+        j.deleted.push(m)
+        cleared++
+      }
     }
+    j.memories = []
+    writeMemoryFile(file, j)
   }
-  j.memories = []
-  const tmp = file + '.tmp-' + Date.now()
-  writeFileSync(tmp, JSON.stringify(j), 'utf8')
-  renameSync(tmp, file)
-  sendJson(res, 200, { ok: true, cleared: list.length })
+  sendJson(res, 200, { ok: true, cleared })
 }
 
 /* --------------------------------------------------------------- persona */
@@ -2634,30 +2905,19 @@ async function handlePersonaSave(plugin, req, res) {
   sendJson(res, 200, { ok: true, name: name || '角色' })
 }
 
-/* --------------------------------------------------------------- memory */
+/* --------------------------------------------------------------- memory list */
 
 async function handleMemory(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  let memories = []
-  try {
-    const raw = readFileSync('/root/.dsh/fish-memory/ws_--root-workspace--.json', 'utf8')
-    const j = JSON.parse(raw)
-    memories = (Array.isArray(j.memories) ? j.memories : [])
-      .map((m) => ({
-        id: String(m.id || ''),
-        text: String(m.text || ''),
-        at: m.at || null,
-        category: String(m.category || ''),
-        importance: typeof m.importance === 'number' ? m.importance : null,
-        tags: Array.isArray(m.tags) ? m.tags.slice(0, 6) : [],
-      }))
-      .filter((m) => m.text)
-      .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
-      .slice(0, 200)
-  } catch {
-    throw new HttpError(500, '记忆文件读不出来')
-  }
-  sendJson(res, 200, { ok: true, items: memories })
+  // 没有记忆文件 = 还没记下任何记忆，是真空不是故障：回空列表，
+  // 页面如实显示 0 条、不再挂「没拉到」的横幅。文件坏了才抛 500。
+  const { items, files } = collectRawMemories(plugin)
+  const memories = items
+    .map(publicMemoryItem)
+    .filter((m) => m.text)
+    .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+    .slice(0, 1000)
+  sendJson(res, 200, { ok: true, items: memories, total: memories.length, files })
 }
 
 /* ----------------------------------------------------------- permissions */
@@ -2879,11 +3139,11 @@ async function handleChannelAuthCancel(plugin, req, res) {
 
 
 /* --------------------------------------------------------------- backup */
-const BACKUP_MEMORY_FILE = '/root/.dsh/fish-memory/ws_--root-workspace--.json'
-function readBackupMemories() {
+// 与记忆页同一口径：全部 ws_*.json 合并，备份不漏别的工作区的记忆；
+// 坏文件不让整个备份失败（记忆部分按空算，其余照常导出）。
+function readBackupMemories(plugin) {
   try {
-    const j = JSON.parse(readFileSync(BACKUP_MEMORY_FILE, 'utf8'))
-    return Array.isArray(j.memories) ? j.memories : []
+    return collectRawMemories(plugin).items
   } catch { return [] }
 }
 async function handleBackup(plugin, req, res, url) {
@@ -2901,7 +3161,7 @@ async function handleBackup(plugin, req, res, url) {
         : [],
     }))
   } catch { /* ignore */ }
-  const memories = readBackupMemories().map((m) => ({
+  const memories = readBackupMemories(plugin).map((m) => ({
     id: String(m.id || ''),
     characterId: String(m.characterId || ''),
     text: String(m.text || ''),
@@ -2929,10 +3189,11 @@ async function handleRestore(plugin, req, res) {
   const restored = { memories: 0, moments: 0, persona: false }
   try {
     if (Array.isArray(data.memories)) {
-      let j = {}
-      try { j = JSON.parse(readFileSync(BACKUP_MEMORY_FILE, 'utf8')) } catch { j = {} }
-      if (!Array.isArray(j.memories)) j.memories = []
-      const seen = new Set(j.memories.map((m) => String(m?.text || '')))
+      const file = preferredMemoryFile(plugin)
+      // 首选文件坏了就停在这里（外层 catch），绝不拿备份覆盖坏文件；
+      // 去重对全部工作区文件算，恢复不重复塞已有记忆。
+      const j = readMemoryFile(file) || { memories: [] }
+      const seen = new Set(collectRawMemories(plugin).items.map((m) => String(m?.text || '')))
       for (const m of data.memories) {
         const text = String(m?.text || '').trim()
         if (!text || seen.has(text)) continue
@@ -2948,8 +3209,7 @@ async function handleRestore(plugin, req, res) {
         })
         restored.memories++
       }
-      mkdirSync('/root/.dsh/fish-memory', { recursive: true })
-      writeFileSync(BACKUP_MEMORY_FILE, JSON.stringify(j, null, 2))
+      writeMemoryFile(file, j)
     }
   } catch { /* ignore */ }
   if (Array.isArray(data.moments)) {
@@ -3740,6 +4000,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/session', byMethod({ GET: (req, res, url) => handleSession(plugin, req, res, url), POST: (req, res, url) => handleSession(plugin, req, res, url) })),
     route('exact', '/api/session/new', byMethod({ POST: (req, res) => handleNewSession(plugin, req, res) })),
     route('exact', '/api/session/rename', byMethod({ POST: (req, res) => handleSessionRename(plugin, req, res) })),
+    route('exact', '/api/session/delete', byMethod({ POST: (req, res) => handleSessionDelete(plugin, req, res) })),
     route('exact', '/api/tasks', byMethod({ GET: (req, res) => handleTasks(plugin, req, res) })),
     route('exact', '/api/task', byMethod({ POST: (req, res) => handleTaskEdit(plugin, req, res) })),
     route('exact', '/api/task/new', byMethod({ POST: (req, res) => handleTaskNew(plugin, req, res) })),

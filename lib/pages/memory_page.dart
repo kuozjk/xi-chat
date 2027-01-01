@@ -23,10 +23,14 @@ class _MemoryPageState extends State<MemoryPage> {
   bool _stale = true;
   bool _fetching = false;
   bool _retrying = false;
+  // 上次拉取引擎记忆失败的真原因（人话），横幅里直接说清，不只说「没拉到」。
+  String? _loadError;
+  Future<void>? _loadFuture;
   List<Map<String, dynamic>> _items = const [];
   String _filter = 'all';
   String _query = '';
   bool _loadAgain = false;
+  bool _loadAgainForce = false;
   int _loadGen = 0;
   final _searchCtl = TextEditingController();
 
@@ -70,19 +74,42 @@ class _MemoryPageState extends State<MemoryPage> {
               })
           .toList();
 
-  Future<void> _load() async {
+  Future<void> _load({bool force = false}) {
     if (_fetching) {
+      if (force) _loadAgainForce = true;
+      // 已有一次在拉：排队再拉一次，并把同一份 Future 给调用方，
+      // 点「重试」会真等到这次结果出来才停，不会假装重试完了。
       _loadAgain = true;
-      return;
+      return _loadFuture ?? Future<void>.value();
     }
     _fetching = true;
+    final f = () async {
+      try {
+        var f = force;
+        do {
+          _loadAgain = false;
+          await _loadInner(force: f);
+          f = _loadAgainForce;
+          _loadAgainForce = false;
+        } while (_loadAgain && mounted);
+      } finally {
+        _fetching = false;
+        _loadFuture = null;
+      }
+    }();
+    _loadFuture = f;
+    return f;
+  }
+
+  /// 拉引擎记忆：cookie 失效（401）先自动重登再拉一次，
+  /// 不让用户对着「没拉到」干点重试。
+  Future<Map<String, dynamic>> _fetchRemote({bool force = false}) async {
     try {
-      do {
-        _loadAgain = false;
-        await _loadInner();
-      } while (_loadAgain && mounted);
-    } finally {
-      _fetching = false;
+      return await XiApi.I.memory(force: force);
+    } on XiApiException catch (e) {
+      if (e.kind != XiErrorKind.unauthorized) rethrow;
+      await XiAutoLogin.ensure().timeout(const Duration(seconds: 10));
+      return XiApi.I.memory(force: true);
     }
   }
 
@@ -114,7 +141,7 @@ class _MemoryPageState extends State<MemoryPage> {
     return m['local'] == true || tags.contains('手动');
   }
 
-  Future<void> _loadInner() async {
+  Future<void> _loadInner({bool force = false}) async {
     final gen = ++_loadGen;
     final cid = CharacterStore.I.profile.id;
     bool current() =>
@@ -138,7 +165,7 @@ class _MemoryPageState extends State<MemoryPage> {
       await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
     } catch (_) {}
     try {
-      final j = await XiApi.I.memory();
+      final j = await _fetchRemote(force: force);
       if (!current()) return;
       var remote = (j['items'] as List? ?? const [])
           .whereType<Map>()
@@ -157,14 +184,17 @@ class _MemoryPageState extends State<MemoryPage> {
       setState(() {
         _items = _sorted(
             [...local, ...remote.where((e) => texts.add(_norm(e['text'])))]);
+        // 拉到了（含引擎如实回的真空）：横幅撤掉，0 条就是真 0 条。
         _stale = false;
+        _loadError = null;
       });
       await OurDaysCache.save(cid, remote);
-    } catch (_) {
+    } catch (e) {
       if (current()) {
         setState(() {
           _items = initial;
           _stale = true;
+          _loadError = e is XiApiException ? e.message : '引擎没回话';
         });
       }
     }
@@ -173,7 +203,7 @@ class _MemoryPageState extends State<MemoryPage> {
   Future<void> _retry() async {
     if (_retrying) return;
     setState(() => _retrying = true);
-    await _load();
+    await _load(force: true);
     if (mounted) setState(() => _retrying = false);
   }
 
@@ -426,7 +456,7 @@ class _MemoryPageState extends State<MemoryPage> {
                   Expanded(
                     child: Text(
                         _online
-                            ? '已连接，但记忆刚才没拉到，先看本机记忆。'
+                            ? '已连接，但记忆没拉到${_loadError == null ? '' : '：$_loadError'}先看本机记忆，点重试再拉一次。'
                             : '引擎还没连上，先看本机记忆，记的也存在本机。',
                         style: TextStyle(
                             fontSize: 13, height: 1.4, color: xi.text)),
@@ -499,7 +529,10 @@ class _MemoryPageState extends State<MemoryPage> {
                       children: [
                         Text(
                             _items.isEmpty
-                                ? '还没有记忆'
+                                // 没拉到时不许断言「还没有记忆」：引擎那份还不知道。
+                                ? (_stale
+                                    ? '本机还没有记忆，引擎那份还没拉到'
+                                    : '还没有记忆')
                                 : (q.isNotEmpty ? '没搜到这条记忆' : '这一类还没有'),
                             style: TextStyle(color: xi.muted)),
                         const SizedBox(height: 12),

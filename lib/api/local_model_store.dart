@@ -128,7 +128,16 @@ class LocalModelStore {
   /// 反复保存复用已有服务（channelId / 同名同地址），不堆新的；
   /// DeepSeek 官方地址只写一份凭据（官方目录有模型走官方，没有走自建，二选一）。
   /// 返回 (是否同步成功, 人话说明)；失败不冒充成功、pending 保留待重试。
-  static Future<(bool, String)> syncToEngineDetailed() async {
+  /// 并发合并：自动登录、钥匙状态、模型页可能同时触发，只跑一份，
+  /// 不然两份同步会各建一个渠道、互相覆盖本机状态。
+  static Future<(bool, String)>? _syncInFlight;
+  static Future<(bool, String)> syncToEngineDetailed() {
+    _syncInFlight ??=
+        _syncToEngineDetailed().whenComplete(() => _syncInFlight = null);
+    return _syncInFlight!;
+  }
+
+  static Future<(bool, String)> _syncToEngineDetailed() async {
     if (!XiApi.I.loggedIn) return (false, '引擎还没连上');
     final loaded = await load();
     if (loaded == null) return (false, '本机还没存模型配置');

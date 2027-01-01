@@ -10,6 +10,7 @@ class TideCard extends StatelessWidget {
   final Color? color;
   final bool outline;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   const TideCard({
     super.key,
@@ -20,6 +21,7 @@ class TideCard extends StatelessWidget {
     this.color,
     this.outline = true,
     this.onTap,
+    this.onLongPress,
   });
 
   @override
@@ -57,10 +59,12 @@ class TideCard extends StatelessWidget {
     );
     return Padding(
       padding: margin ?? EdgeInsets.zero,
-      child: onTap == null
+      child: onTap == null && onLongPress == null
           ? body
           : Semantics(
-              button: true, child: GestureDetector(onTap: onTap, child: body)),
+              button: true,
+              child: GestureDetector(
+                  onTap: onTap, onLongPress: onLongPress, child: body)),
     );
   }
 }

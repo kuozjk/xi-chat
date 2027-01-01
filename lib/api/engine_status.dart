@@ -25,6 +25,12 @@ class EngineStatus extends ChangeNotifier {
 
   EngineConnection _connection = EngineConnection.checking;
   String _reason = '';
+
+  /// 连接代次：每次从非已连接进入已连接 +1（reset 也 +1 作废旧代）。
+  /// 各页靠它判断「这次连上我自动重试过没有」，避免在途请求失败后
+  /// 没有新边沿通知、stale 永远清不掉，也避免无限重试锤引擎。
+  int _connectEpoch = 0;
+  int get connectEpoch => _connectEpoch;
   DateTime? _updatedAt;
   DateTime? _lastSuccessAt;
 
@@ -52,6 +58,10 @@ class EngineStatus extends ChangeNotifier {
       };
 
   void _set(EngineConnection next, String reason) {
+    if (next == EngineConnection.connected &&
+        _connection != EngineConnection.connected) {
+      _connectEpoch++;
+    }
     final changed = next != _connection || reason != _reason;
     _connection = next;
     _reason = reason;
@@ -80,6 +90,7 @@ class EngineStatus extends ChangeNotifier {
 
   /// 换了引擎地址 / 测试重置：回到「确认中」，等下一次真实请求定性。
   void reset() {
+    _connectEpoch++;
     _lastSuccessAt = null;
     _set(EngineConnection.checking, '');
   }
@@ -91,5 +102,26 @@ class EngineStatus extends ChangeNotifier {
       _lastSuccessAt = DateTime.now();
     }
     _set(connection, reason);
+  }
+}
+
+/// stale 数据的有界自动重试：每个连接代次最多自动重试一次。
+///
+/// 根因：页面加载在途时引擎连上（边沿通知被 _busy/_fetching 挡掉），
+/// 随后这次旧请求失败把页面标 stale；此时状态已是已连接、
+/// reportConnected 不再通知，没有任何人再触发刷新，页面就一直
+/// 显示「已连接 · 本机记录」等用户手动点重试。各页在加载结束时
+/// 若仍 stale 且已连接，用 claim() 抢一次自动重试；接口持续
+/// 报错时每代只多打一次，不会无限循环，手动重试不受影响。
+class StaleRetry {
+  int _claimedEpoch = -1;
+
+  /// 本代还没自动重试过且现在已连接 → 抢到，返回 true。
+  bool claim() {
+    if (!EngineStatus.I.isConnected) return false;
+    final epoch = EngineStatus.I.connectEpoch;
+    if (epoch == _claimedEpoch) return false;
+    _claimedEpoch = epoch;
+    return true;
   }
 }

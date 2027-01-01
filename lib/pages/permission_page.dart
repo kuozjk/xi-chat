@@ -29,6 +29,7 @@ class _PermissionPageState extends State<PermissionPage> {
   List<Map<String, dynamic>> _log = const [];
   String _busyPreset = '';
   bool _pendingPreset = false;
+  final _staleRetry = StaleRetry();
 
   static const _presets = [
     ('read-only', '只看看', '只能看、查、说，不能改东西，也不能动手机', Icons.visibility_outlined),
@@ -67,6 +68,13 @@ class _PermissionPageState extends State<PermissionPage> {
       await _loadInner();
     } finally {
       _fetching = false;
+      if (mounted && _stale) {
+        if (_staleRetry.claim()) {
+          _load(); // 在途失败而引擎已连上：本代自动重试一次
+        } else if (EngineStatus.I.isOffline) {
+          XiAutoLogin.ensure(); // 后台恢复登录，连上靠订阅自动刷新
+        }
+      }
     }
   }
 
@@ -80,7 +88,8 @@ class _PermissionPageState extends State<PermissionPage> {
         if (_log.isEmpty) _log = cache.log;
       });
     }
-    await XiAutoLogin.ensure();
+    // 已连上直拉，不串行等 ensure 的同步；没连上才走登录恢复
+    if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
     try {
       final j = await XiApi.I.permission();
       var log = _log;

@@ -25,6 +25,7 @@ class _TasksPageState extends State<TasksPage> {
   final Set<String> _running = {};
   // 正在暂停/恢复/删除的任务 id -> 动作，防连点、按钮压暗
   final Map<String, String> _acting = {};
+  final _staleRetry = StaleRetry();
 
   @override
   void initState() {
@@ -55,7 +56,7 @@ class _TasksPageState extends State<TasksPage> {
   Future<void> _load() async {
     final gen = ++_loadGen;
     setState(() => _busy = true);
-    await XiAutoLogin.ensure();
+    if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
     if (!mounted || gen != _loadGen) return;
     List<Map<String, dynamic>>? items;
     try {
@@ -73,6 +74,13 @@ class _TasksPageState extends State<TasksPage> {
       _busy = false;
     });
     if (items != null) TasksCache.save(_items);
+    if (_stale) {
+      if (_staleRetry.claim()) {
+        _load();
+      } else if (EngineStatus.I.isOffline) {
+        XiAutoLogin.ensure();
+      }
+    }
   }
 
   // 同一个任务只留一份，按每天时间再按名字排，不再乱序重复

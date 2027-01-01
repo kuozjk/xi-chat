@@ -9,8 +9,10 @@ import '../audio/xi_notify.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
+import '../chat/chat_delete.dart';
 import '../chat/message_split.dart';
 import '../chat/model_error.dart';
+import '../chat/session_cache.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
 import 'characters_page.dart' show CharacterAvatar;
@@ -191,11 +193,21 @@ int workStageIndex({
   return stepCount == 0 ? 0 : 1;
 }
 
+/// 进度卡折叠时只露最新几步（进行中和完成态都一样，不刷屏）。
+const toolStepsCollapsedCount = 3;
+
+/// 折叠时藏起来的步数：展开或总步数不超过上限时为 0。
+int toolStepsHiddenCount(int total, {required bool expanded}) =>
+    expanded || total <= toolStepsCollapsedCount
+        ? 0
+        : total - toolStepsCollapsedCount;
+
 /// 聊天里做东西的统一阶段卡：一张卡看全进度——
 /// 阶段（想办法→动手做→等你点头→收尾）、进度条、每一步做没做成、
 /// 需要点头的审批嵌在卡里，完成/失败/停下都如实写，不假报。
+/// 步骤多时只露最新 3 步，点「前面还有 N 步」展开全部、再点收起；
 /// 点卡片头部看全部过程（详情弹层）。
-class ToolStepsCard extends StatelessWidget {
+class ToolStepsCard extends StatefulWidget {
   final List<Map<String, dynamic>> steps;
   final bool active;
   final String currentLabel;
@@ -228,7 +240,31 @@ class ToolStepsCard extends StatelessWidget {
   });
 
   @override
+  State<ToolStepsCard> createState() => _ToolStepsCardState();
+}
+
+class _ToolStepsCardState extends State<ToolStepsCard> {
+  bool _expanded = false;
+
+  @override
+  void didUpdateWidget(ToolStepsCard old) {
+    super.didUpdateWidget(old);
+    // 这一轮刚做完：自动收回最新 3 步，完成态不刷屏
+    // （想看全部再点开）。新一轮开始（active 变 true）也从折叠起。
+    if (old.active != widget.active) _expanded = false;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final steps = widget.steps;
+    final active = widget.active;
+    final currentLabel = widget.currentLabel;
+    final onTap = widget.onTap;
+    final waitingApproval = widget.waitingApproval;
+    final hadApproval = widget.hadApproval;
+    final approvalChild = widget.approvalChild;
+    final turnFailed = widget.turnFailed;
+    final failedHint = widget.failedHint;
     final xi = context.xi;
     final s =
         toolStepsSummary(steps, active: active, currentLabel: currentLabel);
@@ -257,9 +293,9 @@ class ToolStepsCard extends StatelessWidget {
         : waitingApproval
             ? XiBrand.warningSoft
             : xi.primary;
-    // 步骤多时只露最近 5 步，前面折起来，点头部看全部。
-    const maxShown = 5;
-    final hidden = steps.length > maxShown ? steps.length - maxShown : 0;
+    // 步骤多时只露最新 3 步（进行中、完成态都一样），
+    // 前面的折起来，点「前面还有 N 步」展开全部。
+    final hidden = toolStepsHiddenCount(steps.length, expanded: _expanded);
     final shown = hidden > 0 ? steps.sublist(hidden) : steps;
     var currentIdx = -1;
     for (var i = 0; i < steps.length; i++) {
@@ -460,10 +496,48 @@ class ToolStepsCard extends StatelessWidget {
             if (hidden > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text('前面还有 $hidden 步，点卡片看全部',
-                    style: TextStyle(fontSize: 10, color: xi.muted)),
+                child: Semantics(
+                  button: true,
+                  label: '前面还有 $hidden 步，点开看全部，共 ${steps.length} 步',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _expanded = true),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.expand_more_rounded,
+                            size: 15, color: xi.primary),
+                        const SizedBox(width: 2),
+                        Text('前面还有 $hidden 步，点开看全部（共 ${steps.length} 步）',
+                            style: TextStyle(fontSize: 11, color: xi.primary)),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             for (var i = 0; i < shown.length; i++) stepRow(hidden + i),
+            if (_expanded && steps.length > toolStepsCollapsedCount)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Semantics(
+                  button: true,
+                  label: '收起，只看最新 $toolStepsCollapsedCount 步',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _expanded = false),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.expand_less_rounded,
+                            size: 15, color: xi.primary),
+                        const SizedBox(width: 2),
+                        Text('收起，只看最新 $toolStepsCollapsedCount 步',
+                            style: TextStyle(fontSize: 11, color: xi.primary)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             if (approvalChild != null) ...[
               const SizedBox(height: 12),
               Divider(height: 1, color: xi.line),
@@ -792,8 +866,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _scroll.addListener(_onScroll);
     _controller.addListener(_onDraftChanged);
     // 目标状态走事件刷新（status/hello 时拉），不再 3 秒轮询
-    XiNotify.chatOpen = true;
-    XiNotify.unread.value = 0;
+    // 未读按聊天计：进聊天不清总数，会话解析出来后只清这个聊天的
+    // （见 _start 里的 setOpenChat），别的聊天未读保留。
+    XiNotify.chatPageOpened();
+    XiNotify.loadUnread();
     _boundCharacterId = CharacterStore.I.profile.id;
     CharacterStore.I.addListener(_onCharacterChanged);
     EngineStatus.I.addListener(_onEngineStatus);
@@ -804,6 +880,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _resumed = state == AppLifecycleState.resumed;
+    if (_resumed && _sessionId.isNotEmpty) {
+      // 回到前台正看着这个聊天，后台期间攒的未读一并清掉。
+      XiNotify.setOpenChat(_sessionId);
+    }
     if (!_resumed && _draftReady) {
       _draftTimer?.cancel();
       try {
@@ -869,7 +949,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   void dispose() {
     CharacterStore.I.removeListener(_onCharacterChanged);
     EngineStatus.I.removeListener(_onEngineStatus);
-    XiNotify.chatOpen = false;
+    XiNotify.chatPageClosed(_sessionId);
     WidgetsBinding.instance.removeObserver(this);
     _patTimer?.cancel();
     _highlightTimer?.cancel();
@@ -1370,6 +1450,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     _sessionGen++;
     _boundCharacterId = id;
+    // 旧聊天的「正在看」标记作废，新会话解析出来再 setOpenChat。
+    XiNotify.chatPageOpened();
     _sub?.cancel();
     _sub = null;
     _liveTimer?.cancel();
@@ -1487,14 +1569,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     try {
       final ch = CharacterStore.I.profile;
       if (ch.id != characterId) return false;
-      final info = await XiApi.I.sessionInfo();
+      // 离线删掉的先补删：引擎绑定还指着已删聊天时先清掉再解析。
+      await ChatDelete.flushPending();
       if (!_isCurrentSession(gen, characterId)) return false;
-      final bound = (info['sessionId'] ?? '').toString();
+      // 删掉唯一聊天后引擎可能暂时没有绑定会话（sessionInfo 报错）：
+      // 不卡死，下面切到当前聊天或新建一个；真离线时新建也会失败，
+      // 照样停离线空态，不拉别人的历史。
+      var bound = '';
+      try {
+        final info = await XiApi.I.sessionInfo();
+        bound = (info['sessionId'] ?? '').toString();
+      } catch (_) {}
+      if (!_isCurrentSession(gen, characterId)) return false;
+      // 已删聊天不算绑定/当前：不打开、不认领、不切回去。
+      if (SessionCache.isDeleted(bound)) bound = '';
       if (bound.isNotEmpty && CharacterStore.I.ownsSession(bound)) {
         _sessionId = bound;
         return true;
       }
-      if (ch.activeSessionId.isNotEmpty && ch.activeSessionId != bound) {
+      if (ch.activeSessionId.isNotEmpty &&
+          ch.activeSessionId != bound &&
+          !SessionCache.isDeleted(ch.activeSessionId)) {
         await XiApi.I.setSession(ch.activeSessionId, characterId: ch.id);
         if (!_isCurrentSession(gen, characterId)) return false;
         _sessionId = ch.activeSessionId;
@@ -1543,6 +1638,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _sessionBlocked = false;
       _offline = false;
     });
+    // 正在看这个聊天：清掉它自己的未读（总数扣减），之后它来的
+    // 新消息不计未读；别的聊天的未读不动。
+    XiNotify.setOpenChat(_sessionId);
     _markDraftReady();
     await _reload();
     if (!_isCurrentSession(gen, characterId) || !_sessionReady) return;
@@ -1571,6 +1669,62 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       await _start();
     } finally {
       if (mounted) setState(() => _sessionRetrying = false);
+    }
+  }
+
+  /// 聊天内菜单删当前聊天：确认后走统一删除；删成清掉本页画面和引用，
+  /// 回列表（根页面回不去就直接切到下一个聊天/新聊天），不留空引用。
+  Future<void> _deleteCurrentChat() async {
+    final target = _sessionId.isNotEmpty
+        ? _sessionId
+        : CharacterStore.I.profile.activeSessionId;
+    if (target.isEmpty || SessionCache.isDeleted(target)) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('还没确认这是哪个聊天，删不了')));
+      return;
+    }
+    if (!await ChatDelete.confirm(context)) return;
+    if (!mounted) return;
+    final result = await ChatDelete.delete(
+      characterId: CharacterStore.I.profile.id,
+      sessionId: target,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(result.message)));
+    if (!result.localOk) return;
+    // 本页不再指着已删聊天：代次+1 丢弃在途结果，画面/草稿/未读清干净。
+    _sessionGen++;
+    _draftTimer?.cancel();
+    XiNotify.chatPageClosed(target);
+    _sub?.cancel();
+    _sub = null;
+    setState(() {
+      _sessionId = '';
+      _draftReady = false;
+      _sessionReady = false;
+      _sessionBlocked = false;
+      _status = 'idle';
+      _msgs.clear();
+      _parts.clear();
+      _shown.clear();
+      _liveIds.clear();
+      _steps.clear();
+      _approvals.clear();
+      _hadApproval = false;
+      _queue = [];
+      _goal = null;
+      _quote = null;
+      _pendingAtts.clear();
+      _everLoaded = false;
+      _controller.clear();
+    });
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    } else {
+      // 通知点进来是根页面：切到下一个聊天，没有就开新聊天。
+      XiNotify.chatPageOpened();
+      _refreshSession();
     }
   }
 
@@ -1933,8 +2087,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _scroll.jumpTo(target);
     }
     if (mounted && _msgKeys[m.id]?.currentContext == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('这条在已加载的记录里，定位没成功，往上滑能看到')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('这条在已加载的记录里，定位没成功，往上滑能看到')));
     }
   }
 
@@ -1965,10 +2119,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         children: [
           TextSpan(text: snippet.substring(0, hitAt)),
           TextSpan(
-              text: snippet.substring(
-                  hitAt, hitAt + query.trim().length),
-              style: TextStyle(
-                  color: xi.primary, fontWeight: FontWeight.w700)),
+              text: snippet.substring(hitAt, hitAt + query.trim().length),
+              style: TextStyle(color: xi.primary, fontWeight: FontWeight.w700)),
           TextSpan(text: snippet.substring(hitAt + query.trim().length)),
         ],
       ),
@@ -2074,8 +2226,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                         Text(
                                             '${m.role == 'user' ? '我' : CharacterStore.I.profile.name}${m.time > 0 ? ' · ${_fmtTime(m.time)}' : ''}',
                                             style: TextStyle(
-                                                fontSize: 11,
-                                                color: xi.muted)),
+                                                fontSize: 11, color: xi.muted)),
                                         const SizedBox(height: 4),
                                         _searchSnippet(
                                             displayChatText(m.text), query),
@@ -2447,6 +2598,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (role == 'assistant' && text.trim().isNotEmpty && !_resumed) {
       final t = text.trim();
       final preview = t.length > 80 ? t.substring(0, 80) + '…' : t;
+      // 未读记到这个聊天头上；正打开着它时 markUnread 会跳过，
+      // 回到前台 setOpenChat 也会清，不会自己给自己攒红点。
+      XiNotify.markUnread(_sessionId, messageId: id);
       XiNotify.show(CharacterStore.I.profile.name, preview);
     }
     _maybeFollow();
@@ -2488,8 +2642,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (e) {
       _voiceStripDone.remove(id);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('这条回复的语音条没做成：${_humanErr(e)}')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('这条回复的语音条没做成：${_humanErr(e)}')));
       }
     }
   }
@@ -3635,6 +3789,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     String label, {
     String? state,
     bool stateOn = false,
+    bool danger = false,
   }) {
     final xi = context.xi;
     return PopupMenuItem<String>(
@@ -3645,7 +3800,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         children: [
           TideIconCircle(
             size: 32,
-            child: Icon(icon, size: XiIconSize.sm, color: xi.primary),
+            child: Icon(icon,
+                size: XiIconSize.sm, color: danger ? xi.danger : xi.primary),
           ),
           const SizedBox(width: XiSpace.md),
           Expanded(
@@ -3653,7 +3809,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 style: TextStyle(
                     fontSize: XiType.body,
                     fontWeight: FontWeight.w500,
-                    color: xi.text)),
+                    color: danger ? xi.danger : xi.text)),
           ),
           if (state != null)
             Container(
@@ -3838,8 +3994,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               }
               if (v == 'export') _exportChat();
               if (v == 'refresh') _refreshSession();
+              if (v == 'delete-chat') _deleteCurrentChat();
             },
-            // 日常只留权限/导出/刷新；先出方案、自动目标、上下文
+            // 日常只留权限/导出/刷新/删除聊天；先出方案、自动目标、上下文
             // 普通人看不懂，收进「高级功能」，开着时胶囊标出来不藏状态。
             itemBuilder: (_) => [
               _topMenuItem('perm', Icons.verified_user_outlined, '权限'),
@@ -3849,6 +4006,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               _topMenuItem('advanced', Icons.tune_rounded, '高级功能…',
                   state: (_planActive || _goal != null) ? '有开着的' : null,
                   stateOn: _planActive || _goal != null),
+              const PopupMenuDivider(height: XiSpace.sm),
+              _topMenuItem('delete-chat', Icons.delete_outline_rounded, '删除聊天',
+                  danger: true),
             ],
           ),
         ],
@@ -3970,9 +4130,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                     : _timeLabel(r.timeLabel ?? '');
                               }
                               return KeyedSubtree(
-                                  key: r.showAtt
-                                      ? _keyFor(r.msg!.id)
-                                      : null,
+                                  key: r.showAtt ? _keyFor(r.msg!.id) : null,
                                   child: _bubble(r.msg!,
                                       text: r.text,
                                       showAttachments: r.showAtt));
@@ -4566,8 +4724,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               _shown.remove(localId);
               if (!keepProgress) _status = 'idle';
             });
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text('语音没发出去：${_humanErr(e)}')));
+            ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('语音没发出去：${_humanErr(e)}')));
           }
         }
         return;

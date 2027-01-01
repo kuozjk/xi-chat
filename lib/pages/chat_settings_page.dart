@@ -4,6 +4,7 @@ import '../api/key_status.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../audio/xi_audio.dart';
+import '../life/proactive_cache.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
@@ -29,17 +30,22 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   bool _loading = false;
   bool _loadFailed = false;
   String _loadError = '';
+  bool _proactiveStale = true; // 显示本机缓存、后台对齐中
+  final _staleRetry = StaleRetry();
 
   @override
   void initState() {
     super.initState();
     EngineStatus.I.addListener(_onEngine);
     KeyStatus.I.addListener(_onEngine);
-    _load();
+    _init();
   }
 
   void _onEngine() {
-    if (EngineStatus.I.isConnected && _proactive == null) _load();
+    if (EngineStatus.I.isConnected &&
+        (_proactive == null || _proactiveStale)) {
+      _load();
+    }
     if (mounted) setState(() {});
   }
 
@@ -50,12 +56,26 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     super.dispose();
   }
 
+  /// 进门即时显示本机上次确认的主动状态，后台再对齐；
+  /// 以前等 ensure+请求两段串行，点开长时间不知道开没开。
+  Future<void> _init() async {
+    final cached = await ProactiveCache.load();
+    if (mounted && cached != null && _proactive == null) {
+      setState(() {
+        _proactive = cached['on'] == true;
+        _proactiveCfg = cached;
+        _proactiveStale = true;
+      });
+    }
+    await _load();
+  }
+
   Future<void> _load() async {
     if (_loading) return;
     _loading = true;
     KeyStatus.I.refresh();
     try {
-      await XiAutoLogin.ensure();
+      if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
       final j = await XiApi.I.proactive();
       final p = j['proactive'];
       if (mounted) {
@@ -65,7 +85,11 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
               p is Map ? Map<String, dynamic>.from(p) : null;
           _loadFailed = false;
           _loadError = '';
+          _proactiveStale = p is! Map;
         });
+        if (p is Map) {
+          ProactiveCache.save(Map<String, dynamic>.from(p));
+        }
         // 引擎还在后台建/删提醒：过几秒再对一次，不用用户手动刷新。
         if (p is Map && p['applying'] == true) {
           Future.delayed(const Duration(seconds: 4), () {
@@ -78,10 +102,13 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
         setState(() {
           _loadFailed = true;
           _loadError = _err(e);
+          _proactiveStale = true;
         });
       }
     } finally {
       _loading = false;
+      // 在途失败而引擎已连上：本代自动重试一次
+      if (mounted && _proactiveStale && _staleRetry.claim()) _load();
     }
   }
 
@@ -168,7 +195,11 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
         setState(() {
           _proactive = on;
           if (p is Map) _proactiveCfg = Map<String, dynamic>.from(p);
+          _proactiveStale = p is! Map;
         });
+        if (p is Map) {
+          ProactiveCache.save(Map<String, dynamic>.from(p));
+        }
         if (on != v) {
           // 引擎回的开关对不上：不假报开/关成功，给重试。
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -258,8 +289,10 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                     TideListTile(
                       leading: _ic(context, Icons.waving_hand_outlined),
                       title: '主动找你',
-                      subtitle: _proactive == null
-                          ? _blockedReason
+                      subtitle: _proactive != null && _proactiveStale
+                          ? '这是本机上次的状态，正在和引擎对齐'
+                          : _proactive == null
+                              ? _blockedReason
                           : KeyStatus.I.isMissing
                               ? '引擎已连上，但还没填钥匙——填了才能主动找你'
                               : _proactive!

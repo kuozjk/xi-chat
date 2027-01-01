@@ -23,7 +23,8 @@ class _KeyReminderBannerState extends State<KeyReminderBanner> {
   }
 
   void _onEngine() {
-    // 引擎刚连上时本机没钥匙也要去引擎里核一遍，才敢报「没钥匙」。
+    // 引擎连上后 KeyStatus 自己会同步待同步钥匙并通知刷新；
+    // 这里再兜底确认一次（并发合并，不会重复同步）。
     if (EngineStatus.I.isConnected) KeyStatus.I.refresh();
   }
 
@@ -53,11 +54,29 @@ class _KeyReminderBannerState extends State<KeyReminderBanner> {
                 child: Text(KeyStatus.I.reminderText,
                     style: TextStyle(fontSize: 12, color: xi.text))),
             const SizedBox(width: 8),
-            Text('去填钥匙',
-                style: TextStyle(
-                    fontSize: 12,
-                    color: xi.primary,
-                    fontWeight: FontWeight.w600)),
+            // 待同步且引擎连着：右边是可点的「重试同步」，不用先
+            // 跳去模型页再保存一遍；其余情况整卡点击去填钥匙。
+            if (KeyStatus.I.state == KeyState.pendingSync &&
+                EngineStatus.I.isConnected)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: KeyStatus.I.syncing ? null : () => KeyStatus.I.refresh(),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                  child: Text(KeyStatus.I.syncing ? '同步中…' : '重试同步',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: xi.primary,
+                          fontWeight: FontWeight.w600)),
+                ),
+              )
+            else
+              Text('去填钥匙',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: xi.primary,
+                      fontWeight: FontWeight.w600)),
           ]),
         );
       },

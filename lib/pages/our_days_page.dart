@@ -28,6 +28,8 @@ class _OurDaysPageState extends State<OurDaysPage> {
   bool _stale = true;
   bool _busy = false;
   String _loadedCharacterId = '';
+  bool _loadPending = false;
+  final _staleRetry = StaleRetry();
 
   @override
   void initState() {
@@ -82,11 +84,14 @@ class _OurDaysPageState extends State<OurDaysPage> {
   }
 
   Future<void> _load() async {
-    if (_busy) return;
+    if (_busy) {
+      _loadPending = true; // 切角色/重连时排队，不吞掉
+      return;
+    }
     final cid = CharacterStore.I.profile.id;
     _loadedCharacterId = cid;
     setState(() => _busy = true);
-    await XiAutoLogin.ensure();
+    if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
     List<Map<String, dynamic>>? remote;
     try {
       final j = await XiApi.I.memory();
@@ -104,7 +109,16 @@ class _OurDaysPageState extends State<OurDaysPage> {
       remote = await MemorySync.flushPending(
           cid, remote, CharacterStore.I.isMainCharacter);
     }
-    if (!mounted || cid != CharacterStore.I.profile.id) return;
+    if (remote != null) OurDaysCache.save(cid, remote);
+    if (!mounted) return;
+    if (cid != CharacterStore.I.profile.id) {
+      // 旧角色结果作废，但 busy 必须解开并补拉新角色
+      // （以前直接 return，_busy 永远 true，页面再也刷不动）
+      _busy = false;
+      _loadPending = false;
+      _load();
+      return;
+    }
     setState(() {
       if (remote != null) {
         _items = _merged(_localItems(cid), remote);
@@ -112,7 +126,16 @@ class _OurDaysPageState extends State<OurDaysPage> {
       _stale = remote == null;
       _busy = false;
     });
-    if (remote != null) OurDaysCache.save(cid, remote);
+    if (_loadPending) {
+      _loadPending = false;
+      _load();
+    } else if (_stale) {
+      if (_staleRetry.claim()) {
+        _load();
+      } else if (EngineStatus.I.isOffline) {
+        XiAutoLogin.ensure();
+      }
+    }
   }
 
   String _keyOf(Map<String, dynamic> m) =>

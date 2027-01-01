@@ -89,9 +89,9 @@ void main() {
     // routes.js/index.js 引用的每个 ./x.js 都必须在 EngineService
     // 启动同步清单里、且 assets 里有原件；漏了 media-gen.js 时整个
     // 网关插件加载失败，界面卡在「已就绪 · 连接确认」。
-    final service = File(
-            'android/app/src/main/kotlin/cn/xiaoxi/chat/EngineService.kt')
-        .readAsStringSync();
+    final service =
+        File('android/app/src/main/kotlin/cn/xiaoxi/chat/EngineService.kt')
+            .readAsStringSync();
     final libDir = Directory('engine/xiaoxi-unify/lib');
     for (final f in libDir.listSync().whereType<File>()) {
       final name = f.path.split('/').last;
@@ -174,6 +174,38 @@ void main() {
     await tester.pump();
     expect(find.byType(HomePage), findsOneWidget);
     expect(find.byType(SplashPage), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 100));
+  });
+
+  testWidgets('等待秒数逐秒流动，不等步骤完成才跳', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    // 不写状态文件：步骤一直停在第一步，秒数也必须自己走。
+    int secondsShown() {
+      final t = tester.widget<Text>(find.textContaining('已等待')).data!;
+      final m = RegExp(r'已等待 (\d+):(\d+)').firstMatch(t)!;
+      return int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);
+    }
+
+    await tester.runAsync(() async {
+      await tester.pumpWidget(MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: theme(),
+        home: const SplashPage(),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 1300));
+    });
+    await tester.pump();
+    final first = secondsShown();
+    expect(first, greaterThanOrEqualTo(1));
+
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1300)));
+    await tester.pump();
+    expect(secondsShown(), greaterThan(first));
+    expect(find.byType(SplashPage), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(milliseconds: 100));
   });

@@ -96,6 +96,9 @@ class _MediaGenPageState extends State<MediaGenPage> {
   final _video = _KindForm();
   bool _loading = true;
   bool _stale = true;
+  bool _fetching = false;
+  bool _loadPending = false;
+  final _staleRetry = StaleRetry();
 
   @override
   void initState() {
@@ -119,7 +122,26 @@ class _MediaGenPageState extends State<MediaGenPage> {
   }
 
   Future<Map<String, dynamic>?> _load() async {
-    if (widget.loader == null) {
+    if (_fetching) {
+      _loadPending = true;
+      return null;
+    }
+    _fetching = true;
+    try {
+      return await _loadInner();
+    } finally {
+      _fetching = false;
+      if (_loadPending) {
+        _loadPending = false;
+        _load();
+      } else if (mounted && _stale && _staleRetry.claim()) {
+        _load();
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>?> _loadInner() async {
+    if (widget.loader == null && !EngineStatus.I.isConnected) {
       try {
         await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
       } catch (_) {}

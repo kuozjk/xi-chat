@@ -426,6 +426,11 @@ class CharacterStore extends ChangeNotifier {
         seen.add(c.id);
       }
       if (c.name.trim().isEmpty) c.name = c.template.name;
+      // 已删聊天不留在引用里（删除时落盘失败/旧数据残留都在这里对齐）
+      c.sessionIds.removeWhere(SessionCache.isDeleted);
+      if (SessionCache.isDeleted(c.activeSessionId)) {
+        c.activeSessionId = c.sessionIds.isNotEmpty ? c.sessionIds.last : '';
+      }
     }
     if (_characters.isEmpty) _characters = [CharacterProfile.initial()];
     if (!_characters.any((c) => c.id == _activeId)) {
@@ -499,8 +504,7 @@ class CharacterStore extends ChangeNotifier {
       if (list is! List) return false;
       // 验落盘不只看 id 在不在：名字/称呼/声音/人设读回来对上才算存好
       final byId = <String, Map>{
-        for (final e in list.whereType<Map>())
-          (e['id'] ?? '').toString(): e,
+        for (final e in list.whereType<Map>()) (e['id'] ?? '').toString(): e,
       };
       return _characters.every((c) {
         final e = byId[c.id];
@@ -508,8 +512,7 @@ class CharacterStore extends ChangeNotifier {
             (e['name'] ?? '').toString() == c.name &&
             (e['callUser'] ?? '').toString() == c.callUser &&
             (e['voiceId'] ?? '').toString() == c.voiceId &&
-            (e['savedCustomVoice'] ?? '').toString() ==
-                c.savedCustomVoice &&
+            (e['savedCustomVoice'] ?? '').toString() == c.savedCustomVoice &&
             (e['personaText'] ?? '').toString() == c.personaText;
       });
     } catch (_) {
@@ -569,8 +572,8 @@ class CharacterStore extends ChangeNotifier {
 
   /// 删除角色：至少保留一个；删当前自动切到第一个剩余角色。
   /// 连同清掉它的孤儿数据：本机记忆、动态/日子/会话列表缓存、头像文件
-  /// （头像被其他角色共用时保留文件）、各会话草稿。引擎侧会话记录本身
-  /// 没有删除接口，删不掉，但不再挂在任何角色名下、列表里不会再出现。
+  /// （头像被其他角色共用时保留文件）、各会话草稿。引擎侧会话不在这里
+  /// 逐个删，但不再挂在任何角色名下、列表里不会再出现。
   Future<bool> delete(String id) async {
     if (_characters.length <= 1) return false;
     final i = _characters.indexWhere((c) => c.id == id);
@@ -650,8 +653,9 @@ class CharacterStore extends ChangeNotifier {
   }
 
   /// 登记会话归属（当前角色），并记为最近会话。
+  /// 已删聊天绝不重新登记：引擎绑定还指着它时也不能复活。
   Future<void> registerSession(String sessionId) async {
-    if (sessionId.isEmpty) return;
+    if (sessionId.isEmpty || SessionCache.isDeleted(sessionId)) return;
     var changed = false;
     for (final c in _characters) {
       if (c.id != profile.id && c.sessionIds.remove(sessionId)) changed = true;
@@ -671,12 +675,40 @@ class CharacterStore extends ChangeNotifier {
   bool sessionClaimed(String sessionId) =>
       _characters.any((c) => c.sessionIds.contains(sessionId));
 
+  /// 删除聊天后清引用：从所有角色的会话列表里拿掉；删的是当前聊天时
+  /// 切到 [fallbackSessionId]（还归这个角色才用），没有就切到它剩下的
+  /// 最近一个，再没有就置空——不留指向已删聊天的空引用。
+  /// 角色和记忆不动。落盘验过才回 true。
+  Future<bool> forgetSession(String sessionId,
+      {String fallbackSessionId = ''}) async {
+    if (sessionId.isEmpty) return false;
+    var changed = false;
+    for (final c in _characters) {
+      if (c.sessionIds.remove(sessionId)) changed = true;
+      if (c.activeSessionId == sessionId) {
+        c.activeSessionId = c.sessionIds.contains(fallbackSessionId)
+            ? fallbackSessionId
+            : (c.sessionIds.isNotEmpty ? c.sessionIds.last : '');
+        changed = true;
+      }
+    }
+    if (!changed) return true;
+    final ok = await _persist();
+    notifyListeners();
+    return ok;
+  }
+
   /// 旧数据迁移：还没有任何归属记录时，把现有会话归给当前角色。
+  /// 已删聊天不认领，免得删掉的旧聊天又被当无主会话捡回来。
   Future<void> claimLegacySessions(List<String> sessionIds) async {
     if (_characters.any((c) => c.sessionIds.isNotEmpty)) return;
-    profile.sessionIds = List.of(sessionIds);
-    if (sessionIds.isNotEmpty && profile.activeSessionId.isEmpty) {
-      profile.activeSessionId = sessionIds.first;
+    final alive =
+        sessionIds.where((id) => !SessionCache.isDeleted(id)).toList();
+    profile.sessionIds = List.of(alive);
+    if (alive.isNotEmpty &&
+        (profile.activeSessionId.isEmpty ||
+            SessionCache.isDeleted(profile.activeSessionId))) {
+      profile.activeSessionId = alive.first;
     }
     await persistOnly();
   }
@@ -705,16 +737,26 @@ class CharacterStore extends ChangeNotifier {
     var added = 0, updated = 0;
     for (final inc in incoming) {
       if (inc.id.isEmpty) continue;
+      // 备份是删除之前导出的也不能把已删聊天带回来。
+      inc.sessionIds =
+          inc.sessionIds.where((id) => !SessionCache.isDeleted(id)).toList();
+      if (SessionCache.isDeleted(inc.activeSessionId)) {
+        inc.activeSessionId =
+            inc.sessionIds.isNotEmpty ? inc.sessionIds.last : '';
+      }
       final i = _characters.indexWhere((c) => c.id == inc.id);
       if (i < 0) {
         _characters.add(inc);
         added++;
       } else {
         final cur = _characters[i];
-        final sessions = {...cur.sessionIds, ...inc.sessionIds}.toList();
+        final sessions = {...cur.sessionIds, ...inc.sessionIds}
+            .where((id) => !SessionCache.isDeleted(id))
+            .toList();
         _characters[i] = inc
           ..sessionIds = sessions
-          ..activeSessionId = cur.activeSessionId.isNotEmpty
+          ..activeSessionId = cur.activeSessionId.isNotEmpty &&
+                  !SessionCache.isDeleted(cur.activeSessionId)
               ? cur.activeSessionId
               : inc.activeSessionId
           // 头像文件不在备份里：备份里的路径在本机不存在时保留本机的
@@ -769,8 +811,7 @@ class CharacterStore extends ChangeNotifier {
           profile.composedPersona() +
               LocalMemoryStore.promptText(
                   characterId: profile.id, query: query) +
-              await SenseContext.promptText(
-                  force: SenseContext.needsRefresh));
+              await SenseContext.promptText(force: SenseContext.needsRefresh));
       _applied = true;
       return true;
     } catch (_) {
