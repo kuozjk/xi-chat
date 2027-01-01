@@ -69,6 +69,7 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
   String _log = '';
   bool _loading = true;
   bool _showLog = false;
+  int _logGen = 0;
 
   @override
   void initState() {
@@ -94,13 +95,19 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
   }
 
   Future<void> _loadLog() async {
+    final gen = ++_logGen;
     setState(() => _loading = true);
+    String log;
     try {
-      _log = await _ch.invokeMethod<String>('readEngineLog') ?? '';
+      log = await _ch.invokeMethod<String>('readEngineLog') ?? '';
     } catch (_) {
-      _log = '';
+      log = '';
     }
-    if (mounted) setState(() => _loading = false);
+    if (!mounted || gen != _logGen) return;
+    setState(() {
+      _log = log;
+      _loading = false;
+    });
   }
 
   String get _diagnostic => buildDiagnosticText(

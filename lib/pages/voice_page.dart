@@ -25,7 +25,8 @@ class _VoicePageState extends State<VoicePage> {
   // 连接状态只认 EngineStatus；_stale 表示引擎声音配置没拉到、是本机设置。
   bool get _offline => EngineStatus.I.isOffline;
   bool _stale = true;
-  bool _fetching = false;
+  final _gate = LoadGate();
+  bool get _fetching => _gate.busy;
   final _staleRetry = StaleRetry();
 
   @override
@@ -50,24 +51,18 @@ class _VoicePageState extends State<VoicePage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (_fetching) return;
-    _fetching = true;
-    try {
-      await _loadInner();
-    } finally {
-      _fetching = false;
-      if (mounted && _stale) {
-        if (_staleRetry.claim()) {
-          _load();
-        } else if (EngineStatus.I.isOffline) {
-          XiAutoLogin.ensure();
-        }
+  Future<void> _load({bool force = false}) async {
+    await _gate.run((gen, f) => _loadInner(gen, f), force: force);
+    if (mounted && _stale && !_gate.busy) {
+      if (_staleRetry.claim()) {
+        _load(force: true);
+      } else if (EngineStatus.I.isOffline) {
+        XiAutoLogin.ensure();
       }
     }
   }
 
-  Future<void> _loadInner() async {
+  Future<void> _loadInner(int gen, bool force) async {
     if (mounted) setState(() => _loading = true);
     if (!EngineStatus.I.isConnected) {
       try {
@@ -76,15 +71,15 @@ class _VoicePageState extends State<VoicePage> {
     }
     if (!mounted) return;
     try {
-      final j = await XiApi.I.voice();
-      if (!mounted) return;
+      final j = await XiApi.I.voice(force: force);
+      if (!mounted || !_gate.isCurrent(gen)) return;
       setState(() {
         _vc = j;
         _loading = false;
         _stale = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || !_gate.isCurrent(gen)) return;
       setState(() {
         _loading = false;
         _stale = true;
@@ -118,8 +113,9 @@ class _VoicePageState extends State<VoicePage> {
     ch.voiceId = mode;
     final charOk = await CharacterStore.I.persistOnly();
     if (!prefsOk || !charOk) {
-      // 回滚两处：以前 prefs 已切走还说「声音还是原来的」，状态对不上
-      await AppPrefs.I.setTtsMode(oldMode);
+      // AppPrefs 落盘失败自己回滚，不用手动再切一遍；
+      // 只有 prefs 成了、角色没存上时才把 prefs 切回，避免两处对不上。
+      if (prefsOk) await AppPrefs.I.setTtsMode(oldMode);
       ch.voiceId = oldVoiceId;
       ch.savedCustomVoice = oldSaved;
       await CharacterStore.I.persistOnly();
@@ -131,8 +127,7 @@ class _VoicePageState extends State<VoicePage> {
 
   void _snack(String msg) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(msg)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
@@ -306,7 +301,7 @@ class _VoicePageState extends State<VoicePage> {
                 return;
               }
             }
-            await _load();
+            await _load(force: true);
             // 回读验落盘：地址/服务/钥匙状态对上了才报存好
             final back = _svc(kind);
             final landed = (back['baseURL'] ?? '').toString() == base &&
@@ -396,8 +391,12 @@ class _VoicePageState extends State<VoicePage> {
                 Wrap(spacing: XiSpace.sm, runSpacing: XiSpace.sm, children: [
                   for (final e in const [
                     ('openai', 'OpenAI', 'https://api.openai.com/v1', 'tts-1'),
-                    ('openai', '硅基流动', 'https://api.siliconflow.cn/v1',
-                        'FunAudioLLM/CosyVoice2-0.5B'),
+                    (
+                      'openai',
+                      '硅基流动',
+                      'https://api.siliconflow.cn/v1',
+                      'FunAudioLLM/CosyVoice2-0.5B'
+                    ),
                     ('breeze', 'Breeze（自备）', '', ''),
                     ('openai', '其他服务', '', ''),
                   ])
@@ -423,12 +422,8 @@ class _VoicePageState extends State<VoicePage> {
                 ]),
                 const SizedBox(height: XiSpace.md),
               ],
-              field(
-                  svcType == 'breeze' ? '你的 Breeze 服务地址' : '服务地址',
-                  baseCtl,
-                  svcType == 'breeze'
-                      ? '如 https://你的服务/tts'
-                      : '选上面会自动填'),
+              field(svcType == 'breeze' ? '你的 Breeze 服务地址' : '服务地址', baseCtl,
+                  svcType == 'breeze' ? '如 https://你的服务/tts' : '选上面会自动填'),
               const SizedBox(height: XiSpace.md),
               if (kind == 'tts' && svcType != 'breeze')
                 Row(
@@ -538,7 +533,10 @@ class _VoicePageState extends State<VoicePage> {
         const Spacer(),
         if ((_offline || _stale) && !_loading)
           TidePillButton(
-              label: '重试', primary: false, small: true, onTap: _load),
+              label: '重试',
+              primary: false,
+              small: true,
+              onTap: () => _load(force: true)),
       ]),
     );
   }
@@ -571,7 +569,8 @@ class _VoicePageState extends State<VoicePage> {
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                child: Text('声音只在这里改（当前角色）。手机自带不用联网、只能朗读；DeepSeek 和自定义声音还能发语音条。切走自定义声音不会丢音色名，切回来还在。',
+                child: Text(
+                    '声音只在这里改（当前角色）。手机自带不用联网、只能朗读；DeepSeek 和自定义声音还能发语音条。切走自定义声音不会丢音色名，切回来还在。',
                     style: TextStyle(
                         fontSize: XiType.caption,
                         height: 1.45,

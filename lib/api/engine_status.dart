@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 /// 引擎连接状态的唯一来源。
@@ -113,6 +114,50 @@ class EngineStatus extends ChangeNotifier {
 /// 显示「已连接 · 本机记录」等用户手动点重试。各页在加载结束时
 /// 若仍 stale 且已连接，用 claim() 抢一次自动重试；接口持续
 /// 报错时每代只多打一次，不会无限循环，手动重试不受影响。
+/// 页面加载闸门：加载中又来刷新/边沿通知不吞掉，排队补拉一次；
+/// 每次排队代次+1，旧请求结果作废不写界面。await 的人等补拉结果。
+class LoadGate {
+  bool busy = false;
+  int gen = 0;
+  bool isCurrent(int g) => g == gen;
+  Future<void>? _tail;
+  Future<dynamic>? _queued;
+  bool _queuedForce = false;
+
+  Future<T?> run<T>(Future<T> Function(int gen, bool force) task,
+      {bool force = false}) {
+    if (busy) {
+      gen++; // 旧在途结果作废，补拉的才算数
+      if (_queued != null) {
+        _queuedForce = _queuedForce || force;
+        return _queued as Future<T?>;
+      }
+    }
+    final prev = _tail;
+    late final Future<T?> result;
+    result = () async {
+      if (prev != null) {
+        try {
+          await prev;
+        } catch (_) {}
+      }
+      busy = true;
+      final g = ++gen;
+      final f = force || _queuedForce;
+      _queued = null;
+      _queuedForce = false;
+      try {
+        return await task(g, f);
+      } finally {
+        busy = false;
+      }
+    }();
+    _tail = result.then((_) {}, onError: (_) {});
+    if (prev != null) _queued = result;
+    return result;
+  }
+}
+
 class StaleRetry {
   int _claimedEpoch = -1;
 

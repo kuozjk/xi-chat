@@ -28,7 +28,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   bool? _proactive;
   Map<String, dynamic>? _proactiveCfg;
   bool _busy = false;
-  bool _loading = false;
+  final _gate = LoadGate();
   bool _loadFailed = false;
   String _loadError = '';
   bool _proactiveStale = true; // 显示本机缓存、后台对齐中
@@ -45,8 +45,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   }
 
   void _onEngine() {
-    if (EngineStatus.I.isConnected &&
-        (_proactive == null || _proactiveStale)) {
+    if (EngineStatus.I.isConnected && (_proactive == null || _proactiveStale)) {
       _load();
     }
     if (mounted) setState(() {});
@@ -83,20 +82,20 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     }
   }
 
-  Future<void> _load() async {
-    if (_loading) return;
-    _loading = true;
+  Future<void> _load({bool force = false}) =>
+      _gate.run((gen, f) => _loadInner(gen, f), force: force);
+
+  Future<void> _loadInner(int gen, bool force) async {
     _loadContext();
     KeyStatus.I.refresh();
     try {
       if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
-      final j = await XiApi.I.proactive();
+      final j = await XiApi.I.proactive(force: force);
       final p = j['proactive'];
-      if (mounted) {
+      if (mounted && _gate.isCurrent(gen)) {
         setState(() {
           _proactive = p is Map && p['on'] == true;
-          _proactiveCfg =
-              p is Map ? Map<String, dynamic>.from(p) : null;
+          _proactiveCfg = p is Map ? Map<String, dynamic>.from(p) : null;
           _loadFailed = false;
           _loadError = '';
           _proactiveStale = p is! Map;
@@ -112,7 +111,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
         }
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && _gate.isCurrent(gen)) {
         setState(() {
           _loadFailed = true;
           _loadError = _err(e);
@@ -120,9 +119,8 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
         });
       }
     } finally {
-      _loading = false;
       // 在途失败而引擎已连上：本代自动重试一次
-      if (mounted && _proactiveStale && _staleRetry.claim()) _load();
+      if (mounted && _proactiveStale && _staleRetry.claim()) _load(force: true);
     }
   }
 
@@ -173,7 +171,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
               label: '去填钥匙',
               onPressed: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => const ModelPage()))
-                  .then((_) => _load()))
+                  .then((_) => _load(force: true)))
           : SnackBarAction(label: '重试', onPressed: _tapProactive),
     ));
   }
@@ -222,16 +220,13 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
           ));
         } else if (p is Map && p['applying'] == true) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(v
-                  ? '正在打开，提醒建好就开始主动找你'
-                  : '正在关掉，提醒删完就不再打扰')));
+              content: Text(v ? '正在打开，提醒建好就开始主动找你' : '正在关掉，提醒删完就不再打扰')));
           Future.delayed(const Duration(seconds: 4), () {
             if (mounted) _load();
           });
         } else {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content:
-                  Text(v ? '开了，$_proactiveSchedule' : '关了，不再主动打扰')));
+              content: Text(v ? '开了，$_proactiveSchedule' : '关了，不再主动打扰')));
         }
       }
     } catch (e) {
@@ -307,11 +302,11 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                           ? '这是本机上次的状态，正在和引擎对齐'
                           : _proactive == null
                               ? _blockedReason
-                          : KeyStatus.I.isMissing
-                              ? '引擎已连上，但还没填钥匙——填了才能主动找你'
-                              : _proactive!
-                                  ? _proactiveSchedule
-                                  : '关着，不打扰；打开后按「关心我的日常」里的程度和条数来',
+                              : KeyStatus.I.isMissing
+                                  ? '引擎已连上，但还没填钥匙——填了才能主动找你'
+                                  : _proactive!
+                                      ? _proactiveSchedule
+                                      : '关着，不打扰；打开后按「关心我的日常」里的程度和条数来',
                       showChevron: false,
                       trailing: XiSwitch(
                           value: _proactive == true,
@@ -412,23 +407,21 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                 TideSectionTitle('上下文与用量',
                     padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
                 TideCard(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 12),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       ContextStatusView(status: _ctxStatus),
                       const SizedBox(height: 8),
                       Text('自动压缩档位（发送前超阈值先压，失败照常发）：',
-                          style:
-                              TextStyle(fontSize: 12, color: xi.muted)),
+                          style: TextStyle(fontSize: 12, color: xi.muted)),
                       const SizedBox(height: 6),
                       TokenModeChips(
                         value: p.tokenMode,
                         onChanged: (mode) async {
                           await applyTokenMode(mode,
-                              syncEngine: (m) async =>
-                                  XiApi.I.setTokenMode(m));
+                              syncEngine: (m) async => XiApi.I.setTokenMode(m));
                           await _loadContext();
                         },
                       ),
@@ -447,15 +440,13 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                                     if (mounted) {
                                       setState(() => _ctxStatus = j);
                                       messenger.showSnackBar(SnackBar(
-                                          content: Text(
-                                              (j['message'] ?? '好了')
-                                                  .toString())));
+                                          content: Text((j['message'] ?? '好了')
+                                              .toString())));
                                     }
                                   } catch (e) {
                                     if (mounted) {
                                       messenger.showSnackBar(SnackBar(
-                                          content:
-                                              Text('压缩没成：${_err(e)}')));
+                                          content: Text('压缩没成：${_err(e)}')));
                                     }
                                   } finally {
                                     if (mounted) {
@@ -467,8 +458,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                         ),
                         const SizedBox(width: 8),
                         TextButton(
-                            onPressed: _loadContext,
-                            child: const Text('刷新用量')),
+                            onPressed: _loadContext, child: const Text('刷新用量')),
                       ]),
                     ],
                   ),

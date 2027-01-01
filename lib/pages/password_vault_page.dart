@@ -28,6 +28,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   bool _verified = false;
   bool _noLock = false; // 手机没设锁屏：验证根本无从谈起，明说不假装
   String _query = '';
+  int _loadGen = 0;
 
   @override
   void initState() {
@@ -87,9 +88,10 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   }
 
   Future<void> _load() async {
+    final gen = ++_loadGen;
     try {
       final r = await _ch.invokeMethod<List>('vaultList');
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       final items = (r ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
@@ -106,7 +108,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
         _loadFailed = false;
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && gen == _loadGen) {
         setState(() {
           _loading = false;
           _loadFailed = true;
@@ -212,8 +214,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                 const SizedBox(height: XiSpace.md),
                 field('账号', user, hint: '登录用的账号'),
                 const SizedBox(height: XiSpace.md),
-                field('密码', pass,
-                    secret: true, hint: editing ? '不填就不改密码' : ''),
+                field('密码', pass, secret: true, hint: editing ? '不填就不改密码' : ''),
                 const SizedBox(height: XiSpace.md),
                 field('备注', note, hint: '比如 密保问题、注册邮箱，可不填'),
                 if (error != null) ...[
@@ -254,8 +255,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                             'note': note.text.trim(),
                           });
                           // 回读验落盘：列表里真有改后的这条才算存好
-                          final r =
-                              await _ch.invokeMethod<List>('vaultList');
+                          final r = await _ch.invokeMethod<List>('vaultList');
                           final items = (r ?? const [])
                               .whereType<Map>()
                               .map((e) => Map<String, dynamic>.from(e))
@@ -268,8 +268,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
                                   site.text.trim() &&
                               (m['username'] ?? '').toString() ==
                                   user.text.trim() &&
-                              (m['note'] ?? '').toString() ==
-                                  note.text.trim());
+                              (m['note'] ?? '').toString() == note.text.trim());
                           if (!landed) {
                             setLocal(() {
                               saving = false;
@@ -356,8 +355,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('算了')),
+                  onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
               FilledButton(
                 onPressed: () {
                   if (pass.text.length < 8) {

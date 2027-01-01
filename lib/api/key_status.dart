@@ -60,13 +60,24 @@ class KeyStatus extends ChangeNotifier {
         _ => '',
       };
 
-  void _update(KeyState next, {bool? syncing, String? syncError}) {
+  int _revision = 0;
+
+  /// 钥匙版本：同状态换了一把钥匙也 +1 并通知，账号/模型/横幅
+  /// 不用靠返回页面重拉才知道换了。
+  int get revision => _revision;
+  int _fingerprint = 0;
+
+  void _update(KeyState next,
+      {bool? syncing, String? syncError, bool forceNotify = false}) {
     final s = syncing ?? _syncing;
     final e = syncError ?? _syncError;
-    if (next == _state && s == _syncing && e == _syncError) return;
+    if (!forceNotify && next == _state && s == _syncing && e == _syncError) {
+      return;
+    }
     _state = next;
     _syncing = s;
     _syncError = e;
+    _revision++;
     notifyListeners();
   }
 
@@ -99,9 +110,16 @@ class KeyStatus extends ChangeNotifier {
   Future<void> _refresh() async {
     final loaded = await _loadLocal();
     final localKey = loaded?.$1.apiKey.trim() ?? '';
+    final cfg = loaded?.$1;
+    final fp = cfg == null
+        ? 0
+        : Object.hash(cfg.providerId, cfg.baseUrl, cfg.model, localKey);
+    final keyChanged = fp != _fingerprint;
+    _fingerprint = fp;
     if (localKey.isNotEmpty) {
       if (!loaded!.$2) {
-        _update(KeyState.ok, syncing: false, syncError: '');
+        _update(KeyState.ok,
+            syncing: false, syncError: '', forceNotify: keyChanged);
         return;
       }
       if (!EngineStatus.I.isConnected) {
@@ -125,7 +143,8 @@ class KeyStatus extends ChangeNotifier {
               syncing: false, syncError: '同步后本机状态没更新');
           return;
         }
-        _update(KeyState.ok, syncing: false, syncError: '');
+        _update(KeyState.ok,
+            syncing: false, syncError: '', forceNotify: keyChanged);
       } else {
         _update(KeyState.pendingSync, syncing: false, syncError: result.$2);
       }
@@ -139,7 +158,7 @@ class KeyStatus extends ChangeNotifier {
     try {
       final anyKey = await (debugEngineHasKey?.call() ?? _engineHasKey());
       _update(anyKey ? KeyState.ok : KeyState.missing,
-          syncing: false, syncError: '');
+          syncing: false, syncError: '', forceNotify: keyChanged);
     } catch (_) {
       _update(KeyState.unknown, syncing: false, syncError: '');
     }
@@ -155,9 +174,11 @@ class KeyStatus extends ChangeNotifier {
   /// 模型页保存/删除钥匙后直接定性，不等下一次刷新。
   void reportSaved({required bool pendingSync}) =>
       _update(pendingSync ? KeyState.pendingSync : KeyState.ok,
-          syncing: false, syncError: pendingSync ? _syncError : '');
-  void reportCleared() =>
-      _update(KeyState.missing, syncing: false, syncError: '');
+          syncing: false,
+          syncError: pendingSync ? _syncError : '',
+          forceNotify: true);
+  void reportCleared() => _update(KeyState.missing,
+      syncing: false, syncError: '', forceNotify: true);
 
   @visibleForTesting
   void debugSet(KeyState s) => _update(s, syncing: false, syncError: '');
@@ -168,6 +189,7 @@ class KeyStatus extends ChangeNotifier {
     debugSyncer = null;
     debugEngineHasKey = null;
     _inFlight = null;
+    _fingerprint = 0;
     _update(KeyState.unknown, syncing: false, syncError: '');
   }
 }

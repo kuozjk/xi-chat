@@ -22,7 +22,8 @@ class _PermissionPageState extends State<PermissionPage> {
   bool get _online => EngineStatus.I.isConnected;
   bool get _checked => EngineStatus.I.isChecked;
   bool _stale = true;
-  bool _fetching = false;
+  final _gate = LoadGate();
+  bool get _fetching => _gate.busy;
   bool _retrying = false;
   String _current = '';
   String _defaultPreset = '';
@@ -61,27 +62,21 @@ class _PermissionPageState extends State<PermissionPage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    if (_fetching) return;
-    _fetching = true;
-    try {
-      await _loadInner();
-    } finally {
-      _fetching = false;
-      if (mounted && _stale) {
-        if (_staleRetry.claim()) {
-          _load(); // 在途失败而引擎已连上：本代自动重试一次
-        } else if (EngineStatus.I.isOffline) {
-          XiAutoLogin.ensure(); // 后台恢复登录，连上靠订阅自动刷新
-        }
+  Future<void> _load({bool force = false}) async {
+    await _gate.run((gen, f) => _loadInner(gen, f), force: force);
+    if (mounted && _stale && !_gate.busy) {
+      if (_staleRetry.claim()) {
+        _load(force: true); // 在途失败而引擎已连上：本代自动重试一次
+      } else if (EngineStatus.I.isOffline) {
+        XiAutoLogin.ensure(); // 后台恢复登录，连上靠订阅自动刷新
       }
     }
   }
 
-  Future<void> _loadInner() async {
+  Future<void> _loadInner(int gen, bool force) async {
     // 先上本机缓存，页面立刻有内容；再去引擎确认。
     final cache = await PermissionCache.load();
-    if (mounted && _stale) {
+    if (mounted && _stale && _gate.isCurrent(gen)) {
       setState(() {
         if (_current.isEmpty) _current = cache.current;
         if (_defaultPreset.isEmpty) _defaultPreset = cache.defaultPreset;
@@ -91,10 +86,10 @@ class _PermissionPageState extends State<PermissionPage> {
     // 已连上直拉，不串行等 ensure 的同步；没连上才走登录恢复
     if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
     try {
-      final j = await XiApi.I.permission();
+      final j = await XiApi.I.permission(force: force);
       var log = _log;
       try {
-        final aj = await XiApi.I.approvals();
+        final aj = await XiApi.I.approvals(force: force);
         log = (aj['log'] as List? ?? const [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
@@ -102,7 +97,7 @@ class _PermissionPageState extends State<PermissionPage> {
       } catch (_) {
         // 审批记录拉不到就保留本机缓存，不清空
       }
-      if (!mounted) return;
+      if (!mounted || !_gate.isCurrent(gen)) return;
       final fetched = (j['current'] ?? '').toString();
       setState(() {
         // 引擎这次没报出档位（空）不等于没档位：保留本机已知档，
@@ -119,7 +114,7 @@ class _PermissionPageState extends State<PermissionPage> {
             current: _current, defaultPreset: _defaultPreset, log: _log);
       }
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || !_gate.isCurrent(gen)) return;
       setState(() => _stale = true);
     }
   }
@@ -127,7 +122,7 @@ class _PermissionPageState extends State<PermissionPage> {
   Future<void> _retry() async {
     if (_retrying) return;
     setState(() => _retrying = true);
-    await _load();
+    await _load(force: true);
     if (mounted) setState(() => _retrying = false);
   }
 
@@ -174,8 +169,7 @@ class _PermissionPageState extends State<PermissionPage> {
         verified = '';
       }
       if (!mounted) return;
-      if (applied != preset ||
-          (verified.isNotEmpty && verified != preset)) {
+      if (applied != preset || (verified.isNotEmpty && verified != preset)) {
         final shown = verified.isNotEmpty ? verified : applied;
         setState(() {
           if (shown.isNotEmpty) _current = shown;
@@ -290,8 +284,7 @@ class _PermissionPageState extends State<PermissionPage> {
             row('想做的事', _toolLabel(it['toolName'])),
             row('结果', label),
             if (time.isNotEmpty) row('时间', time),
-            row('怎么批的',
-                it['auto'] == true ? '同类事 30 分钟内放行，自动通过' : '你当场点的'),
+            row('怎么批的', it['auto'] == true ? '同类事 30 分钟内放行，自动通过' : '你当场点的'),
             row('原因', reason.isEmpty ? '当时没写原因' : reason),
           ],
         ),
@@ -379,7 +372,8 @@ class _PermissionPageState extends State<PermissionPage> {
               child: Text(
                 [
                   if (_checked && !_online) '连上引擎才能改档，下面是上次的记录',
-                  if (_online && _stale) '已连接，但权限刚才没确认到，下面是本机记录；点重试拉最新，或再点一次想选的档重新应用',
+                  if (_online && _stale)
+                    '已连接，但权限刚才没确认到，下面是本机记录；点重试拉最新，或再点一次想选的档重新应用',
                   if (_checked && _online && !_stale && _current.isEmpty)
                     '还不知道现在是哪一档，选一个就定下来',
                   if (_pendingPreset) '这一档会在新聊天开始时生效',

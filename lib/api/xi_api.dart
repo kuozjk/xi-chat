@@ -71,7 +71,16 @@ class XiApi {
   XiApi._() {
     _http.connectionTimeout = const Duration(seconds: 3);
     _http.idleTimeout = const Duration(seconds: 30);
+    // 引擎连上边沿/换引擎：3 秒短缓存整表失效，边沿补拉不拿旧值。
+    EngineStatus.I.addListener(() {
+      final epoch = EngineStatus.I.connectEpoch;
+      if (epoch != _seenConnectEpoch) {
+        _seenConnectEpoch = epoch;
+        _invalidateGetCache(write: false);
+      }
+    });
   }
+  int _seenConnectEpoch = 0;
 
   static const Duration defaultTimeout = Duration(seconds: 15);
 
@@ -344,10 +353,10 @@ class XiApi {
   };
   final Map<String, Future<Map<String, dynamic>>> _getInFlight = {};
   final Map<String, ({DateTime at, Map<String, dynamic> value})> _getCache = {};
-  int _getCacheGen = 0;
+  int _writeGen = 0;
 
-  void _invalidateGetCache() {
-    _getCacheGen++;
+  void _invalidateGetCache({bool write = true}) {
+    if (write) _writeGen++;
     _getCache.clear();
   }
 
@@ -372,12 +381,13 @@ class XiApi {
       }
     }
     final running = _getInFlight[key];
-    if (running != null) return running.then(_copyJson);
-    final gen = _getCacheGen;
+    // force 不并入在途旧请求：那份可能是状态变化前发的。
+    if (running != null && !force) return running.then(_copyJson);
+    final gen = _writeGen;
     late final Future<Map<String, dynamic>> f;
     f = _getRaw(path, timeout).then((j) {
       // 请求飞行途中发生过写操作：这份可能是写前旧值，不进缓存。
-      if (cacheable && gen == _getCacheGen) {
+      if (cacheable && gen == _writeGen) {
         _getCache[key] = (at: DateTime.now(), value: _copyJson(j));
       }
       return j;
@@ -572,16 +582,16 @@ class XiApi {
   Future<Map<String, dynamic>> restoreAll(Map<String, dynamic> data) =>
       _post('/api/restore', data, timeout: longTimeout);
 
-  Future<Map<String, dynamic>> voice() =>
-      _get('/api/voice', timeout: fastTimeout);
+  Future<Map<String, dynamic>> voice({bool force = false}) =>
+      _get('/api/voice', timeout: fastTimeout, force: force);
   Future<Map<String, dynamic>> voiceSave(Map<String, dynamic> body) =>
       _post('/api/voice/save', body);
   Future<Map<String, dynamic>> voiceTest(Map<String, dynamic> body) =>
       _post('/api/voice/test', body, timeout: longTimeout);
 
   // 生图 / 生视频：引擎适配各家协议，钥匙只存引擎凭据
-  Future<Map<String, dynamic>> mediaGen() =>
-      _get('/api/media-gen', timeout: fastTimeout);
+  Future<Map<String, dynamic>> mediaGen({bool force = false}) =>
+      _get('/api/media-gen', timeout: fastTimeout, force: force);
   Future<Map<String, dynamic>> mediaGenSave(Map<String, dynamic> body) =>
       _post('/api/media-gen/save', body);
   Future<Map<String, dynamic>> mediaGenDelete(String kind) =>
@@ -591,10 +601,11 @@ class XiApi {
   Future<Map<String, dynamic>> mediaGenJob(String id) =>
       _get('/api/media-gen/job?id=${Uri.encodeQueryComponent(id)}');
 
-  Future<Map<String, dynamic>> models() => _get('/api/models');
+  Future<Map<String, dynamic>> models({bool force = false}) =>
+      _get('/api/models', force: force);
 
-  Future<Map<String, dynamic>> currentModel() =>
-      _get('/api/model', timeout: fastTimeout);
+  Future<Map<String, dynamic>> currentModel({bool force = false}) =>
+      _get('/api/model', timeout: fastTimeout, force: force);
 
   Future<void> setModel(String provider, String model,
       {String? reasoningEffort}) async {
@@ -605,7 +616,8 @@ class XiApi {
     await _post('/api/model', body);
   }
 
-  Future<Map<String, dynamic>> account() => _get('/api/account');
+  Future<Map<String, dynamic>> account({bool force = false}) =>
+      _get('/api/account', force: force);
 
   Future<Map<String, dynamic>> accountLogin() =>
       _post('/api/account/login', {}, timeout: const Duration(seconds: 60));
@@ -613,12 +625,14 @@ class XiApi {
   Future<Map<String, dynamic>> accountLogout() =>
       _post('/api/account/logout', {});
 
-  Future<Map<String, dynamic>> plugins() => _get('/api/plugins');
+  Future<Map<String, dynamic>> plugins({bool force = false}) =>
+      _get('/api/plugins', force: force);
 
   Future<void> pluginToggle(String name, bool enabled) =>
       _post('/api/plugins/toggle', {'name': name, 'enabled': enabled});
 
-  Future<Map<String, dynamic>> skills() => _get('/api/skills');
+  Future<Map<String, dynamic>> skills({bool force = false}) =>
+      _get('/api/skills', force: force);
 
   Future<void> skillToggle(String path, bool enabled) =>
       _post('/api/skills/toggle', {'path': path, 'enabled': enabled});
@@ -627,8 +641,8 @@ class XiApi {
       _post('/api/plugins/install', {'spec': spec},
           timeout: const Duration(seconds: 180));
 
-  Future<Map<String, dynamic>> pluginRecovery() =>
-      _get('/api/plugins/recovery', timeout: fastTimeout);
+  Future<Map<String, dynamic>> pluginRecovery({bool force = false}) =>
+      _get('/api/plugins/recovery', timeout: fastTimeout, force: force);
 
   Future<void> pluginRollback() =>
       _post('/api/plugins/rollback', {}, timeout: const Duration(seconds: 120));
@@ -639,7 +653,8 @@ class XiApi {
       _post('/api/plugins/remove', {'name': name},
           timeout: const Duration(seconds: 120));
 
-  Future<Map<String, dynamic>> tasks() => _get('/api/tasks');
+  Future<Map<String, dynamic>> tasks({bool force = false}) =>
+      _get('/api/tasks', force: force);
 
   Future<Map<String, dynamic>> taskNew(
           String title, String prompt, String time) =>
@@ -654,8 +669,9 @@ class XiApi {
 
   // 主动状态：引擎读状态最多等定时服务 3 秒、开关最多等 8 秒就先回
   // 「正在生效」，客户端超时要留在这之上，别先于引擎放弃又误报离线。
-  Future<Map<String, dynamic>> proactive() =>
-      _get('/api/proactive', timeout: const Duration(seconds: 10));
+  Future<Map<String, dynamic>> proactive({bool force = false}) =>
+      _get('/api/proactive',
+          timeout: const Duration(seconds: 10), force: force);
 
   Future<Map<String, dynamic>> setProactive(bool on) =>
       _post('/api/proactive', {'on': on}, timeout: const Duration(seconds: 25));
@@ -720,8 +736,8 @@ class XiApi {
     }(), const Duration(seconds: 60));
   }
 
-  Future<Map<String, dynamic>> approvals() =>
-      _get('/api/approvals', timeout: fastTimeout);
+  Future<Map<String, dynamic>> approvals({bool force = false}) =>
+      _get('/api/approvals', timeout: fastTimeout, force: force);
 
   Future<Map<String, dynamic>> answerApproval(String id, String decision) =>
       _post('/api/approval', {'id': id, 'decision': decision});
@@ -755,7 +771,8 @@ class XiApi {
 
   Future<Map<String, dynamic>> mood() =>
       _get('/api/mood', timeout: fastTimeout);
-  Future<Map<String, dynamic>> channels() => _get('/api/channels');
+  Future<Map<String, dynamic>> channels({bool force = false}) =>
+      _get('/api/channels', force: force);
 
   Future<Map<String, dynamic>> queue() =>
       _get('/api/queue', timeout: fastTimeout);
@@ -894,7 +911,8 @@ class XiApi {
         if (commentText.isNotEmpty) 'commentText': commentText,
       });
 
-  Future<Map<String, dynamic>> permission() => _get('/api/permission');
+  Future<Map<String, dynamic>> permission({bool force = false}) =>
+      _get('/api/permission', force: force);
 
   Future<Map<String, dynamic>> setPermission(String preset) =>
       _post('/api/permission', {'preset': preset},

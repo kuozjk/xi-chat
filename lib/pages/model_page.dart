@@ -49,6 +49,7 @@ class _ModelPageState extends State<ModelPage> {
   int _loadGen = 0; // 旧一轮结果不许写进新一轮
   final _staleRetry = StaleRetry();
   KeyState _lastKeyState = KeyStatus.I.state;
+  int _lastKeyRevision = KeyStatus.I.revision;
 
   /// 引擎侧还有没确认到的部分（连接错误/单段失败/从没读到）。
   /// 边沿重拉认它，不再只认整页 _error——以前单段失败被吞、
@@ -81,7 +82,9 @@ class _ModelPageState extends State<ModelPage> {
   void _onKeyStatus() {
     if (!mounted) return;
     final prev = _lastKeyState;
+    final prevRevision = _lastKeyRevision;
     _lastKeyState = KeyStatus.I.state;
+    _lastKeyRevision = KeyStatus.I.revision;
     // 同步中/失败原因实时显示。
     setState(() {});
     if (KeyStatus.I.syncing) return;
@@ -95,7 +98,10 @@ class _ModelPageState extends State<ModelPage> {
       }
       return;
     }
-    if (prev == KeyStatus.I.state) return; // 只是同步中/失败文案变化
+    // 同状态但钥匙版本变了（换了一把）也要自刷；版本没变才是文案变化。
+    if (prev == KeyStatus.I.state && prevRevision == KeyStatus.I.revision) {
+      return;
+    }
     // 同步失败已在页面明说，不靠边沿自动重试（会循环重试同步）。
     if (KeyStatus.I.state == KeyState.pendingSync &&
         KeyStatus.I.syncError.isNotEmpty) {
@@ -222,7 +228,7 @@ class _ModelPageState extends State<ModelPage> {
         .whenComplete(() => _aligningKey = false);
     await Future.wait([
       alignKey,
-      _section(gen, 'models', XiApi.I.models, (j) {
+      _section(gen, 'models', () => XiApi.I.models(force: true), (j) {
         _groups = _mapList(j['groups']);
       }),
       _section(gen, 'current', XiApi.I.currentModel, (cur) {
@@ -230,7 +236,7 @@ class _ModelPageState extends State<ModelPage> {
         _current = sel is Map ? Map<String, dynamic>.from(sel) : null;
         _currentKnown = true;
       }),
-      _section(gen, 'channels', XiApi.I.channels, (ch) {
+      _section(gen, 'channels', () => XiApi.I.channels(force: true), (ch) {
         _channels = _mapList(ch['channels']);
         _default = ch['default'] is Map
             ? Map<String, dynamic>.from(ch['default'] as Map)
@@ -240,7 +246,7 @@ class _ModelPageState extends State<ModelPage> {
       _section(gen, 'flows', XiApi.I.channelAuthFlows, (fl) {
         _flows = _mapList(fl['flows']);
       }),
-      _section(gen, 'account', XiApi.I.account, (acc) {
+      _section(gen, 'account', () => XiApi.I.account(force: true), (acc) {
         final st = acc['state'];
         final status = st is Map ? (st['status'] ?? '').toString() : '';
         _accountSignedIn = const {

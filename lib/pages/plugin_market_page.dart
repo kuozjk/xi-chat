@@ -28,6 +28,7 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
   bool get _checked => EngineStatus.I.isChecked;
   bool _stale = true; // 下面是本机记录
   bool _busy = false;
+  final _gate = LoadGate();
   bool _catalogBusy = false;
   bool _catalogOk = false;
   List<Map<String, dynamic>> _catalog = const [];
@@ -145,16 +146,22 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
         (c) => PluginsCache.save(plugins: enginePlugins, skills: c.skills));
   }
 
-  Future<void> _load() async {
-    if (_busy) return;
-    setState(() => _busy = true);
+  Future<void> _load({bool force = false}) =>
+      _gate.run((gen, f) => _loadInner(gen, f), force: force);
+
+  Future<void> _loadInner(int gen, bool force) async {
+    if (mounted) setState(() => _busy = true);
     if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
     List<Map<String, dynamic>>? plugins;
     try {
-      final j = await XiApi.I.plugins();
+      final j = await XiApi.I.plugins(force: force);
       plugins = _parse(j['items']);
     } catch (_) {}
     if (!mounted) return;
+    if (!_gate.isCurrent(gen)) {
+      setState(() => _busy = false);
+      return;
+    }
     setState(() {
       if (plugins != null) _items = _sorted(plugins);
       if (_catalog.isNotEmpty) _items = _mergeCatalog();
@@ -164,14 +171,14 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
     if (plugins != null) _saveCache(_sorted(plugins));
     if (_stale) {
       if (_staleRetry.claim()) {
-        _load();
+        _load(force: true);
       } else if (EngineStatus.I.isOffline) {
         XiAutoLogin.ensure();
       }
     }
     try {
-      final r = await XiApi.I.pluginRecovery();
-      if (mounted) {
+      final r = await XiApi.I.pluginRecovery(force: force);
+      if (mounted && _gate.isCurrent(gen)) {
         setState(() => _recovery = r['pending'] is Map
             ? Map<String, dynamic>.from(r['pending'])
             : null);
@@ -649,7 +656,7 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
                       label: _busy ? '重试中…' : '重试',
                       small: true,
                       primary: false,
-                      onTap: _busy ? null : _load),
+                      onTap: () => _load(force: true)),
                 ],
               ]),
             ]),

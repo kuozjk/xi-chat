@@ -22,6 +22,7 @@ class _PluginsPageState extends State<PluginsPage> {
   bool get _checked => EngineStatus.I.isChecked;
   bool _stale = true; // 下面是本机记录
   bool _busy = false;
+  final _gate = LoadGate();
   final Set<String> _toggling = {};
   final _staleRetry = StaleRetry();
 
@@ -54,9 +55,11 @@ class _PluginsPageState extends State<PluginsPage> {
     await _load();
   }
 
-  Future<void> _load() async {
-    if (_busy) return;
-    setState(() => _busy = true);
+  Future<void> _load({bool force = false}) =>
+      _gate.run((gen, f) => _loadInner(gen, f), force: force);
+
+  Future<void> _loadInner(int gen, bool force) async {
+    if (mounted) setState(() => _busy = true);
     if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
     // 插件和技能各自拉：一个失败不拖垮另一个，失败的那份保留本机记录
     List<Map<String, dynamic>>? plugins;
@@ -64,18 +67,22 @@ class _PluginsPageState extends State<PluginsPage> {
     await Future.wait([
       () async {
         try {
-          final j = await XiApi.I.plugins();
+          final j = await XiApi.I.plugins(force: force);
           plugins = _parse(j['items']);
         } catch (_) {}
       }(),
       () async {
         try {
-          final j = await XiApi.I.skills();
+          final j = await XiApi.I.skills(force: force);
           skills = _parse(j['items']);
         } catch (_) {}
       }(),
     ]);
     if (!mounted) return;
+    if (!_gate.isCurrent(gen)) {
+      setState(() => _busy = false);
+      return;
+    }
     setState(() {
       if (plugins != null) _items = _sortedPlugins(plugins!);
       if (skills != null) _skills = _sortedSkills(skills!);
@@ -87,7 +94,7 @@ class _PluginsPageState extends State<PluginsPage> {
     }
     if (_stale) {
       if (_staleRetry.claim()) {
-        _load();
+        _load(force: true);
       } else if (EngineStatus.I.isOffline) {
         XiAutoLogin.ensure();
       }
@@ -165,7 +172,7 @@ class _PluginsPageState extends State<PluginsPage> {
     try {
       await XiApi.I.skillToggle((sk['path'] ?? '').toString(), enabled);
       PluginsCache.save(plugins: _items, skills: _skills);
-      await _load();
+      await _load(force: true);
     } catch (e) {
       if (!mounted) return;
       setState(() => sk['enabled'] = before);
@@ -204,7 +211,7 @@ class _PluginsPageState extends State<PluginsPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text('卸载了：$name')));
-      await _load();
+      await _load(force: true);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -290,7 +297,7 @@ class _PluginsPageState extends State<PluginsPage> {
                         label: _busy ? '重试中…' : '重试',
                         small: true,
                         primary: false,
-                        onTap: _busy ? null : _load),
+                        onTap: () => _load(force: true)),
                   ],
                 ],
               ),
@@ -309,8 +316,7 @@ class _PluginsPageState extends State<PluginsPage> {
               subtitle: () {
                 final installable = _items
                     .where((e) =>
-                        e['installed'] != true &&
-                        e['protectedCore'] != true)
+                        e['installed'] != true && e['protectedCore'] != true)
                     .length;
                 if (offline) return '离线先看本机记录，连上才能安装';
                 return installable > 0
@@ -320,7 +326,7 @@ class _PluginsPageState extends State<PluginsPage> {
               onTap: () async {
                 await Navigator.of(context).push(MaterialPageRoute(
                     builder: (_) => const PluginMarketPage()));
-                if (mounted) _load();
+                if (mounted) _load(force: true);
               },
             ),
           ),
@@ -395,23 +401,23 @@ class _PluginsPageState extends State<PluginsPage> {
       trailing: !core && p['installed'] != true
           ? const TideCapsuleTag('未安装', small: true)
           : Row(mainAxisSize: MainAxisSize.min, children: [
-        if (!core && p['removable'] == true && _online)
-          IconButton(
-            icon: Icon(Icons.delete_outline_rounded,
-                size: XiIconSize.sm, color: xi.muted),
-            tooltip: '卸载',
-            onPressed: () => _removePlugin(p),
-          ),
-        Opacity(
-          opacity: core || !_online ? 0.45 : 1,
-          child: XiSwitch(
-            value: p['enabled'] == true,
-            onChanged: core || !_online || _toggling.contains(name)
-                ? null
-                : (v) => _toggle(p, v),
-          ),
-        ),
-      ]),
+              if (!core && p['removable'] == true && _online)
+                IconButton(
+                  icon: Icon(Icons.delete_outline_rounded,
+                      size: XiIconSize.sm, color: xi.muted),
+                  tooltip: '卸载',
+                  onPressed: () => _removePlugin(p),
+                ),
+              Opacity(
+                opacity: core || !_online ? 0.45 : 1,
+                child: XiSwitch(
+                  value: p['enabled'] == true,
+                  onChanged: core || !_online || _toggling.contains(name)
+                      ? null
+                      : (v) => _toggle(p, v),
+                ),
+              ),
+            ]),
     );
   }
 

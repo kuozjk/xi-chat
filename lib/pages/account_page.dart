@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import '../widgets/tr_text.dart';
 import '../api/engine_status.dart';
 import '../api/key_status.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';
+import '../xi_paths.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
@@ -30,12 +32,38 @@ class AccountPage extends StatefulWidget {
       this.localConfigLoader,
       this.accountLoader});
 
-  // 上次真拉到的账号状态（进程内）：重进页面即时显示并标 stale，
-  // 后台对齐；换引擎（EngineStatus 回到确认中）时作废，不冒充新引擎的。
+  // 上次真拉到的账号状态：进程内一份 + 落盘一份，重启进页面
+  // 即时显示并标 stale 后台对齐；带引擎地址，换引擎作废不冒充。
   static Map<String, dynamic>? _lastData;
+  static const _persistName = 'xi_account_last.json';
+
+  static Map<String, dynamic>? _loadPersisted() {
+    try {
+      final raw = XiPaths.file(_persistName).readAsStringSync();
+      final j = jsonDecode(raw);
+      if (j is Map && j['base'] == XiApi.base && j['data'] is Map) {
+        return Map<String, dynamic>.from(j['data'] as Map);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static void _persist(Map<String, dynamic> data) {
+    XiPaths.writeVerified(
+        _persistName, jsonEncode({'base': XiApi.base, 'data': data}));
+  }
+
+  static void _clearPersisted() {
+    _lastData = null;
+    try {
+      XiPaths.file(_persistName)
+          .delete()
+          .catchError((_) => XiPaths.file(_persistName));
+    } catch (_) {}
+  }
 
   @visibleForTesting
-  static void debugClearLastState() => _lastData = null;
+  static void debugClearLastState() => _clearPersisted();
 
   @override
   State<AccountPage> createState() => _AccountPageState();
@@ -85,6 +113,13 @@ class _AccountPageState extends State<AccountPage> {
     KeyStatus.I.addListener(_onKeyStatus);
     // 有上次状态也后台对齐，不再进门拉一次就定格：
     // 引擎重连、钥匙变化、从模型页回来都会再刷。
+    if (_data == null) {
+      final cached = AccountPage._loadPersisted();
+      if (cached != null) {
+        AccountPage._lastData = cached;
+        _data = cached; // 即时显示，_stale 标对齐中，后台 _load 对齐
+      }
+    }
     _load();
   }
 
@@ -92,7 +127,7 @@ class _AccountPageState extends State<AccountPage> {
     if (!mounted) return;
     if (EngineStatus.I.isChecking) {
       // 换了引擎地址：旧引擎的账号状态作废，重新确认，不假报。
-      AccountPage._lastData = null;
+      AccountPage._clearPersisted();
       _loadGen++;
       setState(() {
         _data = null;
@@ -175,7 +210,7 @@ class _AccountPageState extends State<AccountPage> {
         // 钥匙状态统一刷新（待同步顺手同步），不挡账号显示；
         // 同步结果经 KeyStatus 通知回本页刷新钥匙区。
         KeyStatus.I.refresh().then((_) {}, onError: (_) {});
-        j = await XiApi.I.account();
+        j = await XiApi.I.account(force: true);
       }
       if (!mounted || gen != _loadGen) return;
       setState(() {
@@ -184,6 +219,7 @@ class _AccountPageState extends State<AccountPage> {
         _err = '';
       });
       AccountPage._lastData = j;
+      AccountPage._persist(j);
     } catch (e) {
       // 拉不到保留上次状态标 stale，不整页换成错误页把已知信息藏掉。
       if (mounted && gen == _loadGen) {

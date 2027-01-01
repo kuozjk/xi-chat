@@ -96,8 +96,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
   final _video = _KindForm();
   bool _loading = true;
   bool _stale = true;
-  bool _fetching = false;
-  bool _loadPending = false;
+  final _gate = LoadGate();
   final _staleRetry = StaleRetry();
 
   @override
@@ -121,34 +120,23 @@ class _MediaGenPageState extends State<MediaGenPage> {
     super.dispose();
   }
 
-  Future<Map<String, dynamic>?> _load() async {
-    if (_fetching) {
-      _loadPending = true;
-      return null;
+  Future<Map<String, dynamic>?> _load({bool force = false}) async {
+    final j = await _gate.run((gen, f) => _loadInner(gen, f), force: force);
+    if (mounted && _stale && !_gate.busy && _staleRetry.claim()) {
+      _load(force: true);
     }
-    _fetching = true;
-    try {
-      return await _loadInner();
-    } finally {
-      _fetching = false;
-      if (_loadPending) {
-        _loadPending = false;
-        _load();
-      } else if (mounted && _stale && _staleRetry.claim()) {
-        _load();
-      }
-    }
+    return j;
   }
 
-  Future<Map<String, dynamic>?> _loadInner() async {
+  Future<Map<String, dynamic>?> _loadInner(int gen, bool force) async {
     if (widget.loader == null && !EngineStatus.I.isConnected) {
       try {
         await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
       } catch (_) {}
     }
     try {
-      final j = await (widget.loader?.call() ?? XiApi.I.mediaGen());
-      if (!mounted) return j;
+      final j = await (widget.loader?.call() ?? XiApi.I.mediaGen(force: force));
+      if (!mounted || !_gate.isCurrent(gen)) return j;
       _fill(_image, j['image']);
       _fill(_video, j['video']);
       setState(() {
@@ -157,7 +145,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
       });
       return j;
     } catch (_) {
-      if (mounted) {
+      if (mounted && _gate.isCurrent(gen)) {
         setState(() {
           _loading = false;
           _stale = true;
@@ -211,7 +199,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
       }
       f.key.clear();
       // 回读验落盘：读回来的地址/模型/钥匙状态对上了才报保存好
-      final j = await _load();
+      final j = await _load(force: true);
       if (!mounted) return;
       if (j == null) {
         _snack('保存请求发出了，但没读回确认，刷新看看存上没有');
@@ -246,7 +234,8 @@ class _MediaGenPageState extends State<MediaGenPage> {
         icon: Icons.key_off_outlined,
         danger: true,
         title: Text('清除$name配置？'),
-        content: Text('这家的地址、模型和钥匙都会删掉，删完聊天里就不能生成${kind == 'video' ? '视频' : '图片'}了，要重新填。'),
+        content: Text(
+            '这家的地址、模型和钥匙都会删掉，删完聊天里就不能生成${kind == 'video' ? '视频' : '图片'}了，要重新填。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -265,7 +254,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
       } else {
         await XiApi.I.mediaGenDelete(kind);
       }
-      final j = await _load();
+      final j = await _load(force: true);
       if (!mounted) return;
       if (j == null) {
         _snack('清除请求发出了，但没读回确认，刷新看看清掉没有');
@@ -416,7 +405,8 @@ class _MediaGenPageState extends State<MediaGenPage> {
           ),
           if (f.hasConfig || f.keyConfigured) ...[
             TextButton(
-              onPressed: (f.saving || f.clearing) ? null : () => _clear(kind, f),
+              onPressed:
+                  (f.saving || f.clearing) ? null : () => _clear(kind, f),
               child: Text(f.clearing ? '清除中…' : '清除配置',
                   style: TextStyle(color: xi.danger)),
             ),
@@ -482,8 +472,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
 /// 哪些协议不吃尺寸/时长（引擎适配器里根本没传这个参数）：
 /// 选了也不生效，界面必须明说并禁用，不能让用户以为选了有用。
 bool mediaSizeIgnored(String protocol) => protocol == 'gemini-image';
-bool mediaDurationIgnored(String protocol) =>
-    protocol == 'siliconflow-video';
+bool mediaDurationIgnored(String protocol) => protocol == 'siliconflow-video';
 
 /// 聊天里生成图片/视频：写描述 → 真生成（轮询真实阶段）→ 附件回填输入框。
 /// 没配置时如实提示并可跳去配置页，不假装能生成。
@@ -531,8 +520,7 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
       final cfg = j[widget.kind];
       if (!mounted) return;
       setState(() {
-        _protocol =
-            cfg is Map ? (cfg['protocol'] ?? '').toString() : '';
+        _protocol = cfg is Map ? (cfg['protocol'] ?? '').toString() : '';
         _protocolKnown = true;
         if (_sizeIgnored) _size = '';
       });
@@ -637,9 +625,8 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
               style: TextStyle(
                   fontSize: XiType.bodySmall,
                   fontWeight: FontWeight.w600,
-                  color: !enabled
-                      ? xi.muted
-                      : (selected ? xi.onMine : xi.text))),
+                  color:
+                      !enabled ? xi.muted : (selected ? xi.onMine : xi.text))),
         ),
       ),
     );
@@ -672,17 +659,33 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
         if (_isVideo)
           Wrap(spacing: 8, children: [
             for (final d in [5, 10])
-              _chip('$d 秒', _duration == d,
-                  _durationIgnored ? null : () => setState(() => _duration = d)),
+              _chip(
+                  '$d 秒',
+                  _duration == d,
+                  _durationIgnored
+                      ? null
+                      : () => setState(() => _duration = d)),
           ])
         else
           Wrap(spacing: 8, children: [
-            _chip('方图', _size == '1024x1024',
-                _sizeIgnored ? null : () => setState(() => _size = '1024x1024')),
-            _chip('横图', _size == '1536x1024',
-                _sizeIgnored ? null : () => setState(() => _size = '1536x1024')),
-            _chip('竖图', _size == '1024x1536',
-                _sizeIgnored ? null : () => setState(() => _size = '1024x1536')),
+            _chip(
+                '方图',
+                _size == '1024x1024',
+                _sizeIgnored
+                    ? null
+                    : () => setState(() => _size = '1024x1024')),
+            _chip(
+                '横图',
+                _size == '1536x1024',
+                _sizeIgnored
+                    ? null
+                    : () => setState(() => _size = '1536x1024')),
+            _chip(
+                '竖图',
+                _size == '1024x1536',
+                _sizeIgnored
+                    ? null
+                    : () => setState(() => _size = '1024x1536')),
           ]),
         const SizedBox(height: XiSpace.sm),
         Text(
