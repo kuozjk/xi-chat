@@ -135,7 +135,7 @@ class AppPrefs extends ChangeNotifier {
 
   void _applyJson(Map<String, dynamic> j) {
     final s = (j['textScale'] as num?)?.toDouble() ?? 1.0;
-    _textScale = s.clamp(0.9, 1.4);
+    _textScale = s.clamp(1.0, 1.4) // 档位只有标准/大/特大，旧小档位归一到标准;
     _systemTts = j['systemTts'] != false;
     final tmode = (j['ttsMode'] ?? '').toString();
     _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(tmode)
@@ -259,7 +259,7 @@ class AppPrefs extends ChangeNotifier {
   }
 
   Future<bool> setTextScale(double v) async {
-    _textScale = v.clamp(0.9, 1.4);
+    _textScale = v.clamp(1.0, 1.4) // 档位只有标准/大/特大，旧小档位归一到标准;
     notifyListeners();
     final ok = await _save();
     return ok;
@@ -589,5 +589,40 @@ class AppPrefs extends ChangeNotifier {
     notifyListeners();
     final ok = await _save();
     return ok;
+  }
+
+  /// 用法模式三件套一次落盘：以前欢迎页连着调三个 setter，
+  /// 第二个失败时第一个已经存了，模式组合半新半旧。
+  Future<bool> setUsageModes({
+    required bool simple,
+    required bool professional,
+    required bool blind,
+  }) async {
+    _simpleMode = simple;
+    _professionalMode = professional;
+    _blindMode = blind;
+    notifyListeners();
+    return _save();
+  }
+
+  /// 欢迎页收尾的全部偏好一次落盘：模式+通知+声音要么全存上、
+  /// 要么全退回，不许存一半就进首页假报设置好了。
+  Future<bool> setWelcomePrefs({
+    required bool notifyNew,
+    required bool simple,
+    required bool professional,
+    required bool blind,
+    required String ttsMode,
+  }) async {
+    _notifyNew = notifyNew;
+    _simpleMode = simple;
+    _professionalMode = professional;
+    _blindMode = blind;
+    _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(ttsMode)
+        ? ttsMode
+        : 'system';
+    _systemTts = _ttsMode == 'system';
+    notifyListeners();
+    return _save();
   }
 }

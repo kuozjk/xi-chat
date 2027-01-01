@@ -67,6 +67,8 @@ Future<void> main() async {
 /// 以前系统×应用直接相乘，系统字号调大（或厂商默认偏大）时
 /// 没开简单模式字也突然变很大。现系统修正封顶 ±15%，
 /// 简单/盲人模式保底 1.25 且不压系统大字。
+/// 下限保底 0.9：系统小字 × 旧版应用小档位曾叠到 0.765，
+/// 11px 辅助字只剩 8px 多，胶囊/列表行里挤成一团看不清。
 double xiEffectiveTextScale({
   required double system,
   required double app,
@@ -74,6 +76,7 @@ double xiEffectiveTextScale({
 }) {
   final sys = system > 0 ? system : 1.0;
   var scale = app * sys.clamp(0.85, 1.15);
+  if (scale < 0.9) scale = 0.9;
   if (bigMode && scale < 1.25) scale = 1.25;
   if (bigMode && sys > scale) scale = sys;
   return scale;

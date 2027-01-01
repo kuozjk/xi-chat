@@ -1,5 +1,4 @@
 import '../widgets/tr_text.dart';
-import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import '../api/xi_api.dart';
@@ -29,6 +28,8 @@ import 'browser_page.dart';
 import 'media_gen_page.dart';
 import '../sync/cloud_sync.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
+import '../widgets/foreground_poll.dart';
 import '../app_version.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -48,7 +49,7 @@ class _SettingsPageState extends State<SettingsPage>
   bool _permKnown = false;
   int _trailingGen = 0;
   final _staleRetry = StaleRetry();
-  Timer? _enginePoll;
+  ForegroundPoller? _enginePoll;
   bool? _batteryFree;
   late Future<CloudSyncConfig> _cloudCfg = CloudSyncStore.load();
 
@@ -60,9 +61,12 @@ class _SettingsPageState extends State<SettingsPage>
     _loadTrailing();
     _refreshEngineStatus();
     _refreshBattery();
-    // 引擎状态实时跟：3 秒查一次，变了才重绘（以前到终态停表，状态会过期）
-    _enginePoll = Timer.periodic(
-        const Duration(seconds: 3), (_) => _refreshEngineStatus());
+    // 引擎状态实时跟：前台 3 秒查一次，变了才重绘；切后台暂停，
+    // 回前台立刻补一拍（以前后台也一直查）。
+    _enginePoll = ForegroundPoller(
+        interval: const Duration(seconds: 3),
+        onTick: _refreshEngineStatus)
+      ..start();
   }
 
   void _onEngineStatus() {
@@ -78,7 +82,7 @@ class _SettingsPageState extends State<SettingsPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _enginePoll?.cancel();
+    _enginePoll?.dispose();
     EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }
@@ -371,14 +375,17 @@ class _SettingsPageState extends State<SettingsPage>
   // 47×29）。不用原生 Switch（52×32，真机上开关行明显偏大），
   // 也不用 SwitchListTile 的默认大字号/大行高。
   Widget _switch(BuildContext context, IconData icon, String title,
-      String subtitle, bool value, ValueChanged<bool>? onChanged) {
+      String subtitle, bool value, Future<bool> Function(bool)? onChanged) {
+    // 保存失败明说+可重试（savePrefOrTell），不假报已改。
+    final toggle =
+        onChanged == null ? null : prefToggle(context, onChanged, what: title);
     final tile = TideListTile(
       leading: _ic(context, icon),
       title: title,
       subtitle: subtitle,
       showChevron: false,
-      trailing: XiSwitch(value: value, onChanged: onChanged),
-      onTap: onChanged == null ? null : () => onChanged(!value),
+      trailing: XiSwitch(value: value, onChanged: toggle),
+      onTap: toggle == null ? null : () => toggle(!value),
     );
     // 离线不知道真假时整行压暗，和以前禁用态一个意思
     return onChanged == null ? Opacity(opacity: 0.55, child: tile) : tile;
@@ -631,14 +638,7 @@ class _SettingsPageState extends State<SettingsPage>
                             p.simpleMode
                                 ? '专业模式还开着；简单模式下先在这里关掉，工作区入口关掉简单模式后才显示'
                                 : '文件、插件、任务和日志诊断；平时不用开',
-                            p.professionalMode, (v) async {
-                          if (!await p.setProfessionalMode(v) &&
-                              context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: Text('没存上，开关还是原来的，再试一次')));
-                          }
-                        }),
+                            p.professionalMode, p.setProfessionalMode),
                         if (p.professionalMode && !p.simpleMode) ...[
                           _line(context),
                           _cardNav(

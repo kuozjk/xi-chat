@@ -152,8 +152,8 @@ class TidePillButton extends StatelessWidget {
           label: label,
           child: Opacity(
               opacity: onTap == null ? 0.45 : 1,
-              child: SizedBox(
-                height: h,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: h),
                 child: DecoratedBox(
                   decoration: ShapeDecoration(
                     shape: shape,
@@ -180,8 +180,8 @@ class TidePillButton extends StatelessWidget {
         label: label,
         child: Opacity(
             opacity: onTap == null ? 0.45 : 1,
-            child: SizedBox(
-              height: h,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: h),
               child: OutlinedButton(
                 onPressed: onTap,
                 style: OutlinedButton.styleFrom(
@@ -189,6 +189,8 @@ class TidePillButton extends StatelessWidget {
                   side: BorderSide(color: xi.line),
                   shape: const StadiumBorder(),
                   padding: EdgeInsets.symmetric(horizontal: small ? 14 : 20),
+                  minimumSize: Size(0, h),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: child,
               ),
@@ -254,7 +256,8 @@ class TideListTile extends StatelessWidget {
               child: Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                child: Row(
+                child: LayoutBuilder(
+                    builder: (context, constraints) => Row(
                   children: [
                     leading,
                     const SizedBox(width: XiSpace.md),
@@ -288,12 +291,17 @@ class TideListTile extends StatelessWidget {
                             style: TextStyle(
                                 fontSize: XiType.label, color: xi.muted)),
                       )),
-                    if (trailing != null) trailing!,
+                    if (trailing != null)
+                      // 右侧胶囊/值最多占四成，标题副标题不被挤成窄条
+                      ConstrainedBox(
+                          constraints: BoxConstraints(
+                              maxWidth: constraints.maxWidth * 0.4),
+                          child: trailing!),
                     if (onTap != null && showChevron)
                       Icon(Icons.chevron_right,
                           size: XiIconSize.md, color: xi.muted),
                   ],
-                ),
+                    )),
               ),
             )));
   }
@@ -330,7 +338,8 @@ class TideCapsuleTag extends StatelessWidget {
         ],
         Flexible(
           child: Text(label,
-              maxLines: 1,
+              // 窄处/小字号下宁可折两行，也不把标签挤成省略号
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                   fontSize: small ? XiType.tiny : 11,

@@ -1,9 +1,9 @@
-import 'dart:async';
 import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/foreground_poll.dart';
 import '../api/engine_status.dart';
 import '../api/xi_auto_login.dart';
 
@@ -37,7 +37,7 @@ class EnginePage extends StatefulWidget {
 class _EnginePageState extends State<EnginePage> {
   static const _ch = MethodChannel('xi/audio');
   String _engineState = '';
-  Timer? _enginePoll;
+  ForegroundPoller? _enginePoll;
   DateTime? _statusAt;
   DateTime? _checkedAt;
 
@@ -58,9 +58,11 @@ class _EnginePageState extends State<EnginePage> {
     super.initState();
     EngineStatus.I.addListener(_onEngineStatus);
     _refreshEngineStatus();
-    // 状态实时：页面在就每秒拉一次，不在终态停表
-    _enginePoll = Timer.periodic(
-        const Duration(seconds: 1), (_) => _refreshEngineStatus());
+    // 状态实时：前台每秒拉一次；切后台暂停，回前台立刻补一拍。
+    _enginePoll = ForegroundPoller(
+        interval: const Duration(seconds: 1),
+        onTick: _refreshEngineStatus)
+      ..start();
   }
 
   void _onEngineStatus() {
@@ -69,7 +71,7 @@ class _EnginePageState extends State<EnginePage> {
 
   @override
   void dispose() {
-    _enginePoll?.cancel();
+    _enginePoll?.dispose();
     EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }

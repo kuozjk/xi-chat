@@ -7,6 +7,7 @@ import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
+import '../memory/memory_merge.dart';
 import '../our_days/memory_sync.dart';
 import '../our_days/our_days_cache.dart';
 
@@ -153,11 +154,7 @@ class _MemoryPageState extends State<MemoryPage> {
     // 与我们的日子同一口径：离线先显示本机 + 上次缓存，不出现日子162记忆0
     final cached = await OurDaysCache.load(cid);
     if (!current()) return;
-    final seen0 = local.map((e) => _norm(e['text'])).toSet();
-    final initial = _sorted([
-      ...local,
-      ...cached.where((e) => seen0.add(_norm(e['text']))),
-    ]);
+    final initial = _sorted(mergeMemoryItems(local, cached));
     setState(() {
       _items = initial;
     });
@@ -167,23 +164,19 @@ class _MemoryPageState extends State<MemoryPage> {
     try {
       final j = await _fetchRemote(force: force);
       if (!current()) return;
-      var remote = (j['items'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .where((e) {
-        final owner = (e['characterId'] ?? '').toString();
-        return owner == cid ||
-            (owner.isEmpty && CharacterStore.I.isMainCharacter);
-      }).toList();
+      var remote = filterMemoryOwner(
+          (j['items'] as List? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e)),
+          characterId: cid,
+          isMain: CharacterStore.I.isMainCharacter);
       // 离线改/删的待办（按 id 和按文字）：连上先补删，删成才清待办，
       // 没删成的继续藏着，引擎同文副本不会复活。
       remote = await MemorySync.flushPending(
           cid, remote, CharacterStore.I.isMainCharacter);
       if (!current()) return;
-      final texts = local.map((e) => _norm(e['text'])).toSet();
       setState(() {
-        _items = _sorted(
-            [...local, ...remote.where((e) => texts.add(_norm(e['text'])))]);
+        _items = _sorted(mergeMemoryItems(local, remote));
         // 拉到了（含引擎如实回的真空）：横幅撤掉，0 条就是真 0 条。
         _stale = false;
         _loadError = null;

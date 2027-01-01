@@ -4,6 +4,7 @@ import '../api/xi_api.dart';
 import '../api/engine_status.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
+import '../memory/memory_merge.dart';
 import '../our_days/memory_sync.dart';
 import '../our_days/our_days_cache.dart';
 import '../theme/tokens.dart';
@@ -95,14 +96,12 @@ class _OurDaysPageState extends State<OurDaysPage> {
     List<Map<String, dynamic>>? remote;
     try {
       final j = await XiApi.I.memory();
-      remote = (j['items'] as List? ?? const [])
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .where((e) {
-        final owner = (e['characterId'] ?? '').toString();
-        return owner == cid ||
-            (owner.isEmpty && CharacterStore.I.isMainCharacter);
-      }).toList();
+      remote = filterMemoryOwner(
+          (j['items'] as List? ?? const [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e)),
+          characterId: cid,
+          isMain: CharacterStore.I.isMainCharacter);
     } catch (_) {}
     if (remote != null) {
       // 离线改/删待办连上先补删，没删成的继续藏着不复活。
@@ -141,28 +140,23 @@ class _OurDaysPageState extends State<OurDaysPage> {
   String _keyOf(Map<String, dynamic> m) =>
       (m['text'] ?? '').toString().trim().replaceAll(RegExp(r'\s+'), ' ');
 
-  /// 本机与远端同一条回忆只留一份，日期取更早的那次，
-  /// 免得同一件事在时间线里出现两遍、天数还算短了。
+  /// 与记忆页同一口径（memory_merge.dart）：本机全数、
+  /// 远端同文去重；同文时日期取更早的那次，天数不算短。
   List<Map<String, dynamic>> _merged(
       List<Map<String, dynamic>> local, List<Map<String, dynamic>> remote) {
-    final byText = <String, Map<String, dynamic>>{};
-    for (final e in [...remote, ...local]) {
+    final earliest = <String, Object?>{};
+    for (final e in [...local, ...remote]) {
       final key = _keyOf(e);
       if (key.isEmpty) continue;
-      final old = byText[key];
-      if (old == null) {
-        byText[key] = Map<String, dynamic>.from(e);
-        continue;
+      final old = earliest[key];
+      if (old == null || (_ts(e) > 0 && _ts(e) < _ts({'at': old}))) {
+        earliest[key] = e['at'];
       }
-      final merged = Map<String, dynamic>.from(old);
-      final oldTs = _ts(old);
-      final newTs = _ts(e);
-      if (newTs > 0 && (oldTs <= 0 || newTs < oldTs)) merged['at'] = e['at'];
-      if (e['local'] == true) merged['local'] = true;
-      byText[key] = merged;
     }
-    final out = byText.values.toList()
-      ..sort((a, b) {
+    final out = [
+      for (final e in mergeMemoryItems(local, remote))
+        {...e, if (earliest[_keyOf(e)] != null) 'at': earliest[_keyOf(e)]},
+    ]..sort((a, b) {
         final t = _ts(b).compareTo(_ts(a));
         if (t != 0) return t;
         return _keyOf(a).compareTo(_keyOf(b));

@@ -5,6 +5,7 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
 
 /// 无障碍：盲人模式 / 简单模式，一张卡两个开关，默认都关。
 /// 盲人模式打开当场就读一句确认（手机自带声音，不靠引擎/Breeze），
@@ -39,8 +40,11 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
   }
 
   Future<void> _setBlind(bool v) async {
-    await AppPrefs.I.setBlindMode(v);
-    if (!mounted) return;
+    // 没存上就明说+可重试，也不播报「已打开/已关闭」假报成功。
+    final ok = await savePrefOrTell(
+        context, () => AppPrefs.I.setBlindMode(v),
+        what: '盲人模式');
+    if (!mounted || !ok) return;
     if (v) {
       await _confirmAloud();
     } else {
@@ -125,7 +129,7 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
                       showChevron: false,
                       trailing: XiSwitch(
                         value: prefs.simpleMode,
-                        onChanged: prefs.setSimpleMode,
+                        onChanged: prefToggle(context, prefs.setSimpleMode, what: '简单模式'),
                       ),
                     ),
                   ],

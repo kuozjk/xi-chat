@@ -105,7 +105,9 @@ void main() {
     expect(xiEffectiveTextScale(system: 1.3, app: 1.0, bigMode: false), 1.15);
     expect(xiEffectiveTextScale(system: 1.3, app: 1.1, bigMode: false),
         closeTo(1.265, 0.001));
-    expect(xiEffectiveTextScale(system: 0.85, app: 1.0, bigMode: false), 0.85);
+    // 小字号保底 0.9，不叠到 0.765 把辅助字挤没
+    expect(xiEffectiveTextScale(system: 0.85, app: 1.0, bigMode: false), 0.9);
+    expect(xiEffectiveTextScale(system: 0.85, app: 0.9, bigMode: false), 0.9);
     // 简单/盲人模式保底一档，但系统更大时不压小
     expect(xiEffectiveTextScale(system: 1.0, app: 1.0, bigMode: true), 1.25);
     expect(xiEffectiveTextScale(system: 1.6, app: 1.0, bigMode: true), 1.6);

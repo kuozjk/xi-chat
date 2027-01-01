@@ -166,3 +166,33 @@ test('moment delete/edit/comment-delete with character isolation', async () => {
     srv.close()
   }
 })
+
+test('overlong moment/edit/comment rejected, not silently truncated', async () => {
+  const { plugin, srv, post } = await mount()
+  try {
+    plugin.store.state.moments = [
+      { id: 'm-mine', text: '原文', time: 1, by: 'me', characterId: 'c1', comments: [] },
+    ]
+    const longPost = await post('/api/moment/new', {
+      text: '长'.repeat(501), characterId: 'c1',
+    })
+    assert.equal(longPost.status, 400)
+    assert.match(longPost.json.error, /500/)
+    assert.equal(plugin.store.state.moments.length, 1)
+
+    const longEdit = await post('/api/moment/edit', {
+      id: 'm-mine', text: '长'.repeat(501), characterId: 'c1',
+    })
+    assert.equal(longEdit.status, 400)
+    assert.equal(plugin.store.state.moments[0].text, '原文')
+
+    const longComment = await post('/api/moment/comment', {
+      id: 'm-mine', text: '长'.repeat(201), characterId: 'c1',
+    })
+    assert.equal(longComment.status, 400)
+    assert.match(longComment.json.error, /200/)
+    assert.equal(plugin.store.state.moments[0].comments.length, 0)
+  } finally {
+    srv.close()
+  }
+})

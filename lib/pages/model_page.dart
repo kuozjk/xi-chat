@@ -1,4 +1,3 @@
-import 'dart:async';
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
@@ -11,6 +10,7 @@ import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/foreground_poll.dart';
 import 'account_page.dart';
 
 /// 模型页分工（小白一眼懂）：
@@ -734,7 +734,7 @@ class _ModelPageState extends State<ModelPage> {
       return;
     }
     final ctl = TextEditingController();
-    Timer? timer;
+    ForegroundPoller? timer;
     bool running = true;
     String status = '';
     List<Map<String, dynamic>> notices = [];
@@ -759,7 +759,7 @@ class _ModelPageState extends State<ModelPage> {
                 prompt = p is Map ? Map<String, dynamic>.from(p) : null;
               });
               if (!running) {
-                timer?.cancel();
+                timer?.dispose();
                 if (status == 'ok') {
                   Navigator.pop(ctx);
                   if (mounted) {
@@ -773,8 +773,10 @@ class _ModelPageState extends State<ModelPage> {
           }
 
           if (timer == null) {
-            timer = Timer.periodic(
-                const Duration(milliseconds: 1500), (_) => poll());
+            // 去浏览器登录时暂停轮询，回前台立刻查一次。
+            timer = ForegroundPoller(
+                interval: const Duration(milliseconds: 1500), onTick: poll)
+              ..start();
             Future<void>.delayed(const Duration(milliseconds: 200), poll);
           }
           final fkey = key;
@@ -929,7 +931,7 @@ class _ModelPageState extends State<ModelPage> {
             actions: [
               TextButton(
                   onPressed: () async {
-                    timer?.cancel();
+                    timer?.dispose();
                     try {
                       await XiApi.I.channelAuthCancel(key);
                     } catch (_) {}
@@ -941,7 +943,7 @@ class _ModelPageState extends State<ModelPage> {
         },
       ),
     );
-    timer?.cancel();
+    timer?.dispose();
   }
 
   // ---------- 服务列表状态 ----------
@@ -1006,6 +1008,13 @@ class _ModelPageState extends State<ModelPage> {
       _localConfig!.apiKey.trim().isNotEmpty &&
       (_localPendingSync || _summaryKnown);
 
+  ModelConfigState _presetState(ModelProviderPreset p) =>
+      resolveModelConfigState(
+        configured: _presetConfigured(p),
+        pendingSync: _presetPending(p),
+        summaryKnown: _summaryKnown,
+      );
+
   String _presetSubtitle(ModelProviderPreset p) {
     if (_presetPending(p)) {
       if (KeyStatus.I.syncing) return '同步中 · 正在把钥匙同步到引擎…';
@@ -1030,6 +1039,9 @@ class _ModelPageState extends State<ModelPage> {
           model.isEmpty ? '' : modelDisplayName(model, providerId: p.id);
       return label.isEmpty ? '已配置，点进去改钥匙' : '已配置 · $label';
     }
+    if (_presetState(p) == ModelConfigState.unknown) {
+      return '还没确认到 · 引擎连上后这里会显示真的状态，点进去也能填钥匙';
+    }
     if (p.id == 'custom') return '未配置 · 自己填地址和模型名';
     return '未配置 · 点进去填钥匙';
   }
@@ -1049,6 +1061,7 @@ class _ModelPageState extends State<ModelPage> {
               ],
               fixed: _fixed,
               summaryEffort: _summaryEffort,
+              summaryKnown: _summaryKnown,
             )));
     if (saved != null && mounted) {
       await _load();
@@ -1071,6 +1084,7 @@ class _ModelPageState extends State<ModelPage> {
               category: category,
               fixed: _fixed,
               summaryEffort: _summaryEffort,
+              summaryKnown: _summaryKnown,
               groupModels: [
                 for (final g in _groups)
                   if ((g['id'] ?? '').toString() ==
@@ -1178,7 +1192,7 @@ class _ModelPageState extends State<ModelPage> {
           _summaryRow(
             Icons.diamond_outlined,
             _currentNoSession && hasCurrent ? '新对话会用' : '这个聊天在用',
-            hasCurrent && !_anyKeyConfigured
+            hasCurrent && !_anyKeyConfigured && _summaryKnown
                 ? '还没配钥匙'
                 : hasCurrent
                     ? _modelLabel(_curP, _curM)
@@ -1189,7 +1203,9 @@ class _ModelPageState extends State<ModelPage> {
                         : _error.isNotEmpty
                             ? '引擎还没连上，还不能确认'
                             : '正在确认…'),
-            sub: hasCurrent && !_anyKeyConfigured
+            sub: hasCurrent && !_anyKeyConfigured && !_summaryKnown
+                ? '钥匙状态还没确认到，引擎连上后这里会显示真的'
+                : hasCurrent && !_anyKeyConfigured
                 ? '配好钥匙后会用 ${_modelLabel(_curP, _curM)}'
                 : hasCurrent
                     ? (_currentNoSession
@@ -1246,14 +1262,16 @@ class _ModelPageState extends State<ModelPage> {
                 ? '还不能确认'
                 : (_defM.isEmpty
                     ? '还没固定'
-                    : _anyKeyConfigured
+                    : _anyKeyConfigured || !_summaryKnown
                         ? _modelLabel(_defP, _defM)
                         : '还没配钥匙'),
             sub: (!_summaryKnown || _defM.isEmpty)
                 ? null
                 : _anyKeyConfigured
                     ? _providerLabel(_defP)
-                    : '配好后固定用 ${_modelLabel(_defP, _defM)}',
+                    : !_summaryKnown
+                        ? '钥匙状态还没确认到'
+                        : '配好后固定用 ${_modelLabel(_defP, _defM)}',
           ),
           const SizedBox(height: 8),
           TidePillButton(
@@ -1511,7 +1529,10 @@ class _ModelPageState extends State<ModelPage> {
                       configured: _presetConfigured(kModelProviders[i]),
                       statusLabel: _presetPending(kModelProviders[i])
                           ? (KeyStatus.I.syncing ? '同步中' : '待同步')
-                          : null,
+                          : _presetState(kModelProviders[i]) ==
+                                  ModelConfigState.unknown
+                              ? '没确认到'
+                              : null,
                       onTap: () => _openPreset(kModelProviders[i]),
                     ),
                   ],
@@ -1530,16 +1551,20 @@ class _ModelPageState extends State<ModelPage> {
                           height: 1, color: xi.line, indent: 58, endIndent: 14),
                     serviceRow(
                       title: kCommonChannelPresets[i].name,
-                      subtitle:
-                          _channelForPreset(kCommonChannelPresets[i]) != null &&
-                                  _channelForPreset(kCommonChannelPresets[i])![
-                                          'keyConfigured'] ==
-                                      true
-                              ? '已配置，点进去改钥匙'
-                              : '未配置 · 点进去填钥匙',
-                      configured: _channelForPreset(
-                              kCommonChannelPresets[i])?['keyConfigured'] ==
-                          true,
+                      subtitle: _presetConfigured(kCommonChannelPresets[i])
+                          ? '已配置，点进去改钥匙'
+                          : _presetPending(kCommonChannelPresets[i])
+                              ? '待同步 · 钥匙存本机了，还没同步到引擎'
+                              : !_summaryKnown
+                                  ? '还没确认到 · 引擎连上后这里会显示真的状态'
+                                  : '未配置 · 点进去填钥匙',
+                      configured: _presetConfigured(kCommonChannelPresets[i]),
+                      statusLabel: _presetPending(kCommonChannelPresets[i])
+                          ? '待同步'
+                          : !_presetConfigured(kCommonChannelPresets[i]) &&
+                                  !_summaryKnown
+                              ? '没确认到'
+                              : null,
                       onTap: () => _openChannel(
                           channel: _channelForPreset(kCommonChannelPresets[i]),
                           preset: kCommonChannelPresets[i],
@@ -1554,7 +1579,10 @@ class _ModelPageState extends State<ModelPage> {
             if (myChannels.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                child: Text('还没有自己添加的服务',
+                child: Text(
+                    _summaryKnown
+                        ? '还没有自己添加的服务'
+                        : '还没确认到自己添加的服务，引擎连上后这里会显示',
                     style: TextStyle(fontSize: 12, color: xi.muted)),
               )
             else
@@ -1579,12 +1607,17 @@ class _ModelPageState extends State<ModelPage> {
                             ? '已配置，点进去改钥匙'
                             : (myChannels[i]['category'] == 'local'
                                 ? '已添加，本地服务开没开这里确认不了'
-                                : '未配置 · 还没填钥匙'),
+                                : !_summaryKnown
+                                    ? '还没确认到 · 引擎连上后这里会显示真的状态'
+                                    : '未配置 · 还没填钥匙'),
                         configured: myChannels[i]['keyConfigured'] == true,
                         statusLabel: myChannels[i]['category'] == 'local' &&
                                 myChannels[i]['keyConfigured'] != true
                             ? '已添加'
-                            : null,
+                            : myChannels[i]['keyConfigured'] != true &&
+                                    !_summaryKnown
+                                ? '没确认到'
+                                : null,
                         onTap: () => _openChannel(
                             channel: myChannels[i],
                             category: (myChannels[i]['category'] ?? 'custom')
@@ -1626,12 +1659,16 @@ class _ModelPageState extends State<ModelPage> {
                       subtitle:
                           _channelForPreset(kLocalChannelPresets[i]) != null
                               ? '已添加，本地服务开没开这里确认不了'
-                              : '未配置 · 点进去填地址',
+                              : !_summaryKnown
+                                  ? '还没确认到 · 引擎连上后这里会显示真的状态'
+                                  : '未配置 · 点进去填地址',
                       configured: false,
                       statusLabel:
                           _channelForPreset(kLocalChannelPresets[i]) != null
                               ? '已添加'
-                              : null,
+                              : !_summaryKnown
+                                  ? '没确认到'
+                                  : null,
                       onTap: () => _openChannel(
                           channel: _channelForPreset(kLocalChannelPresets[i]),
                           preset: kLocalChannelPresets[i],
@@ -1686,9 +1723,17 @@ class _ModelPageState extends State<ModelPage> {
                           (f['key'] ?? '').toString().contains('openai-codex')
                               ? 'ChatGPT（订阅）'
                               : 'Claude（订阅）',
-                      subtitle: _subSignedIn(f) ? '已经登录了' : '用订阅账号登录，不用填钥匙',
+                      subtitle: _subSignedIn(f)
+                          ? '已经登录了'
+                          : !_summaryKnown
+                              ? '登录状态还没确认到，点进去看看'
+                              : '用订阅账号登录，不用填钥匙',
                       configured: _subSignedIn(f),
-                      statusLabel: _subSignedIn(f) ? '已登录' : '去登录',
+                      statusLabel: _subSignedIn(f)
+                          ? '已登录'
+                          : !_summaryKnown
+                              ? '没确认到'
+                              : '去登录',
                       avatarText: 'C',
                       onTap: () => _startAuth(f),
                     ),
@@ -1758,12 +1803,14 @@ class _PresetSettingsPage extends StatefulWidget {
   final List<Map<String, dynamic>> groupModels;
   final bool fixed;
   final String summaryEffort;
+  final bool summaryKnown;
   const _PresetSettingsPage({
     required this.preset,
     required this.channel,
     required this.groupModels,
     required this.fixed,
     required this.summaryEffort,
+    this.summaryKnown = true,
   });
 
   @override
@@ -1793,6 +1840,7 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
       _loadedPendingSync &&
       (_loaded?.apiKey.trim().isNotEmpty ?? false);
   bool get _syncedButNotInEngine =>
+      widget.summaryKnown &&
       !_channelConfigured &&
       _localIsThis &&
       !_loadedPendingSync &&
@@ -2200,10 +2248,14 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                                 : '钥匙存本机了，还没同步到引擎，引擎连上会自动同步，现在还不能算配好。')
                         : _syncedButNotInEngine
                             ? '钥匙已同步过，但引擎里没查到这家，点保存重新同步。'
-                            : '这家还没配。选模型、填你自己的钥匙，保存就能聊。',
+                            : !widget.summaryKnown
+                                ? '还没确认到这家配没配（引擎还没连上或没拉到）。填钥匙保存照样可以，确认到后这里会显示真的状态。'
+                                : '这家还没配。选模型、填你自己的钥匙，保存就能聊。',
                 label: _pendingLocal
                     ? (KeyStatus.I.syncing ? '同步中' : '待同步')
-                    : null),
+                    : !_configured && !widget.summaryKnown
+                        ? '没确认到'
+                        : null),
             const SizedBox(height: 12),
             TideCard(
               child: Column(
@@ -2326,6 +2378,7 @@ class _ChannelSettingsPage extends StatefulWidget {
   final String category;
   final bool fixed;
   final String summaryEffort;
+  final bool summaryKnown;
   final List<Map<String, dynamic>> groupModels;
   const _ChannelSettingsPage({
     required this.channel,
@@ -2333,6 +2386,7 @@ class _ChannelSettingsPage extends StatefulWidget {
     required this.category,
     required this.fixed,
     required this.summaryEffort,
+    this.summaryKnown = true,
     required this.groupModels,
   });
 
@@ -2608,10 +2662,16 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
                     ? '这家已经配好了。不填新钥匙保存，已存的钥匙原样保留。'
                     : _isLocal && widget.channel != null
                         ? '已添加。本地服务开没开这里确认不了，聊天失败先看本地服务开没开。'
-                        : '这家还没配。填地址和钥匙，测试连接拉到模型后保存。',
+                        : !widget.summaryKnown && widget.preset != null
+                            ? '还没确认到这家配没配（引擎还没连上或没拉到）。填地址和钥匙保存照样可以，确认到后这里会显示真的状态。'
+                            : '这家还没配。填地址和钥匙，测试连接拉到模型后保存。',
                 label: _isLocal && widget.channel != null && !_configured
                     ? '已添加'
-                    : null),
+                    : !_configured &&
+                            !widget.summaryKnown &&
+                            widget.preset != null
+                        ? '没确认到'
+                        : null),
             const SizedBox(height: 12),
             TideCard(
               child: Column(

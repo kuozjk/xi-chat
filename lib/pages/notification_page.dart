@@ -5,6 +5,7 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
 
 /// 通知设置：权限状态、三类提醒（开关+试听合一行）、免打扰。
 class NotificationPage extends StatefulWidget {
@@ -78,7 +79,8 @@ class _NotificationPageState extends State<NotificationPage>
 
   String _hh(int h) => '${h.toString().padLeft(2, '0')}:00';
 
-  Future<void> _pickHour(String title, int current, ValueChanged<int> onPick) {
+  Future<void> _pickHour(
+      String title, int current, Future<bool> Function(int) onPick) {
     return showGlassDialog<void>(
       context: context,
       builder: (ctx) {
@@ -93,8 +95,8 @@ class _NotificationPageState extends State<NotificationPage>
               for (var h = 0; h < 24; h++)
                 GestureDetector(
                   onTap: () {
-                    onPick(h);
                     Navigator.pop(ctx);
+                    savePrefOrTell(context, () => onPick(h), what: title);
                   },
                   child: Container(
                     padding:
@@ -133,7 +135,7 @@ class _NotificationPageState extends State<NotificationPage>
     required String subtitle,
     required String effect,
     required bool value,
-    required ValueChanged<bool> onChanged,
+    required Future<bool> Function(bool) onChanged,
   }) {
     final xi = context.xi;
     return Padding(
@@ -165,7 +167,9 @@ class _NotificationPageState extends State<NotificationPage>
               small: true,
               primary: false,
               onTap: () => _try(effect, title)),
-          XiSwitch(value: value, onChanged: onChanged),
+          XiSwitch(
+              value: value,
+              onChanged: prefToggle(context, onChanged, what: title)),
         ],
       ),
     );
@@ -343,7 +347,10 @@ class _NotificationPageState extends State<NotificationPage>
                               ],
                             ),
                           ),
-                          XiSwitch(value: p.dndOn, onChanged: p.setDndOn),
+                          XiSwitch(
+                              value: p.dndOn,
+                              onChanged: prefToggle(context, p.setDndOn,
+                                  what: '免打扰时段')),
                         ],
                       ),
                     ),

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import '../widgets/tr_text.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
@@ -7,6 +5,7 @@ import '../api/engine_status.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/foreground_poll.dart';
 
 /// 生图 / 生视频一家预置：点一下自动填好协议、地址和模型名，只填钥匙。
 /// 模型名可改，以各家最新文档为准；应用不内置、不共用任何人的钥匙。
@@ -342,7 +341,11 @@ class _MediaGenPageState extends State<MediaGenPage> {
             ]),
           ),
           TideCapsuleTag(
-              f.configured ? '已配置' : (f.missingKey ? '还差钥匙' : '还没配置'),
+              f.configured
+                  ? '已配置'
+                  : (_stale || _loading)
+                      ? '没确认到'
+                      : (f.missingKey ? '还差钥匙' : '还没配置'),
               small: true,
               filled: f.configured),
         ]),
@@ -404,9 +407,11 @@ class _MediaGenPageState extends State<MediaGenPage> {
             child: Text(
               f.configured
                   ? '聊天里点附件菜单就能生成'
-                  : f.missingKey
-                      ? '还差钥匙，填了保存才能生成'
-                      : '填好保存后聊天里就能生成',
+                  : (_stale || _loading)
+                      ? '配置还没确认到，引擎连上后这里会显示真的状态'
+                      : f.missingKey
+                          ? '还差钥匙，填了保存才能生成'
+                          : '填好保存后聊天里就能生成',
               style: TextStyle(fontSize: XiType.caption, color: xi.muted),
             ),
           ),
@@ -507,7 +512,7 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
   String _stage = '';
   String _error = '';
   bool _notConfigured = false;
-  Timer? _timer;
+  ForegroundPoller? _timer;
   String _protocol = ''; // 当前配置的协议；没拉到是空，提示按未知说
   bool _protocolKnown = false;
 
@@ -538,7 +543,7 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _timer?.dispose();
     _prompt.dispose();
     super.dispose();
   }
@@ -567,7 +572,11 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
       });
       final jobId = (j['jobId'] ?? '').toString();
       if (jobId.isEmpty) throw Exception('引擎没返回任务编号');
-      _timer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      // 生成在引擎那边跑；切后台暂停查进度，回前台立刻查一次。
+      _timer?.dispose();
+      _timer = ForegroundPoller(
+          interval: const Duration(seconds: 2),
+          onTick: () async {
         try {
           final r = await XiApi.I.mediaGenJob(jobId);
           final job = r['job'] is Map
@@ -576,7 +585,7 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
           if (!mounted) return;
           final status = (job['status'] ?? '').toString();
           if (status == 'done') {
-            _timer?.cancel();
+            _timer?.dispose();
             final att = job['attachment'];
             Navigator.pop(
                 context,
@@ -584,7 +593,7 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
                     ? Map<String, dynamic>.from(att)
                     : <String, dynamic>{});
           } else if (status == 'failed') {
-            _timer?.cancel();
+            _timer?.dispose();
             setState(() {
               _running = false;
               _error = (job['error'] ?? '生成失败').toString();
@@ -594,13 +603,14 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
           }
         } catch (e) {
           if (!mounted) return;
-          _timer?.cancel();
+          _timer?.dispose();
           setState(() {
             _running = false;
             _error = _human(e);
           });
         }
-      });
+          })
+        ..start();
     } catch (e) {
       if (!mounted) return;
       final msg = _human(e);
@@ -756,7 +766,7 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
               );
               if (ok != true || !mounted) return;
             }
-            _timer?.cancel();
+            _timer?.dispose();
             navigator.pop();
           },
           child: Text(_running ? '关掉（不会取消）' : '算了'),

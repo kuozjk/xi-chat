@@ -142,12 +142,15 @@ class ContextStatusView extends StatelessWidget {
 
 /// 选档：先存本机偏好，再同步引擎阈值；引擎没连上时本机档位仍会在
 /// 下次发送时随消息带过去（/api/send 的 tokenMode），不会假报已生效。
-Future<void> applyTokenMode(String mode,
+/// 返回本机偏好是否真存上；没存上就不往引擎同步，免得两边档位
+/// 对不上，调用方明说+可重试。
+Future<bool> applyTokenMode(String mode,
     {required Future<void> Function(String) syncEngine}) async {
-  await AppPrefs.I.setTokenMode(mode);
+  if (!await AppPrefs.I.setTokenMode(mode)) return false;
   try {
     await syncEngine(mode);
   } catch (_) {
     // fail-open：发送时还会带 tokenMode 给引擎
   }
+  return true;
 }

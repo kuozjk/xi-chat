@@ -414,6 +414,31 @@ String channelApiLabel(String api) => switch (api) {
       _ => '其他类型',
     };
 
+/// 一家服务配没配好的三态（加待同步）：引擎渠道清单还没确认到时
+/// 是 [unknown]，界面必须明说「没确认到」，不许落成「未配置」——
+/// 引擎里可能早有钥匙，只是这会儿查不了。
+enum ModelConfigState { configured, pendingSync, unconfigured, unknown }
+
+ModelConfigState resolveModelConfigState({
+  required bool configured,
+  required bool pendingSync,
+  required bool summaryKnown,
+}) {
+  if (configured) return ModelConfigState.configured;
+  if (pendingSync) return ModelConfigState.pendingSync;
+  return summaryKnown
+      ? ModelConfigState.unconfigured
+      : ModelConfigState.unknown;
+}
+
+/// 状态胶囊文案：未知就是没确认到，不冒充未配置。
+String modelConfigStateLabel(ModelConfigState s) => switch (s) {
+      ModelConfigState.configured => '已配置',
+      ModelConfigState.pendingSync => '待同步',
+      ModelConfigState.unconfigured => '未配置',
+      ModelConfigState.unknown => '没确认到',
+    };
+
 /// 引擎自动生成的渠道编号（custom-xxxxxx / local-xxxxxx），
 /// 是内部 id，绝不直接显示给用户。
 bool isInternalChannelId(String id) =>

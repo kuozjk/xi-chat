@@ -15,6 +15,7 @@ import 'account_page.dart';
 import 'home_page.dart';
 import 'model_page.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
 
 /// 首次进入：4 屏引导（用法模式 → 关系/称呼 → 模型 → 偏好），每屏可跳过用默认。
 class WelcomePage extends StatefulWidget {
@@ -50,23 +51,41 @@ class _WelcomePageState extends State<WelcomePage> {
     _callCtl.addListener(_saveDraft);
   }
 
+  bool _draftFailTold = false;
+
   /// 半路退出/被杀也不丢：每步选择落盘，下次打开接着选。
-  void _saveDraft() {
-    try {
-      XiPaths.writeVerifiedSync(
-          'xi_welcome_draft.json',
-          jsonEncode({
-            'step': _step,
-            'tpl': _tpl,
-            'name': _nameCtl.text,
-            'call': _callCtl.text,
-            'nameEdited': _nameEdited,
-            'perm': _perm,
-            'notifyOn': _notifyOn,
-            'voiceId': _voiceId,
-            'mode': _mode,
-          }));
-    } catch (_) {}
+  /// 写盘失败（writeVerifiedSync 回 false 不抛错，以前没人看）
+  /// 明说一次并给重试；打字时连着触发，只提示第一次，
+  /// 存成功后清掉标记，下次再失败还会再说。
+  bool _saveDraft() {
+    final ok = XiPaths.writeVerifiedSync(
+        'xi_welcome_draft.json',
+        jsonEncode({
+          'step': _step,
+          'tpl': _tpl,
+          'name': _nameCtl.text,
+          'call': _callCtl.text,
+          'nameEdited': _nameEdited,
+          'perm': _perm,
+          'notifyOn': _notifyOn,
+          'voiceId': _voiceId,
+          'mode': _mode,
+        }));
+    if (ok) {
+      _draftFailTold = false;
+    } else if (!_draftFailTold && mounted) {
+      _draftFailTold = true;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text('刚才的选择没存上，退出去可能要重选'),
+        action: SnackBarAction(
+            label: '重试',
+            onPressed: () {
+              _draftFailTold = false;
+              _saveDraft();
+            }),
+      ));
+    }
+    return ok;
   }
 
   Future<void> _restoreDraft() async {
@@ -97,7 +116,13 @@ class _WelcomePageState extends State<WelcomePage> {
         _notifyOn = j['notifyOn'] != false;
         _voiceId = (j['voiceId'] ?? 'system').toString();
       });
-    } catch (_) {}
+    } catch (_) {
+      // 草稿读坏了就从头选，但要明说，别让人以为自己记错了。
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('上次选的没读出来，从头选一下吧')));
+      }
+    }
   }
 
   @override
@@ -107,18 +132,32 @@ class _WelcomePageState extends State<WelcomePage> {
     super.dispose();
   }
 
-  Future<void> _applyMode(String mode) async {
-    _mode = mode;
-    await AppPrefs.I.setSimpleMode(mode == 'simple' || mode == 'blind');
-    await AppPrefs.I.setProfessionalMode(mode == 'professional');
-    await AppPrefs.I.setBlindMode(mode == 'blind');
-    _saveDraft();
+  /// 模式三件套一次落盘；没存上回 false，调用方明说+可重试，
+  /// 不许界面显示选好了、重启又变回去。
+  Future<bool> _applyMode(String mode) async {
+    final ok = await AppPrefs.I.setUsageModes(
+      simple: mode == 'simple' || mode == 'blind',
+      professional: mode == 'professional',
+      blind: mode == 'blind',
+    );
+    if (ok) {
+      _mode = mode;
+      _saveDraft();
+    }
+    return ok;
   }
 
   Future<void> _pickMode(String mode) async {
+    final prev = _mode;
     setState(() => _mode = mode);
-    await _applyMode(mode);
+    final ok = await savePrefOrTell(context, () => _applyMode(mode),
+        what: '用法模式');
     if (!mounted) return;
+    if (!ok) {
+      // 没存上：选中态退回原来的，也不播报「已选好」。
+      setState(() => _mode = prev);
+      return;
+    }
     final label = switch (mode) {
       'professional' => '专业模式已选好',
       'blind' => '盲人模式已选好，界面会放大并保留朗读入口',
@@ -150,8 +189,9 @@ class _WelcomePageState extends State<WelcomePage> {
 
   Future<void> _skip() async {
     if (_step == 0) {
-      await _applyMode('standard');
-      if (!mounted) return;
+      final ok = await savePrefOrTell(context, () => _applyMode('standard'),
+          what: '用法模式');
+      if (!mounted || !ok) return;
       setState(() => _step = 1);
     } else if (_step == 1) {
       setState(() {
@@ -190,8 +230,10 @@ class _WelcomePageState extends State<WelcomePage> {
       navigated = await _finishInner();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('没存上，再点一次开始')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('没存上，还在欢迎页'),
+          action: SnackBarAction(label: '重试', onPressed: _finish),
+        ));
       }
     } finally {
       if (!navigated && mounted) setState(() => _busy = false);
@@ -211,15 +253,32 @@ class _WelcomePageState extends State<WelcomePage> {
       personaText: t.body,
       voiceId: _voiceId,
     );
-    // 欢迎页关了新消息提醒就真关：落盘到通知开关，之后不弹也不再要权限
-    await AppPrefs.I.setNotifyNew(_notifyOn);
-    await _applyMode(_mode);
-    await AppPrefs.I.setTtsMode(_voiceId);
+    // 欢迎页关了新消息提醒就真关：模式+通知+声音一次落盘，
+    // 没存上就明说留在这里重试，不进首页假报设置好了。
+    // （以前三个 setter 的返回值都没看，失败照样往下走。）
+    final prefsOk = await AppPrefs.I.setWelcomePrefs(
+      notifyNew: _notifyOn,
+      simple: _mode == 'simple' || _mode == 'blind',
+      professional: _mode == 'professional',
+      blind: _mode == 'blind',
+      ttsMode: _voiceId,
+    );
+    if (!prefsOk) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('欢迎页的选择没存上，还在欢迎页'),
+          action: SnackBarAction(label: '重试', onPressed: _finish),
+        ));
+      }
+      return false;
+    }
     if (!await CharacterStore.I.save()) {
       // 没落盘就不假装设置好了、也不标记看过欢迎页，留在这里重试
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('没存上，再点一次开始')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('角色没存上，还在欢迎页'),
+          action: SnackBarAction(label: '重试', onPressed: _finish),
+        ));
       }
       return false;
     }
@@ -234,14 +293,34 @@ class _WelcomePageState extends State<WelcomePage> {
       }
     } catch (_) {}
     if (!permApplied) {
-      // 离线选的权限不丢：存待办，引擎连上自动补上（见 XiAutoLogin）
-      try {
-        await XiPaths.writeVerified(
-            'xi_pending_permission', _perms[_perm].$1);
-      } catch (_) {}
+      // 离线选的权限不丢：存待办，引擎连上自动补上（见 XiAutoLogin）。
+      // 待办没存上（writeVerified 回 false 不抛错，以前被吞）
+      // 就明说留在这里重试，不让权限选择悄悄丢掉。
+      final pendingOk = await XiPaths.writeVerified(
+          'xi_pending_permission', _perms[_perm].$1);
+      if (!pendingOk) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: const Text('权限选择没存上，还在欢迎页'),
+            action: SnackBarAction(label: '重试', onPressed: _finish),
+          ));
+        }
+        return false;
+      }
+    }
+    // 「看过欢迎页」没存上就不能进首页假报完成：下次打开还会
+    // 弹欢迎页。留在这里重试；草稿删不掉无妨（seen 已落盘
+    // 就不会再读草稿），不挡完成。
+    if (!await XiPaths.writeVerified('xi_welcome_seen', '1')) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('没存上，还在欢迎页'),
+          action: SnackBarAction(label: '重试', onPressed: _finish),
+        ));
+      }
+      return false;
     }
     try {
-      await XiPaths.writeVerified('xi_welcome_seen', '1');
       final draft = XiPaths.file('xi_welcome_draft.json');
       if (await draft.exists()) await draft.delete();
     } catch (_) {}

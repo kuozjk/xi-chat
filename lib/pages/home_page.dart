@@ -8,7 +8,6 @@ import '../audio/xi_notify.dart';
 import '../audio/xi_audio.dart';
 import '../picker/xi_picker.dart';
 import '../widgets/media_attachments.dart';
-import '../widgets/tide_markdown.dart';
 import '../chat/file_kind.dart';
 import '../character/character_switch.dart';
 import '../api/xi_auto_login.dart';
@@ -21,12 +20,15 @@ import '../theme/theme_controller.dart';
 import '../character/character.dart';
 import 'characters_page.dart';
 import '../memory/local_memory.dart';
+import '../memory/memory_merge.dart';
+import '../moments/moment_text.dart';
 import 'our_days_page.dart';
 import 'chat_page.dart';
 import 'settings_page.dart';
 import 'persona_page.dart';
 import 'memory_page.dart';
 import '../widgets/glass.dart';
+import '../widgets/foreground_poll.dart';
 import '../widgets/key_banner.dart';
 import '../chat/chat_delete.dart';
 import '../chat/chat_extras.dart';
@@ -58,7 +60,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   StreamSubscription<Map<String, dynamic>>? _evSub;
   Timer? _evRetry;
   Timer? _bannerTimer;
-  Timer? _senseTimer;
+  ForegroundPoller? _senseTimer;
   String _bannerText = '';
   bool _resumed = true;
 
@@ -80,8 +82,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _listenEvents();
     AppPrefs.I.addListener(_onPrefs);
     _checkOpenChat();
-    _senseTimer =
-        Timer.periodic(const Duration(minutes: 5), (_) => _refreshSense());
+    // 前台每 5 分钟刷；切后台暂停，回前台立刻刷（见生命周期回调）。
+    _senseTimer = ForegroundPoller(
+        interval: const Duration(minutes: 5), onTick: _refreshSense)
+      ..start();
   }
 
   Future<void> _checkOpenChat() async {
@@ -106,7 +110,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _evSub?.cancel();
     _evRetry?.cancel();
     _bannerTimer?.cancel();
-    _senseTimer?.cancel();
+    _senseTimer?.dispose();
     super.dispose();
   }
 
@@ -203,7 +207,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         children: [
           IndexedStack(
             index: idx,
-            children: const [_ChatsTab(), _DiscoverTab(), _MeTab()],
+            children: [_ChatsTab(), _DiscoverTab(), _MeTab(visible: idx == 2)],
           ),
           if (_bannerText.isNotEmpty)
             Positioned(
@@ -1853,7 +1857,12 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       builder: (ctx) => XiDialog(
         icon: Icons.mode_comment_outlined,
         title: const Text('说点什么'),
-        content: TextField(controller: ctl, autofocus: true),
+        content: TextField(
+            controller: ctl,
+            autofocus: true,
+            maxLength: 200,
+            decoration:
+                const InputDecoration(hintText: '说点什么…（最多 200 字）')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
@@ -2041,13 +2050,19 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                     else
                                       CharacterAvatar(character: ch, size: 26),
                                     const SizedBox(width: 8),
-                                    Text(
-                                        (m['by'] ?? '') == 'me' ? '我' : ch.name,
-                                        style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 14,
-                                            color: xi.text)),
-                                    const Spacer(),
+                                    Expanded(
+                                      child: Text(
+                                          (m['by'] ?? '') == 'me'
+                                              ? '我'
+                                              : ch.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 14,
+                                              color: xi.text)),
+                                    ),
+                                    const SizedBox(width: 8),
                                     Text(
                                         '${_ago(m['time'])}${m['editedAt'] != null ? ' · 已编辑' : ''}',
                                         style: TextStyle(
@@ -2056,13 +2071,11 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                 ),
                                 const SizedBox(height: 10),
                                 if ((m['text'] ?? '').toString().isNotEmpty)
-                                  // 动态正文链接可点：Markdown/裸链接都先走
-                                  // 风险提示，图片按安全规则渲染。
-                                  TideMarkdown(
+                                  // 长动态折叠明示可展开，不静默截断；
+                                  // 链接可点、图片按安全规则渲染（MomentText 内）。
+                                  MomentText(
                                     (m['text'] ?? '').toString(),
                                     fontSize: 15,
-                                    color: xi.text,
-                                    linkifyBareUrls: true,
                                   ),
                                 MediaAttachments(
                                   attachments:
@@ -2126,11 +2139,9 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Expanded(
-                                          child: TideMarkdown(
+                                          child: MomentText(
                                               '${c['by'] == 'xi' ? ch.name : (c['by'] == 'me' ? '我' : '你')}：${(c['text'] ?? '').toString()}',
-                                              fontSize: 13,
-                                              color: xi.text,
-                                              linkifyBareUrls: true),
+                                              fontSize: 13),
                                         ),
                                         IconButton(
                                           tooltip: '删掉这条评论',
@@ -2278,7 +2289,10 @@ class _MomentComposerState extends State<_MomentComposer> {
             controller: _ctl,
             autofocus: true,
             maxLines: 3,
-            decoration: const InputDecoration(hintText: '说点什么…'),
+            // 上限明示：带计数，超了打不进去，不发出去才被引擎悄悄截断
+            maxLength: 500,
+            decoration: const InputDecoration(
+                hintText: '说点什么…（最多 500 字）'),
           ),
           if (_atts.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -2347,7 +2361,11 @@ class _MomentComposerState extends State<_MomentComposer> {
 }
 
 class _MeTab extends StatefulWidget {
-  const _MeTab();
+  const _MeTab({this.visible = true});
+
+  /// 是否是当前 tab：IndexedStack 里非当前 tab 也活着，
+  /// 不可见时 30 秒刷新要停，切回来立刻补一拍。
+  final bool visible;
 
   @override
   State<_MeTab> createState() => _MeTabState();
@@ -2368,7 +2386,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
   int _refreshGen = 0; // 刷新代次：旧角色结果不许写进新角色
   final _staleRetry = StaleRetry();
   DateTime? _updatedAt;
-  Timer? _timer;
+  ForegroundPoller? _timer;
   String _loadedCharacterId = '';
 
   Future<void> _open(Widget page) async {
@@ -2383,7 +2401,20 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
     CharacterStore.I.addListener(_onCharacter);
     EngineStatus.I.addListener(_onEngineStatus);
     _refresh();
-    _timer = Timer.periodic(const Duration(seconds: 30), (_) => _refresh());
+    // 前台且是当前 tab 才 30 秒刷；后台/切到别的 tab 暂停，
+    // 回来立刻补一拍。
+    _timer = ForegroundPoller(
+        interval: const Duration(seconds: 30), onTick: _refresh)
+      ..setVisible(widget.visible)
+      ..start();
+  }
+
+  @override
+  void didUpdateWidget(_MeTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible) {
+      _timer?.setVisible(widget.visible);
+    }
   }
 
   void _onEngineStatus() {
@@ -2398,7 +2429,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
   @override
   void dispose() {
     _refreshGen++;
-    _timer?.cancel();
+    _timer?.dispose();
     CharacterStore.I.removeListener(_onCharacter);
     EngineStatus.I.removeListener(_onEngineStatus);
     WidgetsBinding.instance.removeObserver(this);
@@ -2476,16 +2507,12 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
       final local = LocalMemoryStore.forCharacter(cid);
       // 与记忆页/我们的日子同一口径：本机 + 上次拉到的缓存，规范化去重
       final cached = await OurDaysCache.load(cid);
-      String norm(String t) => t.trim().replaceAll(RegExp(r'\s+'), ' ');
-      final seen = local.map((e) => norm(e.text)).toSet();
-      final cachedNew = cached
-          .where((e) => seen.add(norm((e['text'] ?? '').toString())))
-          .toList();
-      var count = local.length + cachedNew.length;
+      var count = unifiedMemoryCount(local.map((e) => e.text),
+          cached.map((e) => (e['text'] ?? '').toString()));
       int? days;
       final localTs = <int>[
         ...local.map((e) => e.createdAt),
-        for (final e in cachedNew) _memTs(e),
+        for (final e in cached) _memTs(e),
       ].where((t) => t > 0).toList();
       if (localTs.isNotEmpty) {
         days = _togetherDays(localTs.reduce((a, b) => a < b ? a : b));
@@ -2523,31 +2550,21 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
         };
       }
       if (memJ != null) {
-        final remote = (memJ['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .where((e) {
-          final owner = (e['characterId'] ?? '').toString();
-          // 与记忆页/我们的日子同一口径：无归属旧记忆归主角色。
-          // isMain 是刷新开始时捕获的，不现取——切角色后现取会把
-          // 旧记忆错归/错存到旧角色缓存。
-          return owner == cid || (owner.isEmpty && isMain);
-        }).toList();
-        final texts = local
-            .map((e) => e.text.trim().replaceAll(RegExp(r'\s+'), ' '))
-            .toSet();
-        final remoteNew = remote
-            .where((e) => texts.add((e['text'] ?? '')
-                .toString()
-                .trim()
-                .replaceAll(RegExp(r'\s+'), ' ')))
-            .toList();
-        count = local.length + remoteNew.length;
+        // isMain 是刷新开始时捕获的，不现取——切角色后现取会把
+        // 旧记忆错归/错存到旧角色缓存。
+        final remote = filterMemoryOwner(
+            (memJ['items'] as List? ?? const [])
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e)),
+            characterId: cid,
+            isMain: isMain);
+        count = unifiedMemoryCount(local.map((e) => e.text),
+            remote.map((e) => (e['text'] ?? '').toString()));
         OurDaysCache.save(cid, remote);
-        // 天数与我们的日子同一口径：去重后的回忆里最早那条。
+        // 天数与我们的日子同一口径：合并后最早那条（同文取更早）。
         final ts = <int>[
           ...local.map((e) => e.createdAt),
-          for (final e in remoteNew) _memTs(e),
+          for (final e in remote) _memTs(e),
         ].where((t) => t > 0).toList();
         days = ts.isEmpty
             ? null

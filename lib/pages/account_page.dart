@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import '../widgets/tr_text.dart';
 import '../api/engine_status.dart';
@@ -10,6 +9,7 @@ import '../xi_paths.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/foreground_poll.dart';
 import 'model_page.dart';
 import '../api/local_model_store.dart';
 import '../api/model_provider.dart';
@@ -72,7 +72,7 @@ class AccountPage extends StatefulWidget {
 class _AccountPageState extends State<AccountPage> {
   String _err = '';
   bool _waiting = false;
-  Timer? _poll;
+  ForegroundPoller? _poll;
   Map<String, dynamic>? _data;
   ModelConfig? _config;
   // 本机配置确认过没有：没确认过不许报「还没填钥匙」。
@@ -97,7 +97,7 @@ class _AccountPageState extends State<AccountPage> {
 
   @override
   void dispose() {
-    _poll?.cancel();
+    _poll?.dispose();
     EngineStatus.I.removeListener(_onEngineStatus);
     KeyStatus.I.removeListener(_onKeyStatus);
     super.dispose();
@@ -454,13 +454,17 @@ class _AccountPageState extends State<AccountPage> {
       setState(() => _waiting = true);
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('已在浏览器打开登录页，登录完这里会自动更新')));
-      _poll?.cancel();
+      _poll?.dispose();
       var tries = 0;
-      _poll = Timer.periodic(const Duration(seconds: 3), (t) async {
+      // 去浏览器登录时应用在后台：暂停轮询，回前台立刻查一次；
+      // 3 分钟上限只算前台等待，不把浏览器里登录的时间算进去。
+      _poll = ForegroundPoller(
+          interval: const Duration(seconds: 3),
+          onTick: () async {
         tries++;
         // 最多等 3 分钟，超时就停，别无限轮询装“等你登录”
         if (tries > 60) {
-          t.cancel();
+          _poll?.dispose();
           _poll = null;
           if (mounted) {
             setState(() => _waiting = false);
@@ -475,7 +479,7 @@ class _AccountPageState extends State<AccountPage> {
           final status = st is Map ? (st['status'] ?? '').toString() : '';
           if (const {'credential-stored', 'signed-in', 'authenticated'}
               .contains(status)) {
-            t.cancel();
+            _poll?.dispose();
             _poll = null;
             if (mounted) {
               setState(() {
@@ -492,7 +496,8 @@ class _AccountPageState extends State<AccountPage> {
             }
           }
         } catch (_) {}
-      });
+          })
+        ..start();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -561,7 +566,7 @@ class _AccountPageState extends State<AccountPage> {
       return '${providerOf(_config!.providerId).name} 钥匙';
     }
     if (KeyStatus.I.state == KeyState.ok) return '引擎里已配置钥匙';
-    if (KeyStatus.I.state == KeyState.unknown) return '本机还没填钥匙';
+    if (KeyStatus.I.state == KeyState.unknown) return '钥匙还没确认到';
     return '还没填钥匙';
   }
 
@@ -782,7 +787,7 @@ class _AccountPageState extends State<AccountPage> {
               Center(
                 child: TextButton(
                   onPressed: () {
-                    _poll?.cancel();
+                    _poll?.dispose();
                     _poll = null;
                     setState(() => _waiting = false);
                   },

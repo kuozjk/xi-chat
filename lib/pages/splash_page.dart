@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/services.dart';
@@ -11,6 +10,7 @@ import '../audio/xi_audio.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
+import '../widgets/foreground_poll.dart';
 import '../widgets/tide_x_badge.dart';
 import '../widgets/tr_text.dart';
 import '../xi_paths.dart';
@@ -49,9 +49,9 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   /// 还连不上就给出重试/先进入，不让人对着「已就绪」干等五分钟。
   DateTime? _readySince;
   static const _readyStuckAfter = Duration(seconds: 30);
-  Timer? _statusTimer;
-  Timer? _connectTimer;
-  Timer? _elapsedTimer;
+  ForegroundPoller? _statusTimer;
+  ForegroundPoller? _connectTimer;
+  ForegroundPoller? _elapsedTimer;
   AnimationController? _anim;
   AnimationController? _enter;
 
@@ -69,19 +69,24 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
     // 等待秒数从进页面就逐秒走，不等环境准备完、也不等步骤变化：
     // 以前计时器在启动引擎之后才建、且只有逃生按钮出现时才刷新，
     // 秒数会卡住不动、一步完成才一次跳十几秒。
-    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || _leaving) return;
-      final now = DateTime.now();
-      final readyStuck = _readySince != null &&
-          now.difference(_readySince!) >= _readyStuckAfter &&
-          !EngineStatus.I.isConnected;
-      setState(() {
-        _elapsedSeconds = now.difference(_startedAt).inSeconds;
-        _showEscape =
-            _failed || readyStuck || now.difference(_startedAt) >= _softTimeout;
-      });
-    });
+    // 后台暂停计时刷新，回前台立刻按真实时间补上（秒数不丢）。
+    _elapsedTimer = ForegroundPoller(
+        interval: const Duration(seconds: 1), onTick: _tickElapsed)
+      ..start();
     _begin();
+  }
+
+  void _tickElapsed() {
+    if (!mounted || _leaving) return;
+    final now = DateTime.now();
+    final readyStuck = _readySince != null &&
+        now.difference(_readySince!) >= _readyStuckAfter &&
+        !EngineStatus.I.isConnected;
+    setState(() {
+      _elapsedSeconds = now.difference(_startedAt).inSeconds;
+      _showEscape =
+          _failed || readyStuck || now.difference(_startedAt) >= _softTimeout;
+    });
   }
 
   Future<void> _begin() async {
@@ -95,12 +100,16 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
       return;
     }
     _pollStatus();
-    _statusTimer?.cancel();
-    _statusTimer =
-        Timer.periodic(const Duration(milliseconds: 250), (_) => _pollStatus());
-    _connectTimer?.cancel();
-    _connectTimer =
-        Timer.periodic(const Duration(seconds: 1), (_) => _tryConnect());
+    // 250ms 状态轮询/1 秒连接重试只在前台跑；切后台暂停，
+    // 回前台立刻补一拍，不在后台空转读状态文件、打登录接口。
+    _statusTimer?.dispose();
+    _statusTimer = ForegroundPoller(
+        interval: const Duration(milliseconds: 250), onTick: _pollStatus)
+      ..start();
+    _connectTimer?.dispose();
+    _connectTimer = ForegroundPoller(
+        interval: const Duration(seconds: 1), onTick: _tryConnect)
+      ..start();
     _tryConnect();
   }
 
@@ -224,9 +233,9 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   Future<void> _go() async {
     if (_leaving || !mounted) return;
     _leaving = true;
-    _statusTimer?.cancel();
-    _connectTimer?.cancel();
-    _elapsedTimer?.cancel();
+    _statusTimer?.dispose();
+    _connectTimer?.dispose();
+    _elapsedTimer?.dispose();
     final seen = await EngineBootstrap.welcomeSeen();
     if (!mounted) return;
     final next = seen ? const HomePage() : const WelcomePage();
@@ -240,9 +249,9 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    _statusTimer?.cancel();
-    _connectTimer?.cancel();
-    _elapsedTimer?.cancel();
+    _statusTimer?.dispose();
+    _connectTimer?.dispose();
+    _elapsedTimer?.dispose();
     _anim?.dispose();
     _enter?.dispose();
     super.dispose();

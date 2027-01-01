@@ -17,6 +17,7 @@ import '../chat/context_status.dart';
 import '../chat/chat_extras.dart';
 import '../chat/file_kind.dart';
 import '../chat/session_cache.dart';
+import '../chat/voice_approval.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
 import 'characters_page.dart' show CharacterAvatar;
@@ -33,6 +34,8 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/tide_markdown.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
+import '../widgets/foreground_poll.dart';
 import '../widgets/media_attachments.dart';
 import '../xi_paths.dart';
 
@@ -985,9 +988,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _sessionReady = false;
   bool _sessionBlocked = false;
   bool _sessionRetrying = false;
+  // 历史加载状态和空聊天分开：拉失败/还在拉都不能装成「没聊过」。
+  bool _historyLoading = false;
+  bool _historyLoadFailed = false;
+  String _historyLoadError = '';
   bool _needPin = false;
   bool _engineWaiting = false;
-  Timer? _engineRetry;
+  ForegroundPoller? _engineRetry;
   bool _busy = false;
   bool _stopping = false;
   // 聊天内搜索定位：命中的气泡描边高亮几秒，key 只挂在每条消息最后一行。
@@ -1100,15 +1107,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Future<void> _flushOutbox() async {
     if (_flushingOutbox || !_sessionReady || _sessionBlocked) return;
     if (_sessionId.isEmpty) return;
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
     final items = OutboxStore.forSession(_sessionId);
     if (items.isEmpty) return;
     _flushingOutbox = true;
     try {
       for (final item in items) {
-        if (!mounted || !_sessionReady) break;
+        // 切角色后停发：旧会话排队的消息不能发进新角色会话，留队等切回
+        if (!_isCurrentSession(gen, characterId) || !_sessionReady) break;
         try {
           await CharacterStore.I.applyToEngine(
               query: (item['text'] ?? '').toString(), skipIfUnchanged: true);
+          if (!_isCurrentSession(gen, characterId) || !_sessionReady) break;
           await XiApi.I.send((item['text'] ?? '').toString(),
               attachments: _atts(item['attachments']),
               quote: item['quote'] is Map
@@ -1125,7 +1136,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           break; // 还没连稳，剩下的留队，不逐条撞
         }
       }
-      if (mounted) {
+      if (_isCurrentSession(gen, characterId)) {
         await _reload();
         await _loadQueue();
       }
@@ -1144,7 +1155,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _highlightTimer?.cancel();
     _liveTimer?.cancel();
     _draftTimer?.cancel();
-    _engineRetry?.cancel();
+    _engineRetry?.dispose();
     if (_draftReady) {
       try {
         XiPaths.writeVerified(_draftName, _controller.text);
@@ -1187,9 +1198,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadQueue() async {
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
     try {
       final j = await XiApi.I.queue();
-      if (!mounted) return;
+      // 切角色后旧角色的队列不能残留到新角色画面
+      if (!_isCurrentSession(gen, characterId)) return;
       setState(() {
         _queue = (j['items'] as List? ?? const [])
             .whereType<Map>()
@@ -1273,9 +1287,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _loadGoal() async {
     if (!XiApi.I.loggedIn) return;
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
     try {
       final j = await XiApi.I.goalGet();
-      if (!mounted) return;
+      if (!_isCurrentSession(gen, characterId)) return;
       final g = j['goal'];
       setState(() {
         _goalAvailable = j['available'] != false;
@@ -1283,7 +1299,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       });
     } catch (_) {
       // 拉不到就如实标不可用，菜单里置灰说明，不让用户填完才失败
-      if (mounted) setState(() => _goalAvailable = false);
+      if (_isCurrentSession(gen, characterId)) {
+        setState(() => _goalAvailable = false);
+      }
     }
   }
 
@@ -1472,8 +1490,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 TokenModeChips(
                   value: AppPrefs.I.tokenMode,
                   onChanged: (mode) async {
-                    await applyTokenMode(mode,
-                        syncEngine: (m) async => XiApi.I.setTokenMode(m));
+                    await savePrefOrTell(
+                        ctx,
+                        () => applyTokenMode(mode,
+                            syncEngine: (m) async => XiApi.I.setTokenMode(m)),
+                        what: '自动压缩档位');
                     try {
                       final fresh = await XiApi.I.compactStatus(force: true);
                       setS(() => st = fresh);
@@ -1651,6 +1672,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _liveTimer?.cancel();
     _liveTimer = null;
     _pendingLive = null;
+    _patTimer?.cancel();
+    _highlightTimer?.cancel();
+    _engineRetry?.dispose();
+    // 录音中切角色：停掉录音，旧角色的话不能录完发进新角色会话。
+    if (_recording || _voiceApprovalRec) {
+      XiAudio.stopRecord();
+    }
     setState(() {
       _sessionId = '';
       _draftReady = false;
@@ -1684,6 +1712,38 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _pendingAtts.clear();
       _everLoaded = false;
       _controller.clear();
+      // 以下都是旧角色的状态，不清就会残留到新角色画面上：
+      _historyLoading = false;
+      _historyLoadFailed = false;
+      _historyLoadError = '';
+      _autoAllow = false;
+      _goalAvailable = true;
+      _goalBusy = false;
+      _busy = false;
+      _stopping = false;
+      _retrying = false;
+      _patBusy = false;
+      _patNotice = null;
+      _recording = false;
+      _voiceApprovalRec = false;
+      _voiceApprovalId = '';
+      _revealing.clear();
+      _revealActive = 0;
+      _approvalSeen.clear();
+      _approvalAnnounced.clear();
+      _blindReadIds.clear();
+      _voiceStripDone.clear();
+      _transcriptOpen.clear();
+      _msgKeys.clear();
+      _highlightId = null;
+      _showJump = false;
+      _nearBottom = true;
+      // 未读定位按角色重新捕获，旧角色的第一条未读不能带过来
+      _firstUnreadId = null;
+      _firstUnreadCount = 0;
+      _unreadCaptured = false;
+      _needPin = false;
+      _engineWaiting = false;
     });
     _boot();
   }
@@ -1715,6 +1775,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _status = 'idle';
       _hasMore = false;
       _olderBefore = null;
+      _autoAllow = false;
+      _historyLoading = false;
     });
   }
 
@@ -1738,16 +1800,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         try {
           await const MethodChannel('xi/audio').invokeMethod('startOwnEngine');
         } catch (_) {}
-        _engineRetry?.cancel();
-        _engineRetry = Timer.periodic(const Duration(seconds: 3), (_) async {
-          await XiAutoLogin.ensure();
-          if (!mounted) return;
-          if (XiApi.I.loggedIn) {
-            _engineRetry?.cancel();
-            setState(() => _engineWaiting = false);
-            await _start();
-          }
-        });
+        _engineRetry?.dispose();
+        // 等引擎时前台 3 秒重试一次；切后台暂停，回前台立刻重试。
+        _engineRetry = ForegroundPoller(
+            interval: const Duration(seconds: 3),
+            onTick: () async {
+              await XiAutoLogin.ensure();
+              if (!mounted) return;
+              if (XiApi.I.loggedIn) {
+                _engineRetry?.dispose();
+                setState(() => _engineWaiting = false);
+                await _start();
+              }
+            })
+          ..start();
       } else {
         setState(() => _needPin = true);
       }
@@ -1929,9 +1995,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadMood() async {
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
     try {
       final j = await XiApi.I.mood();
-      if (!mounted) return;
+      if (!_isCurrentSession(gen, characterId)) return;
       setState(() {
         _mood = {
           'mood': (j['mood'] ?? '').toString(),
@@ -1942,9 +2010,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadPlan() async {
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
     try {
       final j = await XiApi.I.plan();
-      if (!mounted) return;
+      if (!_isCurrentSession(gen, characterId)) return;
       setState(() {
         _planActive = j['active'] == true;
         _planNative = j['native'] == true;
@@ -2013,9 +2083,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadApprovals() async {
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
     try {
       final j = await XiApi.I.approvals();
-      if (mounted) setState(() => _autoAllow = j['autoAllow'] == true);
+      // 切角色后旧角色的待审批/自动放行不能残留，也不能替旧角色出声
+      if (!_isCurrentSession(gen, characterId)) return;
+      setState(() => _autoAllow = j['autoAllow'] == true);
       final items = j['items'];
       if (items is List && mounted) {
         final fresh = items
@@ -2081,11 +2155,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadPerm() async {
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
     try {
       final j = await XiApi.I.permission();
       final cur = (j['current'] ?? '').toString();
-      // 空值不冲掉已知档位（顶部放手干提醒不能闪没）
-      if (mounted && cur.isNotEmpty) setState(() => _perm = cur);
+      // 空值不冲掉已知档位（顶部放手干提醒不能闪没）；旧角色档位不残留
+      if (_isCurrentSession(gen, characterId) && cur.isNotEmpty) {
+        setState(() => _perm = cur);
+      }
     } catch (_) {}
   }
 
@@ -2110,6 +2188,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final gen = _sessionGen;
     final characterId = _boundCharacterId;
     final sessionId = _sessionId;
+    if (!_historyLoading && mounted) {
+      setState(() => _historyLoading = true);
+    }
     try {
       final page = await XiApi.I.historyPage(limit: 100);
       if (!_isCurrentSession(gen, characterId)) return;
@@ -2203,6 +2284,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       final toReveal = <String>[];
       setState(() {
+        _historyLoading = false;
+        _historyLoadFailed = false;
+        _historyLoadError = '';
         _hasMore = page['hasMore'] == true;
         _olderBefore = (page['nextBefore'] as num?)?.toInt();
         _msgs
@@ -2245,7 +2329,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _maybeStartReveal(id);
       }
       _maybeFollow();
-    } catch (_) {}
+    } catch (e) {
+      // 拉历史失败要明说，不能吞掉后装成空聊天；已有消息时保留画面，
+      // 顶部横幅提示+重试（见 build）。切角色后的旧失败不污染新角色。
+      if (_isCurrentSession(gen, characterId)) {
+        setState(() {
+          _historyLoading = false;
+          _historyLoadFailed = true;
+          _historyLoadError = _humanErr(e);
+        });
+      }
+    }
   }
 
   _Msg _toMsg(Map<String, dynamic> m) => _Msg(
@@ -2543,11 +2637,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (mounted) setState(() {});
       return;
     }
+    final gen = _sessionGen;
     _revealing.add(id);
     _revealActive++;
     if (mounted) setState(() {});
     try {
       while (true) {
+        if (gen != _sessionGen) break; // 切角色后旧逐段显示立刻停
         final parts = _parts[id];
         if (parts == null) break;
         final cur = _shown[id] ?? 0;
@@ -2566,7 +2662,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
     } finally {
       _revealing.remove(id);
-      _revealActive--;
+      // 切角色时计数已清零，旧循环收尾不能再减成负数/误伤新角色
+      if (gen == _sessionGen && _revealActive > 0) _revealActive--;
       if (mounted) setState(() {});
     }
   }
@@ -2906,6 +3003,37 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  /// 没发出去的文字还回草稿，不丢稿：还在同一角色就合并回输入框
+  /// （期间新打的字也不冲掉）；已切角色就写回旧会话的草稿文件，
+  /// 不能串进新角色输入框，切回去还在。
+  void _restoreDraftText(int gen, String sessionId, String text) {
+    if (text.trim().isEmpty) return;
+    if (gen == _sessionGen) {
+      final cur = _controller.text;
+      if (cur.trim().isEmpty) {
+        _controller.text = text;
+      } else if (!cur.contains(text.trim())) {
+        _controller.text = '$text\n$cur';
+      }
+      _controller.selection =
+          TextSelection.collapsed(offset: _controller.text.length);
+      return;
+    }
+    if (sessionId.isEmpty) return;
+    try {
+      final name = 'chat_draft_$sessionId.txt';
+      var existing = '';
+      final f = XiPaths.file(name);
+      if (f.existsSync()) existing = f.readAsStringSync();
+      // 同步落盘：用户马上切回去读草稿时不能还在异步写
+      if (existing.trim().isEmpty) {
+        XiPaths.writeVerifiedSync(name, text);
+      } else if (!existing.contains(text.trim())) {
+        XiPaths.writeVerifiedSync(name, '$text\n$existing');
+      }
+    } catch (_) {}
+  }
+
   Future<void> _send({bool? steer}) async {
     // 没切到当前角色会话时不发：发出去会落进旧角色的会话里
     if (_sessionBlocked || !_sessionReady) {
@@ -2913,6 +3041,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return;
     }
     final text = _controller.text.trim();
+    final sendGen = _sessionGen;
+    final sendSessionId = _sessionId;
     final atts = _pendingAtts.map((a) => Map<String, dynamic>.from(a)).toList();
     if ((text.isEmpty && atts.isEmpty) || _busy) return;
     final quote = _quoteJson();
@@ -2946,9 +3076,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       } catch (e) {
         if (mounted) {
           setState(() {
-            if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
+            if (sendGen == _sessionGen && _pendingAtts.isEmpty) {
+              _pendingAtts.addAll(atts);
+            }
           });
-          if (_controller.text.trim().isEmpty) _controller.text = text;
+          _restoreDraftText(sendGen, sendSessionId, text);
           final fe = classifyModelError('$e');
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text('没排上：${fe.title}')));
@@ -2987,17 +3119,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // 发送前哈希没变不重推人设（静态段稳定吃缓存）
       await CharacterStore.I.applyToEngine(query: text, skipIfUnchanged: true);
       if (!_isCurrentSession(gen, characterId) || !_sessionReady) {
-        // 等待期间切了角色：这条不能发进新角色会话，原文还回输入框
+        // 等待期间切了角色：这条不能发进新角色会话，原文还回旧角色草稿
         if (mounted) {
           setState(() {
             _msgs.removeWhere((m) => m.id == localId);
             _parts.remove(localId);
             _shown.remove(localId);
-            if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
+            if (gen == _sessionGen && _pendingAtts.isEmpty) {
+              _pendingAtts.addAll(atts);
+            }
             // 没发出去就不挂「正在输入」（切角色时状态已由切角色流程复位）
             if (!keepProgress && gen == _sessionGen) _status = 'idle';
           });
-          if (_controller.text.trim().isEmpty) _controller.text = text;
+          _restoreDraftText(gen, sendSessionId, text);
         }
         return;
       }
@@ -3034,7 +3168,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             _msgs.removeWhere((m) => m.id == localId);
             _parts.remove(localId);
             _shown.remove(localId);
-            if (_pendingAtts.isEmpty) _pendingAtts.addAll(atts);
+            if (sendGen == _sessionGen && _pendingAtts.isEmpty) {
+              _pendingAtts.addAll(atts);
+            }
           }
           if (!keepProgress) _status = 'idle';
         });
@@ -3044,7 +3180,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             action: SnackBarAction(label: '现在重试', onPressed: _flushOutbox),
           ));
         } else {
-          if (_controller.text.trim().isEmpty) _controller.text = text;
+          _restoreDraftText(sendGen, sendSessionId, text);
           final fe = classifyModelError('$e');
           ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text('没发出去：${fe.title} · ${fe.detail}')));
@@ -3132,34 +3268,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final text = (await XiApi.I.asr(dataUrl,
               mode: am == 'auto' ? null : am, lang: AppPrefs.I.asrLang))
           .trim();
-      String decision = '';
-      if (text.contains('不行') ||
-          text.contains('不可以') ||
-          text.contains('不要') ||
-          text.contains('不许') ||
-          text.contains('拒绝') ||
-          text.contains('不')) {
-        decision = 'reject';
-      } else if (text.contains('以后') ||
-          text.contains('一直') ||
-          text.contains('总是') ||
-          text.contains('都行') ||
-          text.contains('都可以') ||
-          text.contains('这个聊天')) {
-        decision = 'session';
-      } else if (text.contains('可以') ||
-          text.contains('好') ||
-          text.contains('行') ||
-          text.contains('同意') ||
-          text.contains('允许') ||
-          text.contains('确认')) {
-        decision = 'once';
-      }
-      if (decision.isEmpty) {
-        XiAudio.speakSystem('没听清，请说可以或不行');
+      // 解析在 voice_approval.dart：双重否定/「不用问了」不能被
+      // 裸「不」误判成拒绝，听不出明确决定就请重说，不猜。
+      final decision = parseVoiceApproval(text);
+      if (decision == null) {
+        XiAudio.speakSystem('没听清，请说允许这一次、同类事都行，或者不许');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('没听清是允许还是不许，再说一次或点按钮')));
+        }
         return;
       }
-      XiAudio.speakSystem(decision == 'reject' ? '好，不许' : '好，允许');
+      // 回读说清是哪一种，判错了用户当场能听出来。
+      XiAudio.speakSystem(switch (decision) {
+        'reject' => '好，不许',
+        'session' => '好，同类事三十分钟内都行',
+        _ => '好，允许这一次',
+      });
       await _answerApproval(recId.isEmpty ? id : recId, decision);
     } catch (e) {
       if (mounted) {
@@ -4411,6 +4536,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               if (_perm != null && _perm!.isNotEmpty) _permBar(),
               if (_mood != null) _moodPill(),
               if (_offline) _offlineBar(),
+              if (_historyLoadFailed && rows.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  color: context.xi.soft,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline_rounded,
+                          size: 16, color: context.xi.danger),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                            '聊天记录没加载全：$_historyLoadError。先显示已有的，点重试补齐',
+                            style: TextStyle(
+                                fontSize: 12, color: context.xi.muted)),
+                      ),
+                      TextButton(
+                        onPressed: _sessionRetrying ? null : _refreshSession,
+                        child: Text(_sessionRetrying ? '重试中…' : '重试',
+                            style: const TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ),
               if (_autoAllow) _autoAllowBar(),
               if (_goal != null &&
                   ((_goal!['phase'] ?? '').toString()) != 'cleared')
@@ -4454,9 +4604,71 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         ),
                       )
                     : rows.isEmpty
-                        ? Center(
-                            child: Text('和${CharacterStore.I.profile.name}说句话吧',
-                                style: TextStyle(color: context.xi.muted)))
+                        ? (_historyLoadFailed
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 36),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.cloud_off_rounded,
+                                          size: 34,
+                                          color: context.xi.muted),
+                                      const SizedBox(height: 12),
+                                      Text('聊天记录没加载出来',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.w600,
+                                              color: context.xi.text)),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                          '$_historyLoadError。这不是空聊天，记录还在，点重试再拉一次。',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              fontSize: 12,
+                                              height: 1.5,
+                                              color: context.xi.muted)),
+                                      const SizedBox(height: 16),
+                                      SizedBox(
+                                        width: 160,
+                                        child: TidePillButton(
+                                          label: _sessionRetrying
+                                              ? '重试中…'
+                                              : '重试',
+                                          onTap: _sessionRetrying
+                                              ? null
+                                              : _refreshSession,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : (_historyLoading && !_everLoaded) || !_sessionReady
+                                ? Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        SizedBox(
+                                            width: 22,
+                                            height: 22,
+                                            child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: context.xi.primary)),
+                                        const SizedBox(height: 10),
+                                        Text('正在加载聊天记录…',
+                                            style: TextStyle(
+                                                color: context.xi.muted)),
+                                      ],
+                                    ),
+                                  )
+                                : Center(
+                                    child: Text(
+                                        '和${CharacterStore.I.profile.name}说句话吧',
+                                        style: TextStyle(
+                                            color: context.xi.muted))))
                         : ListView.builder(
                             cacheExtent: 800,
                             controller: _scroll,
@@ -5180,6 +5392,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return;
     }
     setState(() => _recording = false);
+    // 语音归属在松手这一刻定死：识别/上传期间切角色，结果不能串过去，
+    // 草稿和识别文字要还回这个角色（见 _restoreDraftText）。
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
+    final sessionId = _sessionId;
+    final draftAtStart = _controller.text;
     try {
       final path = await XiAudio.stopRecord();
       if (path == null) {
@@ -5205,8 +5423,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           base64Data: base64Encode(bytes),
         );
         if (!mounted) return;
+        if (!_isCurrentSession(gen, characterId)) {
+          // 上传期间切了角色：语音不发进新角色，草稿还回旧角色
+          _restoreDraftText(gen, sessionId, draftAtStart);
+          return;
+        }
+        final pendingSnapshot =
+            _pendingAtts.map((a) => Map<String, dynamic>.from(a)).toList();
         final atts = <Map<String, dynamic>>[..._pendingAtts, att];
         final text = _controller.text.trim();
+        final draftText = _controller.text;
         _controller.clear();
         final now = DateTime.now().millisecondsSinceEpoch;
         final localId = 'local-voice-$now';
@@ -5230,17 +5456,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         });
         _maybeFollow();
         try {
-          if (_sessionBlocked || !_sessionReady) {
-            // 没发出去：撤掉本地气泡并复位「正在输入」，不假装在思考
+          if (_sessionBlocked ||
+              !_sessionReady ||
+              !_isCurrentSession(gen, characterId)) {
+            // 没发出去：撤掉本地气泡、复位「正在输入」，草稿和待发附件
+            // 还回去，不丢稿（切角色时还回旧角色草稿文件）
             if (mounted) {
               setState(() {
                 _msgs.removeWhere((m) => m.id == localId);
                 _parts.remove(localId);
                 _shown.remove(localId);
-                if (!keepProgress) _status = 'idle';
+                if (gen == _sessionGen && _pendingAtts.isEmpty) {
+                  _pendingAtts.addAll(pendingSnapshot);
+                }
+                if (!keepProgress && gen == _sessionGen) _status = 'idle';
               });
+              _restoreDraftText(gen, sessionId, draftText);
             }
-            _sessionBlockedHint();
+            if (gen == _sessionGen) _sessionBlockedHint();
             return;
           }
           await XiApi.I.send(text, attachments: atts);
@@ -5253,10 +5486,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               _msgs.removeWhere((m) => m.id == localId);
               _parts.remove(localId);
               _shown.remove(localId);
-              if (!keepProgress) _status = 'idle';
+              if (gen == _sessionGen && _pendingAtts.isEmpty) {
+                _pendingAtts.addAll(pendingSnapshot);
+              }
+              if (!keepProgress && gen == _sessionGen) _status = 'idle';
             });
-            ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('语音没发出去：${_humanErr(e)}')));
+            // 清输入框在发送之前，失败必须把草稿还回去，不能丢稿
+            _restoreDraftText(gen, sessionId, draftText);
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(
+                    '语音没发出去：${_humanErr(e)}${draftText.trim().isEmpty ? '' : '。输入框里的字已还回来'}')));
           }
         }
         return;
@@ -5270,21 +5509,36 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       );
       if (!mounted) return;
       if (text.trim().isEmpty) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('没听清，再说一次')));
+        // 没听清不碰输入框：已输入的草稿原样留着
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(_controller.text.trim().isEmpty
+                ? '没听清，再说一次'
+                : '没听清，再说一次。输入框里的字还在')));
         return;
       }
-      // 转文字先放进输入框，用户改好再发，不替他直接发出去
-      final cur = _controller.text.trim();
+      if (!_isCurrentSession(gen, characterId)) {
+        // 识别期间切了角色：识别文字存回旧角色草稿，不串进新角色输入框
+        _restoreDraftText(gen, sessionId,
+            draftAtStart.trim().isEmpty
+                ? text.trim()
+                : '$draftAtStart${text.trim()}');
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('识别的文字已存回上个角色的草稿，切回去还在')));
+        return;
+      }
+      // 转文字先放进输入框，用户改好再发；已有草稿原样保留、接在后面
+      final cur = _controller.text;
       _controller.text = cur.isEmpty ? text.trim() : '$cur${text.trim()}';
       _controller.selection =
           TextSelection.collapsed(offset: _controller.text.length);
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('转成文字了，改好点发送就行')));
     } catch (e) {
+      // 识别/上传失败不碰输入框，草稿原样留着，明说没丢
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没听清：${_humanErr(e)}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                '语音没处理成：${_humanErr(e)}${_controller.text.trim().isEmpty ? '' : '。输入框里的字还在'}')));
       }
     }
   }

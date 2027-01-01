@@ -26,6 +26,50 @@ class OurDaysCache {
     }
   }
 
+  static String _syncCacheKey = '';
+  static Object? _syncCacheJson;
+
+  /// 同步版 [load]（角色页列表里直接数条数用，不等异步）。
+  /// 按文件修改时间+大小缓存解析结果，列表重绘不反复读盘解析。
+  static List<Map<String, dynamic>> loadSync(String characterId) {
+    try {
+      final f = XiPaths.file('our_days_cache.json');
+      if (!f.existsSync()) return const [];
+      final stat = f.statSync();
+      final key = '${f.path}|${stat.modified.microsecondsSinceEpoch}|${stat.size}';
+      final Object? j;
+      if (key == _syncCacheKey) {
+        j = _syncCacheJson;
+      } else {
+        j = jsonDecode(f.readAsStringSync());
+        _syncCacheKey = key;
+        _syncCacheJson = j;
+      }
+      if (j is! Map || j['byCharacter'] is! Map) return const [];
+      Set<String> strs(Object? v) => (v as List? ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.isNotEmpty)
+          .toSet();
+      final hidden = j['hiddenByCharacter'] is Map
+          ? strs((j['hiddenByCharacter'] as Map)[characterId])
+          : const <String>{};
+      final hiddenTexts = j['hiddenTextsByCharacter'] is Map
+          ? strs((j['hiddenTextsByCharacter'] as Map)[characterId])
+              .map(normalizeText)
+              .toSet()
+          : const <String>{};
+      return ((j['byCharacter'] as Map)[characterId] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((e) =>
+              !hidden.contains((e['id'] ?? '').toString()) &&
+              !hiddenTexts.contains(normalizeText(e['text'])))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   static Future<bool> save(
       String characterId, List<Map<String, dynamic>> items) async {
     try {
@@ -50,7 +94,7 @@ class OurDaysCache {
           .where((e) =>
               !hidden.contains((e['id'] ?? '').toString()) &&
               !hiddenTexts.contains(normalizeText(e['text'])))
-          .take(500)
+          .take(1000) // 与引擎记忆列表上限一致，离线条数不缩水
           .map((e) => {
                 'id': e['id'],
                 'text': e['text'],

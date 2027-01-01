@@ -9,6 +9,7 @@ import '../character/character.dart';
 import '../character/character_switch.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
 
 class VoicePage extends StatefulWidget {
   const VoicePage({super.key});
@@ -507,15 +508,17 @@ class _VoicePageState extends State<VoicePage> {
       Divider(height: 1, color: context.xi.line, indent: 58, endIndent: 14);
 
   Widget _switchTile(IconData icon, String title, String subtitle, bool value,
-      Future<void> Function(bool) onChanged) {
+      Future<bool> Function(bool) onChanged) {
+    // 保存失败明说+可重试，不让开关自己弹回去装没事。
+    final toggle = prefToggle(context, onChanged, what: title);
     return TideListTile(
       showChevron: false,
       leading: TideIconCircle(
           child: Icon(icon, size: XiIconSize.sm, color: context.xi.primary)),
       title: title,
       subtitle: subtitle,
-      trailing: XiSwitch(value: value, onChanged: (v) => onChanged(v)),
-      onTap: () => onChanged(!value),
+      trailing: XiSwitch(value: value, onChanged: toggle),
+      onTap: () => toggle(!value),
     );
   }
 
@@ -634,6 +637,9 @@ class _VoicePageState extends State<VoicePage> {
                           divisions: 15,
                           label: '${p.ttsSpeed.toStringAsFixed(1)}x',
                           onChanged: (v) => p.setTtsSpeed(v),
+                          onChangeEnd: (v) => savePrefOrTell(
+                              context, () => p.setTtsSpeed(v),
+                              what: '语速'),
                         ),
                       ),
                       Text('快 ',
@@ -663,7 +669,8 @@ class _VoicePageState extends State<VoicePage> {
                     title: '自动识别',
                     subtitle: '按住说话，自动转成文字',
                     selected: !customHearOn,
-                    onTap: () => p.setAsrMode('auto'),
+                    onTap: () => savePrefOrTell(context, () => p.setAsrMode('auto'),
+                        what: '听你说话'),
                   ),
                   _div(),
                   _tile(
@@ -684,12 +691,16 @@ class _VoicePageState extends State<VoicePage> {
                         value: customHearOn,
                         onChanged: (v) {
                           if (!v) {
-                            p.setAsrMode('auto');
+                            savePrefOrTell(
+                                context, () => p.setAsrMode('auto'),
+                                what: '自定义识别');
                           } else if ((asr['baseURL'] ?? '')
                                   .toString()
                                   .isNotEmpty &&
                               asr['keyConfigured'] == true) {
-                            p.setAsrMode('openai');
+                            savePrefOrTell(
+                                context, () => p.setAsrMode('openai'),
+                                what: '自定义识别');
                           } else if (!_offline) {
                             _configure('asr', 'openai');
                           } else {
@@ -710,7 +721,11 @@ class _VoicePageState extends State<VoicePage> {
                                   content: Text('引擎还没连上，配不了，先重试连接')));
                         }
                       } else {
-                        p.setAsrMode(customHearOn ? 'auto' : 'openai');
+                        savePrefOrTell(
+                            context,
+                            () => p.setAsrMode(
+                                customHearOn ? 'auto' : 'openai'),
+                            what: '自定义识别');
                       }
                     },
                   ),
@@ -743,7 +758,9 @@ class _VoicePageState extends State<VoicePage> {
                                     MaterialTapTargetSize.shrinkWrap,
                                 showCheckmark: false,
                                 selected: p.asrLang == e.$1,
-                                onSelected: (_) => p.setAsrLang(e.$1),
+                                onSelected: (_) => savePrefOrTell(
+                                    context, () => p.setAsrLang(e.$1),
+                                    what: '你说话的语言'),
                               ),
                           ],
                         ),

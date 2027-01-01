@@ -3008,7 +3008,8 @@ async function handleMoments(plugin, req, res, url) {
 async function handleMomentNew(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
   const body = await readJson(req, 32 * 1024)
-  const userText = String(body?.text || '').trim().slice(0, 500)
+  const userText = String(body?.text || '').trim()
+  if (userText.length > 500) throw new HttpError(400, '一条动态最多 500 字，删掉一些再发')
   const rawAtts = Array.isArray(body?.attachments) ? body.attachments.slice(0, 9) : []
   const attachments = []
   for (const raw of rawAtts) {
@@ -3065,7 +3066,8 @@ async function handleMomentNew(plugin, req, res) {
       const last = [...msgs].reverse().find((m) => m.role === 'assistant' && String(m.text || '').trim())
       if (last && Number(last.time || 0) >= Date.now() - 120000) {
         const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
-        const momentText = String(last.text).trim().slice(0, 500)
+        const rawMoment = String(last.text).trim()
+        const momentText = rawMoment.length > 500 ? rawMoment.slice(0, 499) + '…' : rawMoment
         const item = { id: 'mo-' + Date.now(), text: momentText, time: Date.now(), characterId }
         // 角色动态带真语音条：开了回复语音条才合成，失败就只发文字并如实记
         const voiceMode = String(body?.voiceMode || '').trim()
@@ -3112,7 +3114,8 @@ async function handleMomentComment(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
   const body = await readJson(req, 8 * 1024)
   const id = String(body.id || '').trim()
-  const text = String(body.text || '').trim().slice(0, 200)
+  const text = String(body.text || '').trim()
+  if (text.length > 200) throw new HttpError(400, '一条评论最多 200 字，删掉一些再发')
   if (!text) throw new HttpError(400, '评论是空的')
   const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
   const m = arr.find((x) => String(x?.id || '') === id)
@@ -3149,7 +3152,8 @@ async function handleMomentComment(plugin, req, res) {
         const reply = [...msgs].reverse().find((x) => x.role === 'assistant' && Number(x.time || 0) >= started - 3000 && String(x.text || '').trim())
         if (reply) {
           if (!Array.isArray(m.comments)) m.comments = []
-          m.comments.push({ id: 'mc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), text: String(reply.text).trim().slice(0, 300), time: Date.now(), by: 'xi' })
+          const rawReply = String(reply.text).trim()
+          m.comments.push({ id: 'mc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), text: rawReply.length > 300 ? rawReply.slice(0, 299) + '…' : rawReply, time: Date.now(), by: 'xi' })
           if (m.comments.length > 50) m.comments = m.comments.slice(-50)
         }
       } catch { /* ignore */ }
@@ -3191,7 +3195,8 @@ async function handleMomentEdit(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
   const body = await readJson(req, 8 * 1024)
   const id = String(body.id || '').trim()
-  const text = String(body.text || '').trim().slice(0, 500)
+  const text = String(body.text || '').trim()
+  if (text.length > 500) throw new HttpError(400, '一条动态最多 500 字，删掉一些再保存')
   const { m } = findMomentForCharacter(plugin, id, body.characterId)
   if (!m) throw new HttpError(404, '这条动态不见了')
   if (String(m.by || '') !== 'me') throw new HttpError(403, '只能改自己发的动态')

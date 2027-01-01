@@ -10,6 +10,7 @@ import '../character/character_switch.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
+import '../widgets/foreground_poll.dart';
 import '../widgets/tide.dart';
 import 'characters_page.dart' show CharacterAvatar;
 
@@ -30,10 +31,14 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   bool _muted = false;
   int _speakGen = 0; // 静音/挂断后作废在途合成，回来也不许再播
   int _seconds = 0;
-  Timer? _timer;
+  DateTime? _callStartedAt;
+  ForegroundPoller? _timer;
   bool _ready = false;
   bool _bootFailed = false;
   String _lastText = '';
+  // 已识别但没发出去的文字：发送失败不丢，留着可重发
+  String _pendingHeard = '';
+  bool _heardSending = false;
 
   @override
   void initState() {
@@ -46,7 +51,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
   @override
   void dispose() {
     _speakGen++;
-    _timer?.cancel();
+    _timer?.dispose();
     _sub?.cancel();
     XiAudio.stop();
     XiAudio.setSpeaker(false);
@@ -80,10 +85,20 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     _sub?.cancel();
     _sub = XiApi.I.events().listen(_onEvent);
     setState(() => _ready = true);
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _ready) setState(() => _seconds++);
-    });
+    _timer?.dispose();
+    // 计时按真实时间算：切后台暂停刷新，回前台立刻补上，
+    // 通话秒数不因为后台停表而少算。
+    _callStartedAt =
+        DateTime.now().subtract(Duration(seconds: _seconds));
+    _timer = ForegroundPoller(
+        interval: const Duration(seconds: 1),
+        onTick: () {
+          if (mounted && _ready && _callStartedAt != null) {
+            setState(() =>
+                _seconds = DateTime.now().difference(_callStartedAt!).inSeconds);
+          }
+        })
+      ..start();
   }
 
   void _onEvent(Map<String, dynamic> ev) {
@@ -184,24 +199,54 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
       }
       final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
       final am = AppPrefs.I.asrMode;
-      final text = (await XiApi.I.asr(
-        dataUrl,
-        mode: am == 'auto' ? null : am,
-        lang: AppPrefs.I.asrLang,
-      ))
-          .trim();
+      final String text;
+      try {
+        text = (await XiApi.I.asr(
+          dataUrl,
+          mode: am == 'auto' ? null : am,
+          lang: AppPrefs.I.asrLang,
+        ))
+            .trim();
+      } catch (e) {
+        // 识别失败和发送失败分开说；之前没发出去的文字还留着
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(
+                  '没听清，识别没成${_pendingHeard.isEmpty ? '' : '。之前那句还在下面，可以重发'}')));
+        }
+        return;
+      }
       if (!mounted) return;
       if (text.isEmpty) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('没听清，再说一次')));
         return;
       }
-      await XiApi.I.send(text);
+      // 先把识别文字留住再发：发送失败不丢稿，下面可一键重发
+      setState(() => _pendingHeard = text);
+      await _sendHeard();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没听清：$e')));
+            .showSnackBar(const SnackBar(content: Text('没录上，再说一次')));
       }
+    }
+  }
+
+  Future<void> _sendHeard() async {
+    final text = _pendingHeard.trim();
+    if (text.isEmpty || _heardSending) return;
+    setState(() => _heardSending = true);
+    try {
+      await XiApi.I.send(text);
+      if (mounted) setState(() => _pendingHeard = '');
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('听清了但没发出去，文字留着了，点重发')));
+      }
+    } finally {
+      if (mounted) setState(() => _heardSending = false);
     }
   }
 
@@ -302,6 +347,38 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                       style: TextStyle(
                           fontSize: XiType.bodySmall, color: xi.text)),
                 ),
+              if (_pendingHeard.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(
+                      color: xi.surface,
+                      borderRadius: BorderRadius.circular(XiRadius.card),
+                      border: Border.all(color: xi.danger, width: 1)),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('你刚说的：$_pendingHeard',
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: XiType.bodySmall, color: xi.text)),
+                      const SizedBox(height: 6),
+                      Text('还没发出去，文字留着了',
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted)),
+                      const SizedBox(height: 8),
+                      TidePillButton(
+                          label: _heardSending ? '重发中…' : '重发这句',
+                          primary: false,
+                          small: true,
+                          onTap: _heardSending ? null : _sendHeard),
+                    ],
+                  ),
+                ),
+              ],
               const Spacer(),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,

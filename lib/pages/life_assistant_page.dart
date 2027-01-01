@@ -13,6 +13,7 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
 
 /// 关心我的日常：生活提醒 / 日常感知 / 主动关心 / 手机操控。
 /// 四块各自独立开关，不再被「生活提醒」一个开关误藏；
@@ -510,7 +511,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     required String title,
     required String subtitle,
     required bool value,
-    required ValueChanged<bool>? onChanged,
+    required Future<bool> Function(bool)? onChanged,
   }) {
     final xi = context.xi;
     return Padding(
@@ -539,7 +540,12 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
             ),
           ),
           const SizedBox(width: XiSpace.sm),
-          XiSwitch(value: value, onChanged: onChanged),
+          // 保存失败明说+可重试，不让开关自己弹回去装没事。
+          XiSwitch(
+              value: value,
+              onChanged: onChanged == null
+                  ? null
+                  : prefToggle(context, onChanged, what: title)),
         ],
       ),
     );
@@ -574,8 +580,9 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                         : '关着，不会响，提醒还留着'),
                 value: on,
                 onChanged: (v) async {
-                  await AppPrefs.I.setLifeReminders(v);
-                  await _loadReminders();
+                  final ok = await AppPrefs.I.setLifeReminders(v);
+                  if (ok) await _loadReminders();
+                  return ok;
                 },
               ),
               if (on) ...[
@@ -943,14 +950,12 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 subtitle: '看哪个 App 用了多久，会告诉角色',
                 value: p.usageStats,
                 onChanged: (v) async {
-                  if (!await p.setUsageStats(v)) {
-                    _snack('没存上，开关还是原来的，再试一次');
-                    return;
-                  }
+                  if (!await p.setUsageStats(v)) return false;
                   // 开/关都立刻刷新摘要推给引擎：关掉不留旧摘要在人设里
                   SenseContext.invalidate();
                   CharacterStore.I.applyToEngine(force: true);
                   if (v) _loadUsage();
+                  return true;
                 },
               ),
               if (p.usageStats) _usageDetail(context),
@@ -961,14 +966,12 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 subtitle: '验证码、银行、支付跳过，其余会告诉角色',
                 value: p.notifyDigest,
                 onChanged: (v) async {
-                  if (!await p.setNotifyDigest(v)) {
-                    _snack('没存上，开关还是原来的，再试一次');
-                    return;
-                  }
+                  if (!await p.setNotifyDigest(v)) return false;
                   SenseContext.invalidate();
                   CharacterStore.I.applyToEngine(force: true);
                   // 开/关都同步原生：关了立刻停采集并清掉已记的
                   _loadNotif();
+                  return true;
                 },
               ),
               if (p.notifyDigest) _notifDetail(context),
@@ -1175,10 +1178,17 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 subtitle: '读屏幕文字、截图、点按输入；密码框不读不填',
                 value: p.phoneControl,
                 onChanged: (v) async {
-                  await p.setPhoneControl(v);
+                  // 没存上就不许同步原生：以前开关弹回去、原生却
+                  // 已按新值开/关，两边对不上还不告诉用户。
+                  if (!await p.setPhoneControl(v)) return false;
                   try {
                     await _ch.invokeMethod('setPhoneControl', {'on': v});
-                  } catch (_) {}
+                  } catch (_) {
+                    // 原生没跟上：偏好也退回去，明说没改成可重试。
+                    await p.setPhoneControl(!v);
+                    return false;
+                  }
+                  return true;
                 },
               ),
               _divider(),
@@ -1378,11 +1388,29 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
       _error = null;
     });
     final list = customSensitiveApps(lines.join(',')).join(',');
-    await AppPrefs.I.setSensitiveApps(list);
+    // 没存上就明说并留在弹窗里重试，不许关掉假报保存好了；
+    // 原生名单没同步上也一样，再点一次保存会重存+重同步。
+    if (!await AppPrefs.I.setSensitiveApps(list)) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '没存上，名单还是原来的，再点一次保存重试';
+        });
+      }
+      return;
+    }
     try {
       await const MethodChannel('xi/audio')
           .invokeMethod('setPhoneBlocklist', {'list': list});
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '存好了，但没同步到手机操控，再点一次保存重试';
+        });
+      }
+      return;
+    }
     if (mounted) Navigator.pop(context, true);
   }
 

@@ -9,6 +9,7 @@ import '../life/proactive_cache.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
 import '../widgets/tide.dart';
 import 'life_assistant_page.dart';
 import 'model_page.dart';
@@ -254,15 +255,18 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
       Divider(height: 1, color: c.xi.line, indent: 58, endIndent: 14);
 
   Widget _sw(BuildContext c, IconData i, String t, String s, bool v,
-          ValueChanged<bool> f) =>
-      TideListTile(
-        leading: _ic(c, i),
-        title: t,
-        subtitle: s,
-        showChevron: false,
-        trailing: XiSwitch(value: v, onChanged: f),
-        onTap: () => f(!v),
-      );
+      Future<bool> Function(bool) f) {
+    // 保存失败明说+可重试，不让开关自己弹回去装没事。
+    final toggle = prefToggle(c, f, what: t);
+    return TideListTile(
+      leading: _ic(c, i),
+      title: t,
+      subtitle: s,
+      showChevron: false,
+      trailing: XiSwitch(value: v, onChanged: toggle),
+      onTap: () => toggle(!v),
+    );
+  }
 
   Widget _nav(BuildContext c, IconData i, String t, String s, Widget page) =>
       TideListTile(
@@ -392,7 +396,9 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                                       MaterialTapTargetSize.shrinkWrap,
                                   showCheckmark: false,
                                   selected: (p.replyPace - v).abs() < 0.01,
-                                  onSelected: (_) => p.setReplyPace(v),
+                                  onSelected: (_) => savePrefOrTell(
+                                      context, () => p.setReplyPace(v),
+                                      what: '回复节奏'),
                                 ),
                             ],
                           ),
@@ -420,8 +426,12 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                       TokenModeChips(
                         value: p.tokenMode,
                         onChanged: (mode) async {
-                          await applyTokenMode(mode,
-                              syncEngine: (m) async => XiApi.I.setTokenMode(m));
+                          await savePrefOrTell(
+                              context,
+                              () => applyTokenMode(mode,
+                                  syncEngine: (m) async =>
+                                      XiApi.I.setTokenMode(m)),
+                              what: '自动压缩档位');
                           await _loadContext();
                         },
                       ),

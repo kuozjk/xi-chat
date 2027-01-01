@@ -4,6 +4,8 @@ import '../widgets/tr_text.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
 import '../memory/local_memory.dart';
+import '../memory/memory_merge.dart';
+import '../our_days/our_days_cache.dart';
 import '../picker/xi_picker.dart';
 import '../api/engine_status.dart';
 import '../api/xi_api.dart';
@@ -264,7 +266,10 @@ class CharactersPage extends StatelessWidget {
   }
 
   String _metaOf(CharacterProfile ch) {
-    final memory = '记忆 ${LocalMemoryStore.forCharacter(ch.id).length} 条';
+    // 与记忆页同一口径：本机 + 上次拉到的引擎缓存去重，
+    // 不再只数本机（引擎里 162 条时这里曾显示 0 条）。
+    final memory =
+        '记忆 ${unifiedMemoryCount(LocalMemoryStore.forCharacter(ch.id).map((e) => e.text), OurDaysCache.loadSync(ch.id).map((e) => (e['text'] ?? '').toString()))} 条';
     return ch.templateId == 'blank'
         ? '${voiceLabelOf(ch.voiceId)} · $memory'
         : '${ch.template.name} · ${voiceLabelOf(ch.voiceId)} · $memory';

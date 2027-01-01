@@ -4,6 +4,7 @@ import '../theme/theme_controller.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
+import '../widgets/prefs_save.dart';
 
 /// 外观：预览 + 主题 / 语言 / 对话字号 / 动效，一页选完，没有子页。
 /// 字号与动效只在这里一份（旧的「字号与动效」死页已删）。
@@ -51,7 +52,7 @@ class AppearancePage extends StatelessWidget {
                 onTap: () => onPick(options[i].$1),
                 borderRadius: BorderRadius.circular(XiRadius.capsule),
                 child: Container(
-                  height: height,
+                  constraints: BoxConstraints(minHeight: height),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     gradient: options[i].$1 == selected
@@ -187,7 +188,7 @@ class AppearancePage extends StatelessWidget {
                   context,
                   options: [for (final t in _themes) (t.$1, t.$2, t.$3)],
                   selected: tc.mode,
-                  onPick: tc.set,
+                  onPick: (m) => savePrefOrTell(context, () => tc.set(m), what: '主题'),
                 ),
               ),
               const TideSectionTitle('语言',
@@ -200,7 +201,7 @@ class AppearancePage extends StatelessWidget {
                   options: [for (final l in _languages) (l.$1, l.$2, null)],
                   selected: prefs.language,
                   // 选完界面立刻变，不再弹「语言改好了」
-                  onPick: prefs.setLanguage,
+                  onPick: (l) => savePrefOrTell(context, () => prefs.setLanguage(l), what: '语言'),
                 ),
               ),
               if (prefs.language == 'en')
@@ -227,7 +228,7 @@ class AppearancePage extends StatelessWidget {
                               (s) => (s.$1 - prefs.textScale).abs() < 0.01,
                               orElse: () => _fontSizes.first)
                           .$1,
-                      onPick: prefs.setTextScale,
+                      onPick: (s) => savePrefOrTell(context, () => prefs.setTextScale(s), what: '对话字号'),
                       height: 48,
                       // 胶囊里的字按档位大小画，一眼看出差别
                       labelSize: (v) => XiType.bodySmall * v,
@@ -255,7 +256,7 @@ class AppearancePage extends StatelessWidget {
                   showChevron: false,
                   trailing: XiSwitch(
                     value: prefs.reduceMotion,
-                    onChanged: prefs.setReduceMotion,
+                    onChanged: prefToggle(context, prefs.setReduceMotion, what: '减少动画'),
                   ),
                 ),
               ),
