@@ -92,10 +92,27 @@ class KeyStatus extends ChangeNotifier {
 
   Future<void>? _inFlight;
 
-  /// 重新确认钥匙状态；引擎连着且有待同步钥匙时顺手同步。
-  /// 并发合并，页面随便调。手动重试也走这里。
-  Future<void> refresh() {
-    _inFlight ??= _refresh().whenComplete(() => _inFlight = null);
+  // 自动修复（本机记着已同步、引擎里却没钥匙）每个连接代次每把
+  // 钥匙最多自动试一次，失败留原因等手动重试，不循环锤引擎、
+  // 也不反复把当前模型切回去。手动重试（manual）不受此限。
+  int _autoRepairEpoch = -1;
+  int _autoRepairFingerprint = 0;
+  // 本连接代次已回读确认引擎有这把钥匙：同代次内各页刷新不重复
+  // 拉清单；引擎重连代次变了必须重验（钥匙可能就是那时丢的）。
+  int _verifiedEpoch = -1;
+  int _verifiedFingerprint = 0;
+
+  /// 重新确认钥匙状态；引擎连着时回读引擎清单核对本机钥匙，
+  /// 引擎里真没有就自动重新同步并回读确认。并发合并，页面随便调。
+  /// [manual] 是用户点了「重试同步」：自动修复失败过也再真试一次。
+  Future<void> refresh({bool manual = false}) {
+    final running = _inFlight;
+    if (running != null) {
+      if (manual) return running.then((_) => refresh(manual: true));
+      return running;
+    }
+    _inFlight =
+        _refresh(manual: manual).whenComplete(() => _inFlight = null);
     return _inFlight!;
   }
 
@@ -103,14 +120,16 @@ class KeyStatus extends ChangeNotifier {
   @visibleForTesting
   Future<(ModelConfig, bool)?> Function()? debugLoader;
   @visibleForTesting
-  Future<(bool, String)> Function()? debugSyncer;
+  Future<(bool, String)> Function({bool force})? debugSyncer;
   @visibleForTesting
   Future<bool> Function()? debugEngineHasKey;
+  @visibleForTesting
+  Future<bool> Function(ModelConfig)? debugEngineHasLocalKey;
 
   Future<(ModelConfig, bool)?> _loadLocal() =>
       debugLoader?.call() ?? LocalModelStore.load();
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool manual = false}) async {
     final (ModelConfig, bool)? loaded;
     try {
       loaded = await _loadLocal();
@@ -129,23 +148,73 @@ class KeyStatus extends ChangeNotifier {
     final keyChanged = fp != _fingerprint;
     _fingerprint = fp;
     if (localKey.isNotEmpty) {
-      if (!loaded!.$2) {
-        _update(KeyState.ok,
-            syncing: false, syncError: '', forceNotify: keyChanged);
+      if (!EngineStatus.I.isConnected) {
+        // 还没连上：待同步的安心等连上自动同步；记着已同步的
+        // 这会儿查不了引擎，先按已配置显示、不假报待同步。
+        _update(loaded!.$2 ? KeyState.pendingSync : KeyState.ok,
+            syncing: false,
+            syncError: '',
+            forceNotify: keyChanged && !loaded.$2);
         return;
       }
-      if (!EngineStatus.I.isConnected) {
-        // 还没连上：安心等连上自动同步，不算失败。
-        _update(KeyState.pendingSync, syncing: false, syncError: '');
-        return;
+      var force = false;
+      if (!loaded!.$2) {
+        // 本机记着已同步也不能直接信：引擎重启/凭据丢了之后标记
+        // 还是「已同步」，以前就永远停在待同步等用户手动保存。
+        // 连上先回读引擎清单，确认真有才报已配置。
+        if (!manual &&
+            _verifiedEpoch == EngineStatus.I.connectEpoch &&
+            _verifiedFingerprint == fp &&
+            _state == KeyState.ok) {
+          _update(KeyState.ok,
+              syncing: false, syncError: '', forceNotify: keyChanged);
+          return;
+        }
+        bool engineHas;
+        try {
+          engineHas = await (debugEngineHasLocalKey?.call(cfg!) ??
+              _engineHasLocalKey(cfg!));
+        } catch (_) {
+          // 清单没拉到：不下结论。原来已配置就先保持，免得网络
+          // 抖一下横幅就冒出来；没定性过就明说没确认到可重试。
+          if (_state == KeyState.ok) {
+            _update(KeyState.ok,
+                syncing: false, syncError: '', forceNotify: keyChanged);
+          } else {
+            _update(KeyState.pendingSync,
+                syncing: false,
+                syncError: '没确认到引擎里有没有这把钥匙（引擎忙或网络抖了一下）');
+          }
+          return;
+        }
+        if (engineHas) {
+          _verifiedEpoch = EngineStatus.I.connectEpoch;
+          _verifiedFingerprint = fp;
+          _update(KeyState.ok,
+              syncing: false, syncError: '', forceNotify: keyChanged);
+          return;
+        }
+        // 引擎里真没有：自动重新同步。同一连接代次同一把钥匙
+        // 自动只试一次，失败后等用户点「重试同步」（manual）。
+        final epoch = EngineStatus.I.connectEpoch;
+        if (!manual &&
+            _autoRepairEpoch == epoch &&
+            _autoRepairFingerprint == fp &&
+            _syncError.isNotEmpty) {
+          _update(KeyState.pendingSync, syncing: false);
+          return;
+        }
+        _autoRepairEpoch = epoch;
+        _autoRepairFingerprint = fp;
+        force = true;
       }
       _update(KeyState.pendingSync, syncing: true, syncError: '');
       (bool, String) result;
       try {
-        result = await (debugSyncer?.call() ??
-            LocalModelStore.syncToEngineDetailed());
+        result = await (debugSyncer?.call(force: force) ??
+            LocalModelStore.syncToEngineDetailed(force: force));
       } catch (e) {
-        result = (false, '同步引擎没成：$e');
+        result = (false, '同步没成：$e');
       }
       if (result.$1) {
         // 回读验落盘：同步说好了但本机还记着待同步，不冒充已配置。
@@ -162,6 +231,9 @@ class KeyStatus extends ChangeNotifier {
               syncing: false, syncError: '同步后本机状态没更新');
           return;
         }
+        // 同步内部已回读确认引擎真有钥匙，本代次不用再验一遍。
+        _verifiedEpoch = EngineStatus.I.connectEpoch;
+        _verifiedFingerprint = fp;
         _update(KeyState.ok,
             syncing: false, syncError: '', forceNotify: keyChanged);
       } else {
@@ -190,6 +262,17 @@ class KeyStatus extends ChangeNotifier {
     return channels.any((c) => c['keyConfigured'] == true);
   }
 
+  /// 回读引擎清单，确认本机这套配置的钥匙真在引擎里（force 真拉，
+  /// 不吃 3 秒短缓存的旧清单）。
+  Future<bool> _engineHasLocalKey(ModelConfig cfg) async {
+    final j = await XiApi.I.channels(force: true);
+    final channels = (j['channels'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    return engineHasLocalKey(channels, cfg);
+  }
+
   /// 模型页保存/删除钥匙后直接定性，不等下一次刷新。
   void reportSaved({required bool pendingSync}) =>
       _update(pendingSync ? KeyState.pendingSync : KeyState.ok,
@@ -207,8 +290,13 @@ class KeyStatus extends ChangeNotifier {
     debugLoader = null;
     debugSyncer = null;
     debugEngineHasKey = null;
+    debugEngineHasLocalKey = null;
     _inFlight = null;
     _fingerprint = 0;
+    _autoRepairEpoch = -1;
+    _autoRepairFingerprint = 0;
+    _verifiedEpoch = -1;
+    _verifiedFingerprint = 0;
     _update(KeyState.unknown, syncing: false, syncError: '');
   }
 }

@@ -1,6 +1,7 @@
 package cn.xiaoxi.chat
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -66,21 +67,35 @@ private class XiVideoView(
     private var disposed = false
     private var prepared = false
     private var wantPlay = autoplay
+    // 播放器延迟准备：列表里每个视频以前一进屏就 setVideoURI 拉流
+    // 准备解码器，滑过几个视频就几个播放器一起忙。没点播放只抽
+    // 封面帧，点开（或全屏自动播）才真正准备。
+    private var prepareRequested = false
+    private var pendingSeekMs = startMs
+    private val headers =
+        if (cookie.isEmpty()) emptyMap() else mapOf("cookie" to cookie)
+    private val videoUrl = url
 
+    // 进度回报只在播放时跑：以前每 500ms 无条件发，暂停/没播的
+    // 视频也一直唤醒 Dart 侧重建。
     private val ticker = object : Runnable {
         override fun run() {
-            if (disposed) return
-            if (prepared) {
-                notify(
-                    "onProgress", mapOf(
-                        "positionMs" to video.currentPosition,
-                        "durationMs" to video.duration,
-                        "playing" to video.isPlaying
-                    )
+            if (disposed || !video.isPlaying) return
+            notify(
+                "onProgress", mapOf(
+                    "positionMs" to video.currentPosition,
+                    "durationMs" to video.duration,
+                    "playing" to true
                 )
-            }
+            )
             handler.postDelayed(this, 500)
         }
+    }
+
+    private fun ensurePrepared() {
+        if (prepareRequested || videoUrl.isEmpty()) return
+        prepareRequested = true
+        video.setVideoURI(Uri.parse(videoUrl), headers)
     }
 
     init {
@@ -98,26 +113,46 @@ private class XiVideoView(
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-        val headers = if (cookie.isEmpty()) emptyMap() else mapOf("cookie" to cookie)
         if (url.isNotEmpty()) {
-            video.setVideoURI(Uri.parse(url), headers)
-            // 封面帧：后台抽第 1 秒画面，直接能看到视频长什么样
+            // 封面帧：后台抽第 1 秒画面，直接能看到视频长什么样。
+            // 缩到 720 宽再上屏：原图可能是 1080p/4K，列表里几个
+            // 封面就占几十 MB 纹理，显示宽也就三百多逻辑像素。
             thread {
                 try {
                     val r = MediaMetadataRetriever()
                     r.setDataSource(url, headers)
-                    val bmp = r.getFrameAtTime(1_000_000)
+                    val raw = r.getFrameAtTime(1_000_000)
                     r.release()
-                    if (bmp != null) handler.post {
-                        if (!disposed && !video.isPlaying) poster.setImageBitmap(bmp)
+                    if (raw != null) {
+                        val w = raw.width
+                        val h = raw.height
+                        val bmp = if (w > 720) {
+                            Bitmap.createScaledBitmap(
+                                raw, 720, (h * 720 / w).coerceAtLeast(1), true
+                            )
+                        } else raw
+                        handler.post {
+                            if (!disposed) {
+                                // 先把宽高比报给 Dart 定卡片高度，
+                                // 播放器还没准备、点开时不跳版
+                                notify(
+                                    "onPoster", mapOf(
+                                        "width" to w,
+                                        "height" to h
+                                    )
+                                )
+                                if (!video.isPlaying) poster.setImageBitmap(bmp)
+                            }
+                        }
                     }
                 } catch (_: Exception) {
                 }
             }
+            if (autoplay) ensurePrepared()
         }
         video.setOnPreparedListener { mp ->
             prepared = true
-            if (startMs > 0) video.seekTo(startMs)
+            if (pendingSeekMs > 0) video.seekTo(pendingSeekMs)
             notify(
                 "onPrepared", mapOf(
                     "durationMs" to mp.duration,
@@ -128,6 +163,7 @@ private class XiVideoView(
             if (wantPlay) startPlayback()
         }
         video.setOnCompletionListener {
+            handler.removeCallbacks(ticker)
             notify(
                 "onComplete", mapOf(
                     "positionMs" to video.duration,
@@ -143,27 +179,39 @@ private class XiVideoView(
         }
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "play" -> { wantPlay = true; if (prepared) startPlayback(); result.success(true) }
+                "play" -> {
+                    wantPlay = true
+                    ensurePrepared()
+                    if (prepared) startPlayback()
+                    result.success(true)
+                }
                 "pause" -> {
                     wantPlay = false
+                    handler.removeCallbacks(ticker)
                     if (video.isPlaying) video.pause()
-                    result.success(video.currentPosition)
+                    result.success(
+                        if (prepared) video.currentPosition else pendingSeekMs
+                    )
                 }
                 "seekTo" -> {
                     val ms = (call.argument<Number>("ms"))?.toInt() ?: 0
-                    video.seekTo(ms)
+                    pendingSeekMs = ms
+                    if (prepared) video.seekTo(ms)
                     result.success(true)
                 }
-                "position" -> result.success(video.currentPosition)
+                "position" -> result.success(
+                    if (prepared) video.currentPosition else pendingSeekMs
+                )
                 else -> result.notImplemented()
             }
         }
-        handler.post(ticker)
     }
 
     private fun startPlayback() {
         poster.visibility = View.GONE
         video.start()
+        handler.removeCallbacks(ticker)
+        handler.postDelayed(ticker, 500)
     }
 
     private fun notify(method: String, args: Map<String, Any>) {

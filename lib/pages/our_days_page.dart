@@ -216,8 +216,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
 
   void _snack(String msg) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(msg)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
@@ -245,8 +244,8 @@ class _OurDaysPageState extends State<OurDaysPage> {
                 onChanged: (_) {
                   if (error.isNotEmpty) setLocal(() => error = '');
                 },
-                decoration: InputDecoration(
-                    errorText: error.isEmpty ? null : error),
+                decoration:
+                    InputDecoration(errorText: error.isEmpty ? null : error),
               ),
             ],
           ),
@@ -302,8 +301,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
         icon: Icons.delete_outline,
         danger: true,
         title: const Text('忘了这条回忆？'),
-        content: Text(
-            '${(m['text'] ?? '').toString()}\n\n删掉后记忆页那边也一起没了，找不回来。'),
+        content: Text('${(m['text'] ?? '').toString()}\n\n删掉后记忆页那边也一起没了，找不回来。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -318,9 +316,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
     final cid = CharacterStore.I.profile.id;
     try {
       final (localOk, synced) = await MemorySync.delete(
-          cid: cid,
-          item: m,
-          includeLegacy: CharacterStore.I.isMainCharacter);
+          cid: cid, item: m, includeLegacy: CharacterStore.I.isMainCharacter);
       await CharacterStore.I.applyToEngine(force: true);
       await _init();
       _snack(!localOk
@@ -332,6 +328,57 @@ class _OurDaysPageState extends State<OurDaysPage> {
       await _init();
       _snack('没删成，再试一次');
     }
+  }
+
+  /// 详情弹窗三按钮专用：XiDialog 把 actions 三等分，每格只有约 70px，
+  /// TidePillButton 左右各 20 padding + 省略号截断，大字号下文字被
+  /// 截没（真机只剩空胶囊）。这里小 padding + FittedBox 缩放保全字，
+  /// 窄到什么程度三个按钮都有可见文字。
+  Widget _detailAction(BuildContext context, String label,
+      {bool primary = false, required VoidCallback onTap}) {
+    final xi = context.xi;
+    final shape = StadiumBorder(
+      side: primary ? BorderSide.none : BorderSide(color: xi.line),
+    );
+    return Semantics(
+      button: true,
+      label: label,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 44),
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: shape,
+            gradient: primary
+                ? LinearGradient(colors: [xi.primary, xi.accent])
+                : null,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              customBorder: shape,
+              onTap: onTap,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(label,
+                        maxLines: 1,
+                        softWrap: false,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: primary ? xi.onMine : xi.text)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _showDetail(Map<String, dynamic> m) {
@@ -356,21 +403,15 @@ class _OurDaysPageState extends State<OurDaysPage> {
           ],
         ),
         actions: [
-          TidePillButton(
-              label: '关闭', primary: false, onTap: () => Navigator.pop(ctx)),
-          TidePillButton(
-              label: '改这条',
-              primary: false,
-              onTap: () {
-                Navigator.pop(ctx);
-                _editItem(m);
-              }),
-          TidePillButton(
-              label: '删掉',
-              onTap: () {
-                Navigator.pop(ctx);
-                _deleteItem(m);
-              }),
+          _detailAction(ctx, '关闭', onTap: () => Navigator.pop(ctx)),
+          _detailAction(ctx, '改这条', onTap: () {
+            Navigator.pop(ctx);
+            _editItem(m);
+          }),
+          _detailAction(ctx, '删掉', primary: true, onTap: () {
+            Navigator.pop(ctx);
+            _deleteItem(m);
+          }),
         ],
       ),
     );

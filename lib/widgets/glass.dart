@@ -20,20 +20,34 @@ class GlassBackground extends StatelessWidget {
 }
 
 /// 每个页面自带的背景层：路由切换时不会透出上一页。
+/// 嵌套时只画一层：首页外层 + 三个页签各带一层，以前同屏叠了
+/// 两张全屏渐变光斑图，白白多一层全屏混合。内层检测到祖先已
+/// 有背景就直接透传，观感一模一样（同一张背景）。
+/// 路由之间是兄弟不是父子，新推的页面照样自带背景、不透上一页。
 class GlassRoot extends StatelessWidget {
   final Widget child;
   const GlassRoot({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) {
+    if (context.dependOnInheritedWidgetOfExactType<_GlassRootScope>() != null) {
+      return child;
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
         const GlassBackground(),
-        child,
+        _GlassRootScope(child: child),
       ],
     );
   }
+}
+
+class _GlassRootScope extends InheritedWidget {
+  const _GlassRootScope({required super.child});
+
+  @override
+  bool updateShouldNotify(covariant _GlassRootScope oldWidget) => false;
 }
 
 class _GlassBgPainter extends CustomPainter {
@@ -135,8 +149,8 @@ class GlassBlur extends StatelessWidget {
             BoxShadow(
               color: (dark ? Colors.black : XiBrand.deepSea3)
                   .withValues(alpha: dark ? 0.28 : 0.08),
-              blurRadius: 18,
-              offset: const Offset(0, 6),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
             ),
           ],
         );
@@ -217,13 +231,13 @@ Future<T?> showGlassSheet<T>({
           boxShadow: [
             BoxShadow(
                 color: Colors.black.withValues(alpha: dark ? 0.45 : 0.12),
-                blurRadius: 32,
-                offset: const Offset(0, -8)),
+                blurRadius: 18,
+                offset: const Offset(0, -6)),
             if (dark)
               BoxShadow(
                   color: XiBrand.cyan.withValues(alpha: 0.12),
-                  blurRadius: 36,
-                  offset: const Offset(0, -6)),
+                  blurRadius: 16,
+                  offset: const Offset(0, -4)),
           ],
         ),
         padding: const EdgeInsets.only(top: 8),
@@ -293,13 +307,13 @@ class XiDialog extends StatelessWidget {
           boxShadow: [
             BoxShadow(
                 color: Colors.black.withValues(alpha: dark ? 0.45 : 0.12),
-                blurRadius: 32,
-                offset: const Offset(0, 14)),
+                blurRadius: 18,
+                offset: const Offset(0, 10)),
             if (dark)
               BoxShadow(
                   color: XiBrand.cyan.withValues(alpha: 0.14),
-                  blurRadius: 36,
-                  offset: const Offset(0, -4)),
+                  blurRadius: 16,
+                  offset: const Offset(0, -3)),
           ],
         ),
         child: Stack(

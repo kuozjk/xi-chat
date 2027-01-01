@@ -45,7 +45,7 @@ class ModelProviderPreset {
   }
 
   String displayNameOf(String modelId) =>
-      optionOf(modelId)?.displayName ?? modelId;
+      optionOf(modelId)?.displayName ?? friendlyModelName(modelId);
 }
 
 // 真实模型数据核于 2026-12-31 各家官方文档；填钥匙后以 /models 拉取为准。
@@ -472,18 +472,69 @@ String providerDisplayName(String id) {
   return '自定义服务';
 }
 
-/// 模型真实名：先按 provider 查预置，再全表按模型 id 查，都没有才用 id。
+/// 原始模型 id 美化成人看的名字：连字符/下划线转空格、首字母大写、
+/// 已知品牌保留官方大小写（如 DeepSeek-V4.1-Flash → DeepSeek V4.1
+/// Flash）。通用规则，不写死某一家；已经是带空格的真实名原样返回。
+String friendlyModelName(String modelId) {
+  var v = modelId.trim();
+  if (v.isEmpty) return '';
+  if (v.contains('/')) v = v.split('/').last.trim();
+  if (v.contains(' ') && !v.contains('-') && !v.contains('_')) return v;
+  final tokens = v.split(RegExp(r'[-_\s]+')).where((t) => t.isNotEmpty);
+  return tokens.map(_friendlyToken).join(' ');
+}
+
+String _friendlyToken(String token) {
+  // 已知品牌/服务 id 保留官方写法（deepseek→DeepSeek、openai→OpenAI）
+  for (final p in kAllProviderPresets) {
+    if (p.id.toLowerCase() == token.toLowerCase()) {
+      for (final cand in [p.shortName, p.name]) {
+        if (cand.isNotEmpty &&
+            RegExp(r'^[\x00-\x7F]+$').hasMatch(cand) &&
+            !cand.contains(' ')) {
+          return cand;
+        }
+      }
+      break;
+    }
+  }
+  if (RegExp(r'^[vV]\d').hasMatch(token)) {
+    return 'V${token.substring(1)}';
+  }
+  if (token == token.toLowerCase() &&
+      RegExp(r'^[a-z]').hasMatch(token)) {
+    return token[0].toUpperCase() + token.substring(1);
+  }
+  return token;
+}
+
+/// 模型真实名：先按 provider 查预置，再全表按模型 id 查（含大小写/
+/// 连字符写法不同但归一后与预置 id 或真实名相同的，如引擎默认的
+/// DeepSeek-V4.1-Flash 对预置真实名），都没有才用美化后的 id，
+/// 绝不把原始 id 原样甩给用户。
 String modelDisplayName(String modelId, {String providerId = ''}) {
   final pid = providerId == 'deepseek-official' ? 'deepseek' : providerId;
+  String norm(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[-_\s]+'), '');
+  ModelOption? lookup(ModelProviderPreset p) {
+    final exact = p.optionOf(modelId);
+    if (exact != null) return exact;
+    final n = norm(modelId);
+    for (final m in p.models) {
+      if (norm(m.id) == n || norm(m.displayName) == n) return m;
+    }
+    return null;
+  }
+
   if (pid.isNotEmpty) {
-    final hit = providerOf(pid).optionOf(modelId);
+    final hit = lookup(providerOf(pid));
     if (hit != null) return hit.displayName;
   }
   for (final p in kAllProviderPresets) {
-    final hit = p.optionOf(modelId);
+    final hit = lookup(p);
     if (hit != null) return hit.displayName;
   }
-  return modelId;
+  return friendlyModelName(modelId);
 }
 
 /// 引擎返回的思考档位 → 选项：''（跟随默认）排第一，其余只认引擎给的，
@@ -580,7 +631,7 @@ Map<String, dynamic> channelPayloadFor(ModelConfig c,
           (c.reasoningEffort.isEmpty ? const <String>[] : [c.reasoningEffort]));
   final display = c.modelDisplayName.isNotEmpty
       ? c.modelDisplayName
-      : (known?.displayName ?? modelId);
+      : (known?.displayName ?? friendlyModelName(modelId));
   final models = <Map<String, dynamic>>[
     {
       'id': modelId,
@@ -621,7 +672,31 @@ Map<String, dynamic> channelModelMeta(String modelId) {
       };
     }
   }
-  return {'id': modelId, 'name': modelId};
+  return {'id': modelId, 'name': friendlyModelName(modelId)};
+}
+
+/// 引擎渠道清单里有没有本机这套配置的钥匙（回读判定，唯一口径）。
+/// 认三种对应关系，任一渠道对上且 keyConfigured 才算引擎真有：
+/// 存下的 channelId、DeepSeek 官方渠道、同名+同地址的旧渠道。
+/// 以前只认本机 pendingSync 标记：引擎重启/凭据丢了之后标记还是
+/// 「已同步」，界面永远停在待同步、也没人自动重新同步。
+bool engineHasLocalKey(List<Map<String, dynamic>> channels, ModelConfig c) {
+  final preset = providerOf(c.providerId);
+  for (final ch in channels) {
+    if (ch['keyConfigured'] != true) continue;
+    final id = (ch['id'] ?? '').toString();
+    if (c.channelId.isNotEmpty && id == c.channelId) return true;
+    if (id == 'deepseek-official' && isOfficialDeepSeekConfig(c)) {
+      return true;
+    }
+    if ((ch['category'] ?? 'custom').toString() == preset.category &&
+        (ch['name'] ?? '').toString() == preset.name &&
+        (sameBaseUrl((ch['baseURL'] ?? '').toString(), preset.engineBaseUrl) ||
+            sameBaseUrl((ch['baseURL'] ?? '').toString(), c.baseUrl))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// DeepSeek 钥匙只存一处：官方目录里有这个模型就走官方渠道

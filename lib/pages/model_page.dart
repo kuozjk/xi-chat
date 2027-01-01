@@ -92,10 +92,11 @@ class _ModelPageState extends State<ModelPage> {
     if (KeyStatus.I.syncing) return;
     if (_aligningKey) {
       // 本页对齐触发的同步刚落地：并行拉的服务/当前可能是同步前的，
-      // 排队补拉一轮对齐，变「已配置」不用退出重进。
-      if (KeyStatus.I.state == KeyState.ok &&
-          prev != KeyState.ok &&
-          _localPendingSync) {
+      // 排队补拉一轮对齐，变「已配置」不用退出重进。自动修复
+      // （本机记着已同步、引擎里没钥匙）时 _localPendingSync 是
+      // false，但状态会经 pendingSync（同步中）到 ok，照样补拉；
+      // 纯回读确认（unknown→ok、没真同步）快照本就是真的，不重拉。
+      if (KeyStatus.I.state == KeyState.ok && prev == KeyState.pendingSync) {
         _reloadQueued = true;
       }
       return;
@@ -311,7 +312,12 @@ class _ModelPageState extends State<ModelPage> {
       if ((g['id'] ?? '').toString() == provider) {
         for (final m in (g['models'] as List? ?? const [])) {
           if (m is Map && (m['id'] ?? '').toString() == model) {
-            return (m['name'] ?? model).toString();
+            final name = (m['name'] ?? '').toString().trim();
+            // 目录给的 name 有时就是原始 id（DeepSeek-V4.1-Flash），
+            // 美化后再显示；带空格的真实名原样。
+            if (name.isNotEmpty) {
+              return name.contains(' ') ? name : friendlyModelName(name);
+            }
           }
         }
       }
@@ -958,19 +964,39 @@ class _ModelPageState extends State<ModelPage> {
   /// 预置服务对应的已存渠道：本机配置记的 channelId 优先，
   /// 其次同名+同地址的旧渠道（旧数据兼容，不新建、不丢钥匙）。
   Map<String, dynamic>? _channelForPreset(ModelProviderPreset p) {
+    // 已配置的优先：官方渠道没配钥匙时不能遮住同名已配置的自建
+    // 渠道（钥匙同步走自建那条路时，清单里两条都在，以前先认
+    // 官方未配置那条，界面永远报待同步）。
+    if (_localConfig != null &&
+        _localConfig!.providerId == p.id &&
+        _localConfig!.channelId.isNotEmpty) {
+      final c = _channelById(_localConfig!.channelId);
+      if (c != null && c['keyConfigured'] == true) return c;
+    }
     if (p.id == 'deepseek') {
       final official = _channelById('deepseek-official');
-      if (official != null &&
-          (official['keyConfigured'] == true ||
-              _localConfig?.providerId == 'deepseek')) {
+      if (official != null && official['keyConfigured'] == true) {
         return official;
       }
     }
+    for (final c in _channels) {
+      if ((c['category'] ?? 'custom').toString() != p.category) continue;
+      if ((c['name'] ?? '').toString() != p.name) continue;
+      if (sameBaseUrl((c['baseURL'] ?? '').toString(), p.engineBaseUrl) &&
+          c['keyConfigured'] == true) {
+        return c;
+      }
+    }
+    // 都没配好时才回退到存下的/官方/同名渠道，给详情页当快照。
     if (_localConfig != null &&
         _localConfig!.providerId == p.id &&
         _localConfig!.channelId.isNotEmpty) {
       final c = _channelById(_localConfig!.channelId);
       if (c != null) return c;
+    }
+    if (p.id == 'deepseek' && _localConfig?.providerId == 'deepseek') {
+      final official = _channelById('deepseek-official');
+      if (official != null) return official;
     }
     for (final c in _channels) {
       if ((c['category'] ?? 'custom').toString() != p.category) continue;
@@ -985,6 +1011,15 @@ class _ModelPageState extends State<ModelPage> {
   bool _presetConfigured(ModelProviderPreset p) {
     final c = _channelForPreset(p);
     if (c != null && c['keyConfigured'] == true) return true;
+    // KeyStatus 已回读确认引擎里有本机这把钥匙（自动修复刚成、
+    // 本页渠道快照还没补拉）时按已配置，不等退出重进。
+    if (KeyStatus.I.state == KeyState.ok &&
+        _localConfig != null &&
+        _localConfig!.providerId == p.id &&
+        _localConfig!.apiKey.trim().isNotEmpty &&
+        !_localPendingSync) {
+      return true;
+    }
     // 引擎渠道还没确认到（离线/加载中）时，本机记着已同步成功
     // 就按已配置显示，不假报待同步；确认到引擎里真没有再改判。
     return !_summaryKnown &&
@@ -1026,7 +1061,9 @@ class _ModelPageState extends State<ModelPage> {
       }
       return _localPendingSync
           ? '待同步 · 钥匙存本机了，引擎连上会自动同步'
-          : '待同步 · 引擎里还没这把钥匙，点进去保存同步';
+          : EngineStatus.I.isConnected
+              ? '待同步 · 引擎里还没这把钥匙，点上方「重试同步」'
+              : '待同步 · 引擎里还没这把钥匙，引擎连上会自动同步';
     }
     if (_presetConfigured(p)) {
       final model = _localConfig?.providerId == p.id
@@ -1197,23 +1234,23 @@ class _ModelPageState extends State<ModelPage> {
                 : hasCurrent
                     ? _modelLabel(_curP, _curM)
                     : (_currentKnown
-                    ? '还没选模型'
-                    : _sectionErrors.containsKey('current')
-                        ? '没确认到现在用的'
-                        : _error.isNotEmpty
-                            ? '引擎还没连上，还不能确认'
-                            : '正在确认…'),
+                        ? '还没选模型'
+                        : _sectionErrors.containsKey('current')
+                            ? '没确认到现在用的'
+                            : _error.isNotEmpty
+                                ? '引擎还没连上，还不能确认'
+                                : '正在确认…'),
             sub: hasCurrent && !_anyKeyConfigured && !_summaryKnown
                 ? '钥匙状态还没确认到，引擎连上后这里会显示真的'
                 : hasCurrent && !_anyKeyConfigured
-                ? '配好钥匙后会用 ${_modelLabel(_curP, _curM)}'
-                : hasCurrent
-                    ? (_currentNoSession
-                        ? '${_providerLabel(_curP)} · 还没建聊天，先按这个'
-                        : _providerLabel(_curP))
-                : _currentKnown
-                    ? '点下面一家填钥匙就能聊'
-                    : '确认到后这里会显示真的模型',
+                    ? '配好钥匙后会用 ${_modelLabel(_curP, _curM)}'
+                    : hasCurrent
+                        ? (_currentNoSession
+                            ? '${_providerLabel(_curP)} · 还没建聊天，先按这个'
+                            : _providerLabel(_curP))
+                        : _currentKnown
+                            ? '点下面一家填钥匙就能聊'
+                            : '确认到后这里会显示真的模型',
           ),
           _summaryRow(
             Icons.psychology_outlined,
@@ -1499,8 +1536,14 @@ class _ModelPageState extends State<ModelPage> {
                           style: TextStyle(fontSize: 12, color: xi.muted))),
                   const SizedBox(width: 8),
                   FilledButton(
-                    onPressed:
-                        KeyStatus.I.syncing || _loading ? null : () => _load(),
+                    onPressed: KeyStatus.I.syncing || _loading
+                        ? null
+                        : () async {
+                            // 手动重试真试一次（不受自动修复一次闸限制），
+                            // 再补拉本页对齐渠道/默认。
+                            await KeyStatus.I.refresh(manual: true);
+                            if (mounted) await _load();
+                          },
                     child: Text(KeyStatus.I.syncing ? '同步中…' : '重试同步'),
                   ),
                 ]),
@@ -1580,9 +1623,7 @@ class _ModelPageState extends State<ModelPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
                 child: Text(
-                    _summaryKnown
-                        ? '还没有自己添加的服务'
-                        : '还没确认到自己添加的服务，引擎连上后这里会显示',
+                    _summaryKnown ? '还没有自己添加的服务' : '还没确认到自己添加的服务，引擎连上后这里会显示',
                     style: TextStyle(fontSize: 12, color: xi.muted)),
               )
             else
@@ -1830,21 +1871,30 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
 
   bool get _channelConfigured => widget.channel?['keyConfigured'] == true;
   bool get _localIsThis => _loaded?.providerId == widget.preset.id;
-  bool get _configured => _channelConfigured;
+
+  /// 传进来的渠道是快照：自动修复刚把钥匙补进引擎时快照还是旧的，
+  /// KeyStatus 已回读确认就按已配置，不再报未配置/待同步。
+  bool get _configured =>
+      _channelConfigured ||
+      (KeyStatus.I.state == KeyState.ok &&
+          _localIsThis &&
+          !_loadedPendingSync &&
+          (_loaded?.apiKey.trim().isNotEmpty ?? false));
 
   /// 待同步只认本机 pendingSync 标记：已同步成功但传进来的渠道
   /// 快照是旧的，不再误报待同步。
   bool get _pendingLocal =>
-      !_channelConfigured &&
+      !_configured &&
       _localIsThis &&
       _loadedPendingSync &&
       (_loaded?.apiKey.trim().isNotEmpty ?? false);
   bool get _syncedButNotInEngine =>
       widget.summaryKnown &&
-      !_channelConfigured &&
+      !_configured &&
       _localIsThis &&
       !_loadedPendingSync &&
       (_loaded?.apiKey.trim().isNotEmpty ?? false);
+  bool _autoResyncTried = false;
 
   List<ModelOption> get _options =>
       _fetched.isNotEmpty ? _fetched : widget.preset.models;
@@ -1865,7 +1915,10 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
         for (final m in widget.groupModels)
           ModelOption(
             (m['id'] ?? '').toString(),
-            (m['name'] ?? m['id'] ?? '').toString(),
+            // 目录 name 可能是原始 id，美化后再显示；带空格的真实名原样
+            (m['name'] ?? m['id'] ?? '').toString().contains(' ')
+                ? (m['name'] ?? m['id'] ?? '').toString()
+                : friendlyModelName((m['name'] ?? m['id'] ?? '').toString()),
             [
               for (final e in ((m['reasoning'] as Map?)?['efforts'] as List? ??
                   const []))
@@ -1906,7 +1959,13 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                 ? (KeyStatus.I.syncError.isNotEmpty
                     ? '同步没成：${KeyStatus.I.syncError}，点保存再试一次'
                     : '已保存到本机，等引擎连上自动同步')
-                : '钥匙已同步到引擎，可以开始聊了';
+                : _syncedButNotInEngine
+                    ? (KeyStatus.I.syncing
+                        ? '正在把钥匙重新同步到引擎…'
+                        : KeyStatus.I.syncError.isNotEmpty
+                            ? '重新同步没成：${KeyStatus.I.syncError}，点保存再试一次'
+                            : '钥匙在本机存着，引擎里还没查到这家')
+                    : '钥匙已同步到引擎，可以开始聊了';
           }
           return;
         }
@@ -1917,6 +1976,15 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
           _msg = loaded.$2 ? '已保存到本机，等引擎连上自动同步' : '钥匙已填好，要换就改完保存';
         }
       });
+      // 本机有钥匙、引擎里却没查到这家：不用等用户点保存，
+      // 打开这页就自动重新同步一次（KeyStatus 回读确认后
+      // 横幅自己变已配置；失败横幅写明哪一步、点保存重试）。
+      if (_syncedButNotInEngine &&
+          EngineStatus.I.isConnected &&
+          !_autoResyncTried) {
+        _autoResyncTried = true;
+        KeyStatus.I.refresh();
+      }
     }, onError: (Object e) {
       // 加密配置读坏：在本页明说，重新填钥匙保存就能恢复
       if (mounted && e is SecureConfigException) {
@@ -2172,6 +2240,7 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
             const SizedBox(height: 12),
             Flexible(
               child: ListView.separated(
+                // shrinkWrap 保留：弹层高度随内容，去了会撑满屏
                 shrinkWrap: true,
                 itemCount: models.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 8),
@@ -2247,11 +2316,15 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                                 ? '钥匙同步没成：${KeyStatus.I.syncError}，点保存再试一次。'
                                 : '钥匙存本机了，还没同步到引擎，引擎连上会自动同步，现在还不能算配好。')
                         : _syncedButNotInEngine
-                            ? '钥匙已同步过，但引擎里没查到这家，点保存重新同步。'
+                            ? (KeyStatus.I.syncing
+                                ? '钥匙在本机存着，引擎里没查到这家，正在自动重新同步…'
+                                : KeyStatus.I.syncError.isNotEmpty
+                                    ? '钥匙在本机存着，自动重新同步没成：${KeyStatus.I.syncError}，点下面「保存」再试一次。'
+                                    : '钥匙在本机存着，但引擎里没查到这家，会自动重新同步；没好就点下面「保存」。')
                             : !widget.summaryKnown
                                 ? '还没确认到这家配没配（引擎还没连上或没拉到）。填钥匙保存照样可以，确认到后这里会显示真的状态。'
                                 : '这家还没配。选模型、填你自己的钥匙，保存就能聊。',
-                label: _pendingLocal
+                label: (_pendingLocal || _syncedButNotInEngine)
                     ? (KeyStatus.I.syncing ? '同步中' : '待同步')
                     : !_configured && !widget.summaryKnown
                         ? '没确认到'

@@ -332,11 +332,15 @@ class CharactersPage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          Row(
+          // 胶囊行用 Wrap：大字号挤不下就换行，不 RIGHT OVERFLOW
+          // 截断「编辑资料」（以前 Row+Spacer 硬挤溢出 3.2px）。
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               const TideCapsuleTag('当前角色',
                   filled: true, icon: Icons.check_rounded),
-              const SizedBox(width: 8),
               if (CharacterStore.I.isMain(ch.id))
                 const TideCapsuleTag('主角色', icon: Icons.star_rounded)
               else
@@ -346,7 +350,6 @@ class CharactersPage extends StatelessWidget {
                   primary: false,
                   onTap: () => _setMain(context, ch),
                 ),
-              const Spacer(),
               TidePillButton(
                 label: '编辑资料',
                 small: true,

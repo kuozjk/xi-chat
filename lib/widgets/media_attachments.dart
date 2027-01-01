@@ -229,7 +229,7 @@ class _ImageGrid extends StatelessWidget {
             headers: {'cookie': XiApi.I.cookie ?? ''},
             width: size,
             height: size,
-            cacheWidth: 600,
+            cacheWidth: 288, // 96 逻辑宽 ×3 倍屏，别按 600 解码
             fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => Container(
               width: size,
@@ -259,7 +259,7 @@ class _ImageGrid extends StatelessWidget {
               headers: {'cookie': XiApi.I.cookie ?? ''},
               width: 300,
               height: 300,
-              cacheWidth: 900,
+              cacheWidth: 800,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => Container(
                 width: 300,
@@ -301,6 +301,7 @@ class _ImageViewer extends StatelessWidget {
           child: Image.network(
             '${XiApi.base}/api/att?id=$id',
             headers: {'cookie': XiApi.I.cookie ?? ''},
+            cacheWidth: 1600, // 全屏看也别把几千万像素原图整张解码
             loadingBuilder: (_, child, progress) => progress == null
                 ? child
                 : const Center(
@@ -370,8 +371,24 @@ class _InlineVideoState extends State<InlineVideo> {
       final args = call.arguments is Map
           ? Map<String, dynamic>.from(call.arguments as Map)
           : <String, dynamic>{};
+      // 进度回调没变化就不重建：原生以前每 500ms 无条件回报，
+      // 列表里每个视频都跟着 setState，滚动时纯属添乱。
+      if (call.method == 'onProgress') {
+        final pos = (args['positionMs'] as num?)?.toInt() ?? _posMs;
+        final d = (args['durationMs'] as num?)?.toInt() ?? 0;
+        final playing = args['playing'] == true;
+        if (pos == _posMs && playing == _playing && (d <= 0 || d == _durMs)) {
+          return null;
+        }
+      }
       setState(() {
         switch (call.method) {
+          case 'onPoster':
+            // 封面帧尺寸先定宽高比：播放器延迟到点播放才准备，
+            // 卡片高度先按封面定好，点开不跳版。
+            final w = (args['width'] as num?)?.toDouble() ?? 0;
+            final h = (args['height'] as num?)?.toDouble() ?? 0;
+            if (w > 0 && h > 0) _aspect = (w / h).clamp(0.5, 2.2).toDouble();
           case 'onPrepared':
             _durMs = (args['durationMs'] as num?)?.toInt() ?? _durMs;
             final w = (args['width'] as num?)?.toDouble() ?? 0;

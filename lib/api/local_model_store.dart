@@ -70,7 +70,9 @@ class LocalModelStore {
     }
     return ModelOption(
         id,
-        display.isNotEmpty ? display : (known?.displayName ?? id),
+        display.isNotEmpty
+            ? (display.contains(' ') ? display : friendlyModelName(display))
+            : (known?.displayName ?? friendlyModelName(id)),
         efforts,
         def);
   }
@@ -137,13 +139,30 @@ class LocalModelStore {
   /// 并发合并：自动登录、钥匙状态、模型页可能同时触发，只跑一份，
   /// 不然两份同步会各建一个渠道、互相覆盖本机状态。
   static Future<(bool, String)>? _syncInFlight;
-  static Future<(bool, String)> syncToEngineDetailed() {
-    _syncInFlight ??=
-        _syncToEngineDetailed().whenComplete(() => _syncInFlight = null);
+  static bool _syncInFlightForced = false;
+
+  /// [force]：本机记着已同步、但回读确认引擎里没这把钥匙时强制
+  /// 重新同步（引擎重启/凭据丢失后靠它自愈，不等用户手动保存）。
+  static Future<(bool, String)> syncToEngineDetailed({bool force = false}) {
+    final running = _syncInFlight;
+    if (running != null) {
+      // 在途的是非强制版、可能直接报「已经同步过了」：强制请求
+      // 排在它后面真跑一次，不被它吞掉。
+      if (force && !_syncInFlightForced) {
+        return running.then((_) => syncToEngineDetailed(force: true));
+      }
+      return running;
+    }
+    _syncInFlightForced = force;
+    _syncInFlight = _syncToEngineDetailed(force: force).whenComplete(() {
+      _syncInFlight = null;
+      _syncInFlightForced = false;
+    });
     return _syncInFlight!;
   }
 
-  static Future<(bool, String)> _syncToEngineDetailed() async {
+  static Future<(bool, String)> _syncToEngineDetailed(
+      {bool force = false}) async {
     if (!XiApi.I.loggedIn) return (false, '引擎还没连上');
     final (ModelConfig, bool)? loaded;
     try {
@@ -152,10 +171,11 @@ class LocalModelStore {
       return (false, e.message);
     }
     if (loaded == null) return (false, '本机还没存模型配置');
-    if (!loaded.$2) return (true, '已经同步过了');
+    if (!loaded.$2 && !force) return (true, '已经同步过了');
     final c = loaded.$1;
     final problems = c.validate();
     if (problems.isNotEmpty) return (false, problems.join('；'));
+    var stage = '把钥匙写进引擎';
     try {
       String channelId;
       if (isOfficialDeepSeekConfig(c)) {
@@ -176,13 +196,17 @@ class LocalModelStore {
       } else {
         channelId = await _upsertChannel(c);
       }
-      if (channelId.isEmpty) return (false, '引擎没返回编号，稍后再试');
+      if (channelId.isEmpty) {
+        return (false, '把钥匙写进引擎这一步没成：引擎没返回结果，点「重试同步」再试一次');
+      }
       // 先把 id 存回本机：后面设模型失败重试时复用同一个，不再新建。
       c.channelId = channelId;
       await save(c, pendingSync: true);
+      stage = '把当前模型切到这家';
       await XiApi.I.setModel(channelId, c.model.trim(),
           reasoningEffort:
               c.reasoningEffort.isEmpty ? null : c.reasoningEffort);
+      stage = '把这家存成固定默认';
       await XiApi.I.channelDefault({
         'provider': channelId,
         'model': c.model.trim(),
@@ -190,18 +214,24 @@ class LocalModelStore {
       });
       // 回读引擎清单验真：钥匙写进去但清单里查不到/没确认配置，
       // 就不冒充同步成功，pending 保留、横幅说清原因可重试。
+      // 判定与 KeyStatus 共用 engineHasLocalKey（官方/自建/旧渠道
+      // 都认），不再只认刚写入的那个 id。
+      stage = '回读确认引擎里真有这把钥匙';
       final back = await XiApi.I.channels(force: true);
-      final found = ((back['channels'] as List? ?? const [])
+      final backChannels = (back['channels'] as List? ?? const [])
           .whereType<Map>()
-          .where((ch) => (ch['id'] ?? '').toString() == channelId)
-          .firstOrNull);
-      if (found == null || found['keyConfigured'] != true) {
-        return (false, '钥匙已写入，但引擎清单还没确认到这家，点重试同步再确认一次');
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (!engineHasLocalKey(backChannels, c)) {
+        return (
+          false,
+          '钥匙写进引擎了，但回读清单还没确认到这家已配好，点「重试同步」再确认一次'
+        );
       }
       await save(c, pendingSync: false);
       return (true, '保存好了，也同步到引擎了');
     } catch (e) {
-      return (false, '同步引擎没成：$e');
+      return (false, '同步没成（卡在「$stage」这一步）：$e');
     }
   }
 

@@ -306,7 +306,7 @@ void main() {
       expect(r.engineOk, isFalse);
       expect(r.queued, isTrue);
       expect(r.message, contains('引擎那份还没删成'));
-      expect(r.message, contains('还没有删除接口'));
+      expect(r.message, contains('还不支持删除'));
       expect(await SessionCache.pendingDeletes('char-del'), {'s-del'});
 
       engine.deleteStatus = 200;

@@ -39,13 +39,13 @@ List<String> contextStatusLines(Map<String, dynamic>? st) {
   if (usage['source'] == 'real' && tokens > 0) {
     final input = (usage['input'] as num?)?.toInt() ?? 0;
     final output = (usage['output'] as num?)?.toInt() ?? 0;
-    lines.add('当前上下文约 ${_fmtNum(tokens)} token（上一轮真实用量：'
+    lines.add('当前上下文约 ${_fmtNum(tokens)}（上一轮真实用量：'
         '输入 ${_fmtNum(input)} + 回复 ${_fmtNum(output)}）');
     final cumIn = (usage['cumulativeInput'] as num?)?.toInt() ?? 0;
     final cumOut = (usage['cumulativeOutput'] as num?)?.toInt() ?? 0;
     if (cumIn > 0 || cumOut > 0) {
       lines.add('这个聊天累计真实用量：输入 ${_fmtNum(cumIn)} + '
-          '回复 ${_fmtNum(cumOut)} token');
+          '回复 ${_fmtNum(cumOut)}');
     }
   } else if (tokens > 0) {
     lines.add('当前上下文约 ${_fmtNum(tokens)} 字（估算：按历史消息字数粗算，'
@@ -55,7 +55,7 @@ List<String> contextStatusLines(Map<String, dynamic>? st) {
   }
   if (window != null && window > 0) {
     final pct = tokens > 0 ? '，约占 ${(tokens * 100 / window).round()}%' : '';
-    lines.add('模型窗口 ${_fmtNum(window)} token$pct');
+    lines.add('模型窗口 ${_fmtNum(window)}$pct');
   } else {
     lines.add('模型窗口上限不知道（引擎没报），就不乱写百分比了。');
   }
@@ -63,7 +63,7 @@ List<String> contextStatusLines(Map<String, dynamic>? st) {
   final threshold = (st['thresholdTokens'] as num?)?.toInt();
   final thresholdPct = (st['thresholdPercent'] as num?)?.toInt();
   lines.add('自动压缩：${tokenModeLabel(mode)}档'
-      '${threshold != null ? '，用到约 ${_fmtNum(threshold)} ${window != null ? 'token' : '字'}${thresholdPct != null ? '（窗口的 $thresholdPct%）' : ''}时发送前先压缩' : ''}'
+      '${threshold != null ? '，用到约 ${_fmtNum(threshold)} ${window != null ? '' : '字'}${thresholdPct != null ? '（窗口的 $thresholdPct%）' : ''}时发送前先压缩' : ''}'
       '；压失败照常发送，不挡聊天。');
   final last = st['lastCompact'] is Map
       ? Map<String, dynamic>.from(st['lastCompact'] as Map)

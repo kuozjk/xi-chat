@@ -2535,7 +2535,7 @@ async function handleModel(plugin, req, res, url) {
   const body = await readJson(req, 64 * 1024)
   const provider = String(body.provider || '').trim()
   const model = String(body.model || '').trim()
-  if (!provider || !model) throw new HttpError(400, '需要 provider 和 model')
+  if (!provider || !model) throw new HttpError(400, '没说清要用哪家和哪个模型')
   const effortRaw = typeof body.reasoningEffort === 'string'
     ? body.reasoningEffort.trim()
     : ''
@@ -3717,7 +3717,7 @@ async function handleBackup(plugin, req, res, url) {
     app: 'xi-chat',
     version: 1,
     exportedAt: new Date().toISOString(),
-    note: '引擎部分：记忆、朋友圈、当前人设，当前会话聊天只做留档不自动导入；不包含 API Key、密码本、账号凭据。角色/本地记忆/设置由客户端并入 data.local。',
+    note: '引擎部分：记忆、朋友圈、当前人设，当前会话聊天只做留档不自动导入；不包含钥匙、密码本、账号凭据。角色/本地记忆/设置由客户端并入 data.local。',
     data: { chat, memories, moments, persona },
   })
 }
@@ -3887,7 +3887,7 @@ async function handleVoiceTest(plugin, req, res) {
   const saved = (plugin.store.state.voice || {})[kind] || {}
   if (provider === 'deepseek') {
     const svc = kind === 'tts' ? plugin.ctx.get?.('textToSpeech') : plugin.ctx.get?.('speechController')
-    if (!svc) throw new HttpError(503, kind === 'tts' ? 'DeepSeek 朗读还没启用（先登录 DeepSeek 账号或填 Key）' : '本机语音识别还没启用（先登录 DeepSeek 账号或填 Key）')
+    if (!svc) throw new HttpError(503, kind === 'tts' ? 'DeepSeek 朗读还没启用（先登录 DeepSeek 账号或填钥匙）' : '本机语音识别还没启用（先登录 DeepSeek 账号或填钥匙）')
     sendJson(res, 200, { ok: true, message: '可以用' })
     return
   }
@@ -4341,7 +4341,7 @@ async function handleChannelAdd(plugin, req, res) {
   const apiKey = String(body.apiKey || '').trim()
   // 官方 DeepSeek：只存 Key（或账号登录走账号页）
   if (category === 'official' && String(body.providerId || '') === 'deepseek-official') {
-    if (!apiKey) throw new HttpError(400, '请填写 DeepSeek API Key')
+    if (!apiKey) throw new HttpError(400, '请填写 DeepSeek 钥匙')
     if (!creds?.set) throw new HttpError(503, '凭据服务还没准备好')
     await creds.set('DEEPSEEK_API_KEY', apiKey)
     sendJson(res, 200, { ok: true, id: 'deepseek-official' })
@@ -4351,7 +4351,7 @@ async function handleChannelAdd(plugin, req, res) {
   const name = String(body.name || '').trim().slice(0, 40)
   if (!name) throw new HttpError(400, '给渠道起个名字')
   const baseURL = chBase(body.baseURL)
-  if (!baseURL) throw new HttpError(400, '填上地址（Base URL）')
+  if (!baseURL) throw new HttpError(400, '填上服务地址')
   const apiIn = String(body.api || '').trim()
   const api = apiIn || 'openai-completions'
   let id = String(body.id || '').trim()

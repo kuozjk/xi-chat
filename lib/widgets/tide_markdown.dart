@@ -163,7 +163,7 @@ class TideMarkdown extends StatelessWidget {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final baseColor = color ?? (mine ? xi.onMine : xi.text);
-    final blocks = _parseBlocks(text);
+    final blocks = _parseBlocksCached(text);
     if (blocks.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -249,11 +249,13 @@ class TideMarkdown extends StatelessWidget {
       case 'list':
         final children = <Widget>[];
         for (final line in b.lines) {
-          final m = RegExp(r'^(\s*)([-*+]|\d+[.)])\s+(.*)$').firstMatch(line);
+          final m = _listItemRe.firstMatch(line);
           if (m == null) continue;
           final indent = m.group(1)!.length;
-          final marker =
-              RegExp(r'^\d').hasMatch(m.group(2)!) ? m.group(2)! : '•';
+          final marker = (m.group(2)!.codeUnitAt(0) >= 48 &&
+                  m.group(2)!.codeUnitAt(0) <= 57)
+              ? m.group(2)!
+              : '•';
           final content = m.group(3)!;
           children.add(Padding(
             padding: EdgeInsets.only(left: 4 + indent * 8.0, top: 2, bottom: 2),
@@ -276,9 +278,7 @@ class TideMarkdown extends StatelessWidget {
         return Column(
             crossAxisAlignment: CrossAxisAlignment.start, children: children);
       case 'table':
-        final rows = b.lines
-            .where((l) => !RegExp(r'^\|?[\s:|-]+\|?$').hasMatch(l))
-            .toList();
+        final rows = b.lines.where((l) => !_tableSepRe.hasMatch(l)).toList();
         final table = <Widget>[];
         for (var r = 0; r < rows.length; r++) {
           final cells = rows[r].split('|').map((c) => c.trim()).toList();
@@ -365,9 +365,7 @@ class TideMarkdown extends StatelessWidget {
     final xi = context.xi;
     final spans = <InlineSpan>[];
     // 组：1/2 图片 alt/url，3 粗体，4 代码，5/6 链接文字/url，7 斜体，8 裸链接
-    final re = RegExp(
-        r'!\[([^\]]*)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|\*([^*\n]+)\*'
-        '${linkifyBareUrls ? r'|(https?:\/\/[^\s<>"，。；：、）】」』]+)' : ''}');
+    // 正则只编译一次（静态）：以前每个气泡每次重建都现编译一遍。
     WidgetSpan linkSpan(String label, String url) => WidgetSpan(
           alignment: PlaceholderAlignment.baseline,
           baseline: TextBaseline.alphabetic,
@@ -383,7 +381,8 @@ class TideMarkdown extends StatelessWidget {
           ),
         );
     var idx = 0;
-    for (final m in re.allMatches(s)) {
+    for (final m
+        in (linkifyBareUrls ? _inlineLinkRe : _inlineRe).allMatches(s)) {
       if (m.start > idx) {
         spans.add(TextSpan(text: s.substring(idx, m.start), style: base));
       }
@@ -418,7 +417,7 @@ class TideMarkdown extends StatelessWidget {
       } else if (linkifyBareUrls && m.group(8) != null) {
         var url = m.group(8)!;
         // 句尾标点不算链接的一部分
-        final trail = RegExp(r'[.,;:!?]+$').firstMatch(url);
+        final trail = _trailPunctRe.firstMatch(url);
         var suffix = '';
         if (trail != null) {
           suffix = trail.group(0)!;
@@ -437,6 +436,31 @@ class TideMarkdown extends StatelessWidget {
 
   static final _listRe = RegExp(r'^([-*+]|\d+[.)])\s+');
   static final _hrRe = RegExp(r'^(-{3,}|\*{3,}|_{3,})$');
+  static final _inlineRe = RegExp(
+      r'!\[([^\]]*)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|\*([^*\n]+)\*');
+  static final _inlineLinkRe = RegExp(
+      r'!\[([^\]]*)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|\*([^*\n]+)\*|(https?:\/\/[^\s<>"，。；：、）】」』]+)');
+  static final _imgLineRe = RegExp(r'^!\[([^\]]*)\]\(([^)\s]+)\)$');
+  static final _headingRe = RegExp(r'^(#{1,4})\s+(.*)$');
+  static final _listItemRe = RegExp(r'^(\s*)([-*+]|\d+[.)])\s+(.*)$');
+  static final _tableSepRe = RegExp(r'^\|?[\s:|-]+\|?$');
+  static final _quoteMarkRe = RegExp(r'^>\s?');
+  static final _trailPunctRe = RegExp(r'[.,;:!?]+$');
+
+  /// 解析结果缓存：聊天流式回复时整页 setState，可见气泡全部重建，
+  /// 以前每帧把每条消息重新切块解析。文本不变就直接用上次的块
+  /// （块只读、渲染不改它）。上限 160 条，满了整表清掉重来，
+  /// 不让长聊把内存越占越多。
+  static final _blockCache = <String, List<_MdBlock>>{};
+
+  List<_MdBlock> _parseBlocksCached(String src) {
+    final hit = _blockCache[src];
+    if (hit != null) return hit;
+    if (_blockCache.length >= 160) _blockCache.clear();
+    final parsed = _parseBlocks(src);
+    _blockCache[src] = parsed;
+    return parsed;
+  }
 
   List<_MdBlock> _parseBlocks(String src) {
     final lines = src.replaceAll('\r\n', '\n').split('\n');
@@ -461,13 +485,13 @@ class TideMarkdown extends StatelessWidget {
         i++;
         continue;
       }
-      final img = RegExp(r'^!\[([^\]]*)\]\(([^)\s]+)\)$').firstMatch(trimmed);
+      final img = _imgLineRe.firstMatch(trimmed);
       if (img != null) {
         out.add(_MdBlock('image', [img.group(1) ?? '', img.group(2)!]));
         i++;
         continue;
       }
-      final hm = RegExp(r'^(#{1,4})\s+(.*)$').firstMatch(trimmed);
+      final hm = _headingRe.firstMatch(trimmed);
       if (hm != null) {
         out.add(_MdBlock('h${hm.group(1)!.length}', [hm.group(2)!]));
         i++;
@@ -481,7 +505,7 @@ class TideMarkdown extends StatelessWidget {
       if (trimmed.startsWith('>')) {
         final buf = <String>[];
         while (i < lines.length && lines[i].trim().startsWith('>')) {
-          buf.add(lines[i].trim().replaceFirst(RegExp(r'^>\s?'), ''));
+          buf.add(lines[i].trim().replaceFirst(_quoteMarkRe, ''));
           i++;
         }
         out.add(_MdBlock('quote', buf));
@@ -513,7 +537,7 @@ class TideMarkdown extends StatelessWidget {
       while (i < lines.length) {
         final l = lines[i].trim();
         if (l.isEmpty ||
-            RegExp(r'^!\[[^\]]*\]\([^)\s]+\)$').hasMatch(l) ||
+            _imgLineRe.hasMatch(l) ||
             l.startsWith('```') ||
             l.startsWith('>') ||
             l.startsWith('#') ||

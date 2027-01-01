@@ -60,7 +60,9 @@ class _KeyReminderBannerState extends State<KeyReminderBanner> {
                 EngineStatus.I.isConnected)
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: KeyStatus.I.syncing ? null : () => KeyStatus.I.refresh(),
+                onTap: KeyStatus.I.syncing
+                    ? null
+                    : () => KeyStatus.I.refresh(manual: true),
                 child: Padding(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 4, vertical: 6),

@@ -107,7 +107,7 @@ void main() {
                 apiKey: 'sk-test'),
             pending
           );
-      KeyStatus.I.debugSyncer = () async {
+      KeyStatus.I.debugSyncer = ({bool force = false}) async {
         syncCalls++;
         if (syncOk) pending = false;
         return syncOk ? (true, '保存好了，也同步到引擎了') : (false, '同步引擎没成：引擎忙');
@@ -171,6 +171,100 @@ void main() {
       expect(KeyStatus.I.state, KeyState.ok);
       expect(find.textContaining('钥匙同步没成'), findsNothing);
       expect(find.text('重试同步'), findsNothing);
+    });
+  });
+
+  group('已同步标记但引擎里没钥匙：重连自动修复', () {
+    var engineHas = false;
+    var syncCalls = 0;
+    var forcedCalls = 0;
+    var syncOk = true;
+
+    setUp(() {
+      engineHas = false;
+      syncCalls = 0;
+      forcedCalls = 0;
+      syncOk = true;
+      KeyStatus.I.debugReset();
+      EngineStatus.I.reset();
+      // 本机记着已同步（pending=false），钥匙也在本机
+      KeyStatus.I.debugLoader = () async => (
+            ModelConfig(
+                providerId: 'deepseek',
+                baseUrl: 'https://api.deepseek.com',
+                model: 'deepseek-flash',
+                apiKey: 'sk-test'),
+            false
+          );
+      KeyStatus.I.debugEngineHasLocalKey = (_) async => engineHas;
+      KeyStatus.I.debugSyncer = ({bool force = false}) async {
+        syncCalls++;
+        if (force) forcedCalls++;
+        if (syncOk) engineHas = true;
+        return syncOk
+            ? (true, '保存好了，也同步到引擎了')
+            : (false, '同步没成（卡在「把钥匙写进引擎」这一步）：引擎忙');
+      };
+    });
+    tearDown(() {
+      KeyStatus.I.debugReset();
+      EngineStatus.I.reset();
+    });
+
+    test('引擎连上回读发现没钥匙，自动强制重同步变已配置', () async {
+      EngineStatus.I.debugSet(EngineConnection.offline);
+      await KeyStatus.I.refresh();
+      expect(syncCalls, 0);
+      // 重连边沿自动触发，不用手动保存
+      EngineStatus.I.debugSet(EngineConnection.connected);
+      await KeyStatus.I.refresh();
+      expect(forcedCalls, 1);
+      expect(KeyStatus.I.state, KeyState.ok);
+      expect(KeyStatus.I.needsReminder, isFalse);
+      // 之后再刷新回读确认有钥匙，不重复同步
+      await KeyStatus.I.refresh();
+      expect(syncCalls, 1);
+      expect(KeyStatus.I.state, KeyState.ok);
+    });
+
+    test('引擎里真有钥匙时不重复同步', () async {
+      engineHas = true;
+      EngineStatus.I.debugSet(EngineConnection.connected);
+      await KeyStatus.I.refresh();
+      expect(syncCalls, 0);
+      expect(KeyStatus.I.state, KeyState.ok);
+    });
+
+    test('自动修复失败说清哪一步，同代次不循环重试，手动重试真试', () async {
+      syncOk = false;
+      EngineStatus.I.debugSet(EngineConnection.connected);
+      await KeyStatus.I.refresh();
+      expect(KeyStatus.I.state, KeyState.pendingSync);
+      expect(KeyStatus.I.syncError, contains('把钥匙写进引擎'));
+      expect(KeyStatus.I.reminderText, contains('重试同步'));
+      // 同一连接代次自动刷新不再锤引擎
+      await KeyStatus.I.refresh();
+      await KeyStatus.I.refresh();
+      expect(syncCalls, 1);
+      expect(KeyStatus.I.state, KeyState.pendingSync);
+      // 手动重试绕过闸门，成功后横幅消失
+      syncOk = true;
+      await KeyStatus.I.refresh(manual: true);
+      expect(syncCalls, 2);
+      expect(KeyStatus.I.state, KeyState.ok);
+      expect(KeyStatus.I.syncError, isEmpty);
+    });
+
+    test('清单没拉到不假报待同步，原已配置保持', () async {
+      engineHas = true;
+      EngineStatus.I.debugSet(EngineConnection.connected);
+      await KeyStatus.I.refresh();
+      expect(KeyStatus.I.state, KeyState.ok);
+      KeyStatus.I.debugEngineHasLocalKey =
+          (_) async => throw Exception('网络抖动');
+      await KeyStatus.I.refresh(manual: true);
+      expect(KeyStatus.I.state, KeyState.ok);
+      expect(syncCalls, 0);
     });
   });
 }

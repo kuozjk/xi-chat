@@ -169,10 +169,8 @@ class _BrowserPageState extends State<BrowserPage> {
                 })
             .where((e) => e['url']!.isNotEmpty)
             .toList();
-        final savedTabs = (j['tabs'] as List? ?? const [])
-            .whereType<Map>()
-            .take(20)
-            .toList();
+        final savedTabs =
+            (j['tabs'] as List? ?? const []).whereType<Map>().take(20).toList();
         setState(() {
           _history = parse(j['history']);
           _bookmarks = parse(j['bookmarks']);
@@ -184,8 +182,7 @@ class _BrowserPageState extends State<BrowserPage> {
                 t.url = (e['url'] ?? '').toString();
                 t.title = (e['title'] ?? '').toString();
                 t.desktop = e['desktop'] == true;
-                t.zoom = ((e['zoom'] as num?)?.toInt() ?? 100)
-                    .clamp(50, 200);
+                t.zoom = ((e['zoom'] as num?)?.toInt() ?? 100).clamp(50, 200);
                 return t;
               }));
             _active = ((j['activeTab'] as num?)?.toInt() ?? 0)
@@ -516,8 +513,8 @@ class _BrowserPageState extends State<BrowserPage> {
           BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.92),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheet) {
-          Future<void> removeWhere(bool Function(Map<String, String>) test,
-              String doneMsg) async {
+          Future<void> removeWhere(
+              bool Function(Map<String, String>) test, String doneMsg) async {
             final before = List<Map<String, String>>.from(_history);
             setState(() => _history = _history.where((e) => !test(e)).toList());
             setSheet(() {});
@@ -564,34 +561,35 @@ class _BrowserPageState extends State<BrowserPage> {
                   )
                 else
                   Flexible(
-                    child: ListView(
+                    child: ListView.builder(
+                      // shrinkWrap 保留：弹层高度随内容，去了会撑满屏
                       shrinkWrap: true,
-                      children: [
-                        for (final e in shown)
-                          TideListTile(
-                            leading: TideIconCircle(
-                                size: 34,
-                                child: Icon(Icons.language_rounded,
-                                    size: XiIconSize.md, color: xi.primary)),
-                            title: e['title'] ?? '',
-                            subtitle: e['url'],
-                            showChevron: !deletable,
-                            trailing: deletable
-                                ? IconButton(
-                                    tooltip: '删掉这条历史',
-                                    icon: Icon(Icons.delete_outline_rounded,
-                                        size: 20, color: xi.muted),
-                                    onPressed: () => removeWhere(
-                                        (x) => x['url'] == e['url'],
-                                        '这条历史删掉了'),
-                                  )
-                                : null,
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              _openUrl(e['url'] ?? '');
-                            },
-                          ),
-                      ],
+                      itemCount: shown.length,
+                      itemBuilder: (_, i) {
+                        final e = shown[i];
+                        return TideListTile(
+                          leading: TideIconCircle(
+                              size: 34,
+                              child: Icon(Icons.language_rounded,
+                                  size: XiIconSize.md, color: xi.primary)),
+                          title: e['title'] ?? '',
+                          subtitle: e['url'],
+                          showChevron: !deletable,
+                          trailing: deletable
+                              ? IconButton(
+                                  tooltip: '删掉这条历史',
+                                  icon: Icon(Icons.delete_outline_rounded,
+                                      size: 20, color: xi.muted),
+                                  onPressed: () => removeWhere(
+                                      (x) => x['url'] == e['url'], '这条历史删掉了'),
+                                )
+                              : null,
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _openUrl(e['url'] ?? '');
+                          },
+                        );
+                      },
                     ),
                   ),
               ]),
@@ -630,7 +628,8 @@ class _BrowserPageState extends State<BrowserPage> {
                 if (v == 'zoomIn') _setZoom(tab.zoom + 10);
                 if (v == 'zoomOut') _setZoom(tab.zoom - 10);
                 if (v == 'zoomReset') _setZoom(100);
-                if (v == 'history') _showList('历史记录', _history, deletable: true);
+                if (v == 'history')
+                  _showList('历史记录', _history, deletable: true);
                 if (v == 'bookmarks') _showList('收藏', _bookmarks);
                 if (v == 'copy') {
                   if (tab.url.isEmpty) {

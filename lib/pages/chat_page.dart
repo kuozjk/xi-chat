@@ -181,9 +181,16 @@ String localizedApprovalReason(String reason, {String? language}) {
 }
 
 /// 语音气泡只显示人话，不露文件名/存档说明（历史消息也一样）。
+final _voiceTagRe = RegExp(r'\[语音消息[^\]]*\]');
+final _voiceFileRe = RegExp(r'voice-[A-Za-z0-9._-]+\.(?:wav|m4a|mp3|webm)');
+
 String displayChatText(String text) {
-  var t = text.replaceAll(RegExp(r'\[语音消息[^\]]*\]'), '');
-  t = t.replaceAll(RegExp(r'voice-[A-Za-z0-9._-]+\.(?:wav|m4a|mp3|webm)'), '');
+  // 正则静态编译：每条气泡每次重建都调用，别现编译。
+  if (!text.contains('语音消息') && !text.contains('voice-')) {
+    return text.trim();
+  }
+  var t = text.replaceAll(_voiceTagRe, '');
+  t = t.replaceAll(_voiceFileRe, '');
   return t.trim();
 }
 
@@ -3274,8 +3281,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (decision == null) {
         XiAudio.speakSystem('没听清，请说允许这一次、同类事都行，或者不许');
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-              content: Text('没听清是允许还是不许，再说一次或点按钮')));
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('没听清是允许还是不许，再说一次或点按钮')));
         }
         return;
       }
@@ -3620,7 +3627,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       context: context,
       builder: (ctx) => SafeArea(
         child: ListView(
-          cacheExtent: 800,
           shrinkWrap: true,
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
           children: [
@@ -4346,7 +4352,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       if (parts != null) {
         final n = (_shown[m.id] ?? parts.length).clamp(0, parts.length);
         for (var i = 0; i < n; i++) {
-          rows.add(_Row(m, parts[i], i == parts.length - 1));
+          rows.add(_Row(m, parts[i], i == parts.length - 1, i));
         }
       } else {
         rows.add(_Row(m, null, true));
@@ -4364,6 +4370,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   (_shown[_msgs.last.id] ?? 1) == 0)))
         _typing(),
     ];
+    // 行 key 去重：时间/系统行可能同文案，重复 key 会让列表报错。
+    final rowKeys = <String>[];
+    final seenKeys = <String, int>{};
+    for (final r in rows) {
+      final base = r.rowKey;
+      final n = seenKeys[base] ?? 0;
+      seenKeys[base] = n + 1;
+      rowKeys.add(n == 0 ? base : '$base#$n');
+    }
     return GlassRoot(
         child: Scaffold(
       appBar: AppBar(
@@ -4548,8 +4563,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                           size: 16, color: context.xi.danger),
                       const SizedBox(width: 6),
                       Expanded(
-                        child: Text(
-                            '聊天记录没加载全：$_historyLoadError。先显示已有的，点重试补齐',
+                        child: Text('聊天记录没加载全：$_historyLoadError。先显示已有的，点重试补齐',
                             style: TextStyle(
                                 fontSize: 12, color: context.xi.muted)),
                       ),
@@ -4613,8 +4627,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(Icons.cloud_off_rounded,
-                                          size: 34,
-                                          color: context.xi.muted),
+                                          size: 34, color: context.xi.muted),
                                       const SizedBox(height: 12),
                                       Text('聊天记录没加载出来',
                                           textAlign: TextAlign.center,
@@ -4634,9 +4647,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                       SizedBox(
                                         width: 160,
                                         child: TidePillButton(
-                                          label: _sessionRetrying
-                                              ? '重试中…'
-                                              : '重试',
+                                          label:
+                                              _sessionRetrying ? '重试中…' : '重试',
                                           onTap: _sessionRetrying
                                               ? null
                                               : _refreshSession,
@@ -4646,7 +4658,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                   ),
                                 ),
                               )
-                            : (_historyLoading && !_everLoaded) || !_sessionReady
+                            : (_historyLoading && !_everLoaded) ||
+                                    !_sessionReady
                                 ? Center(
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
@@ -4670,8 +4683,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                         style: TextStyle(
                                             color: context.xi.muted))))
                         : ListView.builder(
-                            cacheExtent: 800,
+                            cacheExtent: 400,
                             controller: _scroll,
+                            findChildIndexCallback: (key) {
+                              if (key is! ValueKey<String>) return null;
+                              final v = key.value;
+                              final off = _loadingOlder ? 1 : 0;
+                              for (var i = 0; i < rows.length; i++) {
+                                if (rowKeys[i] == v) return i + off;
+                              }
+                              return null;
+                            },
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 12),
                             itemCount: rows.length +
@@ -4706,15 +4728,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 return extras[idx - rows.length];
                               final r = rows[idx];
                               if (r.msg == null) {
-                                return r.system
-                                    ? _systemLine(r.timeLabel ?? '')
-                                    : _timeLabel(r.timeLabel ?? '');
+                                return KeyedSubtree(
+                                    key: ValueKey(rowKeys[idx]),
+                                    child: r.system
+                                        ? _systemLine(r.timeLabel ?? '')
+                                        : _timeLabel(r.timeLabel ?? ''));
                               }
+                              // 外层稳定 key 供列表复用；附件行内层
+                              // 仍挂 _keyFor，跳到消息定位靠它找位置。
                               return KeyedSubtree(
-                                  key: r.showAtt ? _keyFor(r.msg!.id) : null,
-                                  child: _bubble(r.msg!,
-                                      text: r.text,
-                                      showAttachments: r.showAtt));
+                                  key: ValueKey(rowKeys[idx]),
+                                  child: KeyedSubtree(
+                                      key:
+                                          r.showAtt ? _keyFor(r.msg!.id) : null,
+                                      child: _bubble(r.msg!,
+                                          text: r.text,
+                                          showAttachments: r.showAtt)));
                             },
                           ),
               ),
@@ -5001,8 +5030,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 ? Colors.black
                                 : XiBrand.deepSea3)
                             .withValues(alpha: 0.07),
-                        blurRadius: 12,
-                        offset: const Offset(0, 3),
+                        blurRadius: 7,
+                        offset: const Offset(0, 2),
                       ),
                     ],
                   ),
@@ -5518,12 +5547,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
       if (!_isCurrentSession(gen, characterId)) {
         // 识别期间切了角色：识别文字存回旧角色草稿，不串进新角色输入框
-        _restoreDraftText(gen, sessionId,
+        _restoreDraftText(
+            gen,
+            sessionId,
             draftAtStart.trim().isEmpty
                 ? text.trim()
                 : '$draftAtStart${text.trim()}');
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('识别的文字已存回上个角色的草稿，切回去还在')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('识别的文字已存回上个角色的草稿，切回去还在')));
         return;
       }
       // 转文字先放进输入框，用户改好再发；已有草稿原样保留、接在后面
@@ -5663,19 +5694,30 @@ class _Row {
   final bool showAtt;
   final String? timeLabel;
   final bool system;
-  _Row(this.msg, this.text, this.showAtt)
+
+  /// 同一条回复拆成几段时的段号：拼进 key，段与段不串。
+  final int part;
+  _Row(this.msg, this.text, this.showAtt, [this.part = 0])
       : timeLabel = null,
         system = false;
   _Row.time(this.timeLabel)
       : msg = null,
         text = null,
         showAtt = false,
+        part = 0,
         system = false;
   _Row.system(this.timeLabel)
       : msg = null,
         text = null,
         showAtt = false,
+        part = 0,
         system = true;
+
+  /// 稳定 key：加载更早消息往顶部插入时，已有气泡的 element
+  /// 靠 key 认领复用，不再因为下标整体平移把可见气泡全重建一遍。
+  String get rowKey => msg != null
+      ? 'msg-${msg!.id}-$part'
+      : '${system ? 'sys' : 'time'}-$timeLabel';
 }
 
 class _Msg {

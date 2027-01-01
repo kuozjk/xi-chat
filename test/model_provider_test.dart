@@ -76,7 +76,15 @@ void mergeTests() {
     expect(modelDisplayName('deepseek-flash', providerId: 'deepseek-official'),
         'DeepSeek V4.1 Flash');
     expect(modelDisplayName('claude-opus-5-6'), 'Claude Opus 5.6');
-    expect(modelDisplayName('unknown-x'), 'unknown-x');
+    expect(modelDisplayName('unknown-x'), 'Unknown X');
+    // 引擎默认原始 id 不原样露：归一对上预置真实名 / 通用美化
+    expect(modelDisplayName('DeepSeek-V4.1-Flash', providerId: 'deepseek-official'),
+        'DeepSeek V4.1 Flash');
+    expect(friendlyModelName('DeepSeek-V4.1-Flash'), 'DeepSeek V4.1 Flash');
+    expect(friendlyModelName('some-new_model-v2'), 'Some New Model V2');
+    expect(friendlyModelName('Claude Sonnet 5.6'), 'Claude Sonnet 5.6');
+    expect(providerOf('deepseek').displayNameOf('deepseek-v9-ultra'),
+        'DeepSeek V9 Ultra');
     expect(channelApiLabel('openai-completions'), 'OpenAI 兼容');
     // 内部渠道 id 不露给小白
     expect(providerDisplayName('custom-qr7jjr'), '自定义服务');
@@ -234,5 +242,46 @@ void mergeTests() {
         'auto');
     expect(effortForTargetModel(current: 'high', targetEfforts: const []),
         'auto');
+  });
+
+  test('回读判定：官方未配不遮住同名已配自建，清单没钥匙判没有', () {
+    final c = ModelConfig(
+        providerId: 'deepseek',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-flash',
+        apiKey: 'sk-test');
+    // 截图形态：官方渠道在清单里但没钥匙
+    expect(
+        engineHasLocalKey([
+          {'id': 'deepseek-official', 'name': 'DeepSeek', 'category': 'official', 'baseURL': '', 'keyConfigured': false},
+        ], c),
+        isFalse);
+    expect(engineHasLocalKey(const [], c), isFalse);
+    // 官方已配
+    expect(
+        engineHasLocalKey([
+          {'id': 'deepseek-official', 'name': 'DeepSeek', 'category': 'official', 'baseURL': '', 'keyConfigured': true},
+        ], c),
+        isTrue);
+    // 同步走自建渠道：官方未配 + 同名同地址自建已配，判有
+    expect(
+        engineHasLocalKey([
+          {'id': 'deepseek-official', 'name': 'DeepSeek', 'category': 'official', 'baseURL': '', 'keyConfigured': false},
+          {'id': 'custom-abc123', 'name': 'DeepSeek', 'category': 'custom', 'baseURL': 'https://api.deepseek.com/', 'keyConfigured': true},
+        ], c),
+        isTrue);
+    // 存下的 channelId 对上且已配
+    c.channelId = 'custom-xyz';
+    expect(
+        engineHasLocalKey([
+          {'id': 'custom-xyz', 'name': '改过名', 'category': 'custom', 'baseURL': 'https://other.example.com', 'keyConfigured': true},
+        ], c),
+        isTrue);
+    // 别人家的钥匙不算这家的
+    expect(
+        engineHasLocalKey([
+          {'id': 'custom-other', 'name': 'OpenAI', 'category': 'custom', 'baseURL': 'https://api.openai.com/v1', 'keyConfigured': true},
+        ], ModelConfig(providerId: 'deepseek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', apiKey: 'sk-test')),
+        isFalse);
   });
 }

@@ -46,12 +46,15 @@ class TideCard extends StatelessWidget {
                 color: dark ? XiBrand.glassBorder : XiBrand.glassBorderLight,
                 width: 1)
             : null,
+        // 阴影模糊是列表滚动最贵的绘制之一（每张卡一次大半径
+        // MaskFilter）：blur 16→8、偏移 4→3，深色底上观感几乎不变，
+        // 滚动时每帧要糊的面积约减半。
         boxShadow: [
           BoxShadow(
             color: (dark ? Colors.black : XiBrand.deepSea3)
                 .withValues(alpha: dark ? 0.28 : 0.07),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
+            blurRadius: 8,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
@@ -258,50 +261,51 @@ class TideListTile extends StatelessWidget {
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                 child: LayoutBuilder(
                     builder: (context, constraints) => Row(
-                  children: [
-                    leading,
-                    const SizedBox(width: XiSpace.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(title,
-                              style: TextStyle(
-                                  fontSize: XiType.body,
-                                  fontWeight: FontWeight.w500,
-                                  color: xi.text)),
-                          if (subtitle != null && subtitle!.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Text(subtitle!,
-                                  style: TextStyle(
-                                      fontSize: XiType.caption,
-                                      color: xi.muted)),
+                          children: [
+                            leading,
+                            const SizedBox(width: XiSpace.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(title,
+                                      style: TextStyle(
+                                          fontSize: XiType.body,
+                                          fontWeight: FontWeight.w500,
+                                          color: xi.text)),
+                                  if (subtitle != null && subtitle!.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(subtitle!,
+                                          style: TextStyle(
+                                              fontSize: XiType.caption,
+                                              color: xi.muted)),
+                                    ),
+                                ],
+                              ),
                             ),
-                        ],
-                      ),
-                    ),
-                    if (trailingText != null)
-                      Flexible(
-                          child: Padding(
-                        padding: const EdgeInsets.only(left: 8),
-                        child: Text(trailingText!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: XiType.label, color: xi.muted)),
-                      )),
-                    if (trailing != null)
-                      // 右侧胶囊/值最多占四成，标题副标题不被挤成窄条
-                      ConstrainedBox(
-                          constraints: BoxConstraints(
-                              maxWidth: constraints.maxWidth * 0.4),
-                          child: trailing!),
-                    if (onTap != null && showChevron)
-                      Icon(Icons.chevron_right,
-                          size: XiIconSize.md, color: xi.muted),
-                  ],
-                    )),
+                            if (trailingText != null)
+                              Flexible(
+                                  child: Padding(
+                                padding: const EdgeInsets.only(left: 8),
+                                child: Text(trailingText!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: XiType.label,
+                                        color: xi.muted)),
+                              )),
+                            if (trailing != null)
+                              // 右侧胶囊/值最多占四成，标题副标题不被挤成窄条
+                              ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                      maxWidth: constraints.maxWidth * 0.4),
+                                  child: trailing!),
+                            if (onTap != null && showChevron)
+                              Icon(Icons.chevron_right,
+                                  size: XiIconSize.md, color: xi.muted),
+                          ],
+                        )),
               ),
             )));
   }

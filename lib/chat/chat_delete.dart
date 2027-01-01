@@ -228,7 +228,7 @@ class ChatDelete {
 
   static String _engineFailReason(Object e) {
     if (e is XiApiException) {
-      if (e.statusCode == 404) return '当前引擎还没有删除接口，升级运行环境后会自动补删';
+      if (e.statusCode == 404) return '当前引擎还不支持删除，升级运行环境后会自动补删';
       return e.message;
     }
     return '引擎没回话';
