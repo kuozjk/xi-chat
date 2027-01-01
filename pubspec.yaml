@@ -1,7 +1,7 @@
 name: xi_chat
 description: XiCore — 陪你说说话，也帮你把事办了
 publish_to: 'none'
-version: 0.5.0+208
+version: 1.0.0+209
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

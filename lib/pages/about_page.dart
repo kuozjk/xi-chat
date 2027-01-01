@@ -9,6 +9,7 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/tide_x_badge.dart';
 import '../xi_paths.dart';
+import '../audio/xi_audio.dart';
 import '../widgets/glass.dart';
 
 /// 检查更新结果弹窗：返回 true = 下载并安装。
@@ -296,6 +297,16 @@ class _AboutPageState extends State<AboutPage> {
                             fontSize: XiType.bodySmall,
                             color: xi.muted,
                             height: 1.6),
+                      ),
+                      const SizedBox(height: XiSpace.sm),
+                      GestureDetector(
+                        onTap: () => XiAudio.openUrl(
+                            'https://github.com/kuozjk/xi-chat/blob/main/docs/privacy.md'),
+                        child: Text('查看完整隐私说明（2027-01-01 生效 · 适用 1.0.0）',
+                            style: TextStyle(
+                                fontSize: XiType.bodySmall,
+                                color: xi.accent,
+                                decoration: TextDecoration.underline)),
                       ),
                     ],
                   ),
