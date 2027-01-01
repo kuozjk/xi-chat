@@ -20,6 +20,23 @@ void main() {
     if (await dir.exists()) await dir.delete(recursive: true);
   });
 
+  test('const sessionIds 传入后可原地增删，不崩不可变列表', () {
+    final p = CharacterProfile(
+      id: 'char_const',
+      templateId: 'gentle',
+      name: '甲',
+      callUser: '你',
+      selfCall: '我',
+      personaText: 'x',
+      sessionIds: const ['sess-1'],
+      activeSessionId: 'sess-1',
+    );
+    store.resetForTest([p], 'char_const');
+    p.sessionIds.add('sess-2');
+    p.sessionIds.removeWhere((id) => id == 'sess-1');
+    expect(p.sessionIds, ['sess-2']);
+  });
+
   test('迁移旧 character.json 不丢数据且不删旧文件', () async {
     final legacy = CharacterProfile(
       id: 'char_old',

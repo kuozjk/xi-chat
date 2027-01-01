@@ -217,7 +217,7 @@ class CharacterProfile {
     this.activeSessionId = '',
     this.version = 1,
     this.updatedAt = 0,
-  }) : sessionIds = sessionIds ?? <String>[];
+  }) : sessionIds = List.of(sessionIds ?? const <String>[]);
 
   /// 从模板复制成用户自己的角色（改模板不影响已创建角色）。
   factory CharacterProfile.fromTemplate(CharacterTemplate t,
