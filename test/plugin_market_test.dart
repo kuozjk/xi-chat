@@ -264,19 +264,33 @@ void main() {
       await tester.tap(find.text('安装').at(1)); // 记账本（翻译官在前）
       await Future.delayed(const Duration(milliseconds: 500));
     });
+    for (var i = 0; i < 40 && find.text('安装「记账本」？先看清风险').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(find.text('安装「记账本」？先看清风险'), findsOneWidget);
+    expect(find.textContaining('能读到你的全部数据'), findsOneWidget);
+    // 没勾知情项时确认安装点不动
+    await tester.tap(find.text('确认安装'));
+    for (var i = 0; i < 40 && find.text('安装「记账本」？先看清风险').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(find.text('安装「记账本」？先看清风险'), findsOneWidget);
+    await tester.tap(find.byType(Checkbox));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('安装「记账本」？'), findsOneWidget);
     await tester.runAsync(() async {
-      await tester.tap(find.text('安装').last);
+      await tester.tap(find.text('确认安装'));
       await Future.delayed(const Duration(milliseconds: 900));
     });
-    await tester.pump(const Duration(milliseconds: 300));
+    for (var i = 0; i < 40 && !installBody.contains('记账本'); i++) {
+      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 250)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(installBody, contains('记账本'));
-    await tester.runAsync(() async {
-      await Future.delayed(const Duration(milliseconds: 1200));
-    });
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.drag(find.byType(ListView).first, const Offset(0, 1200));
+    for (var i = 0; i < 40 && find.text('可安装 1 · 已安装 2').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 250)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.drag(find.byType(ListView).first, const Offset(0, 1200), warnIfMissed: false);
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('可安装 1 · 已安装 2'), findsOneWidget);
     await tester.pump(const Duration(seconds: 31));

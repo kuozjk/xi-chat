@@ -285,8 +285,11 @@ void main() {
         saver: (name, mime, bytes) async => true,
       ),
     ));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('这个文件没法直接看，点下面下载到手机就能打开。'), findsOneWidget);
+    for (var i = 0; i < 40 && find.text('用其他应用打开').evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(find.text('这个文件没法在应用里直接看，点下面用其他应用打开，或下载到手机。'), findsOneWidget);
+    expect(find.text('用其他应用打开'), findsOneWidget);
     expect(find.textContaining('application/zip'), findsNothing);
     expect(find.text('下载到手机'), findsOneWidget);
     await shot(tester, 'file-download-only');

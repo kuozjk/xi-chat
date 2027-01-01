@@ -85,7 +85,7 @@ void main() {
             body: Center(
               child: FilledButton(
                 onPressed: () => showUpdateDialog(context,
-                    tag: 'v0.6.0', url: 'https://example.com/x.apk'),
+                    tag: 'v1.1.0', url: 'https://example.com/x.apk'),
                 child: const Text('打开'),
               ),
             ),
@@ -95,7 +95,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text(kAppVersion), findsOneWidget);
-    expect(find.text('v0.6.0'), findsOneWidget);
+    expect(find.text('v1.1.0'), findsOneWidget);
     expect(find.text('下载并安装'), findsOneWidget);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/about-update.png');
   });
