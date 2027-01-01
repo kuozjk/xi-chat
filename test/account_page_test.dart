@@ -198,7 +198,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('没登录'), findsOneWidget);
-    expect(find.text('本机还没填钥匙'), findsOneWidget);
+    expect(find.text('钥匙还没确认到'), findsOneWidget); // 三态未知，不假报没填
   });
 
   testWidgets('stale 每代自动重试一次，手动重试真重试', (tester) async {

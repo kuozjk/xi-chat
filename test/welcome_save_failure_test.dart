@@ -64,8 +64,9 @@ void main() {
 
     // 修好写盘后点重试，真存上才算选好。
     Directory('${dir.path}/xi_prefs.json.tmp').deleteSync();
+    await tester.pump(const Duration(milliseconds: 600)); // 等提示条滑到位再点
     await tester.runAsync(() async {
-      await tester.tap(find.text('重试'));
+      await tester.tap(find.byType(SnackBarAction));
       await Future.delayed(const Duration(milliseconds: 500));
     });
     await tester.pump(const Duration(milliseconds: 300));

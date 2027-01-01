@@ -53,7 +53,7 @@ void main() {
     expect(retry.claim(), isFalse, reason: '同一代不无限重试');
     EngineStatus.I.reportConnected();
     expect(retry.claim(), isFalse, reason: '重复 reportConnected 不算新代');
-    EngineStatus.I.reportOffline('断了');
+    EngineStatus.I.reportOffline('断了', force: true); // 防抖下真断开 force 定性
     EngineStatus.I.reportConnected();
     expect(retry.claim(), isTrue, reason: '真重连是新代，可再自动重试一次');
   });

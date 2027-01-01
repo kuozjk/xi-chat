@@ -57,10 +57,12 @@ void main() {
     await tester.ensureVisible(find.text('改人设'));
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('改人设'));
-    await tester.pumpAndSettle();
+    for (var i = 0; i < 30; i++) { await tester.pump(const Duration(milliseconds: 100)); } // 路由+列表懒构建
     expect(find.text('分段写，改哪段点哪段'), findsNothing);
     expect(find.textContaining('的人设'), findsOneWidget);
-    expect(find.text('她是谁'), findsOneWidget); expect(find.text('怎么说话'), findsOneWidget);
+    expect(find.text('她是谁', skipOffstage: false), findsOneWidget);
+    tester.state<ScrollableState>(find.byType(Scrollable).last).position.jumpTo(400); await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('怎么说话', skipOffstage: false), findsOneWidget); // 列表懒构建，滚到才建
     expect(find.text('算了'), findsOneWidget);
     expect(find.text('保存人设'), findsOneWidget);
     expect(find.textContaining('{name}'), findsNothing);

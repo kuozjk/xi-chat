@@ -58,7 +58,8 @@ void main() {
     expect(find.text('简单模式没存上，还是原来的'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
 
-    await tester.tap(find.text('重试'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.byType(SnackBarAction));
     await tester.pump();
     expect(attempts, 2);
     // 成功后提示消失，不再假报失败。

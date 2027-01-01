@@ -60,7 +60,7 @@ void main() {
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/chat.png');
     // 右上菜单：日常只留权限/导出/刷新，高级项收进「高级功能」
     await tester.tap(find.byTooltip('更多'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 600)); // 轮询定时器在，pumpAndSettle 必超时
     for (final t in ['权限', '导出聊天记录', '刷新', '高级功能…']) {
       expect(find.text(t), findsOneWidget);
     }
@@ -70,9 +70,9 @@ void main() {
     expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/chat-menu.png');
     // 高级功能弹层：三项带说明都在
+    await tester.pump(const Duration(milliseconds: 600)); // 等菜单动画到位
     await tester.tap(find.text('高级功能…'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
+    for (var i = 0; i < 10; i++) { await tester.pump(const Duration(milliseconds: 100)); }
     for (final t in ['高级功能', '先出方案', '自动目标', '上下文与压缩']) {
       expect(find.text(t), findsOneWidget);
     }

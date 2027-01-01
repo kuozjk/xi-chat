@@ -29,7 +29,7 @@ void main() {
     expect(find.text('思考等级'), findsOneWidget);
     expect(find.text('选一家配置'), findsOneWidget);
     expect(find.text('DeepSeek'), findsWidgets);
-    expect(find.text('未配置'), findsWidgets);
+    expect(find.text('没确认到'), findsWidgets); // 三态：引擎没确认到不假报未配置
     // 点进通义千问单独设置页：只配钥匙，不设思考等级
     await tester.scrollUntilVisible(find.text('通义千问'), 300,
         scrollable: find.byType(Scrollable).first);

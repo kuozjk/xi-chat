@@ -26,6 +26,7 @@ void main() {
     expect(ticks, 4, reason: '回前台立刻补一拍，不等下一个周期');
     await tester.pump(const Duration(seconds: 2));
     expect(ticks, 6);
+    poller.dispose();
   });
 
   testWidgets('不可见暂停，重新可见立刻补一拍', (tester) async {
@@ -46,6 +47,7 @@ void main() {
     expect(ticks, 3, reason: '重新可见立刻补一拍');
     await tester.pump(const Duration(seconds: 1));
     expect(ticks, 4);
+    poller.dispose();
   });
 
   testWidgets('后台降频：backgroundInterval 内只跑慢周期', (tester) async {
@@ -67,6 +69,7 @@ void main() {
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     expect(ticks, 5, reason: '回前台立刻补一拍');
+    poller.dispose();
   });
 
   testWidgets('dispose 后不再跑', (tester) async {
