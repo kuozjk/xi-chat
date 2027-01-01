@@ -135,7 +135,7 @@ class AppPrefs extends ChangeNotifier {
 
   void _applyJson(Map<String, dynamic> j) {
     final s = (j['textScale'] as num?)?.toDouble() ?? 1.0;
-    _textScale = s.clamp(1.0, 1.4) // 档位只有标准/大/特大，旧小档位归一到标准;
+    _textScale = s.clamp(1.0, 1.4); // 档位只有标准/大/特大，旧小档位归一到标准
     _systemTts = j['systemTts'] != false;
     final tmode = (j['ttsMode'] ?? '').toString();
     _ttsMode = ['system', 'breeze', 'deepseek', 'openai'].contains(tmode)
@@ -259,7 +259,7 @@ class AppPrefs extends ChangeNotifier {
   }
 
   Future<bool> setTextScale(double v) async {
-    _textScale = v.clamp(1.0, 1.4) // 档位只有标准/大/特大，旧小档位归一到标准;
+    _textScale = v.clamp(1.0, 1.4); // 档位只有标准/大/特大，旧小档位归一到标准
     notifyListeners();
     final ok = await _save();
     return ok;
