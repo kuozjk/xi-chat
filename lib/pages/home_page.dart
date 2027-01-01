@@ -436,6 +436,12 @@ class _ChatsTabState extends State<_ChatsTab> {
   bool get _loggedIn => EngineStatus.I.isConnected;
   bool _stale = true; // 显示的是本机缓存会话，还没拉到引擎最新
   bool _fetching = false;
+  bool _loadPending = false; // 加载中切角色/刷新：排队补拉，不吞掉
+  Future<void>? _loadFuture;
+  int _loadGen = 0; // 加载代次：旧角色/旧请求结果不许写进新角色
+  String _loadedCharacterId = '';
+  String _loadedKey = '';
+  final _staleRetry = StaleRetry();
   bool _searching = false;
   String _query = '';
   final _searchCtl = TextEditingController();
@@ -449,9 +455,21 @@ class _ChatsTabState extends State<_ChatsTab> {
     });
   }
 
+  bool _isCurrent(int gen, String cid) =>
+      mounted && gen == _loadGen && cid == CharacterStore.I.profile.id;
+
+  /// 当前角色 + 它的会话归属/最近会话：任一变了列表都得重拉；
+  /// 改名等不变的通知不重拉，免得加载途中认领旧会话自触发死循环。
+  String get _characterKey {
+    final p = CharacterStore.I.profile;
+    return '${p.id}|${p.sessionIds.join(',')}|${p.activeSessionId}';
+  }
+
   @override
   void initState() {
     super.initState();
+    _loadedCharacterId = CharacterStore.I.profile.id;
+    _loadedKey = _characterKey;
     CharacterStore.I.addListener(_onCharacterChanged);
     EngineStatus.I.addListener(_onEngineStatus);
     SessionCache.deletedIds.addListener(_onDeletedChanged);
@@ -459,7 +477,27 @@ class _ChatsTabState extends State<_ChatsTab> {
   }
 
   void _onCharacterChanged() {
-    if (mounted) _load();
+    if (!mounted) return;
+    if (_characterKey == _loadedKey) {
+      setState(() {}); // 改名等不换角色不换归属：只刷界面，不清列表不重拉
+      return;
+    }
+    final switched = CharacterStore.I.profile.id != _loadedCharacterId;
+    _loadedCharacterId = CharacterStore.I.profile.id;
+    _loadedKey = _characterKey;
+    if (switched) {
+      // 作废在途加载；先清上一角色的会话和绑定，不串到新角色头上。
+      _loadGen++;
+      _retry?.cancel();
+      setState(() {
+        _items = const [];
+        _bound = '';
+        _loading = true;
+        _stale = true;
+      });
+    }
+    // 在途时 _load 只排队，旧请求一结束立刻补拉，不等手动刷新。
+    _load();
   }
 
   /// 聊天被删（本页/聊天内/补删都算）：列表立刻拿掉，绑定指向已删的
@@ -486,6 +524,7 @@ class _ChatsTabState extends State<_ChatsTab> {
 
   @override
   void dispose() {
+    _loadGen++;
     CharacterStore.I.removeListener(_onCharacterChanged);
     EngineStatus.I.removeListener(_onEngineStatus);
     SessionCache.deletedIds.removeListener(_onDeletedChanged);
@@ -502,20 +541,50 @@ class _ChatsTabState extends State<_ChatsTab> {
     });
   }
 
-  Future<void> _load() async {
-    if (_fetching) return;
+  Future<void> _load() {
+    if (_fetching) {
+      // 以前直接 return：加载中切角色被吞，旧结果写完/失败后新角色
+      // 没人拉、列表串人或一直转。现在排队，await 的人等补拉完。
+      _loadPending = true;
+      return _loadFuture ?? Future<void>.value();
+    }
     _fetching = true;
+    final future = _loadLoop();
+    _loadFuture = future;
+    return future;
+  }
+
+  Future<void> _loadLoop() async {
     try {
-      await _loadInner();
+      var lastCid = '';
+      do {
+        _loadPending = false;
+        lastCid = CharacterStore.I.profile.id;
+        _loadedCharacterId = lastCid;
+        _loadedKey = _characterKey;
+        await _loadInner(++_loadGen, lastCid);
+        // 引擎在加载途中连上、这次又失败标了 stale：边沿通知已被
+        // _fetching 挡掉，每连接代次有界自动重试一次，不等手动点。
+        if (!_loadPending &&
+            mounted &&
+            lastCid == CharacterStore.I.profile.id &&
+            _stale &&
+            _staleRetry.claim()) {
+          _loadPending = true;
+        }
+      } while (
+          mounted && (_loadPending || lastCid != CharacterStore.I.profile.id));
     } finally {
       _fetching = false;
+      _loadPending = false;
+      _loadFuture = null;
     }
   }
 
-  Future<void> _loadInner() async {
-    // 离线先显示本机缓存会话，不转圈不清空
-    final cached = await SessionCache.load(CharacterStore.I.profile.id);
-    if (mounted && cached.isNotEmpty && _items.isEmpty) {
+  Future<void> _loadInner(int gen, String cid) async {
+    // 离线先显示本机缓存会话（按角色隔离），不转圈不清空
+    final cached = await SessionCache.load(cid);
+    if (_isCurrent(gen, cid) && cached.isNotEmpty && _items.isEmpty) {
       setState(() {
         _items = cached;
         _loading = false;
@@ -524,28 +593,28 @@ class _ChatsTabState extends State<_ChatsTab> {
     try {
       await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
     } catch (_) {}
-    if (!mounted) return;
+    if (!_isCurrent(gen, cid)) return;
     try {
       // 离线删掉的聊天连上先补删引擎那份，再拉列表，不复活。
       await ChatDelete.flushPending();
-      if (!mounted) return;
-      final j =
-          await XiApi.I.sessionsRaw(characterId: CharacterStore.I.profile.id);
-      if (!mounted) return;
+      if (!_isCurrent(gen, cid)) return;
+      final j = await XiApi.I.sessionsRaw(characterId: cid);
+      if (!_isCurrent(gen, cid)) return;
       final items = (j['items'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .where((e) => !SessionCache.isDeleted(e['sessionId'].toString()))
           .toList();
-      // 会话隔离：旧会话首次归给当前角色，之后只显示当前角色的会话
+      // 会话隔离：旧会话首次归给当前角色，之后只显示当前角色的会话。
+      // 认领前已验代次：旧角色的会话不许认领到新角色头上。
       await CharacterStore.I.claimLegacySessions(
           items.map((e) => e['sessionId'].toString()).toList());
+      if (!_isCurrent(gen, cid)) return;
       final mine = items
           .where((e) => CharacterStore.I.ownsSession(e['sessionId'].toString()))
           .toList();
-      if (!mounted) return;
-      await SessionCache.save(CharacterStore.I.profile.id, mine);
-      if (!mounted) return;
+      await SessionCache.save(cid, mine);
+      if (!_isCurrent(gen, cid)) return;
       final bound = (j['bound'] ?? '').toString();
       setState(() {
         _stale = false;
@@ -556,7 +625,8 @@ class _ChatsTabState extends State<_ChatsTab> {
             : bound;
       });
     } catch (_) {
-      if (mounted) {
+      // 旧角色的失败不许清新角色的 loading/stale，补拉会定性。
+      if (_isCurrent(gen, cid)) {
         setState(() {
           _loading = false;
           _stale = true; // 下面是本机缓存会话，不冒充引擎最新
@@ -812,8 +882,7 @@ class _ChatsTabState extends State<_ChatsTab> {
                     ),
                     if (PinnedChats.isPinned(sid)) ...[
                       const SizedBox(width: 4),
-                      Icon(Icons.push_pin_rounded,
-                          size: 13, color: xi.primary),
+                      Icon(Icons.push_pin_rounded, size: 13, color: xi.primary),
                     ],
                     const SizedBox(width: 8),
                     Text(_time(item['updatedAt']),
@@ -1171,13 +1240,35 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   bool get _connected => EngineStatus.I.isConnected;
   bool _stale = true;
   bool _fetching = false;
+  bool _loadPending = false; // 加载中切角色/刷新：排队补拉，不吞掉
+  Future<void>? _loadFuture;
+  int _loadGen = 0; // 加载代次：旧角色/旧请求结果不许写进新角色
+  int _watchGen = 0; // watch 代次：切角色/已写完就作废旧链
+  bool _watching = false;
+  String _watchCharacterId = '';
+  int _watchLoadGen = -1; // 起链时的加载代次：之后有新加载就换新链
+  String _loadedKey = '';
+  final _staleRetry = StaleRetry();
   String _err = '';
   String _momentError = '';
   List<Map<String, dynamic>> _items = const [];
 
+  /// 当前角色 + 旧动态归属标记：任一变了，上一份动态都不能再冒充当前。
+  String get _characterKey =>
+      '${CharacterStore.I.profile.id}|${CharacterStore.I.isFirstCharacter}';
+
+  bool _isCurrent(int gen, String cid) =>
+      mounted && gen == _loadGen && cid == CharacterStore.I.profile.id;
+
+  /// 删/改等操作回包时还在不在原角色：不在就不动界面、
+  /// 更不许拿新角色的 _items 存进旧角色缓存。
+  bool _onCharacter(String cid) =>
+      mounted && cid == CharacterStore.I.profile.id;
+
   @override
   void initState() {
     super.initState();
+    _loadedKey = _characterKey;
     CharacterStore.I.addListener(_onCharacterChanged);
     EngineStatus.I.addListener(_onEngineStatus);
     _load();
@@ -1185,12 +1276,25 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   void _onCharacterChanged() {
     if (!mounted) return;
+    if (_characterKey == _loadedKey) {
+      setState(() {}); // 改名等不换角色：只刷标题，不清动态不重拉
+      return;
+    }
+    _loadedKey = _characterKey;
+    // 作废在途加载和 watch 链；新角色的忙碌态还没拉到，先不冒充旧角色在写。
+    _loadGen++;
+    _watchGen++;
+    _watching = false;
+    _watchCharacterId = '';
     setState(() {
       _items = const [];
       _loading = true;
+      _busy = false;
       _stale = true;
       _err = '';
+      _momentError = '';
     });
+    // 在途时 _load 只排队，旧请求一结束立刻补拉新角色，不等手动刷新。
     _load();
   }
 
@@ -1202,39 +1306,68 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   @override
   void dispose() {
+    _loadGen++;
+    _watchGen++;
     CharacterStore.I.removeListener(_onCharacterChanged);
     EngineStatus.I.removeListener(_onEngineStatus);
     super.dispose();
   }
 
-  Future<Map<String, dynamic>> _fetchMoments() => XiApi.I.moments(
-      characterId: CharacterStore.I.profile.id,
-      includeLegacy: CharacterStore.I.isFirstCharacter);
+  Future<Map<String, dynamic>> _fetchMoments(String cid, bool includeLegacy) =>
+      XiApi.I.moments(characterId: cid, includeLegacy: includeLegacy);
 
-  List<Map<String, dynamic>> _filterMoments(List<Map<String, dynamic>> items) {
-    final cid = CharacterStore.I.profile.id;
+  List<Map<String, dynamic>> _filterMoments(
+      List<Map<String, dynamic>> items, String cid, bool includeLegacy) {
     return items.where((m) {
       final owner = (m['characterId'] ?? '').toString();
-      return owner == cid ||
-          (owner.isEmpty && CharacterStore.I.isFirstCharacter);
+      return owner == cid || (owner.isEmpty && includeLegacy);
     }).toList();
   }
 
-  Future<void> _load() async {
-    if (_fetching) return;
+  Future<void> _load() {
+    if (_fetching) {
+      // 以前直接 return：加载中切角色被吞，旧结果因 cid 不符 return 后
+      // 新角色没人拉、_loading 一直转。现在排队，await 的人等补拉完。
+      _loadPending = true;
+      return _loadFuture ?? Future<void>.value();
+    }
     _fetching = true;
+    final future = _loadLoop();
+    _loadFuture = future;
+    return future;
+  }
+
+  Future<void> _loadLoop() async {
     try {
-      await _loadInner();
+      var lastCid = '';
+      do {
+        _loadPending = false;
+        lastCid = CharacterStore.I.profile.id;
+        await _loadInner(
+            ++_loadGen, lastCid, CharacterStore.I.isFirstCharacter);
+        // 引擎在加载途中连上、这次又失败标了 stale：边沿通知已被
+        // _fetching 挡掉，每连接代次有界自动重试一次，不等手动点。
+        if (!_loadPending &&
+            mounted &&
+            lastCid == CharacterStore.I.profile.id &&
+            _stale &&
+            _staleRetry.claim()) {
+          _loadPending = true;
+        }
+      } while (
+          mounted && (_loadPending || lastCid != CharacterStore.I.profile.id));
     } finally {
       _fetching = false;
+      _loadPending = false;
+      _loadFuture = null;
     }
   }
 
-  Future<void> _loadInner() async {
-    final cid = CharacterStore.I.profile.id;
+  Future<void> _loadInner(int gen, String cid, bool includeLegacy) async {
     // 离线先显示本机缓存动态（按角色隔离），不转圈不清空
-    final cached = _filterMoments(await MomentsCache.load(cid));
-    if (mounted && cid == CharacterStore.I.profile.id && cached.isNotEmpty) {
+    final cached =
+        _filterMoments(await MomentsCache.load(cid), cid, includeLegacy);
+    if (_isCurrent(gen, cid) && cached.isNotEmpty) {
       setState(() {
         _items = cached;
         _loading = false;
@@ -1243,22 +1376,27 @@ class _DiscoverTabState extends State<_DiscoverTab> {
     try {
       await XiAutoLogin.ensure();
     } catch (_) {}
-    if (!mounted || cid != CharacterStore.I.profile.id) return;
+    if (!_isCurrent(gen, cid)) return;
     try {
       if (_connected) {
         await _flushPendingDeletes(cid);
         await _flushPendingOps(cid);
       }
-      final j = await _fetchMoments();
-      if (!mounted || cid != CharacterStore.I.profile.id) return;
+      if (!_isCurrent(gen, cid)) return;
+      final j = await _fetchMoments(cid, includeLegacy);
+      if (!_isCurrent(gen, cid)) return;
       final items = await _withoutPending(
           cid,
-          _filterMoments((j['items'] as List? ?? const [])
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList()));
+          _filterMoments(
+              (j['items'] as List? ?? const [])
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList(),
+              cid,
+              includeLegacy));
+      if (!_isCurrent(gen, cid)) return;
       await MomentsCache.save(cid, items);
-      if (!mounted) return;
+      if (!_isCurrent(gen, cid)) return;
       setState(() {
         _items = items;
         _busy = j['busy'] == true;
@@ -1267,50 +1405,96 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         _stale = false;
         _err = '';
       });
-      if (_busy) _watch();
+      if (_busy) {
+        _watch();
+      } else {
+        _stopWatch(); // 已写完：睡着的旧 watch 不许再回来覆盖
+      }
     } catch (e) {
-      if (mounted)
+      // 旧角色的失败不许清新角色的 loading/stale/错误，补拉会定性。
+      if (_isCurrent(gen, cid)) {
         setState(() {
           _loading = false;
           _stale = true; // 下面是本机缓存动态
           _err = _humanErr(e);
         });
+      }
     }
   }
 
+  void _stopWatch() {
+    _watchGen++;
+    _watching = false;
+    _watchCharacterId = '';
+  }
+
+  /// 盯着「正在写」直到写完：同一角色只留一条链，重复调用不叠链；
+  /// 切角色后旧链醒来/回包都因代次不符直接退出，不拉新角色不写界面。
   void _watch() {
-    Future<void>.delayed(const Duration(seconds: 3), () async {
-      if (!mounted) return;
-      try {
-        final j = await _fetchMoments();
-        if (!mounted) return;
+    final cid = CharacterStore.I.profile.id;
+    // 同角色同加载代次才算同一条链；手动刷新等新加载之后再调 _watch，
+    // 说明旧链盯的是刷新前的状态，换新链、旧链回包作废，不叠链也不串写。
+    if (_watching && _watchCharacterId == cid && _watchLoadGen == _loadGen) {
+      return;
+    }
+    final gen = ++_watchGen;
+    _watchLoadGen = _loadGen;
+    final includeLegacy = CharacterStore.I.isFirstCharacter;
+    _watching = true;
+    _watchCharacterId = cid;
+    _watchLoop(gen, cid, includeLegacy);
+  }
+
+  bool _watchCurrent(int gen, String cid) =>
+      mounted && gen == _watchGen && cid == CharacterStore.I.profile.id;
+
+  Future<void> _watchLoop(int gen, String cid, bool includeLegacy) async {
+    try {
+      while (_watchCurrent(gen, cid)) {
+        await Future<void>.delayed(const Duration(seconds: 3));
+        if (!_watchCurrent(gen, cid)) return;
+        final j = await _fetchMoments(cid, includeLegacy);
+        if (!_watchCurrent(gen, cid)) return;
         final items = await _withoutPending(
-            CharacterStore.I.profile.id,
-            _filterMoments((j['items'] as List? ?? const [])
-                .whereType<Map>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .toList()));
-        await MomentsCache.save(CharacterStore.I.profile.id, items);
-        if (!mounted) return;
+            cid,
+            _filterMoments(
+                (j['items'] as List? ?? const [])
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList(),
+                cid,
+                includeLegacy));
+        if (!_watchCurrent(gen, cid)) return;
+        await MomentsCache.save(cid, items);
+        if (!_watchCurrent(gen, cid)) return;
         setState(() {
           _items = items;
           _busy = j['busy'] == true;
           _momentError = _busy ? '' : (j['lastError'] ?? '').toString();
+          _loading = false;
           _stale = false;
           _err = '';
         });
-        if (_busy) _watch();
-      } catch (e) {
-        // 刷新失败如实反馈并解开忙碌态，不假装还在写、也不静默卡死
-        if (mounted) {
-          setState(() {
-            _busy = false;
-            _stale = true;
-            _err = '刷新动态失败：${_humanErr(e)}';
-          });
-        }
+        if (!_busy) return;
       }
-    });
+    } catch (e) {
+      // 刷新失败如实反馈并解开忙碌态，不假装还在写、也不静默卡死；
+      // 旧链的失败不许动新角色的状态。
+      if (_watchCurrent(gen, cid)) {
+        setState(() {
+          _busy = false;
+          _loading = false;
+          _stale = true;
+          _err = '刷新动态失败：${_humanErr(e)}';
+        });
+      }
+    } finally {
+      // 只有本代链能清 watching，新链的标记不许被旧链摘掉。
+      if (gen == _watchGen) {
+        _watching = false;
+        _watchCharacterId = '';
+      }
+    }
   }
 
   bool get _offline => EngineStatus.I.isOffline && !_loading;
@@ -1420,7 +1604,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       _snack('没删成，再试一次');
       return;
     }
-    if (mounted) {
+    if (_onCharacter(cid)) {
       setState(() => _items =
           _items.where((e) => (e['id'] ?? '').toString() != id).toList());
     }
@@ -1486,21 +1670,21 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         _snack('没改成，再试一次');
         return;
       }
-      if (mounted) {
+      if (_onCharacter(cid)) {
         setState(() {
           _items = [
             for (final e in _items)
               if ((e['id'] ?? '').toString() == mid) {...e, 'text': res} else e,
           ];
         });
+        await MomentsCache.save(cid, _items);
       }
-      await MomentsCache.save(cid, _items);
       _snack('已在本机改好，连上引擎后会自动同步，不会变回去');
       return;
     }
     try {
       final j = await XiApi.I.momentEdit(mid, res, characterId: cid);
-      if (!mounted) return;
+      if (!_onCharacter(cid)) return;
       setState(() {
         _items = [
           for (final e in _items)
@@ -1551,9 +1735,13 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         _snack('没删成，再试一次');
         return;
       }
-      final applied = await MomentsCache.applyPendingOps(cid, _items);
-      if (mounted) setState(() => _items = applied);
-      await MomentsCache.save(cid, _items);
+      if (_onCharacter(cid)) {
+        final applied = await MomentsCache.applyPendingOps(cid, _items);
+        if (_onCharacter(cid)) {
+          setState(() => _items = applied);
+          await MomentsCache.save(cid, _items);
+        }
+      }
       _snack('已在本机删掉，连上引擎后会自动同步，不会再冒出来');
       return;
     }
@@ -1565,7 +1753,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
         commentTime: (c['time'] as num?)?.toInt(),
         commentText: (c['text'] ?? '').toString(),
       );
-      if (!mounted) return;
+      if (!_onCharacter(cid)) return;
       setState(() {
         _items = [
           for (final e in _items)
@@ -1588,15 +1776,18 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       return;
     }
     setState(() => _momentError = '');
+    final cid = CharacterStore.I.profile.id;
     try {
       await XiApi.I.momentNew(
-          characterId: CharacterStore.I.profile.id,
+          characterId: cid,
           characterName: CharacterStore.I.profile.name,
           voiceMode: AppPrefs.I.replyVoice && AppPrefs.I.ttsMode != 'system'
               ? AppPrefs.I.ttsMode
               : '',
           voice: customVoiceName(CharacterStore.I.profile.voiceId));
-      if (mounted) {
+      // 请求途中切了角色：旧角色在写不许标到新角色头上，
+      // 切回旧角色时 _load 会如实拉到 busy 再起 watch。
+      if (mounted && cid == CharacterStore.I.profile.id) {
         setState(() => _busy = true);
         _watch();
       }
@@ -2157,6 +2348,10 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
   // 不再拿任意一个接口成功冒充「已连接」。
   bool get _online => EngineStatus.I.isConnected;
   bool _refreshing = false;
+  bool _refreshPending = false; // 刷新中切角色/再刷新：排队补拉，不吞掉
+  Future<void>? _refreshFuture;
+  int _refreshGen = 0; // 刷新代次：旧角色结果不许写进新角色
+  final _staleRetry = StaleRetry();
   DateTime? _updatedAt;
   Timer? _timer;
   String _loadedCharacterId = '';
@@ -2187,6 +2382,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _refreshGen++;
     _timer?.cancel();
     CharacterStore.I.removeListener(_onCharacter);
     EngineStatus.I.removeListener(_onEngineStatus);
@@ -2201,23 +2397,64 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
 
   void _onCharacter() {
     if (CharacterStore.I.profile.id != _loadedCharacterId) {
-      // 切角色先清上一角色的统计，不串数
+      // 作废在途刷新；切角色先清上一角色的统计和更新时间，不串数
+      _refreshGen++;
       if (mounted) {
         setState(() {
           _mood = null;
           _memCount = null;
           _memRemoteKnown = false;
           _daysCount = null;
+          _updatedAt = null;
         });
       }
+      // 在途时 _refresh 只排队，旧刷新一结束立刻补拉新角色，
+      // 不再靠 30 秒轮询才回过神。
       _refresh();
     }
   }
 
-  Future<void> _refresh() async {
-    if (_refreshing) return;
+  bool _isCurrent(int gen, String cid) =>
+      mounted && gen == _refreshGen && cid == CharacterStore.I.profile.id;
+
+  Future<void> _refresh() {
+    if (_refreshing) {
+      _refreshPending = true;
+      return _refreshFuture ?? Future<void>.value();
+    }
     _refreshing = true;
-    final cid = CharacterStore.I.profile.id;
+    final future = _refreshLoop();
+    _refreshFuture = future;
+    return future;
+  }
+
+  Future<void> _refreshLoop() async {
+    try {
+      var lastCid = '';
+      do {
+        _refreshPending = false;
+        lastCid = CharacterStore.I.profile.id;
+        await _refreshInner(
+            ++_refreshGen, lastCid, CharacterStore.I.isMainCharacter);
+        // 引擎在刷新途中连上、远端又没拉到：边沿通知已被 _refreshing
+        // 挡掉，每连接代次有界自动重试一次，不等 30 秒轮询。
+        if (!_refreshPending &&
+            mounted &&
+            lastCid == CharacterStore.I.profile.id &&
+            !_memRemoteKnown &&
+            _staleRetry.claim()) {
+          _refreshPending = true;
+        }
+      } while (mounted &&
+          (_refreshPending || lastCid != CharacterStore.I.profile.id));
+    } finally {
+      _refreshing = false;
+      _refreshPending = false;
+      _refreshFuture = null;
+    }
+  }
+
+  Future<void> _refreshInner(int gen, String cid, bool isMain) async {
     _loadedCharacterId = cid;
     try {
       await LocalMemoryStore.load();
@@ -2238,7 +2475,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
       if (localTs.isNotEmpty) {
         days = _togetherDays(localTs.reduce((a, b) => a < b ? a : b));
       }
-      if (mounted && cid == CharacterStore.I.profile.id) {
+      if (_isCurrent(gen, cid)) {
         setState(() {
           _memCount = count;
           _memRemoteKnown = false;
@@ -2246,6 +2483,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
         });
       }
       await XiAutoLogin.ensure();
+      if (!_isCurrent(gen, cid)) return;
       final results = await Future.wait([
         XiApi.I
             .mood()
@@ -2260,7 +2498,7 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
             .then<Map<String, dynamic>?>((v) => v)
             .catchError((_) => null),
       ]);
-      if (!mounted || cid != CharacterStore.I.profile.id) return;
+      if (!_isCurrent(gen, cid)) return;
       final moodJ = results[0], memJ = results[2];
       Map<String, String>? mood;
       if (moodJ != null) {
@@ -2276,8 +2514,9 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
             .where((e) {
           final owner = (e['characterId'] ?? '').toString();
           // 与记忆页/我们的日子同一口径：无归属旧记忆归主角色。
-          return owner == cid ||
-              (owner.isEmpty && CharacterStore.I.isMainCharacter);
+          // isMain 是刷新开始时捕获的，不现取——切角色后现取会把
+          // 旧记忆错归/错存到旧角色缓存。
+          return owner == cid || (owner.isEmpty && isMain);
         }).toList();
         final texts = local
             .map((e) => e.text.trim().replaceAll(RegExp(r'\s+'), ' '))
@@ -2309,13 +2548,12 @@ class _MeTabState extends State<_MeTab> with WidgetsBindingObserver {
         if (memJ != null) _updatedAt = DateTime.now();
       });
     } catch (_) {
-      if (mounted) {
+      // 旧角色的失败不许清新角色的心情，排队补拉会定性。
+      if (_isCurrent(gen, cid)) {
         setState(() {
           _mood = null;
         });
       }
-    } finally {
-      _refreshing = false;
     }
   }
 

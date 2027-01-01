@@ -114,11 +114,21 @@ class AppPrefs extends ChangeNotifier {
   File get _file => XiPaths.file('xi_prefs.json');
 
   Future<void> load() async {
+    // 先等已排队的保存真落盘再读，免得读到旧文件又被队列里的
+    // 旧快照盖回去，内存和磁盘对不上。
+    await _saveChain;
     try {
-      final j = jsonDecode(await _file.readAsString()) as Map<String, dynamic>;
+      final raw = await _file.readAsString();
+      final j = jsonDecode(raw) as Map<String, dynamic>;
       _applyJson(j);
+      // 记下最后一次验过落盘的内容：之后保存失败就回滚到这里，
+      // 保证内存里看到的和重启后读到的永远是同一份。
+      _persistedData = raw;
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      // 没文件/文件坏了：重启后也是默认值，回滚基线同理为空。
+      _persistedData = null;
+    }
     // 启动就把提醒闸门同步给原生闹钟，关着的真取消、开着的按清单重排
     await _syncReminderGate();
   }
@@ -261,25 +271,74 @@ class AppPrefs extends ChangeNotifier {
   /// 或直接用各 setter 的返回值；没存上不许假报。
   bool lastSaveOk = true;
 
+  /// 最近一次保存失败的原因（写盘异常/回读不一致）；保存成功后清掉。
+  /// setter 返回 false 时界面可查它说明到底哪一步没成。
+  Object? lastPersistError;
+
+  // 最后一次回读验过落盘的整份内容；null = 磁盘上还没有（或已坏）。
+  // 保存失败的回滚基线就是它，而不是「上一次内存值」——连着改几个
+  // 开关时中间值可能从没落过盘，退回中间值重启后还是会变。
+  String? _persistedData;
+
+  // 改动序号：每次保存对应一次内存改动。失败时若已有更新的改动排在
+  // 后面，先不回滚——后面那份快照包含这次改动，它落盘成功就全算数，
+  // 它也失败时再一次性退回 _persistedData，不会退一半。
+  int _saveGen = 0;
+
+  Future<void> _writeVerified(String data) async {
+    await _file.parent.create(recursive: true);
+    final tmp = XiPaths.file('xi_prefs.json.tmp');
+    await tmp.writeAsString(data, flush: true);
+    await tmp.rename(_file.path);
+    if (await _file.readAsString() != data) {
+      throw StateError('设置写完回读不一致');
+    }
+  }
+
   // 多个开关连着改时串行落盘，避免并发写同一文件互相截断成空文件。
-  // 写完回读逐字对上才回 true；写失败/对不上回 false，不吞成假成功。
+  // 写完回读逐字对上才回 true；写失败/对不上回 false，且内存退回
+  // 最后一次验过落盘的状态并通知界面，不许界面显示已改、重启又变回去。
   Future<bool> _save() {
     final data = jsonEncode(_toJson());
+    final gen = ++_saveGen;
     // 保存链固定在 root zone 跑：调用方在什么 zone（界面回调/测试
     // fake-async）都不影响落盘完成，后续 await 不会等一个永远
     // 不被泵送的 zone。
     return Zone.root.run(() {
       _saveChain = _saveChain.then((_) async {
         try {
-          await _file.parent.create(recursive: true);
-          final tmp = XiPaths.file('xi_prefs.json.tmp');
-          await tmp.writeAsString(data, flush: true);
-          await tmp.rename(_file.path);
-          lastSaveOk = await _file.readAsString() == data;
-        } catch (_) {
+          await _writeVerified(data);
+          _persistedData = data;
+          lastSaveOk = true;
+          lastPersistError = null;
+          return true;
+        } catch (e) {
           lastSaveOk = false;
+          lastPersistError = e;
+          if (gen == _saveGen) {
+            // 没有更新的改动在排队：这次改动没落盘，内存退回基线。
+            // 先尽力把磁盘也恢复成基线（改名已成但回读不一致时磁盘
+            // 上是新数据，不恢复的话重启又会冒出来）；磁盘真坏了
+            // 恢复也会失败，此时旧文件原样未动，仍与基线一致。
+            try {
+              final base = _persistedData;
+              if (base == null) {
+                if (await _file.exists()) await _file.delete();
+              } else {
+                await _writeVerified(base);
+              }
+            } catch (_) {}
+            // 恢复磁盘期间若又有新改动进来，内存已是新值，别盖掉它，
+            // 交给排在后面的那次保存成败决定。
+            if (gen == _saveGen) {
+              _applyJson(_persistedData == null
+                  ? const {}
+                  : jsonDecode(_persistedData!) as Map<String, dynamic>);
+              notifyListeners();
+            }
+          }
+          return false;
         }
-        return lastSaveOk;
       });
       return _saveChain;
     });

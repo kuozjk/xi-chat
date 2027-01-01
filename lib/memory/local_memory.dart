@@ -55,8 +55,7 @@ class LocalMemoryStore {
 
   /// 小文件同步落盘 + 回读验：点了保存立刻真存好，不等异步队列；
   /// 没存上回 false，调用方不许假报记住了。
-  static bool _save() => XiPaths.writeVerifiedSync(
-      'local_memories.json',
+  static bool _save() => XiPaths.writeVerifiedSync('local_memories.json',
       jsonEncode(_items.map((e) => e.toJson()).toList()));
 
   static void _saveOrThrow(List<LocalMemoryItem> before) {
@@ -134,18 +133,19 @@ class LocalMemoryStore {
 
   /// 删除角色时清掉它的本机记忆，不留孤儿（其他角色不受影响）。
   static Future<int> removeForCharacter(String characterId) async {
-    final before = _items.length;
+    final before = _items;
     _items = _items.where((e) => e.characterId != characterId).toList();
-    final removed = before - _items.length;
-    if (removed > 0 && !_save()) {
-      throw StateError('没存上，再试一次');
-    }
+    final removed = before.length - _items.length;
+    // 没落盘就退回旧的（同 add/update/remove）：不然界面以为删了、
+    // 文件里还在，重启又复活，调用方还以为只是抛错没生效。
+    if (removed > 0) _saveOrThrow(before);
     return removed;
   }
 
   /// 从备份合并本机记忆：按 id 去重（同 id 以更新时间新的为准），
   /// 无 id 的按 角色+文字 去重。不删现有。返回新增/更新条数。
   static Future<int> mergeBackup(List<LocalMemoryItem> incoming) async {
+    final before = _items;
     var changed = 0;
     final byId = {for (final e in _items) e.id: e};
     final seenText = {
@@ -179,9 +179,9 @@ class LocalMemoryStore {
       byId[item.id] = item;
       changed++;
     }
-    if (changed > 0 && !_save()) {
-      throw StateError('没存上，再试一次');
-    }
+    // 没落盘整批退回旧的（同 add/update/remove）：不然内存里合了、
+    // 文件里没有，重启丢一半，调用方重试还会重复合并。
+    if (changed > 0) _saveOrThrow(before);
     return changed;
   }
 
@@ -262,8 +262,8 @@ class LocalMemoryStore {
     String render(List<LocalMemoryItem> a, List<LocalMemoryItem> b) =>
         '$header${[...a, ...b].map((e) => '- ${_clip(e.text)}').join('\n')}';
     // 超预算先从最近的尾巴 trim，再 trim 相关的尾巴（相关优先保留）。
-    while (fresh.isNotEmpty &&
-        render(relevant, fresh).length > promptMaxChars) {
+    while (
+        fresh.isNotEmpty && render(relevant, fresh).length > promptMaxChars) {
       fresh.removeLast();
     }
     while (relevant.isNotEmpty &&

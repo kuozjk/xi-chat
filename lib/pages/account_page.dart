@@ -1,5 +1,7 @@
 import 'dart:async';
 import '../widgets/tr_text.dart';
+import '../api/engine_status.dart';
+import '../api/key_status.dart';
 import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';
@@ -17,65 +19,206 @@ class AccountPage extends StatefulWidget {
   final Future<void> Function(ModelConfig config)? engineKeyDeleter;
   final Future<void> Function(ModelConfig config)? localConfigSaver;
   final Future<ModelConfig?> Function()? localConfigLoader;
+  // 测试注入：账号读取，生产走自动登录 + XiApi.account
+  final Future<Map<String, dynamic>> Function()? accountLoader;
   const AccountPage(
       {super.key,
       this.initialData,
       this.initialConfig,
       this.engineKeyDeleter,
       this.localConfigSaver,
-      this.localConfigLoader});
+      this.localConfigLoader,
+      this.accountLoader});
+
+  // 上次真拉到的账号状态（进程内）：重进页面即时显示并标 stale，
+  // 后台对齐；换引擎（EngineStatus 回到确认中）时作废，不冒充新引擎的。
+  static Map<String, dynamic>? _lastData;
+
+  @visibleForTesting
+  static void debugClearLastState() => _lastData = null;
 
   @override
   State<AccountPage> createState() => _AccountPageState();
 }
 
 class _AccountPageState extends State<AccountPage> {
-  bool _loading = true;
   String _err = '';
   bool _waiting = false;
   Timer? _poll;
   Map<String, dynamic>? _data;
   ModelConfig? _config;
+  // 本机配置确认过没有：没确认过不许报「还没填钥匙」。
+  bool _configKnown = false;
   bool _deletingKey = false;
+  // 连接/钥匙状态只认 EngineStatus + KeyStatus 这一份统一来源；
+  // _stale 表示下面账号数据是上次的、没拉到最新。
+  bool _stale = true;
+  bool _busy = false;
+  bool _loadPending = false; // 加载中又重连/手动重试：排队补拉，不吞掉
+  int _loadGen = 0; // 换引擎后旧请求结果作废
+  final _staleRetry = StaleRetry();
+  bool _configReloading = false;
+  bool _configReloadPending = false;
+
+  bool get _dataStale => _stale || !EngineStatus.I.isConnected;
+
+  // 注入的 initialConfig 是预览/测试的上次状态，没有 loader 时
+  // 不被本机空读覆盖；生产从不注入，走真实本机配置。
+  bool get _configInjected =>
+      widget.initialConfig != null && widget.localConfigLoader == null;
 
   @override
   void dispose() {
     _poll?.cancel();
+    EngineStatus.I.removeListener(_onEngineStatus);
+    KeyStatus.I.removeListener(_onKeyStatus);
     super.dispose();
   }
 
   @override
   void initState() {
     super.initState();
-    _data = widget.initialData;
+    _data = widget.initialData ?? AccountPage._lastData;
     _config = widget.initialConfig;
-    if (_data != null) {
-      _loading = false;
-    } else {
-      _load();
+    _configKnown = widget.initialConfig != null;
+    EngineStatus.I.addListener(_onEngineStatus);
+    KeyStatus.I.addListener(_onKeyStatus);
+    // 有上次状态也后台对齐，不再进门拉一次就定格：
+    // 引擎重连、钥匙变化、从模型页回来都会再刷。
+    _load();
+  }
+
+  void _onEngineStatus() {
+    if (!mounted) return;
+    if (EngineStatus.I.isChecking) {
+      // 换了引擎地址：旧引擎的账号状态作废，重新确认，不假报。
+      AccountPage._lastData = null;
+      _loadGen++;
+      setState(() {
+        _data = null;
+        _err = '';
+        _stale = true;
+      });
+      if (_busy) {
+        _loadPending = true;
+      } else {
+        _load();
+      }
+      return;
+    }
+    setState(() {});
+    if (EngineStatus.I.isConnected && _stale && !_busy) _load();
+  }
+
+  void _onKeyStatus() {
+    if (!mounted) return;
+    // 钥匙保存/删除/同步成了立刻刷新本页钥匙区，不用退出重进。
+    setState(() {});
+    _reloadLocalConfig();
+  }
+
+  Future<void> _reloadLocalConfig() async {
+    if (_configInjected || _deletingKey) return;
+    if (_configReloading) {
+      _configReloadPending = true;
+      return;
+    }
+    _configReloading = true;
+    try {
+      final ModelConfig? loaded;
+      if (widget.localConfigLoader != null) {
+        loaded = await widget.localConfigLoader!();
+      } else {
+        loaded = (await LocalModelStore.load())?.$1;
+      }
+      if (!mounted || _deletingKey) return;
+      // 本机读回空、但已知有钥匙且统一状态没确认没钥匙：
+      // 可能是读失败，保持上次已知，不假报钥匙没了。
+      if (loaded == null &&
+          (_config?.apiKey.isNotEmpty ?? false) &&
+          KeyStatus.I.state != KeyState.missing) {
+        return;
+      }
+      setState(() {
+        _config = loaded;
+        _configKnown = true;
+      });
+    } catch (_) {
+      // 读不到保持上次已知；没已知过就继续「确认中」，不编结论。
+    } finally {
+      _configReloading = false;
+      if (_configReloadPending && mounted) {
+        _configReloadPending = false;
+        _reloadLocalConfig();
+      }
     }
   }
 
   Future<void> _load() async {
-    final loaded = await LocalModelStore.load();
-    if (mounted && loaded != null) _config = loaded.$1;
-    await XiAutoLogin.ensure();
+    if (_busy) {
+      // 手动重试/重连撞上在途加载：排队真重试，不吞掉装没点。
+      _loadPending = true;
+      if (mounted) setState(() {});
+      return;
+    }
+    _busy = true;
+    final gen = ++_loadGen;
+    if (mounted) setState(() {});
+    // 本机钥匙和账号并行确认，钥匙区不等账号接口回话。
+    _reloadLocalConfig();
     try {
-      final j = await XiApi.I.account();
-      if (!mounted) return;
+      final Map<String, dynamic> j;
+      if (widget.accountLoader != null) {
+        j = await widget.accountLoader!();
+      } else {
+        if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
+        // 钥匙状态统一刷新（待同步顺手同步），不挡账号显示；
+        // 同步结果经 KeyStatus 通知回本页刷新钥匙区。
+        KeyStatus.I.refresh().then((_) {}, onError: (_) {});
+        j = await XiApi.I.account();
+      }
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _data = j;
-        _loading = false;
+        _stale = false;
         _err = '';
       });
+      AccountPage._lastData = j;
     } catch (e) {
-      if (mounted) {
+      // 拉不到保留上次状态标 stale，不整页换成错误页把已知信息藏掉。
+      if (mounted && gen == _loadGen) {
         setState(() {
-          _loading = false;
+          _stale = true;
           _err = '$e';
         });
       }
+    } finally {
+      _busy = false;
+      if (mounted) setState(() {});
+      if (_loadPending) {
+        _loadPending = false;
+        _load();
+      } else if (mounted && _stale && gen == _loadGen) {
+        // 在途失败时引擎已连上：本代自动重试一次（StaleRetry 有界）；
+        // 还离线就走自动登录重连，连上经订阅触发刷新。
+        if (_staleRetry.claim()) {
+          _load();
+        } else if (widget.accountLoader == null && EngineStatus.I.isOffline) {
+          XiAutoLogin.ensure().then((_) {}, onError: (_) {});
+        }
+      }
     }
+  }
+
+  /// 手动重试真重试：重新走自动登录 + 账号 + 钥匙确认，
+  /// 在途时排队补拉，不受 StaleRetry 每代一次的限制。
+  void _retry() => _load();
+
+  Future<void> _openModelPage() async {
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const ModelPage()));
+    // 从模型页回来钥匙/账号可能都变了，立刻对齐。
+    if (mounted) _load();
   }
 
   String get _status {
@@ -84,9 +227,11 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   // 只有凭据真的存好了才算登录；pending/authorizing 之类不能假报已登录
-  bool get _signedIn =>
-      const {'credential-stored', 'signed-in', 'authenticated'}
-          .contains(_status);
+  bool get _signedIn => const {
+        'credential-stored',
+        'signed-in',
+        'authenticated'
+      }.contains(_status);
 
   String get _name {
     final p = _data?['profile'];
@@ -108,9 +253,15 @@ class _AccountPageState extends State<AccountPage> {
       for (final e in v.whereType<Map>()) {
         final cur = (e['currency'] ?? '').toString();
         String money(Object? x) => x == null ? '' : '$cur $x'.trim();
-        if (e['topped_up_balance'] != null) rows.add(('充值余额', money(e['topped_up_balance'])));
-        if (e['granted_balance'] != null) rows.add(('赠送余额', money(e['granted_balance'])));
-        if (rows.isEmpty && e['balance'] != null) rows.add(('余额', money(e['balance'])));
+        if (e['topped_up_balance'] != null) {
+          rows.add(('充值余额', money(e['topped_up_balance'])));
+        }
+        if (e['granted_balance'] != null) {
+          rows.add(('赠送余额', money(e['granted_balance'])));
+        }
+        if (rows.isEmpty && e['balance'] != null) {
+          rows.add(('余额', money(e['balance'])));
+        }
       }
     }
     return rows;
@@ -119,7 +270,9 @@ class _AccountPageState extends State<AccountPage> {
   String get _maskedKey {
     final k = _config?.apiKey.trim() ?? '';
     if (k.isEmpty) return '';
-    return k.length <= 8 ? '••••' : '${k.substring(0, 3)}…${k.substring(k.length - 4)}';
+    return k.length <= 8
+        ? '••••'
+        : '${k.substring(0, 3)}…${k.substring(k.length - 4)}';
   }
 
   void _snack(String msg) {
@@ -189,8 +342,12 @@ class _AccountPageState extends State<AccountPage> {
         title: const Text('删掉这把钥匙？'),
         content: const Text('本机和引擎里存的这把钥匙都会删掉，删完这个模型就不能用了，要重新填钥匙。账号余额不受影响。'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删掉')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('删掉')),
         ],
       ),
     );
@@ -201,7 +358,8 @@ class _AccountPageState extends State<AccountPage> {
       await _deleteEngineKey(c);
     } catch (e) {
       if (mounted) setState(() => _deletingKey = false);
-      _snack('引擎里的钥匙没删掉（${e.toString().replaceFirst('Exception: ', '')}），本机这份先留着，连上引擎再删一次');
+      _snack(
+          '引擎里的钥匙没删掉（${e.toString().replaceFirst('Exception: ', '')}），本机这份先留着，连上引擎再删一次');
       return;
     }
     // 再删本机并回读验落盘
@@ -227,11 +385,15 @@ class _AccountPageState extends State<AccountPage> {
     } catch (e) {
       c.apiKey = oldKey;
       if (mounted) setState(() => _deletingKey = false);
-      _snack('引擎里的钥匙删掉了，但本机这份没删成（${e.toString().replaceFirst('Exception: ', '')}），再点一次删掉');
+      _snack(
+          '引擎里的钥匙删掉了，但本机这份没删成（${e.toString().replaceFirst('Exception: ', '')}），再点一次删掉');
       return;
     }
     if (!mounted) return;
     setState(() => _deletingKey = false);
+    // 通知统一钥匙状态重新确认（引擎里可能还有别的钥匙），
+    // 横幅/模型页跟着刷新，不停在删之前的「已配置」。
+    KeyStatus.I.refresh().then((_) {}, onError: (_) {});
     _snack('钥匙删掉了，本机和引擎里都没有了');
   }
 
@@ -266,8 +428,8 @@ class _AccountPageState extends State<AccountPage> {
           _poll = null;
           if (mounted) {
             setState(() => _waiting = false);
-            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                content: Text('等了 3 分钟还没登录上，先不等的；登完点刷新就行')));
+            ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('等了 3 分钟还没登录上，先不等的；登完点刷新就行')));
           }
           return;
         }
@@ -283,7 +445,11 @@ class _AccountPageState extends State<AccountPage> {
               setState(() {
                 _waiting = false;
                 _data = a;
+                _stale = false;
+                _err = '';
               });
+              AccountPage._lastData = a;
+              KeyStatus.I.refresh().then((_) {}, onError: (_) {});
               ScaffoldMessenger.of(context)
                   .showSnackBar(const SnackBar(content: Text('登录好了')));
             }
@@ -319,6 +485,15 @@ class _AccountPageState extends State<AccountPage> {
     if (yes != true) return;
     try {
       await XiApi.I.accountLogout();
+      // 退成功先清掉已登录的上次状态再拉，拉不到也不假报还登着。
+      AccountPage._lastData = null;
+      if (mounted) {
+        setState(() {
+          _data = null;
+          _stale = true;
+          _err = '';
+        });
+      }
       await _load();
     } catch (e) {
       if (mounted) {
@@ -330,6 +505,79 @@ class _AccountPageState extends State<AccountPage> {
 
   Future<void> _open(String url) => XiAudio.openUrl(url);
 
+  String get _accountSubtitle {
+    final base = _signedIn
+        ? '已登录'
+        : (_status.isEmpty ||
+                _status == 'signed-out' ||
+                _status == 'unauthenticated'
+            ? '没登录'
+            : '登录还没完成');
+    // 上次状态就明说是上次的，不冒充刚确认的。
+    return _dataStale ? '$base · 上次状态' : base;
+  }
+
+  String get _keyTitle {
+    if (!_configKnown) return '钥匙状态确认中';
+    if (_maskedKey.isNotEmpty) {
+      return '${providerOf(_config!.providerId).name} 钥匙';
+    }
+    if (KeyStatus.I.state == KeyState.ok) return '引擎里已配置钥匙';
+    if (KeyStatus.I.state == KeyState.unknown) return '本机还没填钥匙';
+    return '还没填钥匙';
+  }
+
+  String get _keySubtitle {
+    if (!_configKnown) return '正在确认本机和引擎里的钥匙…';
+    if (_maskedKey.isNotEmpty) {
+      final sync = KeyStatus.I.syncing
+          ? '正在同步到引擎…'
+          : switch (KeyStatus.I.state) {
+              KeyState.ok => '已同步到引擎',
+              KeyState.pendingSync => KeyStatus.I.syncError.isNotEmpty
+                  ? '同步没成：${KeyStatus.I.syncError}'
+                  : '还没同步到引擎，连上会自动同步',
+              KeyState.missing => '本机已保存，正在和引擎对齐',
+              KeyState.unknown => '本机已保存，引擎里还在确认',
+            };
+      return '$_maskedKey · $sync';
+    }
+    return switch (KeyStatus.I.state) {
+      KeyState.ok => '本机没存，引擎里有填好的钥匙',
+      KeyState.unknown => '本机没存，引擎里有没有还在确认；填了才能用这个模型',
+      _ => '填了才能用这个模型，费用走你自己的账号',
+    };
+  }
+
+  /// 无缓存时的骨架：结构先出来，状态写「确认中」，
+  /// 不先报没登录/没钥匙，也不整页转圈。
+  Widget _skeletonCard(BuildContext context, String label) {
+    final xi = context.xi;
+    Widget bar(double w) => Container(
+        width: w,
+        height: 12,
+        decoration: BoxDecoration(
+            color: xi.soft, borderRadius: BorderRadius.circular(6)));
+    return TideCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          TideIconCircle(
+              child: Icon(Icons.account_circle_outlined,
+                  size: 18, color: xi.primary)),
+          const SizedBox(width: 12),
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            bar(120),
+            const SizedBox(height: 8),
+            bar(180),
+          ]),
+        ]),
+        const SizedBox(height: 12),
+        Text(label, style: TextStyle(fontSize: 12, color: xi.muted)),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
@@ -340,180 +588,208 @@ class _AccountPageState extends State<AccountPage> {
     return GlassRoot(
         child: Scaffold(
       appBar: AppBar(title: const Text('账号')),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _err.isNotEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text('账号这会儿读不到：$_err\n不用等引擎，可以先填自己的模型钥匙。',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: xi.muted)),
-                      const SizedBox(height: 14),
-                      FilledButton(
-                          onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                  builder: (_) => const ModelPage())),
-                          child: const Text('先配模型')),
-                      TextButton(onPressed: _load, child: const Text('重试连接')),
-                    ]),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          Row(children: [
+            const Expanded(
+              child: TideSectionTitle('账号',
+                  padding: EdgeInsets.fromLTRB(8, 4, 8, 6)),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TideCapsuleTag(
+                  EngineStatus.I.label(
+                      offlineSuffix: _data == null ? '账号还没确认' : '上次账号状态'),
+                  filled: EngineStatus.I.isConnected),
+            ),
+          ]),
+          if (_data != null && (_stale || EngineStatus.I.isOffline)) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    _busy
+                        ? '这是上次的状态，正在和引擎对齐'
+                        : _err.isNotEmpty
+                            ? '没拉到最新（$_err），下面是上次的状态'
+                            : '引擎离线，下面是上次的状态，连上会自动刷新',
+                    style: TextStyle(fontSize: 12, color: xi.muted),
                   ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                ),
+                TextButton(
+                  onPressed: _retry,
+                  child: Text(_busy ? '刷新中…' : '重试'),
+                ),
+              ]),
+            ),
+          ],
+          if (_data == null && _err.isEmpty)
+            _skeletonCard(context,
+                EngineStatus.I.isOffline ? '引擎还没连上，正在确认账号状态…' : '正在确认账号状态…')
+          else if (_data == null)
+            TideCard(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    TideSectionTitle('账号',
-                        padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-                    TideCard(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Column(
-                        children: [
-                          TideListTile(
-                            leading: TideIconCircle(
-                                child: Icon(Icons.account_circle_outlined,
-                                    size: 18, color: xi.primary)),
-                            title: 'DeepSeek 账号',
-                            subtitle: _signedIn ? '已登录' : (_status.isEmpty || _status == 'signed-out' || _status == 'unauthenticated' ? '没登录' : '登录还没完成'),
-                          ),
-                          if (_signedIn && _name.isNotEmpty) ...[
-                            Divider(height: 1, color: xi.line),
-                            TideListTile(
-                              leading: TideIconCircle(
-                                  child: Icon(Icons.person_outline,
-                                      size: 18, color: xi.primary)),
-                              title: '名字',
-                              trailingText: _name,
-                            ),
-                          ],
-                          if (_signedIn && _contact.isNotEmpty) ...[
-                            Divider(height: 1, color: xi.line),
-                            TideListTile(
-                              leading: TideIconCircle(
-                                  child: Icon(Icons.phone_android_outlined,
-                                      size: 18, color: xi.primary)),
-                              title: '手机',
-                              trailingText: _contact,
-                            ),
-                          ],
-                          if (_signedIn)
-                            for (final row in _balanceRows) ...[
-                              Divider(height: 1, color: xi.line),
-                              TideListTile(
-                                leading: TideIconCircle(
-                                    child: Icon(
-                                        Icons.account_balance_wallet_outlined,
-                                        size: 18,
-                                        color: xi.primary)),
-                                title: row.$1,
-                                trailingText: row.$2,
-                              ),
-                            ],
-                        ],
-                      ),
-                    ),
+                    Text('账号这会儿读不到：$_err\n不用等引擎，可以先填自己的模型钥匙。',
+                        style: TextStyle(color: xi.muted)),
                     const SizedBox(height: 14),
-                    if (_signedIn) ...[
-                      if (usage.isNotEmpty || topup.isNotEmpty)
-                        Row(
-                          children: [
-                            if (usage.isNotEmpty)
-                              Expanded(
-                                child: TidePillButton(
-                                    label: '查看用量',
-                                    primary: false,
-                                    onTap: () => _open(usage)),
-                              ),
-                            if (usage.isNotEmpty && topup.isNotEmpty)
-                              const SizedBox(width: 10),
-                            if (topup.isNotEmpty)
-                              Expanded(
-                                child: TidePillButton(
-                                    label: '去充值',
-                                    primary: false,
-                                    onTap: () => _open(topup)),
-                              ),
-                          ],
-                        ),
-                      const SizedBox(height: 14),
-                      Center(
-                        child: TidePillButton(
-                            label: '退出登录',
-                            primary: false,
-                            danger: true,
-                            onTap: _logout),
-                      ),
-                    ] else ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Text(
-                          '还没登录？点下面这个按钮，会在浏览器里打开 DeepSeek 登录页。',
-                          style: TextStyle(
-                              fontSize: 12, height: 1.5, color: xi.muted),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Center(
-                        child: TidePillButton(
-                          label: _waiting ? '等你在浏览器里登录…' : '登录 DeepSeek 账号',
-                          onTap: _waiting ? null : _startLogin,
-                        ),
-                      ),
-                      if (_waiting)
-                        Center(
-                          child: TextButton(
-                            onPressed: () {
-                              _poll?.cancel();
-                              _poll = null;
-                              setState(() => _waiting = false);
-                            },
-                            child: const Text('不等了'),
-                          ),
-                        ),
-                    ],
-                    const SizedBox(height: 14),
-                    TideSectionTitle('你的钥匙',
-                        padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-                    TideCard(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Column(children: [
-                        TideListTile(
-                          leading: TideIconCircle(
-                              child: Icon(Icons.key_outlined,
-                                  size: 18, color: xi.primary)),
-                          title: _config == null
-                              ? '还没填钥匙'
-                              : '${providerOf(_config!.providerId).name} 钥匙',
-                          subtitle: _maskedKey.isEmpty
-                              ? '填了才能用这个模型，费用走你自己的账号'
-                              : '$_maskedKey · 本机和引擎里各存一份',
-                          trailingText: _maskedKey.isEmpty ? '去填' : '管理',
-                          onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                  builder: (_) => const ModelPage())),
-                        ),
-                        if (_maskedKey.isNotEmpty) ...[
-                          Divider(height: 1, color: xi.line),
-                          TideListTile(
-                            leading: TideIconCircle(
-                                child: Icon(Icons.key_off_outlined,
-                                    size: 18, color: xi.danger)),
-                            title: '删掉这把钥匙',
-                            subtitle: _deletingKey ? '正在删本机和引擎里的钥匙…' : '本机和引擎里的都删，删完要重新填',
-                            onTap: _deletingKey ? null : _deleteKey,
-                          ),
-                        ],
-                      ]),
-                    ),
-                    const SizedBox(height: 8),
-                    Center(
-                      child: TextButton(
-                        onPressed: _load,
-                        child: Text('刷新', style: TextStyle(color: xi.primary)),
-                      ),
+                    Row(children: [
+                      FilledButton(
+                          onPressed: _openModelPage, child: const Text('先配模型')),
+                      const SizedBox(width: 8),
+                      TextButton(
+                          onPressed: _retry,
+                          child: Text(_busy ? '重试中…' : '重试连接')),
+                    ]),
+                  ]),
+            )
+          else
+            TideCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  TideListTile(
+                    leading: TideIconCircle(
+                        child: Icon(Icons.account_circle_outlined,
+                            size: 18, color: xi.primary)),
+                    title: 'DeepSeek 账号',
+                    subtitle: _accountSubtitle,
+                  ),
+                  if (_signedIn && _name.isNotEmpty) ...[
+                    Divider(height: 1, color: xi.line),
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.person_outline,
+                              size: 18, color: xi.primary)),
+                      title: '名字',
+                      trailingText: _name,
                     ),
                   ],
+                  if (_signedIn && _contact.isNotEmpty) ...[
+                    Divider(height: 1, color: xi.line),
+                    TideListTile(
+                      leading: TideIconCircle(
+                          child: Icon(Icons.phone_android_outlined,
+                              size: 18, color: xi.primary)),
+                      title: '手机',
+                      trailingText: _contact,
+                    ),
+                  ],
+                  if (_signedIn)
+                    for (final row in _balanceRows) ...[
+                      Divider(height: 1, color: xi.line),
+                      TideListTile(
+                        leading: TideIconCircle(
+                            child: Icon(Icons.account_balance_wallet_outlined,
+                                size: 18, color: xi.primary)),
+                        title: row.$1,
+                        trailingText: row.$2,
+                      ),
+                    ],
+                ],
+              ),
+            ),
+          const SizedBox(height: 14),
+          if (_data != null && _signedIn) ...[
+            if (usage.isNotEmpty || topup.isNotEmpty)
+              Row(
+                children: [
+                  if (usage.isNotEmpty)
+                    Expanded(
+                      child: TidePillButton(
+                          label: '查看用量',
+                          primary: false,
+                          onTap: () => _open(usage)),
+                    ),
+                  if (usage.isNotEmpty && topup.isNotEmpty)
+                    const SizedBox(width: 10),
+                  if (topup.isNotEmpty)
+                    Expanded(
+                      child: TidePillButton(
+                          label: '去充值',
+                          primary: false,
+                          onTap: () => _open(topup)),
+                    ),
+                ],
+              ),
+            const SizedBox(height: 14),
+            Center(
+              child: TidePillButton(
+                  label: '退出登录', primary: false, danger: true, onTap: _logout),
+            ),
+          ] else if (_data != null) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(
+                '还没登录？点下面这个按钮，会在浏览器里打开 DeepSeek 登录页。',
+                style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Center(
+              child: TidePillButton(
+                label: _waiting ? '等你在浏览器里登录…' : '登录 DeepSeek 账号',
+                onTap: _waiting ? null : _startLogin,
+              ),
+            ),
+            if (_waiting)
+              Center(
+                child: TextButton(
+                  onPressed: () {
+                    _poll?.cancel();
+                    _poll = null;
+                    setState(() => _waiting = false);
+                  },
+                  child: const Text('不等了'),
                 ),
+              ),
+          ],
+          const SizedBox(height: 14),
+          TideSectionTitle('你的钥匙',
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
+          TideCard(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(children: [
+              TideListTile(
+                leading: TideIconCircle(
+                    child:
+                        Icon(Icons.key_outlined, size: 18, color: xi.primary)),
+                title: _keyTitle,
+                subtitle: _keySubtitle,
+                trailingText: !_configKnown
+                    ? '确认中'
+                    : _maskedKey.isEmpty
+                        ? '去填'
+                        : '管理',
+                onTap: _openModelPage,
+              ),
+              if (_maskedKey.isNotEmpty) ...[
+                Divider(height: 1, color: xi.line),
+                TideListTile(
+                  leading: TideIconCircle(
+                      child: Icon(Icons.key_off_outlined,
+                          size: 18, color: xi.danger)),
+                  title: '删掉这把钥匙',
+                  subtitle: _deletingKey ? '正在删本机和引擎里的钥匙…' : '本机和引擎里的都删，删完要重新填',
+                  onTap: _deletingKey ? null : _deleteKey,
+                ),
+              ],
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Center(
+            child: TextButton(
+              onPressed: _retry,
+              child: Text(_busy ? '刷新中…' : '刷新',
+                  style: TextStyle(color: xi.primary)),
+            ),
+          ),
+        ],
+      ),
     ));
   }
 }

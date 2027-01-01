@@ -269,7 +269,9 @@ void main() {
         find.byType(MaterialApp), 'goldens/chat-rest-04-goal-unavailable.png');
     await tester.tap(find.text('知道了'));
     await tester.pump(const Duration(milliseconds: 400));
-    // 压缩弹窗：没有写死百分比
+    // 压缩弹窗：没有写死百分比。上下文批次改版后，假引擎只报
+    // available、不报 usage/window，弹窗须明说用量与窗口上限不知道、
+    // 不乱写百分比（旧文案「不乱写数字」已随改版换掉）。
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('高级功能…'));
@@ -279,7 +281,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.textContaining('80%'), findsNothing);
     expect(find.textContaining('16%'), findsNothing);
-    expect(find.textContaining('不乱写数字'), findsOneWidget);
+    expect(find.textContaining('%'), findsNothing);
+    expect(find.textContaining('当前上下文用量还不知道'), findsOneWidget);
+    expect(find.textContaining('模型窗口上限不知道'), findsOneWidget);
+    expect(find.textContaining('就不乱写百分比'), findsOneWidget);
     await tester.pumpAndSettle();
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/chat-rest-05-compact.png');

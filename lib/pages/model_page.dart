@@ -26,7 +26,10 @@ class ModelPage extends StatefulWidget {
 
 class _ModelPageState extends State<ModelPage> {
   bool _loading = true;
+  // 连接级错误（还没登录/引擎没连上）；单段接口失败走 _sectionErrors，
+  // 不再整页报死、也不吞掉装没事。
   String _error = '';
+  final Map<String, String> _sectionErrors = {};
   List<Map<String, dynamic>> _groups = const [];
   List<Map<String, dynamic>> _channels = const [];
   List<Map<String, dynamic>> _flows = const [];
@@ -35,8 +38,27 @@ class _ModelPageState extends State<ModelPage> {
   bool _effortBusy = false;
   ModelConfig? _localConfig; // 本机已存配置（钥匙单一来源）
   bool _localPendingSync = false;
-  bool _summaryKnown = false; // 引擎的当前/默认真读到了才算确认
+  bool _currentKnown = false; // 当前模型真读到了才算确认
+  bool _summaryKnown = false; // 服务清单/默认真读到了才算确认
   bool? _accountSignedIn; // null=还没确认
+
+  bool _needsRefresh = false; // 引擎离线过：已显示数据可能过期，重连要自刷
+  bool _fetching = false;
+  bool _reloadQueued = false; // 加载中又来重拉（保存/钥匙边沿）：排队补拉不吞掉
+  bool _aligningKey = false; // 本页自己触发的 KeyStatus 对齐中
+  int _loadGen = 0; // 旧一轮结果不许写进新一轮
+  final _staleRetry = StaleRetry();
+  KeyState _lastKeyState = KeyStatus.I.state;
+
+  /// 引擎侧还有没确认到的部分（连接错误/单段失败/从没读到）。
+  /// 边沿重拉认它，不再只认整页 _error——以前单段失败被吞、
+  /// _error 为空，引擎连上/钥匙同步好也没人重拉，状态一直过期。
+  bool get _stale =>
+      _needsRefresh ||
+      _error.isNotEmpty ||
+      _sectionErrors.isNotEmpty ||
+      !_currentKnown ||
+      !_summaryKnown;
 
   @override
   void dispose() {
@@ -47,18 +69,42 @@ class _ModelPageState extends State<ModelPage> {
 
   void _onEngineStatus() {
     if (!mounted) return;
+    if (!EngineStatus.I.isConnected) _needsRefresh = true;
     setState(() {});
-    if (EngineStatus.I.isConnected && _error.isNotEmpty && !_fetching) {
+    // 引擎连上且本页还有没确认到的部分就自刷；加载中途连上的，
+    // 由 _load 收尾的 StaleRetry 兜（每连接代次最多补一次，不锤引擎）。
+    if (EngineStatus.I.isConnected && _stale && !_fetching) {
       _load();
     }
   }
 
   void _onKeyStatus() {
     if (!mounted) return;
-    // 同步中/失败原因实时显示；同步成了且本页还记着待同步，
-    // 立刻重拉渠道变「已配置」，不用退出重进。
+    final prev = _lastKeyState;
+    _lastKeyState = KeyStatus.I.state;
+    // 同步中/失败原因实时显示。
     setState(() {});
-    if (KeyStatus.I.state == KeyState.ok && _localPendingSync && !_fetching) {
+    if (KeyStatus.I.syncing) return;
+    if (_aligningKey) {
+      // 本页对齐触发的同步刚落地：并行拉的服务/当前可能是同步前的，
+      // 排队补拉一轮对齐，变「已配置」不用退出重进。
+      if (KeyStatus.I.state == KeyState.ok &&
+          prev != KeyState.ok &&
+          _localPendingSync) {
+        _reloadQueued = true;
+      }
+      return;
+    }
+    if (prev == KeyStatus.I.state) return; // 只是同步中/失败文案变化
+    // 同步失败已在页面明说，不靠边沿自动重试（会循环重试同步）。
+    if (KeyStatus.I.state == KeyState.pendingSync &&
+        KeyStatus.I.syncError.isNotEmpty) {
+      return;
+    }
+    // 别处存/删了钥匙：本页已配置状态已过期，自刷对齐。
+    if (_fetching) {
+      _reloadQueued = true;
+    } else {
       _load();
     }
   }
@@ -71,32 +117,77 @@ class _ModelPageState extends State<ModelPage> {
     _load();
   }
 
-  bool _fetching = false;
-
-  Future<void> _load() async {
-    if (_fetching) return;
+  Future<void> _load({bool autoRetry = false}) async {
+    if (_fetching) {
+      _reloadQueued = true;
+      return;
+    }
     _fetching = true;
     try {
       await _loadInner();
     } finally {
       _fetching = false;
     }
+    if (!mounted) return;
+    if (_reloadQueued) {
+      _reloadQueued = false;
+      await _load();
+    } else if (_stale && !autoRetry && _staleRetry.claim()) {
+      // 加载中途引擎连上、旧请求又失败：边沿已被 _fetching 挡掉，
+      // 收尾补一次。autoRetry 再失败就停：单段 401 会把状态打离线、
+      // 其它段成功又打回已连接，epoch 每轮都涨，只靠 claim 会循环锤。
+      await _load(autoRetry: true);
+    }
   }
 
+  /// 单段拉取：成败只影响这一段，哪段先回哪段先显示。
+  Future<void> _section<T>(int gen, String key, Future<T> Function() fetch,
+      void Function(T) apply) async {
+    try {
+      final v = await fetch();
+      if (!mounted || gen != _loadGen) return;
+      setState(() {
+        apply(v);
+        _sectionErrors.remove(key);
+      });
+    } catch (e) {
+      if (!mounted || gen != _loadGen) return;
+      setState(() => _sectionErrors[key] = '$e');
+    }
+  }
+
+  static List<Map<String, dynamic>> _mapList(Object? raw) =>
+      (raw as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+
   Future<void> _loadInner() async {
+    final gen = ++_loadGen;
+    // 本机配置先即时显示（已配置/待同步按本机记的），引擎数据后台对齐。
+    // 以前赋值不 setState，要等 ensure+同步+五段全跑完才露出来。
     final local = await LocalModelStore.load();
-    if (mounted) {
+    if (!mounted || gen != _loadGen) return;
+    setState(() {
       _localConfig = local?.$1;
       _localPendingSync = local?.$2 ?? false;
+      _loading = true;
+    });
+    // 已连上且已登录就跳过 ensure：它还会 restore+推人设+同步，
+    // 每进一次模型页白等一轮。没连上才走它（超时先放行，
+    // 它稍后连上会经 EngineStatus 边沿触发自刷）。
+    if (!(XiApi.I.loggedIn && EngineStatus.I.isConnected)) {
+      try {
+        await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+      if (!mounted || gen != _loadGen) return;
     }
-    try {
-      await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
-    } catch (_) {}
-    if (!mounted) return;
     if (!XiApi.I.loggedIn) {
       setState(() {
+        _currentKnown = false;
         _summaryKnown = false;
         _accountSignedIn = null;
+        _sectionErrors.clear();
         _loading = false;
         _error = XiApi.isLocalEngine
             ? '本机引擎还没连上，可以先点一家填钥匙，保存后连上会自动同步。'
@@ -104,71 +195,63 @@ class _ModelPageState extends State<ModelPage> {
       });
       return;
     }
-    // 走 KeyStatus 统一同步：成了通知横幅消失、失败留原因可重试。
-    // 同步后必须回读本机——以前只读同步前的状态，_localPendingSync
-    // 和 channelId 都是旧的，引擎已配好这里还显示待同步。
-    await KeyStatus.I.refresh();
-    final syncedLocal = await LocalModelStore.load();
-    if (mounted) {
-      _localConfig = syncedLocal?.$1;
-      _localPendingSync = syncedLocal?.$2 ?? false;
-    }
     setState(() {
       _loading = true;
       _error = '';
+      _needsRefresh = false;
     });
-    try {
-      final j = await XiApi.I.models();
-      final cur = await XiApi.I.currentModel();
-      Map<String, dynamic> ch = const {};
-      Map<String, dynamic> fl = const {};
+    // 钥匙对齐与五段互不依赖，全部并行、各自落地：
+    // 以前 ensure→同步→models→current→channels→flows→account
+    // 一段等一段，慢接口（15 秒超时）把整页拖住，前段失败后段不拉。
+    // 同步若改了引擎侧状态，KeyStatus 边沿会排队补拉一轮对齐。
+    _aligningKey = true;
+    final alignKey = () async {
       try {
-        ch = await XiApi.I.channels();
+        // 走 KeyStatus 统一同步：成了通知横幅消失、失败留原因可重试。
+        await KeyStatus.I.refresh();
       } catch (_) {}
-      try {
-        fl = await XiApi.I.channelAuthFlows();
-      } catch (_) {}
-      bool? signedIn;
-      try {
-        final acc = await XiApi.I.account();
-        final st = acc['state'];
-        final status = st is Map ? (st['status'] ?? '').toString() : '';
-        signedIn = const {'credential-stored', 'signed-in', 'authenticated'}
-            .contains(status);
-      } catch (_) {
-        signedIn = null;
+      // 同步后回读本机：_localPendingSync 和 channelId 以最新为准。
+      final syncedLocal = await LocalModelStore.load();
+      if (mounted && gen == _loadGen) {
+        setState(() {
+          _localConfig = syncedLocal?.$1;
+          _localPendingSync = syncedLocal?.$2 ?? false;
+        });
       }
-      if (!mounted) return;
-      setState(() {
-        _groups = (j['groups'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+    }()
+        .whenComplete(() => _aligningKey = false);
+    await Future.wait([
+      alignKey,
+      _section(gen, 'models', XiApi.I.models, (j) {
+        _groups = _mapList(j['groups']);
+      }),
+      _section(gen, 'current', XiApi.I.currentModel, (cur) {
         final sel = cur['selected'];
         _current = sel is Map ? Map<String, dynamic>.from(sel) : null;
-        _channels = (ch['channels'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+        _currentKnown = true;
+      }),
+      _section(gen, 'channels', XiApi.I.channels, (ch) {
+        _channels = _mapList(ch['channels']);
         _default = ch['default'] is Map
             ? Map<String, dynamic>.from(ch['default'] as Map)
             : const {};
-        _flows = (fl['flows'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-        _summaryKnown = ch.isNotEmpty;
-        _accountSignedIn = signedIn;
-        _loading = false;
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _summaryKnown = false;
-          _loading = false;
-          _error = '$e';
-        });
-      }
+        _summaryKnown = true;
+      }),
+      _section(gen, 'flows', XiApi.I.channelAuthFlows, (fl) {
+        _flows = _mapList(fl['flows']);
+      }),
+      _section(gen, 'account', XiApi.I.account, (acc) {
+        final st = acc['state'];
+        final status = st is Map ? (st['status'] ?? '').toString() : '';
+        _accountSignedIn = const {
+          'credential-stored',
+          'signed-in',
+          'authenticated'
+        }.contains(status);
+      }),
+    ]);
+    if (mounted && gen == _loadGen) {
+      setState(() => _loading = false);
     }
   }
 
@@ -1070,8 +1153,18 @@ class _ModelPageState extends State<ModelPage> {
             '这个聊天在用',
             hasCurrent
                 ? _modelLabel(_curP, _curM)
-                : (_error.isNotEmpty ? '引擎还没连上，还不能确认' : '还没选模型'),
-            sub: hasCurrent ? _providerLabel(_curP) : '点下面一家填钥匙就能聊',
+                : (_currentKnown
+                    ? '还没选模型'
+                    : _sectionErrors.containsKey('current')
+                        ? '没确认到现在用的'
+                        : _error.isNotEmpty
+                            ? '引擎还没连上，还不能确认'
+                            : '正在确认…'),
+            sub: hasCurrent
+                ? _providerLabel(_curP)
+                : _currentKnown
+                    ? '点下面一家填钥匙就能聊'
+                    : '确认到后这里会显示真的模型',
           ),
           _summaryRow(
             Icons.psychology_outlined,
@@ -1104,9 +1197,13 @@ class _ModelPageState extends State<ModelPage> {
           _summaryRow(
             Icons.repeat_rounded,
             '新对话',
-            !_summaryKnown ? '引擎还没连上，还不能确认' : (_fixed ? '固定默认' : '沿用上次'),
+            !_summaryKnown
+                ? (_sectionErrors.containsKey('channels')
+                    ? '没确认到这个设置'
+                    : '引擎还没连上，还不能确认')
+                : (_fixed ? '固定默认' : '沿用上次'),
             sub: !_summaryKnown
-                ? '连上引擎后这里会显示真的设置'
+                ? '确认到后这里会显示真的设置'
                 : (_fixed ? '每次新对话都用下面定的那个模型' : '新对话接着用上次选的模型'),
           ),
           _summaryRow(
@@ -1128,7 +1225,12 @@ class _ModelPageState extends State<ModelPage> {
           if (_groups.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text('配好一家、引擎连上后，这里就能换模型',
+              child: Text(
+                  _sectionErrors.containsKey('models')
+                      ? '可用模型没拉到，点上方重试后再换'
+                      : _loading
+                          ? '正在拉可用模型…'
+                          : '配好一家、引擎连上后，这里就能换模型',
                   style: TextStyle(fontSize: 11, color: xi.muted)),
             ),
         ],
@@ -1269,7 +1371,7 @@ class _ModelPageState extends State<ModelPage> {
             Text('上面看现在用的、调思考等级；下面点一家填钥匙',
                 style: TextStyle(fontSize: 12, color: xi.muted)),
             const SizedBox(height: 12),
-            if (_loading && _groups.isEmpty && _channels.isEmpty)
+            if (_loading)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
                 child: Row(children: [
@@ -1279,15 +1381,51 @@ class _ModelPageState extends State<ModelPage> {
                       child: CircularProgressIndicator(strokeWidth: 2)),
                   const SizedBox(width: 8),
                   Expanded(
-                      child: Text('正在确认引擎连接，下面先按本机保存的状态显示。',
+                      child: Text(
+                          _groups.isEmpty && _channels.isEmpty
+                              ? '正在确认引擎连接，下面先按本机保存的状态显示。'
+                              : '正在对齐最新状态，下面先按刚才确认到的显示。',
                           style: TextStyle(fontSize: 12, color: xi.muted))),
                 ]),
               ),
-            if (_error.isNotEmpty)
+            if (_error.isNotEmpty || _sectionErrors.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Text(_error,
-                    style: TextStyle(fontSize: 12, color: xi.muted)),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (_error.isNotEmpty)
+                            Text(_error,
+                                style:
+                                    TextStyle(fontSize: 12, color: xi.muted)),
+                          // 哪段没拉到说哪段，其它部分照常显示、照常用，
+                          // 不整页假死也不吞失败。
+                          for (final e in _sectionErrors.entries)
+                            Text(
+                                '${switch (e.key) {
+                                  'models' => '可用模型没拉到',
+                                  'current' => '现在用的模型没确认到',
+                                  'channels' => '已配置的服务和默认模型没拉到',
+                                  'flows' => '账号登录方式没拉到',
+                                  'account' => 'DeepSeek 账号登录状态没确认到',
+                                  _ => '有一部分没拉到',
+                                }}：${e.value}。其它部分照常显示。',
+                                style:
+                                    TextStyle(fontSize: 12, color: xi.muted)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      onPressed: _loading ? null : () => _load(),
+                      child: Text(_loading ? '重试中…' : '重试'),
+                    ),
+                  ],
+                ),
               ),
             if (KeyStatus.I.state == KeyState.pendingSync &&
                 EngineStatus.I.isConnected)
@@ -1486,11 +1624,17 @@ class _ModelPageState extends State<ModelPage> {
                     title: 'DeepSeek 账号',
                     subtitle: _accountSignedIn == true
                         ? '已经登录了，点进去看余额'
-                        : '用账号登录，不用填钥匙',
+                        : _sectionErrors.containsKey('account')
+                            ? '登录状态没确认到，点进去看看'
+                            : _accountSignedIn == null
+                                ? '正在确认登录状态…'
+                                : '用账号登录，不用填钥匙',
                     configured: _accountSignedIn == true,
                     statusLabel: _accountSignedIn == true
                         ? '已登录'
-                        : (_accountSignedIn == null ? '去看看' : '去登录'),
+                        : _sectionErrors.containsKey('account')
+                            ? '没确认到'
+                            : (_accountSignedIn == null ? '去看看' : '去登录'),
                     avatarText: 'D',
                     onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const AccountPage())),
