@@ -1805,6 +1805,7 @@ async function handleSessions(plugin, req, res, url) {
     updatedAt: item.updatedAt,
     running: item.running === true,
     blank: item.blank === true,
+    preview: String(item.projections?.values?.preview || item.projections?.values?.lastText || item.preview || '').slice(0, 80),
     cwd: item.cwd,
   }))
   let bound = ''
@@ -2664,18 +2665,18 @@ async function handleEvents(plugin, req, res, url) {
     },
   }
 
-  function emitDurable(entry) {
+  function emitDurable(entry, replay = false) {
     if (!entry || entry.type !== 'event' || !entry.event) return
     try { recordUsage(plugin, sessionId, usageFromEvent(entry.event), Number(entry.event.seq)) } catch { /* ignore */ }
     const mapped = mapEvent(entry.event, { hooks })
     if (!mapped) return
     if (mapped.type === 'message') {
       try { attachRoleFiles(plugin, mapped.message) } catch { /* ignore */ }
-      write({ type: 'message', message: mapped.message })
+      write({ type: 'message', message: mapped.message, replay })
     }
     else if (mapped.type === 'status') write({ type: 'status', status: mapped.status })
-    else if (mapped.type === 'error') write({ type: 'error', message: mapped.message })
-    else if (mapped.type === 'tool') write({ type: 'tool', name: mapped.name, callId: mapped.callId, arg: mapped.arg || '' })
+    else if (mapped.type === 'error') write({ type: 'error', message: mapped.message, replay })
+    else if (mapped.type === 'tool') write({ type: 'tool', name: mapped.name, callId: mapped.callId, arg: mapped.arg || '', replay })
     else if (mapped.type === 'toolResult') write({ type: 'tool/result', callId: mapped.callId, ok: mapped.ok, error: mapped.error, summary: mapped.summary || '' })
     else if (mapped.type === 'title') write({ type: 'title', title: mapped.title })
   }
@@ -2736,7 +2737,7 @@ async function handleEvents(plugin, req, res, url) {
             message: { id: streamMessageId(key), role: 'assistant', text, time: Date.now(), live: true },
           })
         }
-        for (const entry of frame.records || []) emitDurable(entry)
+        for (const entry of frame.records || []) emitDurable(entry, true)
         continue
       }
       if (frame.type === 'event') { emitDurable(frame); continue }
@@ -2982,6 +2983,12 @@ async function ensureMomentSession(plugin, characterId = '') {
 
 async function handleMoments(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
+  // 引擎中途重启会把 momentBusy 落盘卡死：超过 3 分钟视为僵死复位
+  if (plugin.store.state.momentBusy === true &&
+      Date.now() - Number(plugin.store.state.momentBusyAt || 0) > 180000) {
+    plugin.store.state.momentBusy = false
+    try { plugin.store.save() } catch { /* ignore */ }
+  }
   const arr = Array.isArray(plugin.store.state.moments) ? plugin.store.state.moments : []
   const characterId = String(url.searchParams.get('characterId') || '').trim()
   const includeLegacy = url.searchParams.get('legacy') === '1'
@@ -3027,6 +3034,7 @@ async function handleMomentNew(plugin, req, res) {
   const sid = await ensureMomentSession(plugin, characterId)
   if (!sid) throw new HttpError(503, '朋友圈的会话建不出来')
   plugin.store.state.momentBusy = true
+  plugin.store.state.momentBusyAt = Date.now()
   plugin.store.state.momentError = ''
   plugin.store.state.momentErrorAt = 0
   plugin.store.save()

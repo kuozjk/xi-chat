@@ -101,10 +101,10 @@ void main() {
     expect(bakBefore, contains('小满'));
   });
 
-  test('系统字号被尊重：系统倍率乘应用倍率，不覆盖', () {
-    expect(xiEffectiveTextScale(system: 1.3, app: 1.0, bigMode: false), 1.3);
+  test('系统字号有限修正：没开简单模式不突然大字', () {
+    expect(xiEffectiveTextScale(system: 1.3, app: 1.0, bigMode: false), 1.15);
     expect(xiEffectiveTextScale(system: 1.3, app: 1.1, bigMode: false),
-        closeTo(1.43, 0.001));
+        closeTo(1.265, 0.001));
     expect(xiEffectiveTextScale(system: 0.85, app: 1.0, bigMode: false), 0.85);
     // 简单/盲人模式保底一档，但系统更大时不压小
     expect(xiEffectiveTextScale(system: 1.0, app: 1.0, bigMode: true), 1.25);

@@ -67,9 +67,12 @@ void main() {
       // 这次失败的请求是在连上之前发出的（引擎飞行途中起来了）
       EngineStatus.I.reportOffline('连不上', requestStartedAt: startedAt);
       expect(EngineStatus.I.isConnected, isTrue);
-      // 连上之后发出的请求失败，才是真离线
+      // 刚连上 12 秒内的单次失败不抖动打回离线
       EngineStatus.I.reportOffline('连不上',
           requestStartedAt: DateTime.now().add(const Duration(seconds: 1)));
+      expect(EngineStatus.I.isConnected, isTrue);
+      // 真停/真重启 force 立即定性
+      EngineStatus.I.reportOffline('本机引擎已停止', force: true);
       expect(EngineStatus.I.isOffline, isTrue);
     });
   });

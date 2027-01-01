@@ -2624,6 +2624,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return;
     }
     if (type == 'error') {
+      if (ev['replay'] == true) return;
       final msg = (ev['message'] ?? '').toString().trim();
       if (msg.isNotEmpty) {
         String? lastUser;
@@ -3011,10 +3012,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // 离线/超时/引擎没回话：进离线排队落盘，连上自动发，不丢消息；
       // 气泡留着标排队中。明确被拒（参数/权限类）才还回输入框。
       final kind = e is XiApiException ? e.kind : XiErrorKind.unknown;
+      // server = 引擎明确拒绝（参数/余额/限流），排队只会假装连上自动发
       final queueable = kind == XiErrorKind.network ||
           kind == XiErrorKind.timeout ||
-          kind == XiErrorKind.notReady ||
-          kind == XiErrorKind.server;
+          kind == XiErrorKind.notReady;
       final queued = queueable &&
           _sessionId.isNotEmpty &&
           OutboxStore.add({

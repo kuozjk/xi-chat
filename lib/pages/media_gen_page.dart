@@ -361,6 +361,13 @@ class _MediaGenPageState extends State<MediaGenPage> {
                 label: p.name,
                 child: GestureDetector(
                   onTap: () => setState(() {
+                    if (f.provider != p.id) {
+                      // 切服务清旧钥匙，绝不把上一家的钥匙发给下一家
+                      f.key.clear();
+                      f.keyMasked = '';
+                      f.keyConfigured = false;
+                      f.hasConfig = false;
+                    }
                     f.provider = p.id;
                     f.protocol = p.protocol;
                     // 切服务就换成这家的地址模型；其他服务清空，不留上一家的误存
@@ -414,7 +421,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
           ],
           TidePillButton(
             label: f.saving ? '保存中…' : '保存',
-            onTap: f.saving ? null : () => _save(kind, f),
+            onTap: (f.saving || _loading) ? null : () => _save(kind, f),
           ),
         ]),
       ]),

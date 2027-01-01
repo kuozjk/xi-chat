@@ -465,7 +465,7 @@ class _AccountPageState extends State<AccountPage> {
           if (mounted) {
             setState(() => _waiting = false);
             ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('等了 3 分钟还没登录上，先不等的；登完点刷新就行')));
+                const SnackBar(content: Text('等了 3 分钟还没登录上，先不等了；登完点刷新就行')));
           }
           return;
         }
@@ -485,6 +485,7 @@ class _AccountPageState extends State<AccountPage> {
                 _err = '';
               });
               AccountPage._lastData = a;
+              AccountPage._persist(a);
               KeyStatus.I.refresh().then((_) {}, onError: (_) {});
               ScaffoldMessenger.of(context)
                   .showSnackBar(const SnackBar(content: Text('登录好了')));
@@ -523,6 +524,7 @@ class _AccountPageState extends State<AccountPage> {
       await XiApi.I.accountLogout();
       // 退成功先清掉已登录的上次状态再拉，拉不到也不假报还登着。
       AccountPage._lastData = null;
+      AccountPage._clearPersisted();
       if (mounted) {
         setState(() {
           _data = null;

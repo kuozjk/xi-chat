@@ -19,7 +19,8 @@ class PasswordVaultPage extends StatefulWidget {
   State<PasswordVaultPage> createState() => _PasswordVaultPageState();
 }
 
-class _PasswordVaultPageState extends State<PasswordVaultPage> {
+class _PasswordVaultPageState extends State<PasswordVaultPage>
+    with WidgetsBindingObserver {
   static const _ch = MethodChannel('xi/audio');
   final _search = TextEditingController();
   List<Map<String, dynamic>> _items = [];
@@ -33,12 +34,29 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _ch.invokeMethod('setSecureScreen', {'on': true}).catchError((_) => null);
     _verifyThenLoad();
   }
 
   @override
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 切后台/锁屏回来重新验证，不让已打开的密码本一直敞着
+    if ((state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden) &&
+        _verified) {
+      setState(() {
+        _verified = false;
+        _items = [];
+        _loading = true;
+      });
+      _verifyThenLoad();
+    }
+  }
+
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
     _ch.invokeMethod('setSecureScreen', {'on': false}).catchError((_) => null);
     super.dispose();

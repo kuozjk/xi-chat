@@ -969,19 +969,34 @@ class MainActivity : FlutterActivity() {
                     "playEffect" -> {
                         try {
                             val name = call.argument<String>("name") ?: ""
-                            val resName = when (name) {
-                                "msg", "sent", "pat", "approval", "remind", "error", "call", "start" -> "xi_$name"
-                                else -> ""
+                            // 直引 R.raw：getIdentifier 按 packageName 查，
+                            // debug 包名带 .dev 后缀时查不到资源、音效静默丢失。
+                            val id = when (name) {
+                                "msg" -> R.raw.xi_msg
+                                "sent" -> R.raw.xi_sent
+                                "pat" -> R.raw.xi_pat
+                                "approval" -> R.raw.xi_approval
+                                "remind" -> R.raw.xi_remind
+                                "error" -> R.raw.xi_error
+                                "call" -> R.raw.xi_call
+                                "start" -> R.raw.xi_start
+                                else -> 0
                             }
-                            if (resName.isEmpty()) {
+                            if (id == 0) {
                                 result.success(false)
                             } else {
-                                val id = resources.getIdentifier(resName, "raw", packageName)
-                                if (id == 0) {
+                                val mp = android.media.MediaPlayer.create(this, id)
+                                if (mp == null) {
                                     result.success(false)
                                 } else {
-                                    val mp = android.media.MediaPlayer.create(this, id)
+                                    mp.setAudioAttributes(
+                                        android.media.AudioAttributes.Builder()
+                                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                            .build())
+                                    mp.setVolume(1f, 1f)
                                     mp.setOnCompletionListener { it.release() }
+                                    mp.setOnErrorListener { it.release(); true }
                                     mp.start()
                                     result.success(true)
                                 }

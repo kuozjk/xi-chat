@@ -992,6 +992,11 @@ class _ModelPageState extends State<ModelPage> {
         _localConfig!.apiKey.trim().isNotEmpty;
   }
 
+  /// 任何一家真有钥匙（引擎确认或本机已填）。
+  bool get _anyKeyConfigured =>
+      _channels.any((c) => c['keyConfigured'] == true) ||
+      (_localConfig != null && _localConfig!.apiKey.trim().isNotEmpty);
+
   /// 钥匙只存本机、还没同步到引擎：不算已配置，明说待同步。
   /// 已同步过但引擎渠道里确认没有这把钥匙，同样要重新同步。
   bool _presetPending(ModelProviderPreset p) =>
@@ -1173,19 +1178,23 @@ class _ModelPageState extends State<ModelPage> {
           _summaryRow(
             Icons.diamond_outlined,
             _currentNoSession && hasCurrent ? '新对话会用' : '这个聊天在用',
-            hasCurrent
-                ? _modelLabel(_curP, _curM)
-                : (_currentKnown
+            hasCurrent && !_anyKeyConfigured
+                ? '还没配钥匙'
+                : hasCurrent
+                    ? _modelLabel(_curP, _curM)
+                    : (_currentKnown
                     ? '还没选模型'
                     : _sectionErrors.containsKey('current')
                         ? '没确认到现在用的'
                         : _error.isNotEmpty
                             ? '引擎还没连上，还不能确认'
                             : '正在确认…'),
-            sub: hasCurrent
-                ? (_currentNoSession
-                    ? '${_providerLabel(_curP)} · 还没建聊天，先按这个'
-                    : _providerLabel(_curP))
+            sub: hasCurrent && !_anyKeyConfigured
+                ? '配好钥匙后会用 ${_modelLabel(_curP, _curM)}'
+                : hasCurrent
+                    ? (_currentNoSession
+                        ? '${_providerLabel(_curP)} · 还没建聊天，先按这个'
+                        : _providerLabel(_curP))
                 : _currentKnown
                     ? '点下面一家填钥匙就能聊'
                     : '确认到后这里会显示真的模型',
@@ -1235,10 +1244,16 @@ class _ModelPageState extends State<ModelPage> {
             '固定默认是',
             !_summaryKnown
                 ? '还不能确认'
-                : (_defM.isEmpty ? '还没固定' : _modelLabel(_defP, _defM)),
+                : (_defM.isEmpty
+                    ? '还没固定'
+                    : _anyKeyConfigured
+                        ? _modelLabel(_defP, _defM)
+                        : '还没配钥匙'),
             sub: (!_summaryKnown || _defM.isEmpty)
                 ? null
-                : _providerLabel(_defP),
+                : _anyKeyConfigured
+                    ? _providerLabel(_defP)
+                    : '配好后固定用 ${_modelLabel(_defP, _defM)}',
           ),
           const SizedBox(height: 8),
           TidePillButton(

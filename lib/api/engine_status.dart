@@ -79,11 +79,22 @@ class EngineStatus extends ChangeNotifier {
   /// 一次请求确认连不上。[requestStartedAt] 是这次请求发出的时刻：
   /// 请求发出后已经有别的请求成功过（引擎在它飞行途中起来了），
   /// 这次旧失败不许把状态打回离线——那正是各页对不上的竞态来源。
-  void reportOffline(String reason, {DateTime? requestStartedAt}) {
+  void reportOffline(String reason,
+      {DateTime? requestStartedAt, bool force = false}) {
     final ok = _lastSuccessAt;
     if (requestStartedAt != null &&
         ok != null &&
         ok.isAfter(requestStartedAt)) {
+      return;
+    }
+    // 防抖：刚成功过 12 秒内的单次失败（事件流断开重连、并发
+    // 401/超时）不把整机打成离线，否则界面重试横幅一会有
+    // 一会没有。真停/真重启走 force 立即定性；持续失败超过
+    // 窗口后下一次失败照常判离线。
+    if (!force &&
+        _connection == EngineConnection.connected &&
+        ok != null &&
+        DateTime.now().difference(ok) < const Duration(seconds: 12)) {
       return;
     }
     _set(EngineConnection.offline, reason.trim());

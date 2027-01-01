@@ -139,7 +139,7 @@ class _EnginePageState extends State<EnginePage> {
     if (ok != true) return;
     try {
       await _ch.invokeMethod('restartEngine');
-      EngineStatus.I.reportOffline('引擎重启中');
+      EngineStatus.I.reportOffline('引擎重启中', force: true);
       if (mounted) {
         setState(() => _engineState = '正在重启…');
         ScaffoldMessenger.of(context)
@@ -177,7 +177,7 @@ class _EnginePageState extends State<EnginePage> {
   Future<void> _stopEngine() async {
     try {
       await _ch.invokeMethod('stopEngine');
-      EngineStatus.I.reportOffline('本机引擎已停止');
+      EngineStatus.I.reportOffline('本机引擎已停止', force: true);
       if (mounted) {
         setState(() => _engineState = '正在停止…');
         ScaffoldMessenger.of(context)

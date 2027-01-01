@@ -117,7 +117,18 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
   }
 
   Future<void> _saveSettings() async {
+    if (!_loaded) {
+      _say('设置还没读完，先等一下再保存');
+      return;
+    }
     final c = _config();
+    if (c.enabled) {
+      final problems = c.validate();
+      if (problems.isNotEmpty) {
+        _say(problems.join('；'));
+        return;
+      }
+    }
     if (await _saveVerified(c)) {
       _say('设置保存好了');
     } else {
@@ -382,7 +393,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                         child: TidePillButton(
                           label: '保存设置',
                           primary: false,
-                          onTap: _busy ? null : _saveSettings,
+                          onTap: (_busy || !_loaded) ? null : _saveSettings,
                         ),
                       ),
                       const SizedBox(width: 12),

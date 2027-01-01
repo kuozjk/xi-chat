@@ -156,7 +156,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       return;
     }
-    if (ev['type'] != 'message') return;
+    if (ev['type'] != 'message' || ev['replay'] == true) return;
     final m = ev['message'];
     if (m is! Map) return;
     if ((m['role'] ?? '') != 'assistant') return;
