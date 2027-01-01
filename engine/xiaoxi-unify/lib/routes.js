@@ -109,6 +109,41 @@ async function boundSessionId(plugin, options = {}) {
   return store.state.sessionId
 }
 
+/**
+ * 状态/同步类接口不能因为「还没建聊天」就报错：钥匙、默认模型、
+ * 权限、主动开关这些本来就不属于某个会话。只吞掉明确的无会话
+ * 409，其它真失败（会话服务挂了等）照常抛，不拿空状态冒充正常。
+ */
+async function optionalBoundSessionId(plugin) {
+  try {
+    return await boundSessionId(plugin)
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 409
+        && String(error.message || '').includes('还没有可用会话')) return ''
+    throw error
+  }
+}
+
+/** 固定默认模型（agent-default-model 设置）：无会话时它就是新对话会用的。 */
+function defaultModelSelection(plugin) {
+  try {
+    const svc = chSettings(plugin)
+    const def = chFind(chDescs(svc), 'agent-default-model')
+    const value = def?.value || {}
+    const provider = String(value.provider || '').trim()
+    const model = String(value.model || '').trim()
+    if (!provider || !model) return null
+    const effort = String(value.reasoningEffort || '').trim()
+    return {
+      provider,
+      model,
+      ...(effort ? { reasoningEffort: effort === 'none' ? 'off' : effort } : {}),
+    }
+  } catch {
+    return null
+  }
+}
+
 async function sessionTitle(plugin, sessionId) {
   try {
     const value = await plugin.ctx.sessionController.projections({ sessionId }, noSignal())
@@ -389,6 +424,27 @@ async function maybeAutoCompact(plugin, sessionId, body) {
 
 async function contextStatusPayload(plugin, sessionId) {
   const c = ctxState(plugin)
+  if (!sessionId) {
+    const threshold = compactThreshold(c.tokenMode, null)
+    return {
+      ok: true,
+      available: false,
+      noSession: true,
+      usage: { tokens: 0, source: 'estimate', capped: false, updatedAt: null },
+      window: null,
+      windowKnown: false,
+      tokenMode: c.tokenMode,
+      thresholdTokens: threshold.tokens,
+      thresholdPercent: threshold.percent,
+      lastCompact: c.lastCompact || null,
+      sendsSinceCompact: c.sendsSinceCompact,
+      autoCompact: {
+        enabled: true,
+        cooldownMinutes: Math.round(COMPACT_COOLDOWN_MS / 60000),
+        cooldownSends: COMPACT_COOLDOWN_SENDS,
+      },
+    }
+  }
   const { compaction, available } = compactParts(plugin, sessionId)
   const cfg = compaction?.config || compaction?.options || compaction || {}
   const num = (...keys) => {
@@ -836,7 +892,14 @@ async function handleHistory(plugin, req, res, url) {
   const limit = clampInt(url.searchParams.get('limit'), 1, 500, 100)
   const beforeRaw = url.searchParams.get('before')
   const beforeSeq = /^\d+$/.test(String(beforeRaw || '')) ? Number(beforeRaw) : undefined
-  const sessionId = await boundSessionId(plugin)
+  const sessionId = await optionalBoundSessionId(plugin)
+  if (!sessionId) {
+    sendJson(res, 200, {
+      ok: true, sessionId: '', messages: [], tools: [], hasMore: false,
+      nextBefore: null, total: 0, title: '', status: 'idle', noSession: true,
+    })
+    return
+  }
   const page = await plugin.ctx.sessionController.events({
     address: { kind: 'session', sessionId },
     ...(beforeSeq !== undefined ? { beforeSeq } : {}),
@@ -997,7 +1060,11 @@ async function handleSend(plugin, req, res) {
 
 async function handleCancel(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const sessionId = await boundSessionId(plugin)
+  const sessionId = await optionalBoundSessionId(plugin)
+  if (!sessionId) {
+    sendJson(res, 409, { ok: false, error: '现在没有在回复呀' })
+    return
+  }
   const state = await sessionState(plugin, sessionId)
   if (!state?.running) {
     sendJson(res, 409, { ok: false, error: '现在没有在回复呀' })
@@ -1515,7 +1582,10 @@ async function handleProactive(plugin, req, res, url) {
     // 对齐在后台继续，下次读就对上了。不再让读状态等到客户端超时，
     // 更不把单个接口慢误报成引擎没连上。
     const sync = (async () => {
-      const sessionId = await boundSessionId(plugin)
+      const sessionId = await optionalBoundSessionId(plugin)
+      // 还没建聊天：开关/设置先如实回，任务等有会话时再对齐，
+      // 不把「没聊天」误报成定时服务慢或引擎没连上。
+      if (!sessionId) return findProactiveTasks(plugin)
       return proactiveSync(plugin, sessionId)
     })()
     sync.catch(() => {})
@@ -1529,7 +1599,7 @@ async function handleProactive(plugin, req, res, url) {
     throw new HttpError(503, '本体的定时任务服务还没准备好，主动找你暂时打不开')
   }
   const body = await readJson(req, 64 * 1024)
-  const sessionId = await boundSessionId(plugin)
+  const sessionId = await optionalBoundSessionId(plugin)
   const cfgPatch = {}
   if (typeof body.careLevel === 'string' && ['low', 'normal', 'high'].includes(body.careLevel)) {
     cfgPatch.careLevel = body.careLevel
@@ -1558,6 +1628,19 @@ async function handleProactive(plugin, req, res, url) {
   // 开关/设置已落盘。建/删定时任务只等 8 秒：真机定时服务慢时
   // 先回「正在生效」，后台继续建，下次读状态对齐；预算内真失败
   // 照常报错，界面不会假报改好了。开关保持落盘值，下次读会重试对齐。
+  if (!sessionId) {
+    // 没聊天也能先存开关/设置；任务没有目标会话可挂，先标正在生效，
+    // 新建/切换到聊天时再对齐建任务，不报错也不假报已建好。
+    let existing = null
+    try { existing = await findProactiveTasks(plugin) } catch { existing = null }
+    const applying = plugin.store.state.proactive === true
+      && String(plugin.store.state.proactiveQuiet || '') !== today
+    sendJson(res, 200, {
+      ok: true,
+      proactive: proactiveStatus(plugin, existing, { applying }),
+    })
+    return
+  }
   const sync = proactiveSync(plugin, sessionId)
   sync.catch(() => {})
   const existing = await withinBudget(sync, plugin.proactivePostBudgetMs ?? 8000)
@@ -1566,8 +1649,10 @@ async function handleProactive(plugin, req, res, url) {
 
 async function handleExport(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const sessionId = await boundSessionId(plugin)
-  const [messages, title] = await Promise.all([loadAllMessages(plugin, sessionId), sessionTitle(plugin, sessionId)])
+  const sessionId = await optionalBoundSessionId(plugin)
+  const [messages, title] = sessionId
+    ? await Promise.all([loadAllMessages(plugin, sessionId), sessionTitle(plugin, sessionId)])
+    : [[], '']
   if (url.searchParams.get('format') === 'html') {
     const rows = messages.map((m) => {
       const who = m.role === 'user' ? '我' : (plugin.store.state.personaOverride?.name || '角色')
@@ -1621,7 +1706,14 @@ async function handleSessions(plugin, req, res, url) {
 async function handleSession(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   if (req.method === 'GET') {
-    const sessionId = await boundSessionId(plugin)
+    const sessionId = await optionalBoundSessionId(plugin)
+    if (!sessionId) {
+      sendJson(res, 200, {
+        ok: true, sessionId: '', title: '', running: false,
+        pinned: plugin.config.sessionId !== '', noSession: true,
+      })
+      return
+    }
     const [title, state] = await Promise.all([sessionTitle(plugin, sessionId), sessionState(plugin, sessionId)])
     sendJson(res, 200, { ok: true, sessionId, title, running: state?.running === true, pinned: plugin.config.sessionId !== '' })
     return
@@ -1636,6 +1728,9 @@ async function handleSession(plugin, req, res, url) {
   plugin.store.state.sessionId = next
   claimSession(plugin, next, body.characterId)
   plugin.store.save()
+  if (plugin.store.state.proactive === true) {
+    proactiveSync(plugin, next).catch(() => {})
+  }
   sendJson(res, 200, { ok: true, sessionId: next })
 }
 
@@ -2105,6 +2200,9 @@ async function handleNewSession(plugin, req, res) {
   try { const body = await readJson(req, 16 * 1024); claimSession(plugin, sessionId, body?.characterId) } catch { /* body 可选 */ }
   plugin.store.save()
   await applyPendingPermission(plugin, sessionId)
+  if (plugin.store.state.proactive === true) {
+    proactiveSync(plugin, sessionId).catch(() => {})
+  }
   sendJson(res, 200, { ok: true, sessionId })
 }
 
@@ -2309,22 +2407,53 @@ async function handleModels(plugin, req, res) {
 
 async function handleModel(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const sessionId = await boundSessionId(plugin)
+  const sessionId = await optionalBoundSessionId(plugin)
   if (req.method === 'GET') {
-    const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
+    const agent = sessionId ? plugin.ctx.get?.('agents')?.get?.(sessionId) : null
     const current = agent?.model?.current?.() || null
-    sendJson(res, 200, { ok: true, selected: current })
+    // 还没建聊天（或会话还没选过）时，固定默认就是新对话会用的模型，
+    // 如实标 source=default，不报「没确认到」吓人。
+    const selected = current || defaultModelSelection(plugin)
+    sendJson(res, 200, {
+      ok: true,
+      selected,
+      source: current ? 'session' : (selected ? 'default' : 'none'),
+      noSession: !sessionId,
+    })
     return
   }
   const body = await readJson(req, 64 * 1024)
   const provider = String(body.provider || '').trim()
   const model = String(body.model || '').trim()
   if (!provider || !model) throw new HttpError(400, '需要 provider 和 model')
+  const effortRaw = typeof body.reasoningEffort === 'string'
+    ? body.reasoningEffort.trim()
+    : ''
+  if (!sessionId) {
+    // 钥匙同步的最后一步是选模型；没会话时写固定默认即可，
+    // 新对话自然用它。以前这里抛 409，钥匙明明写进引擎了，
+    // 整单却报同步失败、横幅常驻，开了聊天才消失。
+    const svc = chSettings(plugin)
+    const def = chFind(chDescs(svc), 'agent-default-model')
+    const patch = {
+      provider,
+      model,
+      reasoningEffort: effortRaw === 'none' ? 'off' : effortRaw,
+    }
+    await svc.update('agent-default-model', patch, def?.revision ?? 0)
+    const selected = {
+      provider,
+      model,
+      ...(patch.reasoningEffort ? { reasoningEffort: patch.reasoningEffort } : {}),
+    }
+    sendJson(res, 200, { ok: true, selected, source: 'default', noSession: true })
+    return
+  }
   const request = { sessionId, provider, model }
   // auto = 明确选了跟随默认：不带档位交给适配器默认，和没存过（默认高）区分开
-  if (typeof body.reasoningEffort === 'string' && body.reasoningEffort.trim() && body.reasoningEffort.trim() !== 'auto') request.reasoningEffort = body.reasoningEffort.trim() === 'none' ? 'off' : body.reasoningEffort.trim()
+  if (effortRaw && effortRaw !== 'auto') request.reasoningEffort = effortRaw === 'none' ? 'off' : effortRaw
   const value = await plugin.ctx.sessionController.selectModel(request)
-  sendJson(res, 200, { ok: true, selected: value?.selected || null })
+  sendJson(res, 200, { ok: true, selected: value?.selected || null, source: 'session', noSession: false })
 }
 
 /* ------------------------------------------------------------------- static */
@@ -2532,7 +2661,7 @@ async function handleApprovals(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const items = []
   for (const entry of plugin.approvals?.pending?.values() || []) items.push(entry.info)
-  const bound = await boundSessionId(plugin)
+  const bound = await optionalBoundSessionId(plugin)
   const g = bound ? plugin.approvals?.autoAllow?.get(bound) : null; const autoAllow = !!(g && g.expiresAt > Date.now())
   sendJson(res, 200, { ok: true, items, autoAllow, log: (plugin.approvals?.log || []).slice(-30).reverse() })
 }
@@ -2543,7 +2672,7 @@ async function handleApprovalAnswer(plugin, req, res) {
   const id = String(body.id || '').trim()
   const decision = String(body.decision || '').trim()
   if (decision === 'revoke_session') {
-    const bound = await boundSessionId(plugin)
+    const bound = await optionalBoundSessionId(plugin)
     if (bound) plugin.approvals?.autoAllow?.delete(bound)
     sendJson(res, 200, { ok: true, revoke: true })
     return
@@ -2563,9 +2692,11 @@ async function handleApprovalAnswer(plugin, req, res) {
 
 async function handlePlan(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const sessionId = await boundSessionId(plugin)
+  const sessionId = await optionalBoundSessionId(plugin)
   const svc = plugin.ctx.get?.('planMode')
-  const agent = plugin.ctx.get?.('agents')?.get?.(sessionId) || plugin.ctx.agents?.get?.(sessionId)
+  const agent = sessionId
+    ? (plugin.ctx.get?.('agents')?.get?.(sessionId) || plugin.ctx.agents?.get?.(sessionId))
+    : null
   const native = !!(svc && typeof svc.get === 'function' && typeof svc.set === 'function' && agent)
   if (req.method === 'POST') {
     const body = await readJson(req, 8 * 1024)
@@ -2597,7 +2728,7 @@ async function handlePlan(plugin, req, res, url) {
 /* --------------------------------------------------------------- context */
 async function handleCompact(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const sessionId = await boundSessionId(plugin)
+  const sessionId = await optionalBoundSessionId(plugin)
   if (String(req.method || 'GET').toUpperCase() === 'GET') {
     // 用量/窗口/上次压缩都报真实状态：真实 usage 优先，估算标明估算，
     // 窗口探不到报 null，界面明说不知道，不编数字。
@@ -2614,6 +2745,7 @@ async function handleCompact(plugin, req, res, url) {
       return
     }
   }
+  if (!sessionId) throw new HttpError(400, '还没有聊天，不用压缩')
   const result = await runCompact(plugin, sessionId, { auto: false })
   if (!result.ok) {
     const status = result.errorKind === 'busy' || result.errorKind === 'rejected' ? 409
@@ -2629,8 +2761,8 @@ async function handleCompact(plugin, req, res, url) {
 /* ------------------------------------------------------------------ goal */
 async function handleGoal(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const sessionId = await boundSessionId(plugin)
-  const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
+  const sessionId = await optionalBoundSessionId(plugin)
+  const agent = sessionId ? plugin.ctx.get?.('agents')?.get?.(sessionId) : null
   const goals = plugin.ctx.get?.('goals')
   const method = String(req.method || 'GET').toUpperCase()
   if (!agent || !goals || typeof goals.get !== 'function') {
@@ -3871,7 +4003,8 @@ async function handleMediaGenJob(plugin, req, res, url) {
 /* ---------------------------------------------------------------- queue */
 async function handleQueue(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
-  const sessionId = await boundSessionId(plugin)
+  const sessionId = await optionalBoundSessionId(plugin)
+  if (!sessionId) { sendJson(res, 200, { ok: true, items: [], noSession: true }); return }
   const agent = plugin.ctx.get?.('agents')?.get?.(sessionId)
   const items = []
   try {
@@ -3900,7 +4033,8 @@ async function handleQueueAction(plugin, req, res) {
   const itemId = String(body.itemId || '').trim()
   if (!itemId) throw new HttpError(400, '缺少消息 id')
   const kind = body.action === 'steer' ? 'steer' : 'remove'
-  const sessionId = await boundSessionId(plugin)
+  const sessionId = await optionalBoundSessionId(plugin)
+  if (!sessionId) throw new HttpError(404, '这个排队消息已经不在了')
   await plugin.ctx.sessionController.updateQueue({ sessionId, itemId, action: { kind } })
   sendJson(res, 200, { ok: true })
 }
@@ -4038,6 +4172,15 @@ async function handleChannels(plugin, req, res, url) {
     const id = String(p?.id || '')
     if (id === 'deepseek-account') await push(id, p?.name || 'DeepSeek 账号', { displayName: p?.name || 'DeepSeek 账号' })
     else if (id && !seen.has(id)) await push(id, p?.name, providers[id] || {})
+  }
+  // 官方 DeepSeek 钥匙只存凭据、不进 llm-pi-ai 设置；目录服务
+  // 还没把 deepseek-official 列出来时，凭据已配置就必须露面，
+  // 否则钥匙明明同步进引擎，界面却说「引擎里没查到这家」。
+  if (!seen.has('deepseek-official')) {
+    const keyState = await chKeyState(plugin, 'DEEPSEEK_API_KEY')
+    if (keyState.configured || (def?.value?.provider || '') === 'deepseek-official') {
+      await push('deepseek-official', 'DeepSeek', { displayName: 'DeepSeek' })
+    }
   }
   const d = def?.value || {}
   sendJson(res, 200, {

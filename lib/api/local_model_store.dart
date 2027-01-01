@@ -177,6 +177,16 @@ class LocalModelStore {
         'model': c.model.trim(),
         'reasoningEffort': c.reasoningEffort,
       });
+      // 回读引擎清单验真：钥匙写进去但清单里查不到/没确认配置，
+      // 就不冒充同步成功，pending 保留、横幅说清原因可重试。
+      final back = await XiApi.I.channels(force: true);
+      final found = ((back['channels'] as List? ?? const [])
+          .whereType<Map>()
+          .where((ch) => (ch['id'] ?? '').toString() == channelId)
+          .firstOrNull);
+      if (found == null || found['keyConfigured'] != true) {
+        return (false, '钥匙已写入，但引擎清单还没确认到这家，点重试同步再确认一次');
+      }
       await save(c, pendingSync: false);
       return (true, '保存好了，也同步到引擎了');
     } catch (e) {

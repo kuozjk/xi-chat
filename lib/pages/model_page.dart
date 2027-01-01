@@ -39,6 +39,7 @@ class _ModelPageState extends State<ModelPage> {
   ModelConfig? _localConfig; // 本机已存配置（钥匙单一来源）
   bool _localPendingSync = false;
   bool _currentKnown = false; // 当前模型真读到了才算确认
+  bool _currentNoSession = false; // 还没建聊天：汇总卡显示固定默认，不报错
   bool _summaryKnown = false; // 服务清单/默认真读到了才算确认
   bool? _accountSignedIn; // null=还没确认
 
@@ -234,6 +235,7 @@ class _ModelPageState extends State<ModelPage> {
       _section(gen, 'current', XiApi.I.currentModel, (cur) {
         final sel = cur['selected'];
         _current = sel is Map ? Map<String, dynamic>.from(sel) : null;
+        _currentNoSession = cur['noSession'] == true;
         _currentKnown = true;
       }),
       _section(gen, 'channels', () => XiApi.I.channels(force: true), (ch) {
@@ -1156,7 +1158,7 @@ class _ModelPageState extends State<ModelPage> {
           const SizedBox(height: 6),
           _summaryRow(
             Icons.diamond_outlined,
-            '这个聊天在用',
+            _currentNoSession && hasCurrent ? '新对话会用' : '这个聊天在用',
             hasCurrent
                 ? _modelLabel(_curP, _curM)
                 : (_currentKnown
@@ -1167,7 +1169,9 @@ class _ModelPageState extends State<ModelPage> {
                             ? '引擎还没连上，还不能确认'
                             : '正在确认…'),
             sub: hasCurrent
-                ? _providerLabel(_curP)
+                ? (_currentNoSession
+                    ? '${_providerLabel(_curP)} · 还没建聊天，先按这个'
+                    : _providerLabel(_curP))
                 : _currentKnown
                     ? '点下面一家填钥匙就能聊'
                     : '确认到后这里会显示真的模型',

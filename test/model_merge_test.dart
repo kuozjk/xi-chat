@@ -29,6 +29,7 @@ String _selProvider = 'deepseek-official';
 String _selModel = 'deepseek-flash';
 String _selEffort = '';
 bool _remember = true;
+bool _noSession = false;
 
 Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
   final dir = Platform.environment['MODEL_SCREENSHOT_DIR'];
@@ -88,6 +89,7 @@ void main() {
     _selModel = 'deepseek-flash';
     _selEffort = '';
     _remember = true;
+    _noSession = false;
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     XiPaths.dirOverride =
         Directory.systemTemp.createTempSync('xicore_model_merge').path;
@@ -142,7 +144,9 @@ void main() {
             'provider': _selProvider,
             'model': _selModel,
             if (_selEffort.isNotEmpty) 'reasoningEffort': _selEffort,
-          }
+          },
+          'source': _noSession ? 'default' : 'session',
+          'noSession': _noSession,
         }));
       } else if (path == '/api/model') {
         _setModelBodies.add(body);
@@ -461,6 +465,39 @@ void main() {
         find.textContaining('没换成，还用原来的', skipOffstage: false), findsOneWidget);
     expect(find.text('换好了'), findsNothing);
     await tester.pump(const Duration(seconds: 20));
+    await tester.pumpWidget(const SizedBox());
+    tester.takeException();
+  });
+
+  testWidgets('还没建聊天：汇总卡显示固定默认，不报没确认到', (tester) async {
+    _localConfigJson = jsonEncode({
+      'providerId': 'deepseek',
+      'baseUrl': 'https://api.deepseek.com',
+      'model': 'deepseek-flash',
+      'apiKey': 'user-own-key',
+      'reasoningEffort': 'high',
+      'channelId': 'deepseek-official',
+      'pendingSync': false,
+    });
+    HttpServer? server;
+    await tester.runAsync(() async => server = await startServer());
+    _noSession = true;
+    addTearDown(() {
+      _noSession = false;
+      XiApi.debugSetBaseForTest(null);
+      XiPaths.dirOverride = null;
+      server?.close(force: true);
+    });
+    await pumpPage(tester);
+    final summary = find.byKey(const ValueKey('model-summary-card'));
+    expect(find.descendant(of: summary, matching: find.text('新对话会用')),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: summary, matching: find.text('DeepSeek V4.1 Flash')),
+        findsOneWidget);
+    expect(find.textContaining('没确认到现在用的'), findsNothing);
+    expect(find.textContaining('还没有可用会话'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     tester.takeException();
   });
