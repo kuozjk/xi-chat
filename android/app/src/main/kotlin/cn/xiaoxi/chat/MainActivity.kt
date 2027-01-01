@@ -996,7 +996,7 @@ class MainActivity : FlutterActivity() {
                                             .build())
                                     mp.setVolume(1f, 1f)
                                     mp.setOnCompletionListener { it.release() }
-                                    mp.setOnErrorListener { it.release(); true }
+                                    mp.setOnErrorListener { player, _, _ -> player.release(); true }
                                     mp.start()
                                     result.success(true)
                                 }
