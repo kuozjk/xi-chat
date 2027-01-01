@@ -5,6 +5,7 @@ import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
 import '../api/model_provider.dart';
 import '../api/local_model_store.dart';
+import '../api/secure_config_error.dart';
 import '../api/key_status.dart';
 import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
@@ -173,12 +174,20 @@ class _ModelPageState extends State<ModelPage> {
     final gen = ++_loadGen;
     // 本机配置先即时显示（已配置/待同步按本机记的），引擎数据后台对齐。
     // 以前赋值不 setState，要等 ensure+同步+五段全跑完才露出来。
-    final local = await LocalModelStore.load();
+    (ModelConfig, bool)? local;
+    String? localError;
+    try {
+      local = await LocalModelStore.load();
+    } on SecureConfigException catch (e) {
+      // 加密配置读坏明说，页面照常能点一家重新填钥匙保存恢复
+      localError = e.message;
+    }
     if (!mounted || gen != _loadGen) return;
     setState(() {
       _localConfig = local?.$1;
       _localPendingSync = local?.$2 ?? false;
       _loading = true;
+      if (localError != null) _error = localError;
     });
     // 已连上且已登录就跳过 ensure：它还会 restore+推人设+同步，
     // 每进一次模型页白等一轮。没连上才走它（超时先放行，
@@ -196,15 +205,16 @@ class _ModelPageState extends State<ModelPage> {
         _accountSignedIn = null;
         _sectionErrors.clear();
         _loading = false;
-        _error = XiApi.isLocalEngine
-            ? '本机引擎还没连上，可以先点一家填钥匙，保存后连上会自动同步。'
-            : '远程引擎还没连接，可以先点一家填钥匙。';
+        _error = localError ??
+            (XiApi.isLocalEngine
+                ? '本机引擎还没连上，可以先点一家填钥匙，保存后连上会自动同步。'
+                : '远程引擎还没连接，可以先点一家填钥匙。');
       });
       return;
     }
     setState(() {
       _loading = true;
-      _error = '';
+      _error = localError ?? '';
       _needsRefresh = false;
     });
     // 钥匙对齐与五段互不依赖，全部并行、各自落地：
@@ -218,12 +228,16 @@ class _ModelPageState extends State<ModelPage> {
         await KeyStatus.I.refresh();
       } catch (_) {}
       // 同步后回读本机：_localPendingSync 和 channelId 以最新为准。
-      final syncedLocal = await LocalModelStore.load();
-      if (mounted && gen == _loadGen) {
-        setState(() {
-          _localConfig = syncedLocal?.$1;
-          _localPendingSync = syncedLocal?.$2 ?? false;
-        });
+      try {
+        final syncedLocal = await LocalModelStore.load();
+        if (mounted && gen == _loadGen) {
+          setState(() {
+            _localConfig = syncedLocal?.$1;
+            _localPendingSync = syncedLocal?.$2 ?? false;
+          });
+        }
+      } on SecureConfigException catch (e) {
+        if (mounted && gen == _loadGen) setState(() => _error = e.message);
       }
     }()
         .whenComplete(() => _aligningKey = false);
@@ -1840,6 +1854,11 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
           _msg = loaded.$2 ? '已保存到本机，等引擎连上自动同步' : '钥匙已填好，要换就改完保存';
         }
       });
+    }, onError: (Object e) {
+      // 加密配置读坏：在本页明说，重新填钥匙保存就能恢复
+      if (mounted && e is SecureConfigException) {
+        setState(() => _msg = e.message);
+      }
     });
   }
 

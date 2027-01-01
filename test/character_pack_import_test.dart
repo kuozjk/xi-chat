@@ -134,9 +134,9 @@ void main() {
   });
 
   test('导入套用到现有汐模板：替换人设记忆，不新建角色', () async {
-    final xi = CharacterProfile.fromTemplate(kCharacterTemplates.first,
-        callUser: '哥')
-      ..id = 'char_xi';
+    final xi =
+        CharacterProfile.fromTemplate(kCharacterTemplates.first, callUser: '哥')
+          ..id = 'char_xi';
     CharacterStore.I.resetForTest([xi], 'char_xi');
     final preview = ImportParser.parse(
         '旧备份.json',
@@ -154,8 +154,7 @@ void main() {
         })));
     // 解析形态若不是单角色，至少保证预览可导入
     expect(preview.canImport, isTrue);
-    final r = await ImportApplier.apply(preview,
-        applyToExistingId: 'char_xi');
+    final r = await ImportApplier.apply(preview, applyToExistingId: 'char_xi');
     expect(r.charactersAdded, 0);
     expect(CharacterStore.I.characters.length, 1);
     expect(CharacterStore.I.profile.id, 'char_xi');
@@ -278,7 +277,7 @@ void main() {
     expect(LocalMemoryStore.forCharacter('char_cur').length, 2);
   });
 
-  test('完整备份 v2 / 旧版备份 v1 走合并恢复预览；只有聊天明确不支持', () {
+  test('完整备份 v2 / 旧版备份 v1 走合并恢复预览；只有聊天存留档并明说', () {
     var p = ImportParser.parse(
         'xi-chat-full-backup-20261231.json',
         utf8.encode(jsonEncode({
@@ -308,7 +307,8 @@ void main() {
         })));
     expect(p.isFullBackup, isTrue);
     expect(p.formatLabel, '完整备份');
-    expect(p.warnings.join(), contains('聊天记录只做留档'));
+    expect(p.warnings.join(), contains('存成本机留档'));
+    expect(p.warnings.join(), contains('不能变回可继续聊'));
 
     p = ImportParser.parse(
         'backup.json',
@@ -342,8 +342,11 @@ void main() {
             ]
           },
         })));
-    expect(p.canImport, isFalse);
-    expect(p.unsupported, contains('只有聊天记录'));
+    expect(p.canImport, isTrue);
+    expect(p.formatLabel, '聊天留档');
+    expect(p.legacyChat.length, 1);
+    expect(p.warnings.join(), contains('只有聊天记录'));
+    expect(p.warnings.join(), contains('不能变回可继续聊'));
   });
 
   test('旧版备份结构（合成数据）：建角色、162条记忆归她、切换明确、重复导入只更新', () async {
@@ -565,9 +568,9 @@ void main() {
   });
 
   testWidgets('导入预览：可套用到现有汐，不新建', (tester) async {
-    final xi = CharacterProfile.fromTemplate(kCharacterTemplates.first,
-        callUser: '哥')
-      ..id = 'char_xi';
+    final xi =
+        CharacterProfile.fromTemplate(kCharacterTemplates.first, callUser: '哥')
+          ..id = 'char_xi';
     CharacterStore.I.resetForTest([xi], 'char_xi');
     final preview = ImportParser.parse(
         '旧备份.json',

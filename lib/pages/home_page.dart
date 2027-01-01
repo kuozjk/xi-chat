@@ -8,6 +8,8 @@ import '../audio/xi_notify.dart';
 import '../audio/xi_audio.dart';
 import '../picker/xi_picker.dart';
 import '../widgets/media_attachments.dart';
+import '../widgets/tide_markdown.dart';
+import '../chat/file_kind.dart';
 import '../character/character_switch.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
@@ -2054,17 +2056,25 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                 ),
                                 const SizedBox(height: 10),
                                 if ((m['text'] ?? '').toString().isNotEmpty)
-                                  Text((m['text'] ?? '').toString(),
-                                      style: TextStyle(
-                                          fontSize: 15,
-                                          height: 1.5,
-                                          color: xi.text)),
+                                  // 动态正文链接可点：Markdown/裸链接都先走
+                                  // 风险提示，图片按安全规则渲染。
+                                  TideMarkdown(
+                                    (m['text'] ?? '').toString(),
+                                    fontSize: 15,
+                                    color: xi.text,
+                                    linkifyBareUrls: true,
+                                  ),
                                 MediaAttachments(
-                                  attachments: ((m['attachments'] as List?) ??
-                                          const [])
-                                      .whereType<Map>()
-                                      .map((e) => Map<String, dynamic>.from(e))
-                                      .toList(),
+                                  attachments:
+                                      ((m['attachments'] as List?) ?? const [])
+                                          .whereType<Map>()
+                                          .map((e) => normalizeAttachment(
+                                              Map<String, dynamic>.from(e)))
+                                          .toList(),
+                                  onOpenFile: (a) => Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                          builder: (_) => ChatFilePreviewPage(
+                                              attachment: a))),
                                 ),
                                 const SizedBox(height: 6),
                                 Row(
@@ -2116,12 +2126,11 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Expanded(
-                                          child: Text(
+                                          child: TideMarkdown(
                                               '${c['by'] == 'xi' ? ch.name : (c['by'] == 'me' ? '我' : '你')}：${(c['text'] ?? '').toString()}',
-                                              style: TextStyle(
-                                                  fontSize: 13,
-                                                  height: 1.5,
-                                                  color: xi.text)),
+                                              fontSize: 13,
+                                              color: xi.text,
+                                              linkifyBareUrls: true),
                                         ),
                                         IconButton(
                                           tooltip: '删掉这条评论',
@@ -2180,7 +2189,13 @@ class _MomentComposerState extends State<_MomentComposer> {
       _hint('一条动态最多带 9 个附件');
       return;
     }
-    final f = await XiPicker.pick(kind);
+    Map<String, dynamic>? f;
+    try {
+      f = await XiPicker.pick(kind);
+    } on XiPickerException catch (e) {
+      _hint(e.message);
+      return;
+    }
     if (f == null || !mounted) return;
     final b64 = (f['base64'] ?? '').toString();
     if (b64.isEmpty) return;

@@ -310,25 +310,68 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
 
   String _err(Object e) => e is XiApiException ? e.message : '引擎还没连上';
 
+  /// 安装强确认：插件没有沙箱、和引擎同进程运行，能读全部数据。
+  /// 必须勾选知情项才能装，不是一键顺手点掉的提示。
+  Future<bool> _confirmInstall(String name, String spec) async {
+    var understood = false;
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => XiDialog(
+          icon: Icons.warning_amber_rounded,
+          danger: true,
+          title: Text('安装「$name」？先看清风险'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '插件不是小工具，是能直接运行的代码，而且没有沙箱隔离、和引擎在同一个进程里。它能读到你的全部数据：聊天记录、记忆、模型钥匙、工作区文件，也能联网把数据发出去，还能改文件、执行命令。\n\n'
+                '装前会自动备份，崩了会安全模式禁用新插件并回滚；但备份防不了它偷数据。只装你完全信得过的来源。'
+                '${spec.isNotEmpty && spec != name ? '\n\n安装来源：$spec' : ''}',
+                style: TextStyle(fontSize: 13, height: 1.5, color: ctx.xi.text),
+              ),
+              const SizedBox(height: 10),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setLocal(() => understood = !understood),
+                child: Row(children: [
+                  Checkbox(
+                    value: understood,
+                    onChanged: (v) => setLocal(() => understood = v ?? false),
+                  ),
+                  const Expanded(
+                    child: Text('我知道它能读我的全部数据，来源我信得过',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600)),
+                  ),
+                ]),
+              ),
+            ],
+          ),
+          actions: [
+            TidePillButton(
+                label: '算了，不装',
+                primary: false,
+                onTap: () => Navigator.pop(ctx, false)),
+            TidePillButton(
+                label: '确认安装',
+                danger: true,
+                onTap: understood ? () => Navigator.pop(ctx, true) : null),
+          ],
+        ),
+      ),
+    );
+    return ok == true;
+  }
+
   Future<void> _install(Map<String, dynamic> p) async {
     final name = (p['name'] ?? '').toString();
     if (_working.contains(name) || !_online) return;
-    final ok = await showGlassDialog<bool>(
-      context: context,
-      builder: (ctx) => XiDialog(
-        icon: Icons.extension_outlined,
-        title: Text('安装「$name」？'),
-        content: const Text('只装你信得过的插件。装前会自动备份，崩了会安全模式禁用新插件并回滚。'),
-        actions: [
-          TidePillButton(
-              label: '算了',
-              primary: false,
-              onTap: () => Navigator.pop(ctx, false)),
-          TidePillButton(label: '安装', onTap: () => Navigator.pop(ctx, true)),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
+    final ok =
+        await _confirmInstall(name, (p['installSpec'] ?? name).toString());
+    if (!ok || !mounted) return;
     setState(() => _working.add(name));
     _snack('正在安装，可能要一会儿…');
     try {
@@ -357,18 +400,19 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
                 hintText: 'npm 包名或本机路径', border: OutlineInputBorder()),
           ),
           const SizedBox(height: 8),
-          Text('装前会自动备份，崩了会回滚。只装你信得过的插件。',
+          Text('下一步会让你确认风险：插件没有沙箱，能读全部数据。只装你信得过的来源。',
               style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
         ]),
         actions: [
           TidePillButton(
               label: '算了', primary: false, onTap: () => Navigator.pop(ctx)),
           TidePillButton(
-              label: '安装', onTap: () => Navigator.pop(ctx, ctl.text.trim())),
+              label: '下一步', onTap: () => Navigator.pop(ctx, ctl.text.trim())),
         ],
       ),
     );
     if (spec == null || spec.isEmpty || !mounted) return;
+    if (!await _confirmInstall(spec, spec) || !mounted) return;
     setState(() => _working.add(spec));
     _snack('正在安装，可能要一会儿…');
     try {

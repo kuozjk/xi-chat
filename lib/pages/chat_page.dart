@@ -15,6 +15,7 @@ import '../chat/message_split.dart';
 import '../chat/model_error.dart';
 import '../chat/context_status.dart';
 import '../chat/chat_extras.dart';
+import '../chat/file_kind.dart';
 import '../chat/session_cache.dart';
 import '../character/character.dart';
 import '../character/character_switch.dart';
@@ -601,8 +602,18 @@ class ChatFilePreviewPage extends StatefulWidget {
   final Map<String, dynamic> attachment;
   final Future<List<int>> Function(String id)? loader;
   final Future<bool> Function(String name, String mime, List<int> bytes)? saver;
+
+  /// 测试注入：APK 安装 / 用其他应用打开（正常走原生通道）。
+  final Future<void> Function(String name, List<int> bytes)? installer;
+  final Future<void> Function(String name, String mime, List<int> bytes)?
+      externalOpener;
   const ChatFilePreviewPage(
-      {super.key, required this.attachment, this.loader, this.saver});
+      {super.key,
+      required this.attachment,
+      this.loader,
+      this.saver,
+      this.installer,
+      this.externalOpener});
 
   @override
   State<ChatFilePreviewPage> createState() => _ChatFilePreviewPageState();
@@ -613,12 +624,15 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
   String? _error;
   bool _loading = false;
   bool _saving = false;
+  bool _acting = false;
 
   String get _id => (widget.attachment['id'] ?? '').toString();
   String get _name => (widget.attachment['name'] ?? '文件').toString();
-  String get _mime =>
-      (widget.attachment['mime'] ?? 'application/octet-stream').toString();
+  String get _mime => effectiveMime(_name,
+      (widget.attachment['mime'] ?? 'application/octet-stream').toString());
   bool get _previewable => isPreviewableTextFile(_name, _mime);
+  bool get _isApk => isApkFile(_name, _mime);
+  bool get _canOpenExternal => !_isApk && isExternallyOpenable(_name, _mime);
   String get _size => fileSizeLabel(widget.attachment['size'] ??
       widget.attachment['bytes'] ??
       widget.attachment['fileSize']);
@@ -676,6 +690,88 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
     }
   }
 
+  /// 把附件字节落到应用私有目录，返回真路径给原生安装/打开用。
+  Future<String> _stageLocal(List<int> bytes) async {
+    final f = XiPaths.file('open/${safeLocalFileName(_name)}');
+    await f.parent.create(recursive: true);
+    await f.writeAsBytes(bytes, flush: true);
+    return f.path;
+  }
+
+  void _snack(String msg) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  /// APK 点安装：先强确认（未知来源风险），再接已有原生 installApk 通道。
+  Future<void> _installApk() async {
+    if (_id.isEmpty || _acting) return;
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.warning_amber_rounded,
+        danger: true,
+        title: const Text('安装这个应用？'),
+        content: Text(
+            '「$_name」是聊天里发来的安装包，不是应用商店下载的。装上后它能在手机上运行，只装你信得过的来源；系统可能还会让你先允许「安装未知应用」。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认安装')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _acting = true);
+    try {
+      final bytes = _bytes ?? await _fetch();
+      if (widget.installer != null) {
+        await widget.installer!(_name, bytes);
+      } else {
+        final path = await _stageLocal(bytes);
+        await const MethodChannel('xi/audio')
+            .invokeMethod('installApk', {'path': path});
+      }
+      _snack('已打开系统安装器，按提示装就行');
+    } on PlatformException catch (e) {
+      _snack(e.message ?? '要先允许「安装未知应用」，再回来点安装');
+    } catch (_) {
+      _snack('没打开安装器，可以先下载到手机再点开装');
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
+  /// PDF/Office 等用其他应用打开：落盘后走原生 openFile 通道
+  /// （ACTION_VIEW + FileProvider + 读权限授予）；原生还没接时如实说，
+  /// 不假装打开了，下载入口一直在。
+  Future<void> _openExternal() async {
+    if (_id.isEmpty || _acting) return;
+    setState(() => _acting = true);
+    try {
+      final bytes = _bytes ?? await _fetch();
+      if (widget.externalOpener != null) {
+        await widget.externalOpener!(_name, _mime, bytes);
+      } else {
+        final path = await _stageLocal(bytes);
+        await const MethodChannel('xi/audio')
+            .invokeMethod('openFile', {'path': path, 'mime': _mime});
+      }
+    } on MissingPluginException {
+      _snack('这个版本还不能直接用其他应用打开，先下载到手机再打开');
+    } on PlatformException catch (e) {
+      _snack(e.message ?? '没找到能打开它的应用，可以先下载到手机');
+    } catch (_) {
+      _snack('没打开成，可以先下载到手机再打开');
+    } finally {
+      if (mounted) setState(() => _acting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
@@ -684,7 +780,13 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
       body = _notice(xi, Icons.link_off_rounded, '这个文件太旧了，现在打不开，也下载不了。');
     } else if (!_previewable) {
       body = _notice(
-          xi, Icons.insert_drive_file_outlined, '这个文件没法直接看，点下面下载到手机就能打开。');
+          xi,
+          _isApk ? Icons.android_rounded : Icons.insert_drive_file_outlined,
+          _isApk
+              ? '这是安装包，点下面就能安装；不放心就先别装。'
+              : _canOpenExternal
+                  ? '这个文件没法在应用里直接看，点下面用其他应用打开，或下载到手机。'
+                  : '这个文件没法直接看，点下面下载到手机就能打开。');
     } else if (_loading) {
       body = const Center(child: CircularProgressIndicator());
     } else if (_error != null) {
@@ -747,11 +849,43 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
             : SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: FilledButton.icon(
-                    onPressed: _saving ? null : _download,
-                    icon: const Icon(Icons.download_rounded, size: 18),
-                    label: Text(_saving ? '下载中…' : '下载到手机'),
-                  ),
+                  child: Row(children: [
+                    if (_isApk) ...[
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _acting ? null : _installApk,
+                          icon: const Icon(Icons.install_mobile_rounded,
+                              size: 18),
+                          label: Text(_acting ? '准备中…' : '安装这个应用'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ] else if (_canOpenExternal) ...[
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _acting ? null : _openExternal,
+                          icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                          label: Text(_acting ? '打开中…' : '用其他应用打开'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: (_isApk || _canOpenExternal)
+                          ? OutlinedButton.icon(
+                              onPressed: _saving ? null : _download,
+                              icon:
+                                  const Icon(Icons.download_rounded, size: 18),
+                              label: Text(_saving ? '下载中…' : '下载到手机'),
+                            )
+                          : FilledButton.icon(
+                              onPressed: _saving ? null : _download,
+                              icon:
+                                  const Icon(Icons.download_rounded, size: 18),
+                              label: Text(_saving ? '下载中…' : '下载到手机'),
+                            ),
+                    ),
+                  ]),
                 ),
               ),
       ),
@@ -984,8 +1118,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               requestId: (item['id'] ?? '').toString());
           OutboxStore.remove((item['id'] ?? '').toString());
           if (mounted) {
-            setState(() =>
-                _msgs.removeWhere((m) => m.id == item['localId']));
+            setState(() => _msgs.removeWhere((m) => m.id == item['localId']));
           }
         } catch (_) {
           OutboxStore.bumpTries((item['id'] ?? '').toString());
@@ -3303,8 +3436,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     if (_failedAction == '立即压缩') {
                       _compactDialog();
                     } else {
-                      Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const ModelPage()));
+                      Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const ModelPage()));
                     }
                   },
                   child:
@@ -3883,7 +4016,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _pickAttachment(String kind) async {
-    final f = await XiPicker.pick(kind);
+    Map<String, dynamic>? f;
+    try {
+      f = await XiPicker.pick(kind);
+    } on XiPickerException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      return;
+    }
     if (f == null || !mounted) return;
     var name = (f['name'] ?? 'file').toString();
     var mime = (f['mime'] ?? 'application/octet-stream').toString();
@@ -3897,10 +4039,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     // 文件大小提前提示：上传前就算好，超上限直接拦、大文件先确认，
     // 不等传半天被引擎拒。
     final sizeBytes = AttachmentSize.bytesFromBase64(b64);
-    if (sizeBytes > AttachmentSize.engineLimitBytes) {
+    if (sizeBytes > AttachmentSize.pickerLimitBytes) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
-              '这个文件 ${AttachmentSize.human(sizeBytes)}，超过上限 ${AttachmentSize.human(AttachmentSize.engineLimitBytes)}，发不了，换个小一点的')));
+              '这个文件 ${AttachmentSize.human(sizeBytes)}，超过上限 ${AttachmentSize.human(AttachmentSize.pickerLimitBytes)}，发不了，换个小一点的')));
       return;
     }
     final isImage = kind == 'image' || mime.startsWith('image/');
@@ -3929,8 +4071,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
             actions: [
               TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('取消')),
+                  onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
               TextButton(
                   onPressed: () => Navigator.pop(ctx, 'original'),
                   child: const Text('原图发送')),
@@ -4216,8 +4357,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               }
               if (v == 'export') _exportChat();
               if (v == 'favorites') {
-                Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => const FavoritesPage()));
+                Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const FavoritesPage()));
               }
               if (v == 'refresh') _refreshSession();
               if (v == 'delete-chat') _deleteCurrentChat();
@@ -4481,9 +4622,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 child: InkWell(
                   customBorder: const StadiumBorder(),
                   onTap: () {
-                    final target = _msgs
-                        .where((m) => m.id == _firstUnreadId)
-                        .firstOrNull;
+                    final target =
+                        _msgs.where((m) => m.id == _firstUnreadId).firstOrNull;
                     setState(() {
                       _firstUnreadId = null;
                       _firstUnreadCount = 0;
@@ -4494,8 +4634,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     child: Text('$_firstUnreadCount 条未读 · 看第一条',
-                        style: const TextStyle(
-                            fontSize: 12, color: Colors.white)),
+                        style:
+                            const TextStyle(fontSize: 12, color: Colors.white)),
                   ),
                 ),
               ),
@@ -4713,8 +4853,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       style: TextStyle(fontSize: 10, color: xi.muted)),
                 ),
               // 链接防钓鱼：只显示真域名和风险提示，点开先看清再决定，
-              // 不自动打开、不联网抓预览。
-              for (final url in LinkSafety.extractUrls(shown))
+              // 不自动打开、不联网抓预览。Markdown 链接/图片正文里已可点
+              // 且走同一风险提示，这里只给裸链接出风险条，不重复。
+              for (final url in LinkSafety.extractUrls(
+                  shown.replaceAll(RegExp(r'!?\[[^\]]*\]\([^)\s]+\)'), ' ')))
                 Padding(
                   padding: const EdgeInsets.only(top: 2, bottom: 2),
                   child: GestureDetector(
@@ -4761,61 +4903,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
-  void _linkDialog(String url) {
-    final (host, warnings) = LinkSafety.assess(url);
-    showGlassDialog<void>(
-      context: context,
-      builder: (ctx) => XiDialog(
-        title: Text(warnings.isEmpty ? '打开这个链接？' : '这个链接有点可疑'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('真域名：$host',
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: warnings.isEmpty ? ctx.xi.text : ctx.xi.danger)),
-            const SizedBox(height: 6),
-            SelectableText(url,
-                style: TextStyle(fontSize: 11, color: ctx.xi.muted)),
-            for (final w in warnings)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text('⚠ $w',
-                    style: TextStyle(fontSize: 12, color: ctx.xi.danger)),
-              ),
-            if (warnings.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text('没看出明显问题，但不等于保证安全；要输密码/验证码的页面先停一下。',
-                    style: TextStyle(fontSize: 12, color: ctx.xi.muted)),
-              ),
-          ],
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('不打开')),
-          TextButton(
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: url));
-                Navigator.pop(ctx);
-              },
-              child: const Text('复制链接')),
-          FilledButton(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                final ok = await XiAudio.openUrl(url);
-                if (!ok && mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('没打开成，可以复制链接自己粘贴')));
-                }
-              },
-              child: const Text('打开')),
-        ],
-      ),
-    );
-  }
+  void _linkDialog(String url) => showLinkRiskDialog(context, url);
 
   /// 重新生成：把这条回复前面的用户原话再发一遍（新一轮，不删旧回复）。
   Future<void> _regenerate(_Msg m) async {
@@ -4828,8 +4916,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
     }
     if (prompt == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('找不到这条回复对应的原话，没法重新生成')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('找不到这条回复对应的原话，没法重新生成')));
       return;
     }
     _controller.text = prompt;
@@ -4996,8 +5084,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       _shown.remove(m.id);
                     });
                   }
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                      content: Text(ok ? '已在本机隐藏这条' : '没隐藏成，再试一次')));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(ok ? '已在本机隐藏这条' : '没隐藏成，再试一次')));
                 },
               ),
             ],
@@ -5190,8 +5278,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _controller.text = cur.isEmpty ? text.trim() : '$cur${text.trim()}';
       _controller.selection =
           TextSelection.collapsed(offset: _controller.text.length);
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('转成文字了，改好点发送就行')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('转成文字了，改好点发送就行')));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -5202,9 +5290,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   List<Map<String, dynamic>> _atts(dynamic raw) {
     if (raw is! List) return const [];
+    // mime 缺失/octet-stream 时按扩展名补：.mov/.mkv/.webm 进视频、
+    // .ogg/.flac 进音频，老消息也一样分类对。
     return raw
         .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
+        .map((e) => normalizeAttachment(Map<String, dynamic>.from(e)))
         .toList();
   }
 

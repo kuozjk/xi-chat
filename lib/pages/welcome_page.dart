@@ -183,6 +183,23 @@ class _WelcomePageState extends State<WelcomePage> {
   Future<void> _finish() async {
     if (_busy) return;
     setState(() => _busy = true);
+    // 落盘/权限任何一步失败都必须复位 _busy：以前保存失败直接 return、
+    // 抛异常更没人接，按钮全锁死在欢迎页出不去。成功跳走才不复位。
+    var navigated = false;
+    try {
+      navigated = await _finishInner();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('没存上，再点一次开始')));
+      }
+    } finally {
+      if (!navigated && mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 返回 true = 已跳去首页；false = 没存上留在欢迎页重试。
+  Future<bool> _finishInner() async {
     final t = kCharacterTemplates[_tpl];
     final name = _nameCtl.text.trim().isEmpty ? t.name : _nameCtl.text.trim();
     final call = _callCtl.text.trim().isEmpty ? '你' : _callCtl.text.trim();
@@ -204,7 +221,7 @@ class _WelcomePageState extends State<WelcomePage> {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('没存上，再点一次开始')));
       }
-      return;
+      return false;
     }
     if (_notifyOn) await XiNotify.request();
     var permApplied = false;
@@ -228,9 +245,10 @@ class _WelcomePageState extends State<WelcomePage> {
       final draft = XiPaths.file('xi_welcome_draft.json');
       if (await draft.exists()) await draft.delete();
     } catch (_) {}
-    if (!mounted) return;
+    if (!mounted) return true;
     Navigator.of(context)
         .pushReplacement(MaterialPageRoute(builder: (_) => const HomePage()));
+    return true;
   }
 
   Widget _dots() {

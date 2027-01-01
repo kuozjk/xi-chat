@@ -187,9 +187,11 @@ class LinkSafety {
   }
 }
 
-/// 文件大小人话 + 发送前提前提示口径（引擎上限 64MB）。
+/// 文件大小人话 + 发送前提前提示口径：与原生文件选择器统一 30MB
+/// （MainActivity XI_PICK_MAX_BYTES）。以前这里写引擎 64MB，用户
+/// 实际先被选择器 30MB 拦下、提示口径对不上。
 class AttachmentSize {
-  static const engineLimitBytes = 64 * 1024 * 1024;
+  static const pickerLimitBytes = 30 * 1024 * 1024;
   static const warnBytes = 10 * 1024 * 1024;
 
   static String human(num bytes) {

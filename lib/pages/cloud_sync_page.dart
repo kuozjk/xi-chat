@@ -1,4 +1,5 @@
 import '../widgets/tr_text.dart';
+import '../api/secure_config_error.dart';
 import '../sync/cloud_sync.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
@@ -26,6 +27,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
   String _lastDirection = '';
   String _lastSyncFingerprint = '';
   bool _dirty = false;
+  String _saveError = '';
 
   @override
   void initState() {
@@ -41,6 +43,12 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
             _apply(c);
             _loaded = true;
           });
+        }
+      }, onError: (Object e) {
+        // 加密配置读坏明说，不静默显示成没填过网盘；重新填保存可恢复
+        if (mounted) {
+          setState(() => _loaded = true);
+          _say(e is SecureConfigException ? e.message : '云同步设置读不出来，再试一次');
         }
       });
     }
@@ -97,8 +105,13 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
           back.lastSyncFingerprint == c.lastSyncFingerprint &&
           back.lastSyncAt?.toUtc() == c.lastSyncAt?.toUtc();
       if (ok && mounted) setState(() => _dirty = false);
+      if (!ok) _saveError = '没存上，读回来对不上，再试一次';
       return ok;
+    } on SecureConfigException catch (e) {
+      _saveError = e.message;
+      return false;
     } catch (_) {
+      _saveError = '没存上，再试一次';
       return false;
     }
   }
@@ -108,7 +121,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
     if (await _saveVerified(c)) {
       _say('设置保存好了');
     } else {
-      _say('没存上，读回来对不上，再试一次');
+      _say(_saveError.isEmpty ? '没存上，再试一次' : _saveError);
     }
   }
 
@@ -124,7 +137,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
       return null;
     }
     if (!await _saveVerified(c)) {
-      _say('设置没存上，先别同步，再试一次');
+      _say(_saveError.isEmpty ? '设置没存上，先别同步，再试一次' : _saveError);
       return null;
     }
     return c;
@@ -316,9 +329,7 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                                 final old = _enabled;
                                 setState(() => _enabled = v);
                                 if (await _saveVerified(_config())) {
-                                  _say(v
-                                      ? '开了，填好网盘后点上传才会同步'
-                                      : '关了，只存本机，不联网');
+                                  _say(v ? '开了，填好网盘后点上传才会同步' : '关了，只存本机，不联网');
                                 } else {
                                   if (mounted) {
                                     setState(() => _enabled = old);

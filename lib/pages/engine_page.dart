@@ -7,6 +7,26 @@ import '../widgets/glass.dart';
 import '../api/engine_status.dart';
 import '../api/xi_auto_login.dart';
 
+/// 引擎状态文案分类（与原生 EngineService 写的状态串对齐）。
+bool xiEngineReady(String s) => s.contains('已就绪') || s.contains('已启动');
+bool xiEngineFailed(String s) =>
+    s.contains('失败') ||
+    s.contains('缺少') ||
+    s.contains('超时') ||
+    s.contains('还没准备好');
+bool xiEngineStopped(String s) => s.contains('已停止') || s.contains('退出');
+
+/// 停止可用：就绪/启动中/失败态都行。失败态进程可能还挂死活着，
+/// 以前停止禁用 = 死局，只能杀应用；现在失败态也能停。
+bool xiEngineCanStop(String s) =>
+    s.isNotEmpty && (!xiEngineStopped(s) || xiEngineFailed(s));
+
+/// 重启可用：就绪/启动中/失败态都行（原生先停再拉，挂死也能救）。
+/// 已停止时用「启动」即可，重启不重复给。失败文案里带「退出」
+/// 时按失败算，不被「已停止」分类吞掉。
+bool xiEngineCanRestart(String s) =>
+    s.isNotEmpty && (!xiEngineStopped(s) || xiEngineFailed(s));
+
 class EnginePage extends StatefulWidget {
   const EnginePage({super.key});
 
@@ -175,12 +195,9 @@ class _EnginePageState extends State<EnginePage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    final ready = _engineState.contains('已就绪') || _engineState.contains('已启动');
-    final failed = _engineState.contains('失败') ||
-        _engineState.contains('缺少') ||
-        _engineState.contains('超时') ||
-        _engineState.contains('还没准备好');
-    final stopped = _engineState.contains('已停止') || _engineState.contains('退出');
+    final ready = xiEngineReady(_engineState);
+    final failed = xiEngineFailed(_engineState);
+    final stopped = xiEngineStopped(_engineState);
     // 进程就绪 ≠ 已连上：连接状态只认 EngineStatus，分开说真话。
     final (icon, title, subtitle) = ready
         ? switch (EngineStatus.I.connection) {
@@ -274,7 +291,10 @@ class _EnginePageState extends State<EnginePage> {
                         label: '停止',
                         primary: false,
                         danger: true,
-                        onTap: (ready || _engineBusy) ? _stopEngine : null)),
+                        // 失败态也给停：进程可能挂死活着，不能成死局
+                        onTap: xiEngineCanStop(_engineState)
+                            ? _stopEngine
+                            : null)),
               ]),
               const SizedBox(height: 10),
               Text('不用设置，打开应用会自动启动。',
@@ -297,11 +317,21 @@ class _EnginePageState extends State<EnginePage> {
                         style: TextStyle(
                             fontSize: 16, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
-                    Text(ready ? '会断开几秒，数据都还在' : '引擎就绪后才能重启',
+                    Text(
+                        ready
+                            ? '会断开几秒，数据都还在'
+                            : failed
+                                ? '引擎没起来时点这里重新拉起'
+                                : stopped
+                                    ? '先点上面的启动'
+                                    : '启动中也能重启，会重新拉起',
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ])),
               _RestartPill(
-                  enabled: ready, onTap: ready ? _restartEngine : null),
+                  enabled: xiEngineCanRestart(_engineState),
+                  onTap: xiEngineCanRestart(_engineState)
+                      ? _restartEngine
+                      : null),
             ]),
           ),
           const SizedBox(height: 16),

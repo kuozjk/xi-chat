@@ -168,6 +168,23 @@ export function apply(ctx, rawConfig = {}) {
     }, 'xiaoxi-unify: media-gen section')
 
     webCtx.effect(() => {
+      let sp = null
+      try { sp = webCtx.get?.('systemPrompt') || webCtx.systemPrompt || null } catch { sp = null }
+      if (!sp || typeof sp.section !== 'function') return () => {}
+      let off = null
+      try {
+        // 角色发文件通道：正文标记会被引擎转成真附件卡（可下载/打开/安装）。
+        off = sp.section({
+          name: 'xiaoxi-unify:send-file',
+          order: 10330,
+          text: () => '\n\n[给用户发文件] 想把工作区里的文件发给用户时，在回复正文里单独写一行标记：[[xi-file:/文件的绝对路径]]。应用会把它变成可下载打开的文件卡。只发工作区里的普通文件；不要发密钥、密码、配置或隐藏目录里的文件。文件不存在或太大时标记会被换成失败说明，所以先确认文件真的生成好了再发。不要只在正文里写路径让用户自己找。\n',
+          interpolate: false,
+        })
+      } catch { off = null }
+      return () => { try { if (typeof off === 'function') off() } catch { /* ignore */ } }
+    }, 'xiaoxi-unify: send-file section')
+
+    webCtx.effect(() => {
       const off = webCtx.on('approval/request', (req, next) => handleApprovalRequest(plugin, req, next))
       return () => {
         try { if (typeof off === 'function') off() } catch { /* ignore */ }

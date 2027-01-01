@@ -50,7 +50,16 @@ class ImportExportUi {
   /// 选一个文件导入：角色包、完整/旧版备份、旧角色/人设/记忆、
   /// 纯文本人设/记忆都走这一条，先预览再导入。
   static Future<void> importFromFile(BuildContext context) async {
-    final picked = await XiPicker.pick('file');
+    Map<String, dynamic>? picked;
+    try {
+      picked = await XiPicker.pick('file');
+    } on XiPickerException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      return;
+    }
     if (picked == null || !context.mounted) return;
     final name = (picked['name'] ?? '选的文件').toString();
     final b64 = (picked['base64'] ?? '').toString();
@@ -170,9 +179,20 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
             : r.characterNames.isNotEmpty
                 ? '，在全部角色里，当前仍是「${CharacterStore.I.profile.name}」'
                 : '';
-        message = '导入好了：$action$who，记忆新增 ${r.memoriesAdded} 条'
-            '（文件里共 ${_preview.memories.length} 条）$momentsNote$where'
-            '${r.warnings.isEmpty ? '' : '；${r.warnings.join('；')}'}';
+        final chatNote = r.chatArchived > 0
+            ? (r.chatArchiveSaved
+                ? '；聊天 ${r.chatArchived} 条已存成本机留档'
+                    '（不能变回可继续聊的聊天）'
+                : '；聊天留档没存上，备份文件先别删')
+            : '';
+        message = _preview.characters.isEmpty &&
+                _preview.memories.isEmpty &&
+                r.chatArchived > 0
+            ? '存好了$chatNote'
+            : '导入好了：$action$who，记忆新增 ${r.memoriesAdded} 条'
+                '（文件里共 ${_preview.memories.length} 条）$momentsNote$where'
+                '$chatNote'
+                '${r.warnings.isEmpty ? '' : '；${r.warnings.join('；')}'}';
       }
       if (mounted) Navigator.pop(context, message);
     } catch (_) {
@@ -186,15 +206,26 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
 
   Future<String> _restoreFullBackup(Map<String, dynamic> backup) async {
     final local = await XiBackup.restoreLocal(backup);
+    // 聊天真存成本机留档（引擎不支持导回会话，文案明说）。
+    final chat = await XiBackup.archiveChat(backup);
     Map<dynamic, dynamic> m = const {};
     var engineDone = false;
+    var engineFailed = false;
     if (XiBackup.hasEnginePart(backup)) {
       await XiAutoLogin.ensure();
       if (XiApi.I.loggedIn) {
-        final res = await XiApi.I.restoreAll(backup);
-        final re = res['restored'];
-        m = re is Map ? re : const {};
-        engineDone = true;
+        try {
+          // 只发引擎认的部分，聊天/本机部分不发，
+          // 大备份也不撞引擎恢复的体积上限。
+          final res =
+              await XiApi.I.restoreAll(XiBackup.engineRestorePayload(backup));
+          final re = res['restored'];
+          m = re is Map ? re : const {};
+          engineDone = true;
+        } catch (_) {
+          // 本机部分已经恢复好了，引擎失败单独报，不假报整体失败。
+          engineFailed = true;
+        }
       }
     }
     if (local != null) {
@@ -209,9 +240,15 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
       if (engineDone)
         '引擎记忆 ${m['memories'] ?? 0} 条，动态 ${m['moments'] ?? 0} 条，'
             '人设${m['persona'] == true ? '已恢复' : '没改'}',
-      if (!engineDone && XiBackup.hasEnginePart(backup))
+      if (chat.count > 0)
+        chat.saved
+            ? '聊天 ${chat.count} 条已存成本机留档${chat.alreadyThere ? '（之前存过）' : ''}，'
+                '不能变回可继续聊的聊天'
+            : '聊天留档没存上，备份文件先别删',
+      if (engineFailed) '引擎那部分这次没恢复成（本机部分已经好了），连上后再导入一次',
+      if (!engineDone && !engineFailed && XiBackup.hasEnginePart(backup))
         '引擎还没连上，引擎里的记忆/动态/人设还没恢复，连上后再导入一次',
-      if (local == null && !engineDone) '这个文件里没有可恢复的内容',
+      if (local == null && !engineDone && chat.count == 0) '这个文件里没有可恢复的内容',
     ];
     return '恢复好了：${parts.join('；')}';
   }
@@ -258,6 +295,7 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
         data['memories'] is List ? (data['memories'] as List).length : 0;
     final moments =
         data['moments'] is List ? (data['moments'] as List).length : 0;
+    final chatCount = XiBackup.chatCount(_preview.rawBackup!);
     return [
       if (charCount > 0)
         _row(context, Icons.people_outline_rounded,
@@ -271,6 +309,9 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
       if (moments > 0)
         _row(context, Icons.photo_library_outlined, '动态 $moments 条'),
       if (data['persona'] is Map) _row(context, Icons.face_outlined, '当前人设一份'),
+      if (chatCount > 0)
+        _row(context, Icons.chat_bubble_outline_rounded,
+            '聊天记录 $chatCount 条：存成本机留档，不能变回可继续聊的聊天'),
     ];
   }
 
@@ -372,6 +413,12 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ),
               ],
+              if (p.legacyChat.isNotEmpty && !p.isFullBackup)
+                _row(
+                    context,
+                    Icons.chat_bubble_outline_rounded,
+                    '聊天记录 ${p.legacyChat.length} 条：存成本机留档，'
+                    '不能变回可继续聊的聊天'),
               if (p.legacyMoments.isNotEmpty)
                 _row(context, Icons.photo_library_outlined,
                     '动态 ${p.legacyMoments.length} 条，恢复到导入角色名下'),
@@ -381,7 +428,7 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
                   context,
                   Icons.lock_outline_rounded,
                   p.isFullBackup
-                      ? '不含钥匙和密码；聊天记录不会自动导入'
+                      ? '不含钥匙和密码；聊天只存本机留档，不导回会话'
                       : _canApplyToXi && _applyToXi
                           ? '替换现有「${_existingXi!.name}」的人设，记忆记到她名下，不新建角色；不带钥匙和密码'
                           : '新建或更新导入角色，不删现在的；不带钥匙和密码'),
@@ -396,8 +443,8 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
-                          label: Text(label,
-                              style: const TextStyle(fontSize: 12)),
+                          label:
+                              Text(label, style: const TextStyle(fontSize: 12)),
                           selected: _applyToXi == v,
                           onSelected: (_) => setState(() => _applyToXi = v),
                         ),

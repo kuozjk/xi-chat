@@ -23,7 +23,12 @@ import 'xi_backup.dart';
 class CharacterPack {
   static const kind = 'character-pack';
   static const version = 1;
-  static const maxFileBytes = 12 * 1024 * 1024;
+
+  /// 导入上限 28MB：与文件选择器 30MB 上限对齐留余量，
+  /// 自己的完整备份（聊天+动态+记忆）不再被 12MB 旧上限拒掉；
+  /// 发给引擎恢复时只发精简包，不撞引擎 16MB 上限。
+  static const maxFileBytes = 28 * 1024 * 1024;
+  static const maxFileMb = 28;
   static const maxAvatarBytes = 3 * 1024 * 1024;
   static const maxPersonaChars = 20000;
 
@@ -152,6 +157,9 @@ class ImportPreview {
 
   /// 旧版备份里的动态：角色/记忆先落本机，动态再按新角色归属恢复。
   final List<Map<String, dynamic>> legacyMoments;
+
+  /// 备份里的聊天记录：恢复时存成本机留档（引擎不支持导回会话）。
+  final List<Map<String, dynamic>> legacyChat;
   final String? unsupported;
 
   /// 纯文本可改判：原文与文件名留着，预览里切「当人设/当记忆」重解析。
@@ -166,6 +174,7 @@ class ImportPreview {
     this.warnings = const [],
     this.rawBackup,
     this.legacyMoments = const [],
+    this.legacyChat = const [],
     this.unsupported,
     this.plainText,
     this.plainFileName = '',
@@ -189,6 +198,10 @@ class ImportResult {
   final String? switchedToName;
   final String? switchedToId;
   final List<String> warnings;
+
+  /// 聊天留档条数与是否存上（0 = 文件里没有聊天）。
+  final int chatArchived;
+  final bool chatArchiveSaved;
   const ImportResult({
     this.charactersAdded = 0,
     this.charactersUpdated = 0,
@@ -198,6 +211,8 @@ class ImportResult {
     this.switchedToName,
     this.switchedToId,
     this.warnings = const [],
+    this.chatArchived = 0,
+    this.chatArchiveSaved = false,
   });
 }
 
@@ -215,10 +230,13 @@ class ImportParser {
           formatLabel: '空文件', unsupported: '这个文件是空的，里面没有可导入的内容。');
     }
     if (bytes.length > CharacterPack.maxFileBytes) {
-      return const ImportPreview(
+      final mb = (bytes.length / 1024 / 1024).toStringAsFixed(1);
+      return ImportPreview(
           formatLabel: '文件太大',
-          unsupported: '这个文件太大了，导不了。人设/记忆文件一般都很小，'
-              '先确认选对了文件。');
+          unsupported: '这个文件有 $mb MB，超过导入上限 '
+              '${CharacterPack.maxFileMb} MB，导不了。'
+              '完整备份一般不会这么大，先确认选对了文件；'
+              '确实是备份的话，聊天和动态太多时先导出一份新的再试。');
     }
     // 压缩包/图片等二进制：明确不支持，不硬解
     if (_looksBinary(bytes)) {
@@ -307,6 +325,11 @@ class ImportParser {
 
     // 1) XiCore 角色包
     if (m['kind'] == CharacterPack.kind && m['character'] is Map) {
+      final pv = (m['version'] as num?)?.toInt() ?? 1;
+      if (pv > CharacterPack.version) {
+        warnings.add('这个角色包是更新版本导出的（v$pv），'
+            '能认的部分照常导入，认不出的部分不会带进来');
+      }
       final c = _characterFromMap(
           Map<String, dynamic>.from(m['character'] as Map), warnings,
           fromPack: true);
@@ -326,6 +349,10 @@ class ImportParser {
 
     // 2) 完整备份（新版带本机部分 / 旧版只有引擎部分）
     final data = m['data'];
+    if (data is Map && ((m['version'] as num?)?.toInt() ?? 1) > 2) {
+      warnings.add('这个备份是更新版本导出的（v${m['version']}），'
+          '能认的部分照常恢复，认不出的部分不会带进来');
+    }
     if (data is Map &&
         (data['local'] is Map ||
             data['memories'] is List ||
@@ -336,11 +363,24 @@ class ImportParser {
       final hasEngine = data['memories'] is List ||
           data['moments'] is List ||
           data['persona'] is Map;
+      final chat = XiBackup.chatMessages(m);
       if (!hasLocal && !hasEngine) {
-        return const ImportPreview(
-            formatLabel: '只有聊天记录的备份',
-            unsupported: '这个备份里只有聊天记录，没有人设和记忆，'
-                '聊天记录不能自动导入，所以这个文件导不了。');
+        if (chat.isEmpty) {
+          return const ImportPreview(
+              formatLabel: '空备份', unsupported: '这个备份里没有可恢复的内容。');
+        }
+        // 只有聊天：能真存成本机留档，但引擎不支持导回会话，
+        // 预览必须明说，不能假装恢复成可继续聊的聊天。
+        return ImportPreview(
+          formatLabel: '聊天留档',
+          legacyChat: chat,
+          warnings: [
+            ...warnings,
+            '里面只有聊天记录 ${chat.length} 条，没有人设和记忆',
+            '导入后存成本机留档；引擎不支持把消息导回会话，'
+                '不能变回可继续聊的聊天',
+          ],
+        );
       }
       if (hasLocal) {
         return ImportPreview(
@@ -348,8 +388,9 @@ class ImportParser {
           rawBackup: m,
           warnings: [
             ...warnings,
-            if (data['chat'] is List && (data['chat'] as List).isNotEmpty)
-              '里面的聊天记录只做留档，不会自动导入',
+            if (chat.isNotEmpty)
+              '聊天记录 ${chat.length} 条恢复时存成本机留档；'
+                  '引擎不支持导回会话，不能变回可继续聊的聊天',
             '恢复是合并：不删现在的内容，权限开关不会跟着打开',
           ],
         );
@@ -378,10 +419,12 @@ class ImportParser {
         characters: chars,
         memories: mems,
         legacyMoments: moments,
+        legacyChat: chat,
         warnings: [
           ...warnings,
-          if (data['chat'] is List && (data['chat'] as List).isNotEmpty)
-            '里面的聊天记录只做留档，不会自动导入',
+          if (chat.isNotEmpty)
+            '聊天记录 ${chat.length} 条恢复时存成本机留档；'
+                '引擎不支持导回会话，不能变回可继续聊的聊天',
           if (chars.isEmpty) '备份里没有人设，记忆会记到当前角色名下',
         ],
       );
@@ -805,7 +848,8 @@ class ImportApplier {
       // 重复导入同一份旧备份：更新已导入的那位，不再堆一个同名角色。
       final existing = applyTo ??
           CharacterStore.I.characters
-              .where((c) => c.name == pc.name && c.personaText == pc.personaText)
+              .where(
+                  (c) => c.name == pc.name && c.personaText == pc.personaText)
               .firstOrNull;
       final profile = CharacterProfile(
         id: existing?.id ??
@@ -879,7 +923,19 @@ class ImportApplier {
       switchedTo = firstName;
       await CharacterStore.I.applyToEngine(force: true);
     }
+    var chatArchived = 0;
+    var chatArchiveSaved = false;
+    if (preview.legacyChat.isNotEmpty) {
+      final r = await XiBackup.archiveChat({
+        'data': {'chat': preview.legacyChat}
+      });
+      chatArchived = r.count;
+      chatArchiveSaved = r.saved;
+      if (!r.saved) warnings.add('聊天留档没存上，备份文件先别删');
+    }
     return ImportResult(
+      chatArchived: chatArchived,
+      chatArchiveSaved: chatArchiveSaved,
       charactersAdded: added,
       charactersUpdated: updated,
       memoriesAdded: memoriesAdded,

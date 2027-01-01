@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'model_provider.dart';
+import 'secure_config_error.dart';
 import 'xi_api.dart';
 
 /// 引擎未连接时也能保存的本机模型配置。
@@ -19,6 +20,8 @@ class LocalModelStore {
     await _ch.invokeMethod('secureConfigSet', {'key': 'model', 'value': data});
   }
 
+  /// 读本机模型配置。没存过返回 null；加密配置读坏抛
+  /// [SecureConfigException] 显给用户，不静默回 null 假装没填过钥匙。
   static Future<(ModelConfig, bool)?> load() async {
     try {
       final raw =
@@ -26,8 +29,11 @@ class LocalModelStore {
       if (raw == null || raw.isEmpty) return null;
       final j = Map<String, dynamic>.from(jsonDecode(raw) as Map);
       return (ModelConfig.fromJson(j), j['pendingSync'] == true);
-    } catch (_) {
-      return null;
+    } on MissingPluginException {
+      return null; // 非安卓/测试环境没有原生层，诚实回空
+    } catch (e) {
+      if (isSecureConfigError(e)) throw secureConfigError(e, '模型钥匙');
+      rethrow;
     }
   }
 
@@ -139,7 +145,12 @@ class LocalModelStore {
 
   static Future<(bool, String)> _syncToEngineDetailed() async {
     if (!XiApi.I.loggedIn) return (false, '引擎还没连上');
-    final loaded = await load();
+    final (ModelConfig, bool)? loaded;
+    try {
+      loaded = await load();
+    } on SecureConfigException catch (e) {
+      return (false, e.message);
+    }
     if (loaded == null) return (false, '本机还没存模型配置');
     if (!loaded.$2) return (true, '已经同步过了');
     final c = loaded.$1;

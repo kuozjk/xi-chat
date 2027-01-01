@@ -11,19 +11,40 @@ import 'files_page.dart';
 import 'plugins_page.dart';
 import 'tasks_page.dart';
 
-/// 日志/诊断脱敏：专业模式也只给脱敏文本，钥匙令牌密码不原样展示或导出。
+/// 日志/诊断脱敏：尽量隐藏能认出的钥匙令牌密码。
+/// 认不出的格式可能漏，界面文案不能说「已全部隐藏」。
 String redactDiagnosticText(String input) {
   var s = input;
+  // Cookie / Set-Cookie 整行值（分号分隔的多段一起藏）
   s = s.replaceAllMapped(
-    RegExp(r'\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{8,})',
+    RegExp(r'((?:set-)?cookie\s*:\s*)[^\r\n]+', caseSensitive: false),
+    (m) => '${m.group(1)}[已隐藏]',
+  );
+  // URL 查询参数：?key= / &api_key= / &token= / &signature= …
+  s = s.replaceAllMapped(
+    RegExp(
+        r'([?&](?:key|api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|signature|sig|auth|session|cookie)=)[^&\s#]+',
+        caseSensitive: false),
+    (m) => '${m.group(1)}[已隐藏]',
+  );
+  // 键值对：JSON 引号版 "api_key": "…"、'token': '…' 与裸版 token=… / token: …
+  s = s.replaceAllMapped(
+    RegExp(
+        r'''((?:"|')?(?:api[_-]?key|access[_-]?key|secret[_-]?key|private[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|token|secret|password|passwd|pwd|pin|cookie|authorization|credential|session[_-]?id)(?:"|')?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;\]}]+)''',
+        caseSensitive: false),
+    (m) => '${m.group(1)}[已隐藏]',
+  );
+  // Authorization 方案与各家常见钥匙前缀（不只 sk-）
+  s = s.replaceAllMapped(
+    RegExp(
+        r'\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}|\b(?:sk-ant-|sk-|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|hf_|r8_|shpat_|sk_live_|rk_live_|pk_live_)[A-Za-z0-9._~+/=-]{8,}',
         caseSensitive: false),
     (_) => '[已隐藏]',
   );
+  // JWT
   s = s.replaceAllMapped(
-    RegExp(
-        r'((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password|passwd|pin|cookie|authorization)\s*[:=]\s*)[^\s,;]+',
-        caseSensitive: false),
-    (m) => '${m.group(1)}[已隐藏]',
+    RegExp(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b'),
+    (_) => '[已隐藏]',
   );
   s = s.replaceAllMapped(
     RegExp(r'\b[A-Fa-f0-9]{32,}\b'),
@@ -120,7 +141,7 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
     await Clipboard.setData(ClipboardData(text: _diagnostic));
     if (!mounted) return;
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('诊断已复制（已脱敏）')));
+        .showSnackBar(const SnackBar(content: Text('诊断已复制（已尽量脱敏，发之前自己再看一眼）')));
   }
 
   Future<void> _exportDiagnostic() async {
@@ -215,7 +236,7 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
                       ? '正在读…'
                       : safeLog.isEmpty
                           ? '还没有日志'
-                          : '最后 60 行，已脱敏',
+                          : '最后 60 行，已尽量脱敏',
                   () => setState(() => _showLog = !_showLog),
                 ),
                 if (_showLog) ...[
@@ -237,15 +258,15 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
                 _nav(context, Icons.refresh_rounded, '刷新日志', '重新读最后 60 行',
                     _loadLog),
                 _line(context),
-                _nav(context, Icons.content_copy_rounded, '复制诊断', '已脱敏的诊断文本',
+                _nav(context, Icons.content_copy_rounded, '复制诊断', '尽量脱敏的诊断文本',
                     _copyDiagnostic),
                 _line(context),
                 _nav(context, Icons.file_download_outlined, '导出诊断',
-                    '已脱敏的日志文本，选位置保存', _exportDiagnostic),
+                    '尽量脱敏的日志文本，选位置保存', _exportDiagnostic),
               ]),
             ),
             const SizedBox(height: 12),
-            Text('日志只在本机查看；复制或导出前已隐藏钥匙、令牌和密码。',
+            Text('日志只在本机查看；复制或导出前会尽量隐藏能认出的钥匙、令牌和密码，但不能保证全部认出，发给别人之前自己再看一眼。',
                 style: TextStyle(
                     fontSize: XiType.caption, color: xi.muted, height: 1.45)),
           ],

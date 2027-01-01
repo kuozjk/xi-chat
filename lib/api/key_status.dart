@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'engine_status.dart';
 import 'local_model_store.dart';
 import 'model_provider.dart';
+import 'secure_config_error.dart';
 import 'xi_api.dart';
 
 /// 模型钥匙状态的唯一来源，和 [EngineStatus] 分开判。
@@ -47,9 +48,11 @@ class KeyStatus extends ChangeNotifier {
 
   /// 常驻提醒文案；不需要提醒时为空。引擎和钥匙哪儿不行写哪儿。
   String get reminderText => switch (_state) {
-        KeyState.missing => EngineStatus.I.isConnected
-            ? '引擎已连上，但还没填钥匙——填了才能聊天、主动找你'
-            : '还没填钥匙——填了才能聊天、主动找你',
+        KeyState.missing => _syncError.isNotEmpty
+            ? '$_syncError——点这里重新填钥匙'
+            : EngineStatus.I.isConnected
+                ? '引擎已连上，但还没填钥匙——填了才能聊天、主动找你'
+                : '还没填钥匙——填了才能聊天、主动找你',
         KeyState.pendingSync => _syncing
             ? '钥匙填好了，正在同步到引擎…'
             : _syncError.isNotEmpty
@@ -108,7 +111,16 @@ class KeyStatus extends ChangeNotifier {
       debugLoader?.call() ?? LocalModelStore.load();
 
   Future<void> _refresh() async {
-    final loaded = await _loadLocal();
+    final (ModelConfig, bool)? loaded;
+    try {
+      loaded = await _loadLocal();
+    } on SecureConfigException catch (e) {
+      // 加密配置读坏：横幅明说，不静默当「没填钥匙」
+      _fingerprint = 0;
+      _update(KeyState.missing,
+          syncing: false, syncError: e.message, forceNotify: true);
+      return;
+    }
     final localKey = loaded?.$1.apiKey.trim() ?? '';
     final cfg = loaded?.$1;
     final fp = cfg == null
@@ -137,7 +149,14 @@ class KeyStatus extends ChangeNotifier {
       }
       if (result.$1) {
         // 回读验落盘：同步说好了但本机还记着待同步，不冒充已配置。
-        final back = await _loadLocal();
+        final (ModelConfig, bool)? back;
+        try {
+          back = await _loadLocal();
+        } on SecureConfigException catch (e) {
+          _update(KeyState.missing,
+              syncing: false, syncError: e.message, forceNotify: true);
+          return;
+        }
         if (back != null && back.$2) {
           _update(KeyState.pendingSync,
               syncing: false, syncError: '同步后本机状态没更新');

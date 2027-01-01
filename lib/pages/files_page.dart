@@ -224,7 +224,13 @@ class _FilesPageState extends State<FilesPage> {
 
   Future<void> _upload() async {
     if (_acting) return;
-    final f = await XiPicker.pick('file');
+    Map<String, dynamic>? f;
+    try {
+      f = await XiPicker.pick('file');
+    } on XiPickerException catch (e) {
+      _snack(e.message);
+      return;
+    }
     if (f == null || !mounted) return;
     setState(() => _acting = true);
     final name = (f['name'] ?? 'file').toString();

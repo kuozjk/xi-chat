@@ -69,12 +69,15 @@ function extractAttachments(content, onRef) {
       })
       onRef?.('image', ref)
     } else if (block.type === 'file') {
+      const mime = guessMimeFromName(ref.name)
       atts.push({
         id: String(id),
         name: ref.name || 'file',
-        mime: guessMimeFromName(ref.name),
+        mime,
         size: Number(ref.bytes) || 0,
-        kind: 'file',
+        // 按真格式分类：.mov/.mkv/.webm 是视频、.ogg/.flac 是音频，
+        // 不能一律当普通文件卡。
+        kind: kindFromMime(mime),
       })
       onRef?.('file', ref)
     }
@@ -82,18 +85,58 @@ function extractAttachments(content, onRef) {
   return atts
 }
 
-function guessMimeFromName(name) {
+const MIME_BY_EXT = {
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.json': 'application/json',
+  '.csv': 'text/csv',
+  '.pdf': 'application/pdf',
+  '.apk': 'application/vnd.android.package-archive',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.zip': 'application/zip',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/opus',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.mp4': 'video/mp4',
+  '.mov': 'video/quicktime',
+  '.mkv': 'video/x-matroska',
+  '.webm': 'video/webm',
+  '.m4v': 'video/x-m4v',
+  '.avi': 'video/x-msvideo',
+  '.3gp': 'video/3gpp',
+}
+
+/** 按文件名扩展名猜 mime（与 App lib/chat/file_kind.dart 同一口径）。 */
+export function guessMimeFromName(name) {
   const lower = String(name || '').toLowerCase()
-  if (lower.endsWith('.txt')) return 'text/plain'
-  if (lower.endsWith('.md')) return 'text/markdown'
-  if (lower.endsWith('.json')) return 'application/json'
-  if (lower.endsWith('.pdf')) return 'application/pdf'
-  if (lower.endsWith('.mp3')) return 'audio/mpeg'
-  if (lower.endsWith('.wav')) return 'audio/wav'
-  if (lower.endsWith('.webm')) return 'audio/webm'
-  if (lower.endsWith('.m4a')) return 'audio/mp4'
-  if (lower.endsWith('.mp4')) return 'video/mp4'
+  for (const [ext, mime] of Object.entries(MIME_BY_EXT)) {
+    if (lower.endsWith(ext)) return mime
+  }
   return 'application/octet-stream'
+}
+
+/** mime -> 附件 kind：音频走语音条、视频内嵌播、图片网格、其余文件卡。 */
+export function kindFromMime(mime) {
+  const m = String(mime || '').toLowerCase()
+  if (m.startsWith('video/')) return 'video'
+  if (m.startsWith('audio/')) return 'voice'
+  if (m.startsWith('image/')) return 'image'
+  return 'file'
 }
 
 /**

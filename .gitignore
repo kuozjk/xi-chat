@@ -15,3 +15,40 @@ android/*.keystore
 
 # 个人种子禁止提交：仓库与安装包只使用干净种子 xi-seed-clean.tar.xz
 android/app/src/main/assets/seed/xi-seed.tar.xz
+
+# 构建产物（发布包只从 CI 出，不进仓库）
+*.apk
+*.aab
+*.ipa
+coverage/
+doc/api/
+**/android/**/GeneratedPluginRegistrant.java
+android/.gradle/
+android/app/src/main/assets/runtime/
+*.log
+.DS_Store
+node_modules/
+
+# 密钥与个人配置：绝不提交
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+key.properties
+**/key.properties
+secrets/
+credentials*.json
+*service-account*.json
+
+# 个人种子/运行时包：只允许干净种子进仓库
+android/app/src/main/assets/seed/*
+!android/app/src/main/assets/seed/xi-seed-clean.tar.xz
+*xi-seed*.tar.xz
+!android/app/src/main/assets/seed/xi-seed-clean.tar.xz
+*.rootfs.tar.xz
+xiaoxi-rootfs*.tar.xz

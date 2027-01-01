@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../api/secure_config_error.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../backup/xi_backup.dart';
@@ -96,6 +97,8 @@ class CloudSyncConfig {
 class CloudSyncStore {
   static const _ch = MethodChannel('xi/audio');
 
+  /// 读云同步配置。没存过返回空配置；加密配置读坏抛
+  /// [SecureConfigException] 显给用户，不静默回空假装没填过网盘。
   static Future<CloudSyncConfig> load() async {
     try {
       final raw = await _ch
@@ -103,8 +106,11 @@ class CloudSyncStore {
       if (raw == null || raw.isEmpty) return CloudSyncConfig();
       return CloudSyncConfig.fromJson(
           Map<String, dynamic>.from(jsonDecode(raw) as Map));
-    } catch (_) {
+    } on MissingPluginException {
       return CloudSyncConfig();
+    } catch (e) {
+      if (isSecureConfigError(e)) throw secureConfigError(e, '云同步账号');
+      rethrow;
     }
   }
 
@@ -321,24 +327,44 @@ String cloudBackupSummary(Map<String, dynamic> b) {
   final when = at == null
       ? '时间不明'
       : '${at.month}月${at.day}日 ${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
+  final chat = XiBackup.chatCount(b);
   return '$when 的备份：角色 $charCount 个、本机记忆 $mems 条'
       '${engineMems > 0 ? '、引擎记忆 $engineMems 条' : ''}'
-      '${moments > 0 ? '、动态 $moments 条' : ''}。恢复是合并，不删现在的。';
+      '${moments > 0 ? '、动态 $moments 条' : ''}'
+      '${chat > 0 ? '、聊天 $chat 条（恢复时存成本机留档，不能变回可继续聊的聊天）' : ''}'
+      '。恢复是合并，不删现在的。';
 }
 
-/// 下载恢复：合并进本机（和从文件恢复同一套），权限开关不跟着打开。
+/// 下载恢复：和从文件恢复同一套（import_export_ui 的完整备份恢复）——
+/// 本机部分合并、聊天真存成本机留档、发给引擎只发精简包
+/// （记忆/动态/人设，聊天和本机部分不发，也不撞引擎体积上限），
+/// 权限开关不跟着打开。引擎那部分失败单独报，不假报整体失败。
+/// [engineRestore]/[ensureLogin] 是测试接缝，默认走真引擎。
 Future<String> cloudDownloadRestore(
-    CloudSyncConfig c, Map<String, dynamic> backup) async {
+    CloudSyncConfig c, Map<String, dynamic> backup,
+    {Future<Map<String, dynamic>> Function(Map<String, dynamic> payload)?
+        engineRestore,
+    Future<void> Function()? ensureLogin}) async {
   final local = await XiBackup.restoreLocal(backup);
+  // 聊天真存成本机留档（引擎不支持导回会话，文案明说）。
+  final chat = await XiBackup.archiveChat(backup);
   var engineDone = false;
+  var engineFailed = false;
   Map<dynamic, dynamic> m = const {};
   if (XiBackup.hasEnginePart(backup)) {
-    await XiAutoLogin.ensure();
-    if (XiApi.I.loggedIn) {
-      final res = await XiApi.I.restoreAll(backup);
-      final re = res['restored'];
-      m = re is Map ? re : const {};
-      engineDone = true;
+    await (ensureLogin?.call() ?? XiAutoLogin.ensure());
+    if (engineRestore != null || XiApi.I.loggedIn) {
+      try {
+        final res =
+            await (engineRestore?.call(XiBackup.engineRestorePayload(backup)) ??
+                XiApi.I.restoreAll(XiBackup.engineRestorePayload(backup)));
+        final re = res['restored'];
+        m = re is Map ? re : const {};
+        engineDone = true;
+      } catch (_) {
+        // 本机部分/留档已经好了，引擎失败单独报
+        engineFailed = true;
+      }
     }
   }
   if (local != null) unawaited(switchCharacter(CharacterStore.I.activeId));
@@ -348,6 +374,8 @@ Future<String> cloudDownloadRestore(
   var partsNote = '';
   try {
     await CloudSyncStore.save(c);
+  } on SecureConfigException catch (e) {
+    partsNote = '恢复好了，但同步记录没存上：${e.message}';
   } catch (_) {
     partsNote = '本机同步记录没存上，下次同步可能会先问你';
   }
@@ -355,11 +383,20 @@ Future<String> cloudDownloadRestore(
     if (partsNote.isNotEmpty) partsNote,
     if (local != null)
       '角色新增 ${local.charactersAdded}、更新 ${local.charactersUpdated}，'
-          '本机记忆新增 ${local.memories} 条，现在陪你的是「${local.activeName}」',
-    if (engineDone) '引擎记忆 ${m['memories'] ?? 0} 条，动态 ${m['moments'] ?? 0} 条',
-    if (!engineDone && XiBackup.hasEnginePart(backup))
-      '引擎还没连上，引擎里的记忆/动态还没恢复，连上后再下载一次',
-    if (local == null && !engineDone) '云端那份里没有可恢复的内容',
+          '本机记忆新增 ${local.memories} 条${local.settings ? '，设置已恢复' : ''}，'
+          '现在陪你的是「${local.activeName}」',
+    if (engineDone)
+      '引擎记忆 ${m['memories'] ?? 0} 条，动态 ${m['moments'] ?? 0} 条，'
+          '人设${m['persona'] == true ? '已恢复' : '没改'}',
+    if (chat.count > 0)
+      chat.saved
+          ? '聊天 ${chat.count} 条已存成本机留档${chat.alreadyThere ? '（之前存过）' : ''}，'
+              '不能变回可继续聊的聊天'
+          : '聊天留档没存上，云端那份先别删',
+    if (engineFailed) '引擎那部分这次没恢复成（本机部分已经好了），连上后再下载一次',
+    if (!engineDone && !engineFailed && XiBackup.hasEnginePart(backup))
+      '引擎还没连上，引擎里的记忆/动态/人设还没恢复，连上后再下载一次',
+    if (local == null && !engineDone && chat.count == 0) '云端那份里没有可恢复的内容',
   ];
   return '恢复好了：${parts.join('；')}';
 }

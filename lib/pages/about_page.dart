@@ -12,22 +12,32 @@ import '../xi_paths.dart';
 import '../audio/xi_audio.dart';
 import '../widgets/glass.dart';
 
-/// 检查更新结果弹窗：返回 true = 下载并安装。
-/// 版本比较：tag 形如 v0.5.1 / 0.5.1+208；比当前新才 true，解析不了返回 false。
-bool isNewerVersion(String tag, [String current = kAppVersion]) {
-  List<int> parse(String v) {
-    final m = RegExp(r'(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?').firstMatch(v);
-    if (m == null) return const [];
-    return [
-      int.parse(m.group(1)!),
-      int.parse(m.group(2)!),
-      int.parse(m.group(3)!),
-      int.tryParse(m.group(4) ?? '') ?? 0,
-    ];
-  }
+/// 当前构建号。kAppVersion 只写到 x.y.z，构建号在 pubspec 的
+/// version: x.y.z+构建号 里；原生层没有读 versionCode 的接口，
+/// 这里与 pubspec 同步维护（改 pubspec 构建号时一起改这里），
+/// 否则同版本热修复（只涨构建号）会被误判成「已是最新」。
+const kAppBuild = 209;
 
-  final a = parse(tag);
-  final b = parse(current);
+/// 带构建号的当前版本，更新比较一律用它。
+String get kAppVersionFull =>
+    kAppVersion.contains('+') ? kAppVersion : '$kAppVersion+$kAppBuild';
+
+List<int> _parseVersion(String v) {
+  final m = RegExp(r'(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?').firstMatch(v);
+  if (m == null) return const [];
+  return [
+    int.parse(m.group(1)!),
+    int.parse(m.group(2)!),
+    int.parse(m.group(3)!),
+    int.tryParse(m.group(4) ?? '') ?? 0,
+  ];
+}
+
+/// 版本比较（含构建号）：tag 形如 v0.5.1 / 0.5.1+209；
+/// 比当前新才 true，解析不了返回 false。
+bool isNewerVersion(String tag, [String? current]) {
+  final a = _parseVersion(tag);
+  final b = _parseVersion(current ?? kAppVersionFull);
   if (a.isEmpty || b.isEmpty) return false;
   for (var i = 0; i < 4; i++) {
     if (a[i] != b[i]) return a[i] > b[i];
@@ -35,10 +45,175 @@ bool isNewerVersion(String tag, [String current = kAppVersion]) {
   return false;
 }
 
+/// 一次发布里能拿到的更新信息（正式发布或测试通道 ci-latest）。
+class UpdateInfo {
+  /// 发布标签（正式版是版本号标签，测试通道是 ci-latest）。
+  final String tag;
+
+  /// 从标签/标题/说明里解析出的版本号（含构建号），解析不到为空。
+  final String version;
+
+  /// 安装包直链；没有安装包时为空。
+  final String url;
+
+  /// 安装包文件名（如 app-release.apk / app-debug.apk）。
+  final String assetName;
+
+  /// true = 测试包（debug 包或测试通道），界面必须明说，不冒充正式版。
+  final bool isTestPackage;
+
+  /// true = 来自测试通道 ci-latest 兜底（正式发布查不到时）。
+  final bool fromTestChannel;
+
+  /// 安装包发布时间（资产更新时间优先，正式发布退回发布时间）。
+  final DateTime? publishedAt;
+
+  const UpdateInfo({
+    required this.tag,
+    required this.version,
+    required this.url,
+    required this.assetName,
+    required this.isTestPackage,
+    required this.fromTestChannel,
+    required this.publishedAt,
+  });
+
+  String get packageLabel => isTestPackage ? '测试包' : '正式包';
+  String get sourceLabel => fromTestChannel ? '测试通道' : '正式发布';
+}
+
+/// 解析 GitHub release JSON。选包规则：正式包（非 debug 的 .apk）
+/// 优先，只有测试包时就用测试包但如实标注，不再假装「没有安装包」。
+UpdateInfo parseRelease(Map<String, dynamic> j,
+    {required bool fromTestChannel}) {
+  final tag = (j['tag_name'] ?? '').toString();
+  final assets = (j['assets'] as List? ?? const []).whereType<Map>().toList();
+  final apks = assets.where((a) {
+    final n = (a['name'] ?? '').toString().toLowerCase();
+    return n.endsWith('.apk');
+  }).toList();
+  Map? pick;
+  for (final a in apks) {
+    if (!(a['name'] ?? '').toString().toLowerCase().contains('debug')) {
+      pick = a;
+      break;
+    }
+  }
+  pick ??= apks.isEmpty ? null : apks.first;
+  final assetName = (pick?['name'] ?? '').toString();
+  // 版本号：标签带版本用标签；ci-latest 标签没版本，从标题/说明里找。
+  var version = '';
+  for (final src in [
+    tag,
+    (j['name'] ?? '').toString(),
+    (j['body'] ?? '').toString()
+  ]) {
+    final m = RegExp(r'(\d+\.\d+\.\d+(?:\+\d+)?)').firstMatch(src);
+    if (m == null) continue;
+    // 带构建号的版本优先（标签常只有 x.y.z，标题里才有 +构建号）
+    if (version.isEmpty || m.group(1)!.contains('+')) {
+      version = m.group(1)!;
+    }
+    if (version.contains('+')) break;
+  }
+  DateTime? at;
+  for (final src in [pick?['updated_at'], j['published_at'], j['created_at']]) {
+    at = DateTime.tryParse((src ?? '').toString());
+    if (at != null) break;
+  }
+  return UpdateInfo(
+    tag: tag,
+    version: version,
+    url: (pick?['browser_download_url'] ?? '').toString(),
+    assetName: assetName,
+    isTestPackage: fromTestChannel ||
+        j['prerelease'] == true ||
+        assetName.toLowerCase().contains('debug'),
+    fromTestChannel: fromTestChannel,
+    publishedAt: at,
+  );
+}
+
+enum UpdateVerdict {
+  /// 已是最新（含已提醒过这一包的同版本包）。
+  upToDate,
+
+  /// 版本号/构建号比当前新。
+  newerVersion,
+
+  /// 版本号没涨（或测试通道标题版本滞后），但安装包发布时间
+  /// 比上次见到的新，可能是同版本热修复；只提醒一次。
+  possibleHotfix,
+
+  /// 有发布但没带安装包。
+  noPackage,
+}
+
+/// 更新判断：先比版本+构建号；同版本再比安装包发布时间与
+/// [seenPublishedAt]（上次提醒/下载过的那一包的时间）。
+/// 没记录过时同版本包提醒一次（可能是热修复），点过「算了」
+/// 或下载过就记下时间，同一包不再 nag。
+UpdateVerdict judgeUpdate(UpdateInfo info,
+    {String? current, DateTime? seenPublishedAt}) {
+  if (info.url.isEmpty) {
+    return isNewerVersion(info.version, current)
+        ? UpdateVerdict.noPackage
+        : UpdateVerdict.upToDate;
+  }
+  if (isNewerVersion(info.version, current)) {
+    return UpdateVerdict.newerVersion;
+  }
+  // 版本没涨：正式发布不做降级提醒；测试通道标题版本可能滞后于
+  // 实际包（ci 只覆盖资产不改标题），按发布时间判断热修复。
+  final parsed = _parseVersion(info.version);
+  final cur = _parseVersion(current ?? kAppVersionFull);
+  final sameVersion = parsed.isNotEmpty &&
+      cur.isNotEmpty &&
+      parsed[0] == cur[0] &&
+      parsed[1] == cur[1] &&
+      parsed[2] == cur[2] &&
+      (parsed[3] == 0 || parsed[3] >= cur[3]);
+  if (!sameVersion && !info.fromTestChannel) return UpdateVerdict.upToDate;
+  final at = info.publishedAt;
+  if (at == null) return UpdateVerdict.upToDate;
+  if (seenPublishedAt != null && !at.isAfter(seenPublishedAt)) {
+    return UpdateVerdict.upToDate;
+  }
+  return UpdateVerdict.possibleHotfix;
+}
+
+String _fmtDate(DateTime? at) {
+  if (at == null) return '时间不明';
+  final l = at.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${l.year}-${two(l.month)}-${two(l.day)} ${two(l.hour)}:${two(l.minute)}';
+}
+
+/// 检查更新结果弹窗：返回 true = 下载并安装。
 Future<bool?> showUpdateDialog(BuildContext context,
-    {required String tag, required String url}) {
-  final newer = isNewerVersion(tag);
+    {required String tag,
+    required String url,
+    UpdateInfo? info,
+    UpdateVerdict? verdict}) {
+  final v = verdict ??
+      (isNewerVersion(tag)
+          ? (url.isEmpty ? UpdateVerdict.noPackage : UpdateVerdict.newerVersion)
+          : UpdateVerdict.upToDate);
+  final canDownload = url.isNotEmpty &&
+      v != UpdateVerdict.upToDate &&
+      v != UpdateVerdict.noPackage;
   final xi = context.xi;
+  final latestLabel = info != null && info.version.isNotEmpty
+      ? info.version
+      : (tag.isEmpty ? '（没有）' : tag);
+  final detail = switch (v) {
+    UpdateVerdict.upToDate => '已经是最新版了，不用更新。',
+    UpdateVerdict.noPackage => '有新版，但这个发布没有带安装包，先不用更新。',
+    UpdateVerdict.newerVersion => '可以直接在 App 里下载安装，第一次要允许“安装未知应用”。',
+    UpdateVerdict.possibleHotfix =>
+      '版本号和你现在的一样，但这个包是 ${_fmtDate(info?.publishedAt)} 发布的，'
+          '可能是同版本热修复。可以重新下载覆盖安装；点“算了”后这一包不再提醒。',
+  };
   return showGlassDialog<bool>(
     context: context,
     builder: (ctx) => XiDialog(
@@ -57,24 +232,49 @@ Future<bool?> showUpdateDialog(BuildContext context,
           Row(children: [
             const Text('最新发布'),
             const Spacer(),
-            TideCapsuleTag(tag.isEmpty ? '（没有）' : tag, filled: url.isNotEmpty),
+            TideCapsuleTag(latestLabel, filled: url.isNotEmpty),
           ]),
+          if (info != null) ...[
+            const SizedBox(height: XiSpace.sm),
+            Row(children: [
+              const Text('安装包'),
+              const Spacer(),
+              TideCapsuleTag(
+                  '${info.packageLabel} · ${info.sourceLabel}'
+                  '${info.assetName.isEmpty ? '' : ' · ${info.assetName}'}',
+                  filled: info.isTestPackage),
+            ]),
+            const SizedBox(height: XiSpace.sm),
+            Row(children: [
+              const Text('发布时间'),
+              const Spacer(),
+              TideCapsuleTag(_fmtDate(info.publishedAt)),
+            ]),
+          ],
           const SizedBox(height: XiSpace.md),
           Text(
-            !newer
-                ? '已经是最新版了，不用更新。'
-                : url.isEmpty
-                    ? '有新版，但这个发布没有带安装包，先不用更新。'
-                    : '可以直接在 App 里下载安装，第一次要允许“安装未知应用”。',
-            style: TextStyle(fontSize: XiType.bodySmall, color: xi.muted, height: 1.55),
+            detail,
+            style: TextStyle(
+                fontSize: XiType.bodySmall, color: xi.muted, height: 1.55),
           ),
+          if (info != null && info.isTestPackage && canDownload) ...[
+            const SizedBox(height: XiSpace.sm),
+            Text(
+              '这是测试包，不是正式版；装之前先想清楚，数据一般会保留。',
+              style: TextStyle(
+                  fontSize: XiType.bodySmall, color: xi.muted, height: 1.55),
+            ),
+          ],
         ],
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('算了')),
-        if (newer && url.isNotEmpty)
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('算了')),
+        if (canDownload)
           FilledButton(
-              onPressed: () => Navigator.pop(ctx, true), child: const Text('下载并安装')),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('下载并安装')),
       ],
     ),
   );
@@ -98,30 +298,78 @@ class _AboutPageState extends State<AboutPage> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  static const _seenFile = 'update_seen.json';
+
+  /// 上次提醒/下载过的安装包发布时间（同版本热修复只提醒一次）。
+  DateTime? _seenPublishedAt() {
+    try {
+      final f = XiPaths.file(_seenFile);
+      if (!f.existsSync()) return null;
+      final j = jsonDecode(f.readAsStringSync());
+      if (j is Map) {
+        return DateTime.tryParse((j['publishedAt'] ?? '').toString());
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _markSeen(UpdateInfo info) async {
+    final at = info.publishedAt;
+    if (at == null) return;
+    await XiPaths.writeVerified(
+        _seenFile,
+        jsonEncode({
+          'publishedAt': at.toUtc().toIso8601String(),
+          'version': info.version,
+          'asset': info.assetName,
+        }));
+  }
+
+  Future<UpdateInfo?> _fetchRelease(String url,
+      {required bool fromTestChannel}) async {
+    final r = await http.get(
+      Uri.parse(url),
+      headers: {'Accept': 'application/vnd.github+json'},
+    ).timeout(const Duration(seconds: 10));
+    if (r.statusCode != 200) return null;
+    final j = jsonDecode(r.body);
+    if (j is! Map) return null;
+    return parseRelease(Map<String, dynamic>.from(j),
+        fromTestChannel: fromTestChannel);
+  }
+
   Future<void> _checkUpdate() async {
     if (_checking || _downloading) return;
     setState(() => _checking = true);
     try {
-      final r = await http.get(
-        Uri.parse('https://api.github.com/repos/kuozjk/xi-chat/releases/latest'),
-        headers: {'Accept': 'application/vnd.github+json'},
-      ).timeout(const Duration(seconds: 10));
+      // 先查正式发布；查不到（还没发过正式版时 latest 是 404）
+      // 或连不上时，兜底查测试通道 ci-latest，界面明说这是测试包。
+      UpdateInfo? info;
+      try {
+        info = await _fetchRelease(
+            'https://api.github.com/repos/kuozjk/xi-chat/releases/latest',
+            fromTestChannel: false);
+      } catch (_) {
+        info = null;
+      }
+      info ??= await _fetchRelease(
+          'https://api.github.com/repos/kuozjk/xi-chat/releases/tags/ci-latest',
+          fromTestChannel: true);
       if (!mounted) return;
-      if (r.statusCode != 200) {
+      if (info == null) {
         _snack('还没发布版本，或者网不通');
         return;
       }
-      final j = jsonDecode(r.body) as Map<String, dynamic>;
-      final tag = (j['tag_name'] ?? '').toString();
-      final assets = (j['assets'] as List? ?? const []).whereType<Map>().toList();
-      final apk = assets.where((a) {
-        final n = (a['name'] ?? '').toString().toLowerCase();
-        return n.endsWith('.apk') && !n.contains('debug');
-      }).toList();
-      final url = apk.isEmpty ? '' : (apk.first['browser_download_url'] ?? '').toString();
-      if (!mounted) return;
-      final go = await showUpdateDialog(context, tag: tag, url: url);
-      if (go == true) await _downloadAndInstall(url);
+      final verdict = judgeUpdate(info, seenPublishedAt: _seenPublishedAt());
+      final go = await showUpdateDialog(context,
+          tag: info.tag, url: info.url, info: info, verdict: verdict);
+      if (go == true) {
+        await _downloadAndInstall(info.url);
+        await _markSeen(info);
+      } else if (verdict == UpdateVerdict.possibleHotfix) {
+        // 这一包提醒过了，用户不想装就不再 nag 同一包。
+        await _markSeen(info);
+      }
     } catch (_) {
       _snack('连不上更新服务，检查网络再试');
     } finally {
@@ -138,11 +386,15 @@ class _AboutPageState extends State<AboutPage> {
     try {
       final tmp = XiPaths.file('xi-update.apk.part');
       final out = XiPaths.file('xi-update.apk');
-      final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10);
       try {
-        final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 30));
+        final req = await client
+            .getUrl(Uri.parse(url))
+            .timeout(const Duration(seconds: 30));
         final res = await req.close().timeout(const Duration(seconds: 30));
-        if (res.statusCode != 200) throw HttpException('下载失败（${res.statusCode}）');
+        if (res.statusCode != 200)
+          throw HttpException('下载失败（${res.statusCode}）');
         final total = res.contentLength;
         final sink = tmp.openWrite();
         var got = 0;
@@ -210,7 +462,9 @@ class _AboutPageState extends State<AboutPage> {
                   XiBrand.intro,
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      fontSize: XiType.bodySmall, color: xi.muted, height: 1.55),
+                      fontSize: XiType.bodySmall,
+                      color: xi.muted,
+                      height: 1.55),
                 ),
               ],
             ),
@@ -253,17 +507,15 @@ class _AboutPageState extends State<AboutPage> {
                     width: XiIconSize.xl,
                     height: XiIconSize.xl,
                     child: CircularProgressIndicator(
-                        value: _downloading &&
-                                _progress != null &&
-                                _progress != 0
-                            ? _progress
-                            : null,
+                        value:
+                            _downloading && _progress != null && _progress != 0
+                                ? _progress
+                                : null,
                         strokeWidth: 2.5,
                         color: xi.primary),
                   )
                 else
-                  TidePillButton(
-                      label: '检查', small: true, onTap: _checkUpdate),
+                  TidePillButton(label: '检查', small: true, onTap: _checkUpdate),
               ],
             ),
           ),
@@ -322,8 +574,8 @@ class _AboutPageState extends State<AboutPage> {
                           size: XiIconSize.sm)),
                   title: '开源许可',
                   subtitle: '代码计划以 MIT 协议开源 · 用到的开源组件',
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => const XiLicensePage())),
+                  onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const XiLicensePage())),
                 ),
               ],
             ),
@@ -368,8 +620,7 @@ class XiLicensePage extends StatelessWidget {
         future: _load(),
         builder: (context, snap) {
           if (snap.connectionState != ConnectionState.done) {
-            return Center(
-                child: CircularProgressIndicator(color: xi.primary));
+            return Center(child: CircularProgressIndicator(color: xi.primary));
           }
           final list = snap.data ?? const [];
           if (list.isEmpty) {

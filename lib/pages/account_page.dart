@@ -578,6 +578,10 @@ class _AccountPageState extends State<AccountPage> {
             };
       return '$_maskedKey · $sync';
     }
+    if (KeyStatus.I.syncError.isNotEmpty &&
+        KeyStatus.I.state == KeyState.missing) {
+      return KeyStatus.I.syncError;
+    }
     return switch (KeyStatus.I.state) {
       KeyState.ok => '本机没存，引擎里有填好的钥匙',
       KeyState.unknown => '本机没存，引擎里有没有还在确认；填了才能用这个模型',

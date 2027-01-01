@@ -61,10 +61,12 @@ void main() {
   }
 
   test('更新比版本：同版/旧版不算新版', () {
-    expect(isNewerVersion('v0.5.0'), isFalse);
-    expect(isNewerVersion('v0.4.9'), isFalse);
-    expect(isNewerVersion('v0.5.1'), isTrue);
-    expect(isNewerVersion('0.6.0+1'), isTrue);
+    // 传显式当前版本，避免升版本时这条用例跟着失效
+    expect(isNewerVersion('v0.5.0', '0.5.0+208'), isFalse);
+    expect(isNewerVersion('v0.4.9', '0.5.0+208'), isFalse);
+    expect(isNewerVersion('v0.5.1', '0.5.0+208'), isTrue);
+    expect(isNewerVersion('0.5.0+209', '0.5.0+208'), isTrue);
+    expect(isNewerVersion('0.6.0+1', '0.5.0+208'), isTrue);
     expect(isNewerVersion(''), isFalse);
     expect(isNewerVersion('乱写的'), isFalse);
   });

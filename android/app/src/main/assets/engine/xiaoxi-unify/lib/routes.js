@@ -6,16 +6,17 @@
  * Everything else under /api remains the DSH Web UI's own Typert bridge.
  */
 
-import { createReadStream, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, createReadStream, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { randomUUID } from 'node:crypto'
-import { extname, join, resolve, sep } from 'node:path'
+import { createHash, randomUUID } from 'node:crypto'
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import {
   HttpError, sendJson, sendError, readJson, parseDataUrl, toHttpFailure, clampInt, escapeHtml,
 } from './http.js'
 import {
   mapEvent, mapHistoryRecords, mapToolRecords, textFromStreamRecords, streamDeltaText, streamMessageId, usageFromEvent,
+  guessMimeFromName, kindFromMime,
 } from './map.js'
 import { updateMood, ensureMood } from './mood.js'
 import { createSnapshot, updatePending, clearPending, readPending, restoreSnapshot, latestSnapshot } from './plugin-recovery.js'
@@ -523,10 +524,22 @@ function kindOf(mime, name) {
   const n = String(name || '').toLowerCase()
   if (n.startsWith('voice-')) return 'voice'
   if (m.startsWith('image/')) return 'image'
-  if (m.startsWith('audio/') || n.endsWith('.m4a') || n.endsWith('.mp3') || n.endsWith('.wav')) return 'voice'
+  if (m.startsWith('audio/')) return 'voice'
   if (m.startsWith('video/')) return 'video'
+  // mime 缺失/octet-stream 时按扩展名认：.mov/.mkv/.webm 视频、.ogg/.flac 音频
+  const guessed = guessMimeFromName(n)
+  const derived = kindFromMime(guessed)
+  if (derived !== 'file') return derived
   if (m.startsWith('text/') || n.endsWith('.txt') || n.endsWith('.md')) return 'text'
   return 'file'
+}
+
+/** mime 不可用时用扩展名补真 mime，存下来给 App 正确分类/打开。 */
+function effectiveMime(mime, name) {
+  const m = String(mime || '').split(';')[0].trim().toLowerCase()
+  if (m && m !== 'application/octet-stream') return m
+  const guessed = guessMimeFromName(name)
+  return guessed !== 'application/octet-stream' ? guessed : (m || 'application/octet-stream')
 }
 
 function makeRequestId(body) {
@@ -887,6 +900,100 @@ function attachVoiceToHistory(plugin, messages) {
   }
 }
 
+/* 角色发文件通道：正文约定标记 [[xi-file:/绝对/或/相对路径]]，
+   也认 Markdown 本地文件链接 [名字](/路径/文件.pdf)。
+   引擎把文件登记成真附件（复制进 uploads、/api/att 能下载），
+   App 里就是能点开/下载/安装的文件卡，不再是死文字路径。
+   安全边界：只许工作区类目录，隐藏目录与疑似密钥文件一律不发，
+   大小不超上传上限；发不了就把原因写回正文，不假装发了。 */
+const ROLE_FILE_MARKER = /\[\[xi-file:([^\]\n]+)\]\]|\[[^\]]*\]\((\/[^)\s]+)\)/g
+const ROLE_FILE_DENY_NAME = /(^\.env|\.env$|credentials?|secrets?|password|passwd|pin\.txt|state\.json|id_rsa|\.pem$|\.key$|token)/i
+
+function roleFileRoots(plugin) {
+  const roots = []
+  if (plugin.config.cwd) roots.push(resolve(plugin.config.cwd))
+  roots.push(resolve('/root/workspace'))
+  roots.push(resolve(plugin.config.uploadDir))
+  try { roots.push(resolve(process.cwd())) } catch { /* ignore */ }
+  return [...new Set(roots)]
+}
+
+function resolveRoleFile(plugin, rawPath) {
+  const raw = String(rawPath || '').trim().replace(/^["']|["']$/g, '')
+  if (!raw || raw.includes('\0')) return { error: '路径不对' }
+  const roots = roleFileRoots(plugin)
+  const candidates = isAbsolute(raw)
+    ? [resolve(raw)]
+    : roots.map((r) => resolve(r, raw))
+  for (const file of candidates) {
+    const inside = roots.some((r) => file === r || file.startsWith(r + sep))
+    if (!inside) continue
+    const segments = file.split(sep).filter(Boolean)
+    if (segments.some((s) => s.startsWith('.'))) return { error: '隐藏目录里的文件不发' }
+    if (ROLE_FILE_DENY_NAME.test(basename(file))) return { error: '这类文件不发' }
+    let stat
+    try { stat = statSync(file) } catch { continue }
+    if (!stat.isFile()) return { error: '不是文件' }
+    if (stat.size > plugin.config.maxUploadBytes) {
+      return { error: `文件太大（${Math.round(stat.size / 1024 / 1024)}MB），发不了` }
+    }
+    return { file, stat }
+  }
+  return { error: '文件没找到，或不在能发的目录里' }
+}
+
+function registerRoleFile(plugin, file, stat) {
+  const name = sanitizeName(basename(file))
+  const mime = guessMimeFromName(name)
+  const hash = createHash('sha256')
+    .update(`${file}\n${stat.size}\n${Math.round(stat.mtimeMs)}`)
+    .digest('hex').slice(0, 24)
+  const id = `rf-${hash}`
+  const uploads = plugin.store.state.uploads || (plugin.store.state.uploads = {})
+  if (!uploads[id]) {
+    mkdirSync(plugin.config.uploadDir, { recursive: true })
+    copyFileSync(file, join(plugin.config.uploadDir, id))
+    uploads[id] = {
+      id, name, mime, size: stat.size,
+      kind: kindFromMime(mime), createdAt: Date.now(), fromRole: true,
+    }
+    plugin.store.save()
+  }
+  const meta = uploads[id]
+  return { id, name: meta.name, mime: meta.mime, size: meta.size, kind: meta.kind }
+}
+
+/** 把一条助手消息正文里的发文件标记转成附件；返回是否改动。 */
+export function attachRoleFiles(plugin, message) {
+  if (!message || message.role !== 'assistant' || typeof message.text !== 'string') return false
+  if (!message.text.includes('[[xi-file:') && !/\]\(\//.test(message.text)) return false
+  const atts = Array.isArray(message.attachments) ? message.attachments.slice() : []
+  let changed = false
+  message.text = message.text.replace(ROLE_FILE_MARKER, (whole, markerPath, linkPath) => {
+    const rawPath = markerPath || linkPath || ''
+    // Markdown 链接只认带扩展名的本地文件，普通站内路径不误吞
+    if (linkPath && !/\.[A-Za-z0-9]{1,10}$/.test(linkPath)) return whole
+    changed = true
+    const { file, stat, error } = resolveRoleFile(plugin, rawPath)
+    if (error) return `[文件没发成：${basename(String(rawPath)) || '文件'}，${error}]`
+    try {
+      const att = registerRoleFile(plugin, file, stat)
+      if (!atts.some((a) => a && String(a.id) === att.id)) atts.push(att)
+      return ''
+    } catch {
+      return `[文件没发成：${basename(file)}，登记附件失败]`
+    }
+  }).replace(/\n{3,}/g, '\n\n').trim()
+  if (atts.length) message.attachments = atts
+  return changed
+}
+
+function attachRoleFilesToHistory(plugin, messages) {
+  for (const msg of messages || []) {
+    try { attachRoleFiles(plugin, msg) } catch { /* 单条失败不挡历史 */ }
+  }
+}
+
 async function handleHistory(plugin, req, res, url) {
   if (!ensureAuthed(plugin, req, res, url)) return
   const limit = clampInt(url.searchParams.get('limit'), 1, 500, 100)
@@ -913,6 +1020,7 @@ async function handleHistory(plugin, req, res, url) {
     if (m && typeof m.text === 'string') m.text = m.text.replace(/^\[\[time:[^\]]*\]\]\s*/, '')
   }
   attachVoiceToHistory(plugin, messages)
+  attachRoleFilesToHistory(plugin, messages)
   const [title, state] = await Promise.all([sessionTitle(plugin, sessionId), sessionState(plugin, sessionId)])
   sendJson(res, 200, {
     ok: true,
@@ -1079,8 +1187,9 @@ async function handleUpload(plugin, req, res, url) {
   const body = await readJson(req, plugin.config.maxBodyBytes)
   const parsed = parseDataUrl(body.data)
   if (parsed.bytes.length > plugin.config.maxUploadBytes) throw new HttpError(413, '文件太大')
-  const mime = String(body.mime || parsed.mime || 'application/octet-stream').slice(0, 120)
   const name = sanitizeName(body.name || 'file')
+  const mime = effectiveMime(
+    String(body.mime || parsed.mime || 'application/octet-stream').slice(0, 120), name)
   const id = `up-${randomUUID()}`
   const kind = kindOf(mime, name)
   const dur = Number.isFinite(Number(body.dur)) ? Math.round(Number(body.dur) * 10) / 10 : undefined
@@ -2560,7 +2669,10 @@ async function handleEvents(plugin, req, res, url) {
     try { recordUsage(plugin, sessionId, usageFromEvent(entry.event), Number(entry.event.seq)) } catch { /* ignore */ }
     const mapped = mapEvent(entry.event, { hooks })
     if (!mapped) return
-    if (mapped.type === 'message') write({ type: 'message', message: mapped.message })
+    if (mapped.type === 'message') {
+      try { attachRoleFiles(plugin, mapped.message) } catch { /* ignore */ }
+      write({ type: 'message', message: mapped.message })
+    }
     else if (mapped.type === 'status') write({ type: 'status', status: mapped.status })
     else if (mapped.type === 'error') write({ type: 'error', message: mapped.message })
     else if (mapped.type === 'tool') write({ type: 'tool', name: mapped.name, callId: mapped.callId, arg: mapped.arg || '' })
@@ -2584,7 +2696,8 @@ async function handleEvents(plugin, req, res, url) {
       attempts.set(key, text)
       write({
         type: 'update',
-        message: { id, role: 'assistant', text, time: Number(frame.time) || Date.now(), live: true },
+        // 发文件标记流式时先藏起来，落盘消息会带真附件卡
+        message: { id, role: 'assistant', text: text.replace(/\[\[xi-file:[^\]]*\]\]/g, ''), time: Number(frame.time) || Date.now(), live: true },
       })
       return
     }

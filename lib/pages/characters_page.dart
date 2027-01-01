@@ -775,7 +775,16 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
   }
 
   Future<void> _pickAvatar() async {
-    final picked = await XiPicker.pick('image');
+    Map<String, dynamic>? picked;
+    try {
+      picked = await XiPicker.pick('image');
+    } on XiPickerException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+      return;
+    }
     final b64 = (picked?['base64'] ?? '').toString();
     if (b64.isEmpty) return;
     try {
@@ -816,8 +825,8 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
     setState(() => _busy = false);
     if (!saved) {
       // 没落盘不假报、也不关页面，用户改的内容还在。
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('没存上，刚才的修改没生效，再试一次')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('没存上，刚才的修改没生效，再试一次')));
       return;
     }
     if (CharacterStore.I.profile.id == ch.id &&
@@ -825,8 +834,8 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
         XiApi.I.loggedIn) {
       final pushed = await CharacterStore.I.applyToEngine(force: true);
       if (!pushed && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('已存在本机，但这次没同步到引擎；下一条发送前会自动再同步')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('已存在本机，但这次没同步到引擎；下一条发送前会自动再同步')));
       }
     }
     if (!mounted) return;
@@ -905,7 +914,8 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
           ),
         ),
         const SizedBox(height: 22),
-        TideSectionTitle('这个角色的声音', padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+        TideSectionTitle('这个角色的声音',
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
         TideCard(
           radius: 30,
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
@@ -913,7 +923,8 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text('现在是${voiceLabelOf(ch.voiceId)}。声音只在声音设置里改，这里不重复改，免得几处互相覆盖。',
-                  style: TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
+                  style:
+                      TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
               const SizedBox(height: 12),
               if (CharacterStore.I.profile.id == ch.id)
                 TidePillButton(

@@ -355,6 +355,15 @@ class CharacterStore extends ChangeNotifier {
   String _mainId = '';
   bool _applied = false;
 
+  /// 最近一次 load 是否从 characters.json.bak 恢复（主文件损坏/丢失）。
+  /// 恢复不是静默的：状态留在这里，诊断/界面可读；坏文件另存
+  /// characters.json.corrupt-<时间戳> 不覆盖、不删除。
+  bool recoveredFromBackup = false;
+
+  /// 最近一次 load 的损坏说明（空 = 没出过事）。主文件和备份都坏时
+  /// 这里写明，角色才退回初始模板，不假装无事发生。
+  String loadError = '';
+
   /// 上次推给引擎的人设内容哈希（静态+动态）：发送前没变就不重推，
   /// 省一次请求，也避免系统提示无谓变字节失效前缀缓存。
   String _lastPushedHash = '';
@@ -457,27 +466,63 @@ class CharacterStore extends ChangeNotifier {
     }
   }
 
-  Future<void> load() async {
+  /// 读一个角色文件并装进内存，成功回 true。文件不存在/解析失败/
+  /// 角色列表为空都回 false 且不改现有内存状态。
+  Future<bool> _tryLoadFile(File f) async {
     try {
-      final f = XiPaths.file('characters.json');
-      if (await f.exists()) {
-        final j = jsonDecode(await f.readAsString());
-        final list = j is Map ? j['characters'] : j;
-        if (list is List && list.isNotEmpty) {
-          _characters = list
-              .whereType<Map>()
-              .map((e) =>
-                  CharacterProfile.fromJson(Map<String, dynamic>.from(e)))
-              .toList();
-          _activeId = j is Map ? (j['activeId'] ?? '').toString() : '';
-          _mainId = j is Map ? (j['mainId'] ?? '').toString() : '';
-          _normalize();
-          // 显式设过主角色：默认打开他，上次切到辅助角色重启也先回来
-          if (_mainId.isNotEmpty) _activeId = _mainId;
-          return;
-        }
-      }
-      // 迁移旧单角色 character.json（不删旧文件，数据不丢）
+      if (!await f.exists()) return false;
+      final j = jsonDecode(await f.readAsString());
+      final list = j is Map ? j['characters'] : j;
+      if (list is! List || list.isEmpty) return false;
+      final parsed = list
+          .whereType<Map>()
+          .map((e) => CharacterProfile.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+      if (parsed.isEmpty) return false;
+      _characters = parsed;
+      _activeId = j is Map ? (j['activeId'] ?? '').toString() : '';
+      _mainId = j is Map ? (j['mainId'] ?? '').toString() : '';
+      _normalize();
+      // 显式设过主角色：默认打开他，上次切到辅助角色重启也先回来
+      if (_mainId.isNotEmpty) _activeId = _mainId;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> load() async {
+    recoveredFromBackup = false;
+    loadError = '';
+    final f = XiPaths.file('characters.json');
+    final bak = XiPaths.file('characters.json.bak');
+    if (await _tryLoadFile(f)) return;
+    final mainExists = await f.exists();
+    if (mainExists) {
+      // 主文件在但读不出来 = 损坏：先把坏文件另存留证，
+      // 再用 .bak 真恢复，不静默退回初始模板把角色全丢了。
+      try {
+        await f.copy(XiPaths.file(
+                'characters.json.corrupt-${DateTime.now().millisecondsSinceEpoch}')
+            .path);
+      } catch (_) {}
+    }
+    if (await _tryLoadFile(bak)) {
+      recoveredFromBackup = true;
+      loadError = mainExists
+          ? '角色文件损坏，已从备份恢复，坏文件已另存'
+          : '角色文件丢失，已从备份恢复';
+      // 恢复结果写回主文件，下次启动走正常路径；写不回也不丢内存里这份。
+      try {
+        await bak.copy(f.path);
+      } catch (_) {}
+      return;
+    }
+    if (mainExists || await bak.exists()) {
+      loadError = '角色文件和备份都读不出来，坏文件已另存，角色先退回初始模板';
+    }
+    // 迁移旧单角色 character.json（不删旧文件，数据不丢）
+    try {
       final old = XiPaths.file('character.json');
       if (await old.exists()) {
         final j = jsonDecode(await old.readAsString());
@@ -509,8 +554,14 @@ class CharacterStore extends ChangeNotifier {
           }),
           flush: true);
       if (await f.exists()) {
+        // 只把「读得出来的」旧主文件存成备份：主文件已损坏时
+        // 绝不拿坏文件覆盖还好的 .bak。
         try {
-          await f.copy(XiPaths.file('characters.json.bak').path);
+          final old = jsonDecode(await f.readAsString());
+          final oldList = old is Map ? old['characters'] : old;
+          if (oldList is List && oldList.isNotEmpty) {
+            await f.copy(XiPaths.file('characters.json.bak').path);
+          }
         } catch (_) {}
       }
       await tmp.rename(f.path);
@@ -521,7 +572,7 @@ class CharacterStore extends ChangeNotifier {
       final byId = <String, Map>{
         for (final e in list.whereType<Map>()) (e['id'] ?? '').toString(): e,
       };
-      return _characters.every((c) {
+      final ok = _characters.every((c) {
         final e = byId[c.id];
         return e != null &&
             (e['name'] ?? '').toString() == c.name &&
@@ -530,6 +581,14 @@ class CharacterStore extends ChangeNotifier {
             (e['savedCustomVoice'] ?? '').toString() == c.savedCustomVoice &&
             (e['personaText'] ?? '').toString() == c.personaText;
       });
+      if (ok) {
+        // 验过的新主文件同步成备份：之后主文件再坏，
+        // 恢复的是最新一份，不回退到上上次保存。
+        try {
+          await f.copy(XiPaths.file('characters.json.bak').path);
+        } catch (_) {}
+      }
+      return ok;
     } catch (_) {
       return false;
     }

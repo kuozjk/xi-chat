@@ -13,6 +13,11 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 
+/** 文件选择器上限 30MB：文件要 base64 过 MethodChannel 进 Dart 内存，
+ *  这是内存安全上限。Dart 侧发送前提示（chat_extras AttachmentSize）
+ *  与这里统一 30MB 口径；App 内下载上限 8MB 是另一个环节。 */
+internal const val XI_PICK_MAX_BYTES = 30L * 1024 * 1024
+
 class MainActivity : FlutterActivity() {
     private var player: MediaPlayer? = null
     private var recorder: AudioRecord? = null
@@ -149,8 +154,11 @@ class MainActivity : FlutterActivity() {
                     uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             } catch (_: Exception) {}
+            // 标记「用户刚选了包、待装」：引擎服务据此强制重解包
+            // （保数据），以前 rootfs 已存在时选包根本不生效。
             getSharedPreferences("xi-engine", MODE_PRIVATE).edit()
-                .putString("rootfs_uri", uri.toString()).apply()
+                .putString("rootfs_uri", uri.toString())
+                .putBoolean("rootfs_pick_pending", true).apply()
             val i = android.content.Intent(this, EngineService::class.java)
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
             r?.success(true)
@@ -169,18 +177,47 @@ class MainActivity : FlutterActivity() {
             try {
                 val mime = contentResolver.getType(uri) ?: "application/octet-stream"
                 var name = "file"
+                var declaredSize = -1L
                 contentResolver.query(uri, null, null, null, null)?.use { c ->
                     if (c.moveToFirst()) {
                         val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
                         if (i >= 0) c.getString(i)?.let { name = it }
+                        val si = c.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        if (si >= 0 && !c.isNull(si)) declaredSize = c.getLong(si)
                     }
                 }
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    ?: throw Exception("读不到这个文件")
-                if (bytes.size > 30 * 1024 * 1024) {
-                    runOnUiThread { r?.error("too_large", "文件超过 30MB", null) }
+                // 先查大小再读：以前先把整个文件读进内存才判超限，
+                // 选个几百 MB 的文件直接 OOM 且界面静默没反应。
+                // 口径统一：选择器 30MB = 文件要 base64 过通道进 Dart
+                // 内存的上限，Dart 侧发送前提示（chat_extras
+                // AttachmentSize.pickerLimitBytes）也是 30MB，不再写 64MB；
+                // App 内下载 8MB（xi_api）是下载到手机的另一个环节。
+                if (declaredSize > XI_PICK_MAX_BYTES) {
+                    runOnUiThread {
+                        r?.error("too_large", "文件超过 30MB，选个小一点的", null)
+                    }
                     return@Thread
                 }
+                // 有些来源不报大小或报假大小：流式读并在超限时立刻停，
+                // 内存里最多留 30MB，不整文件吞进来。
+                val bytes = contentResolver.openInputStream(uri)?.use { inp ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n < 0) break
+                        total += n
+                        if (total > XI_PICK_MAX_BYTES) {
+                            runOnUiThread {
+                                r?.error("too_large", "文件超过 30MB，选个小一点的", null)
+                            }
+                            return@Thread
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: throw Exception("读不到这个文件")
                 val payload = mapOf(
                     "name" to name,
                     "mime" to mime,
@@ -471,12 +508,14 @@ class MainActivity : FlutterActivity() {
                         try {
                             val i = android.content.Intent(this, EngineService::class.java).setAction("stop")
                             startService(i)
+                            // 等旧进程真退（挂死时强杀要 3 秒）再拉新的，
+                            // 不然新旧抢 3083 端口、新引擎误报退出计数
                             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                                 try {
                                     val j = android.content.Intent(this, EngineService::class.java)
                                     if (Build.VERSION.SDK_INT >= 26) startForegroundService(j) else startService(j)
                                 } catch (_: Exception) {}
-                            }, 1800)
+                            }, 3400)
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("restart_failed", e.message, null)
@@ -628,6 +667,14 @@ class MainActivity : FlutterActivity() {
                         }
                         try {
                             val f = java.io.File(path)
+                            if (!f.exists() || f.length() == 0L) {
+                                result.error("install_failed", "安装包文件不在了，重新下载再点安装", null)
+                                return@setMethodCallHandler
+                            }
+                            if (!f.name.endsWith(".apk", ignoreCase = true)) {
+                                result.error("install_failed", "这不是安装包文件", null)
+                                return@setMethodCallHandler
+                            }
                             val uri = androidx.core.content.FileProvider.getUriForFile(
                                 this, "$packageName.fileprovider", f
                             )
@@ -648,6 +695,45 @@ class MainActivity : FlutterActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("install_failed", e.message, null)
+                        }
+                    }
+                    "openFile" -> {
+                        // PDF/Office 等用其他应用打开：FileProvider 给
+                        // content:// uri + 临时读权限，别的 app 才能读到
+                        // 应用私有目录里的文件。没应用能打开时回
+                        // PlatformException 人话文案，Dart 侧弹给用户，
+                        // 不假装打开了。
+                        val path = call.argument<String>("path") ?: ""
+                        val mime = call.argument<String>("mime")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "application/octet-stream"
+                        if (path.isEmpty()) {
+                            result.error("open_failed", "文件不在了，重新下载再打开", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val f = java.io.File(path)
+                            if (!f.exists() || f.length() == 0L) {
+                                result.error("open_failed", "文件不在了，重新下载再打开", null)
+                                return@setMethodCallHandler
+                            }
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                this, "$packageName.fileprovider", f
+                            )
+                            val i = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, mime)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(i)
+                            result.success(true)
+                        } catch (e: android.content.ActivityNotFoundException) {
+                            result.error("no_app", "没找到能打开它的应用，可以先下载到手机", null)
+                        } catch (e: IllegalArgumentException) {
+                            // 文件不在 FileProvider 覆盖的目录里
+                            result.error("open_failed", "这个文件的位置打不开，可以先下载到手机再打开", null)
+                        } catch (e: Exception) {
+                            result.error("open_failed", e.message ?: "没打开成，可以先下载到手机再打开", null)
                         }
                     }
                     "notifAccessGranted" -> {
@@ -1207,7 +1293,14 @@ class MainActivity : FlutterActivity() {
                     }
                     "secureConfigSet" -> {
                         try {
-                            xiSecureConfigSet(this, call.argument<String>("key") ?: "", call.argument<String>("value") ?: "")
+                            // Dart 侧保存都是用户亲手填的（钥匙/云同步）：
+                            // 配置已损坏时允许把坏文件留存后重写，不成死局
+                            xiSecureConfigSet(
+                                this,
+                                call.argument<String>("key") ?: "",
+                                call.argument<String>("value") ?: "",
+                                allowResetAfterCorrupt = true
+                            )
                             result.success(true)
                         } catch (e: Exception) { result.error("secure_config", e.message, null) }
                     }
@@ -1216,15 +1309,20 @@ class MainActivity : FlutterActivity() {
                         catch (e: Exception) { result.error("secure_config", e.message, null) }
                     }
                     "getOwnPin" -> {
-                        var pin = xiSecureConfigGet(this, "engine_pin")
-                        if (pin.isEmpty()) {
-                            val f = java.io.File(filesDir, "engine-pin.txt")
-                            if (f.exists()) {
-                                pin = f.readText().trim()
-                                if (pin.isNotEmpty()) { xiSecureConfigSet(this, "engine_pin", pin); f.delete() }
+                        try {
+                            var pin = xiSecureConfigGet(this, "engine_pin")
+                            if (pin.isEmpty()) {
+                                val f = java.io.File(filesDir, "engine-pin.txt")
+                                if (f.exists()) {
+                                    pin = f.readText().trim()
+                                    if (pin.isNotEmpty()) { xiSecureConfigSet(this, "engine_pin", pin); f.delete() }
+                                }
                             }
+                            result.success(pin)
+                        } catch (e: Exception) {
+                            // 加密配置损坏时明说，不回空 PIN 假装没设过
+                            result.error("secure_config", e.message, null)
                         }
-                        result.success(pin)
                     }
                     else -> result.notImplemented()
                 }
@@ -1332,19 +1430,66 @@ private fun xiUsageGranted(ctx: android.content.Context): Boolean {
 
 
 private fun xiSecureConfigFile(ctx: android.content.Context) = java.io.File(ctx.filesDir, "secure-config.dat")
+
+/**
+ * 加密配置（模型钥匙、云同步、引擎 PIN 都在这里）。
+ * 文件不存在 = 首次使用，回空对象。
+ * 文件在但读不出来（损坏/截断/密钥失效）绝不静默回空对象——
+ * 以前那样下一次 Set 会把空对象写回，钥匙和 PIN 被无声全清。
+ * 现在：坏文件另存 secure-config.dat.corrupt-<时间戳> 留证，
+ * 然后抛错让上层明说，用户重新填钥匙时 Set 也会先撞上这个错、
+ * 不会覆盖坏文件（坏文件还在原地+备份，数据有机会找回）。
+ */
 private fun xiSecureConfigRead(ctx: android.content.Context): org.json.JSONObject {
     val f = xiSecureConfigFile(ctx)
     if (!f.exists()) return org.json.JSONObject()
     return try {
         val raw = android.util.Base64.decode(f.readText(), android.util.Base64.DEFAULT)
+        if (raw.size <= 12) throw IllegalStateException("too short")
         val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
         c.init(javax.crypto.Cipher.DECRYPT_MODE, xiVaultKey(), javax.crypto.spec.GCMParameterSpec(128, raw.copyOfRange(0, 12)))
         org.json.JSONObject(String(c.doFinal(raw.copyOfRange(12, raw.size)), Charsets.UTF_8))
-    } catch (_: Exception) { org.json.JSONObject() }
+    } catch (e: Exception) {
+        try {
+            // 备份名带长度+修改时间：同一个坏文件反复读只留一份，不刷屏
+            f.copyTo(
+                java.io.File(
+                    ctx.filesDir,
+                    "secure-config.dat.corrupt-" + f.length() + "-" + f.lastModified()
+                ),
+                overwrite = false
+            )
+        } catch (_: Exception) {}
+        throw IllegalStateException("加密配置损坏，已保留原文件和备份，钥匙没有被清掉")
+    }
 }
-internal fun xiSecureConfigSet(ctx: android.content.Context, key: String, value: String) {
+/**
+ * allowResetAfterCorrupt：只有用户亲手保存（填钥匙/云同步）时才 true——
+ * 读坏了就把坏文件改名留存、从空配置重新写，用户能重新填，不成死局。
+ * 自动写入（引擎 PIN）传 false：宁可报错，也不自动把配置推倒重来。
+ */
+internal fun xiSecureConfigSet(
+    ctx: android.content.Context,
+    key: String,
+    value: String,
+    allowResetAfterCorrupt: Boolean = false
+) {
     require(key.isNotBlank()) { "missing key" }
-    val obj = xiSecureConfigRead(ctx).put(key, value)
+    val obj = try {
+        xiSecureConfigRead(ctx)
+    } catch (e: IllegalStateException) {
+        if (!allowResetAfterCorrupt) throw e
+        val f = xiSecureConfigFile(ctx)
+        try {
+            f.renameTo(
+                java.io.File(
+                    ctx.filesDir,
+                    "secure-config.dat.corrupt-" + f.length() + "-" + f.lastModified()
+                )
+            )
+        } catch (_: Exception) {}
+        org.json.JSONObject()
+    }.put(key, value)
     val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
     c.init(javax.crypto.Cipher.ENCRYPT_MODE, xiVaultKey())
     val out = c.iv + c.doFinal(obj.toString().toByteArray(Charsets.UTF_8))

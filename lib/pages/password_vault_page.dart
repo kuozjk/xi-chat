@@ -415,7 +415,13 @@ class _PasswordVaultPageState extends State<PasswordVaultPage> {
       _snack('先验证是你，才能导入');
       return;
     }
-    final picked = await XiPicker.pick('file');
+    Map<String, dynamic>? picked;
+    try {
+      picked = await XiPicker.pick('file');
+    } on XiPickerException catch (e) {
+      _snack(e.message);
+      return;
+    }
     if (picked == null || !mounted) return;
     String data;
     try {

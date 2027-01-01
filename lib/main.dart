@@ -63,6 +63,20 @@ Future<void> main() async {
   }();
 }
 
+/// 有效字号倍率 = 系统字号倍率 × 应用内倍率。
+/// 系统倍率异常（0/负数）时按 1 算；简单/盲人模式保底 1.25，
+/// 但系统已经更大时以系统为准，绝不压小。
+double xiEffectiveTextScale({
+  required double system,
+  required double app,
+  required bool bigMode,
+}) {
+  final sys = system > 0 ? system : 1.0;
+  var scale = sys * app;
+  if (bigMode && scale < 1.25) scale = 1.25;
+  return scale;
+}
+
 class XiApp extends StatelessWidget {
   const XiApp({
     super.key,
@@ -98,10 +112,14 @@ class XiApp extends StatelessWidget {
         ],
         builder: (context, child) {
           final mq = MediaQuery.of(context);
-          // 简单/盲人模式字至少放大一档，界面简单有重点
-          final scale = (AppPrefs.I.simpleMode || AppPrefs.I.blindMode)
-              ? (AppPrefs.I.textScale < 1.25 ? 1.25 : AppPrefs.I.textScale)
-              : AppPrefs.I.textScale;
+          // 尊重系统字号：以前直接用应用内倍率覆盖，系统里调大字号
+          // 在 XiCore 里完全不生效。现在系统倍率 × 应用内倍率叠加；
+          // 简单/盲人模式再保底一档（只往大保，不把系统大字压小）。
+          final scale = xiEffectiveTextScale(
+            system: mq.textScaler.scale(1),
+            app: AppPrefs.I.textScale,
+            bigMode: AppPrefs.I.simpleMode || AppPrefs.I.blindMode,
+          );
           return MediaQuery(
             data: mq.copyWith(textScaler: TextScaler.linear(scale)),
             child: BlindReadOverlay(child: child!),

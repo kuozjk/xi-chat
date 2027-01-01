@@ -231,6 +231,46 @@ class _NotificationPageState extends State<NotificationPage>
                   ],
                 ),
               ),
+              const SizedBox(height: XiSpace.md),
+              // 后台真实边界明说，不承诺做不到的：新消息/审批通知靠
+              // 应用进程里的连接触发，进程被系统杀掉就收不到；
+              // 生活提醒走系统闹钟，不依赖进程。
+              TideCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TideIconCircle(
+                        child: Icon(Icons.info_outline,
+                            size: XiIconSize.sm)),
+                    const SizedBox(width: XiSpace.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('后台能收到吗',
+                              style: TextStyle(
+                                  fontSize: XiType.body,
+                                  fontWeight: FontWeight.w500)),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                                '切到后台或锁屏、应用没被系统关掉时，新消息和审批会弹通知（通知栏里 XiCore 运行环境还在，就说明还在跑）。'
+                                '如果应用被划掉、被系统杀掉或手机重启后，新消息通知收不到，打开应用后消息都在、未读会补上。'
+                                '把 XiCore 设为不省电、允许自启动，能减少被系统关掉的机会，但不能保证一直不被杀。'
+                                '生活提醒走系统闹钟，就算应用被关掉到点也会响（强制停止应用或关掉通知权限时除外）。',
+                                style: TextStyle(
+                                    fontSize: XiType.caption,
+                                    color: context.xi.muted,
+                                    height: 1.5)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const TideSectionTitle('提醒',
                   padding: EdgeInsets.fromLTRB(8, 14, 8, 6)),
               TideCard(

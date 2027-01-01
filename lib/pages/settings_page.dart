@@ -309,8 +309,9 @@ class _SettingsPageState extends State<SettingsPage>
     final msg = switch (opened) {
       'request' => '在系统弹窗里选允许，回来这里会变成省电已放行',
       'battery-list' => '在系统名单里找到 XiCore，改成不限制/允许后台',
-      'app-settings' =>
-        _batteryFree == true ? '省电已放行；这里还能看自启动和后台活动，厂商限制仍可能杀后台' : '在应用信息里找耗电/启动管理，改成允许后台',
+      'app-settings' => _batteryFree == true
+          ? '省电已放行；这里还能看自启动和后台活动，厂商限制仍可能杀后台'
+          : '在应用信息里找耗电/启动管理，改成允许后台',
       _ => '没打开系统设置，请到手机设置里搜 XiCore 的耗电管理',
     };
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -516,7 +517,7 @@ class _SettingsPageState extends State<SettingsPage>
                       Icons.battery_charging_full_rounded,
                       '后台保活设置',
                       _batteryFree == null
-                          ? '把本应用设为不省电、允许自启动，锁屏也能收消息'
+                          ? '把本应用设为不省电、允许自启动，减少锁屏后被系统关掉的机会；应用没被关掉时锁屏能弹新消息通知，不能保证一直不被杀'
                           : _batteryFree!
                               ? '省电已放行；厂商自启动限制仍可能杀后台'
                               : '还没放行：系统省电时可能杀掉它，点这里放行',
@@ -587,17 +588,21 @@ class _SettingsPageState extends State<SettingsPage>
                         context,
                         Icons.cloud_outlined,
                         '云同步（可选）',
-                        '用你自己的网盘手动上传下载，不会自动同步',
+                        snap.hasError
+                            ? '${snap.error}点进去重新填网盘保存就能恢复'
+                            : '用你自己的网盘手动上传下载，不会自动同步',
                         () => Navigator.of(context)
                             .push(MaterialPageRoute(
                                 builder: (_) => const CloudSyncPage()))
                             .then((_) => setState(
                                 () => _cloudCfg = CloudSyncStore.load())),
-                        trailing: !snap.hasData
-                            ? '确认中'
-                            : snap.data?.enabled == true
-                                ? '手动同步'
-                                : '未开启'),
+                        trailing: snap.hasError
+                            ? '配置读坏了'
+                            : !snap.hasData
+                                ? '确认中'
+                                : snap.data?.enabled == true
+                                    ? '手动同步'
+                                    : '未开启'),
                   ),
                 ],
               ),
