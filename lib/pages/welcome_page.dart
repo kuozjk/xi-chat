@@ -628,8 +628,13 @@ class _WelcomePageState extends State<WelcomePage> {
               style: TextStyle(fontSize: 12, color: xi.muted)),
           const SizedBox(height: 18),
           TideCard(
-            onTap: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const AccountPage())),
+            // 先收键盘再跳：上一步填称呼的输入框还占着焦点时，
+            // 第一下容易被用来收键盘、像点了没反应。
+            onTap: () {
+              FocusScope.of(context).unfocus();
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const AccountPage()));
+            },
             child: Row(
               children: [
                 TideIconCircle(child: Icon(Icons.key_rounded, size: 16)),
@@ -653,8 +658,11 @@ class _WelcomePageState extends State<WelcomePage> {
           ),
           const SizedBox(height: 10),
           TideCard(
-            onTap: () => Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const ModelPage())),
+            onTap: () {
+              FocusScope.of(context).unfocus();
+              Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const ModelPage()));
+            },
             child: Row(
               children: [
                 TideIconCircle(child: Icon(Icons.tune_rounded, size: 16)),

@@ -114,14 +114,18 @@ class _SplashPageState extends State<SplashPage> with TickerProviderStateMixin {
   }
 
   Future<void> _tryConnect() async {
-    if (_leaving || _connecting) return;
+    if (_leaving) return;
+    // 已连上就立刻放行，哪怕上一轮 ensure 还在等登录后同步：
+    // 以前先看 _connecting，引擎明明连上了也得等同步全跑完
+    // （人设/钥匙串行请求）才进，启动慢得像引擎没起来。
     if (EngineStatus.I.isConnected) {
       _finishConnected();
       return;
     }
+    if (_connecting) return;
     _connecting = true;
     try {
-      await XiAutoLogin.ensure();
+      await XiAutoLogin.ensureConnected();
     } catch (_) {
     } finally {
       _connecting = false;

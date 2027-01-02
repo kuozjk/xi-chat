@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'xi_api.dart';
 import 'engine_status.dart';
@@ -24,7 +26,34 @@ class XiAutoLogin {
   static Future<void>? _inFlight;
   static String? _inFlightBase;
 
-  static Future<void> ensure() {
+  /// 登录后同步（待办权限/本机钥匙/人设推送）的串行链。
+  /// 同步在后台排队跑，不堵「连上了没有」这个答案：以前 ensure
+  /// 把同步也等完才返回，引擎明明已连上，首次准备界面和账号页
+  /// 还堵在人设/钥匙同步的串行请求后面，启动慢、第一下点
+  /// DeepSeek 登录像没反应。需要同步真落地的调用方用 [ensure]，
+  /// 只关心连没连上的用 [ensureConnected]。
+  // 链固定 root zone：调用方 zone 不泵送时同步也能跑完，
+  // 不会堵住后面等 ensure 的人（同角色落盘链的教训）。
+  static Future<void> _afterLoginChain =
+      Zone.root.run(() => Future<void>.value());
+
+  static void _afterLoginInBackground({required bool forcePersona}) {
+    Zone.root.run(() {
+      _afterLoginChain = _afterLoginChain.then(
+        (_) => _afterLogin(forcePersona: forcePersona),
+        onError: (_) => _afterLogin(forcePersona: forcePersona),
+      );
+    });
+  }
+
+  /// 等登录和登录后同步都做完（发消息、欢迎页完成等真依赖同步的路）。
+  static Future<void> ensure() async {
+    await ensureConnected();
+    await _afterLoginChain;
+  }
+
+  /// 只等「连没连上」定性，登录后同步转后台排队（启动、账号页）。
+  static Future<void> ensureConnected() {
     // 换了引擎地址，旧地址那份 ensure 不算数：它可能永远等不到结果，
     // 占着 single-flight 会让新地址的登录永远不跑、重试也没用。
     if (_inFlight != null && _inFlightBase != XiApi.base) {
@@ -49,7 +78,7 @@ class XiAutoLogin {
     final wasConnected = EngineStatus.I.isConnected;
     await XiApi.I.restore();
     if (XiApi.I.loggedIn && EngineStatus.I.isConnected) {
-      await _afterLogin(forcePersona: false);
+      _afterLoginInBackground(forcePersona: false);
       return;
     }
     if (XiApi.I.loggedIn && EngineStatus.I.isChecking) {
@@ -57,7 +86,7 @@ class XiAutoLogin {
       // 成功由 XiApi 把状态定成已连接；401 会清 cookie 落到下面重登。
       try {
         await XiApi.I.sessionInfo();
-        await _afterLogin(forcePersona: !wasConnected);
+        _afterLoginInBackground(forcePersona: !wasConnected);
         return;
       } catch (_) {
         if (XiApi.I.loggedIn) return; // 连不上：状态已是离线，等下次重试
@@ -79,7 +108,7 @@ class XiAutoLogin {
     }
     if (!ok) ok = await XiApi.I.loginWithStoredPin();
     if (ok) {
-      await _afterLogin(forcePersona: true);
+      _afterLoginInBackground(forcePersona: true);
     } else if (EngineStatus.I.isChecking || secureConfigErrorText.isNotEmpty) {
       // 谁都没确认过且登录没成：定性为离线，各页统一显示本机数据，
       // 不停在「确认中」假装还在连。加密配置读坏时原因优先明说。

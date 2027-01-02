@@ -76,15 +76,39 @@ void main() {
   });
 
   test('预置协议与引擎适配一一对应', () {
-    expect(kImageGenPresets.map((p) => p.protocol).toSet(),
-        {'openai-images', 'dashscope-image', 'gemini-image'});
+    expect(kImageGenPresets.map((p) => p.protocol).toSet(), {
+      'openai-images',
+      'dashscope-image',
+      'gemini-image',
+      'kling-image',
+      'minimax-image',
+      'vidu-image',
+      'sensenova-image',
+      'stepfun-image',
+      'hunyuan-image',
+    });
     expect(kVideoGenPresets.map((p) => p.protocol).toSet(), {
       'openai-videos',
       'dashscope-video',
       'ark-video',
       'siliconflow-video',
-      'gemini-video'
+      'gemini-video',
+      'kling-video',
+      'minimax-video',
+      'vidu-video',
+      'pixverse-video',
+      'zhipu-video',
+      'hunyuan-video',
     });
+    // 国内预置在前、其他服务垫底；除其他服务外地址模型都自动填好
+    expect(kImageGenPresets.first.id, 'kling');
+    expect(kVideoGenPresets.first.id, 'kling');
+    for (final p in [...kImageGenPresets, ...kVideoGenPresets]) {
+      if (p.id == 'custom') continue;
+      expect(p.baseUrl, startsWith('https://'), reason: p.id);
+      expect(p.model, isNotEmpty, reason: p.id);
+    }
+    expect(mediaDurationIgnored('hunyuan-video'), isTrue);
   });
 
   testWidgets('配置页：选一家自动填好，填钥匙保存', (tester) async {
@@ -124,10 +148,20 @@ void main() {
     expect(find.text('还没配置'), findsOneWidget);
     await _shot(tester, 'media-gen-page');
 
-    // 滚到视频卡，选豆包 Seedance 自动填协议/地址/模型
-    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    // 已配置的万相：地址/模型藏在高级里，页面上只突出钥匙
+    expect(find.text('https://dashscope.aliyuncs.com'), findsNothing);
+    expect(find.text('去拿钥匙 ↗'), findsWidgets);
+
+    // 滚到视频卡，选豆包 Seedance 自动填协议/地址/模型（藏高级里）
+    await tester.drag(find.byType(ListView), const Offset(0, -900));
     await tester.pumpAndSettle();
     await tester.tap(find.text('豆包 Seedance'));
+    await tester.pumpAndSettle();
+    expect(find.text('https://ark.cn-beijing.volces.com/api/v3'), findsNothing);
+    // 展开视频卡的高级设置，自动填好的地址/模型在里面
+    await tester.ensureVisible(find.text('高级设置').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('高级设置').last);
     await tester.pumpAndSettle();
     expect(find.text('https://ark.cn-beijing.volces.com/api/v3'),
         findsOneWidget);
@@ -135,8 +169,10 @@ void main() {
     await _shot(tester, 'media-gen-video');
 
     // 填钥匙保存：协议和钥匙一起发给引擎
-    final keyFields = find.byType(TextField);
-    await tester.enterText(keyFields.last, 'sk-test-key');
+    await tester.enterText(
+        find.widgetWithText(TextField, '你的钥匙').last, 'sk-test-key');
+    await tester.ensureVisible(find.text('保存').last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('保存').last);
     await tester.pumpAndSettle();
     expect(saved?['kind'], 'video');

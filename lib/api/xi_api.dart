@@ -109,6 +109,9 @@ class XiApi {
     I._cookie = null;
     I._restored = false;
     I._restoreFuture = null;
+    // 测试显式给了地址就别再读 xi_base.txt 覆盖它；恢复默认才重读。
+    I._baseRestored = url != null;
+    I._baseRestoreFuture = null;
     I._invalidateGetCache();
     EngineStatus.I.reset();
   }
@@ -207,20 +210,38 @@ class XiApi {
 
   bool _restored = false;
   Future<void>? _restoreFuture;
+  bool _baseRestored = false;
+  Future<void>? _baseRestoreFuture;
 
-  /// 只恢复一次且并发合并。以前每页进门都 restore+重新登录，
-  /// 并发登录互相清 cookie/轮换会话，一页刚连上另一页就被打回离线。
-  Future<void> restore() {
-    if (_restored) return Future<void>.value();
-    return _restoreFuture ??= () async {
+  /// 只读回存下的引擎地址（纯读文件，不发请求）。
+  ///
+  /// 启动拉本机引擎前只需要知道「是不是本机引擎」：以前这里走
+  /// [restore]，它会先拿存下的暗号真登录一次（引擎忙/没起来时
+  /// 一段段等超时），登录没完就不通知原生拉引擎，引擎明明在跑
+  /// 启动也慢一截。地址读回和登录拆开，拉引擎不等登录。
+  Future<void> restoreBase() {
+    if (_baseRestored) return Future<void>.value();
+    return _baseRestoreFuture ??= () async {
       try {
         final s = (await _baseFile.readAsString()).trim();
         final uri = Uri.tryParse(s);
         final isLocal =
             uri != null && (uri.host == '127.0.0.1' || uri.host == 'localhost');
         if (s.startsWith('http') &&
-            !(isLocal && uri.port != EngineConfig.localPort)) _base = s;
+            !(isLocal && uri.port != EngineConfig.localPort)) {
+          _base = s;
+        }
       } catch (_) {}
+      _baseRestored = true;
+    }();
+  }
+
+  /// 只恢复一次且并发合并。以前每页进门都 restore+重新登录，
+  /// 并发登录互相清 cookie/轮换会话，一页刚连上另一页就被打回离线。
+  Future<void> restore() {
+    if (_restored) return Future<void>.value();
+    return _restoreFuture ??= () async {
+      await restoreBase();
       await _load();
       _restored = true;
     }();
@@ -236,6 +257,8 @@ class XiApi {
     I._cookie = null;
     I._restored = true;
     I._restoreFuture = null;
+    I._baseRestored = true;
+    I._baseRestoreFuture = null;
     I._invalidateGetCache();
     EngineStatus.I.reset();
     try {
@@ -656,12 +679,9 @@ class XiApi {
   Future<Map<String, dynamic>> tasks({bool force = false}) =>
       _get('/api/tasks', force: force);
 
-  // 建任务服务端最坏要等定时服务约 20 秒（查已有+创建+回查），
-  // 客户端超时留在这之上，别先放弃又误报没建成（重试不重复建）。
   Future<Map<String, dynamic>> taskNew(
           String title, String prompt, String time) =>
-      _post('/api/task/new', {'title': title, 'prompt': prompt, 'time': time},
-          timeout: const Duration(seconds: 30));
+      _post('/api/task/new', {'title': title, 'prompt': prompt, 'time': time});
 
   Future<Map<String, dynamic>> taskRun(String id) =>
       _post('/api/task/run', {'id': id});

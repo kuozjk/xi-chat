@@ -87,9 +87,11 @@ class EngineBootstrap {
   }
 
   /// 本机引擎才拉起自带服务；远程引擎不碰本机服务。
+  /// 只读回引擎地址就拉服务，不先真登录：登录等引擎答话，
+  /// 引擎忙时这一等就把拉服务和后面的自动登录全串行堵住。
   static Future<void> startOwnEngineIfLocal() async {
     try {
-      await XiApi.I.restore();
+      await XiApi.I.restoreBase();
     } catch (_) {}
     if (!XiApi.isLocalEngine) return;
     try {
@@ -98,10 +100,11 @@ class EngineBootstrap {
   }
 
   /// 非首次打开：引擎后台启动并自动登录，界面直接进，不等它。
+  /// 登录后同步（人设/钥匙）在后台排队，不占启动这条链。
   static void startInBackground() {
     () async {
       await startOwnEngineIfLocal();
-      await XiAutoLogin.ensure();
+      await XiAutoLogin.ensureConnected();
     }();
   }
 }

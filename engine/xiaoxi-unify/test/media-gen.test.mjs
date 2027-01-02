@@ -16,7 +16,11 @@ async function upstream() {
   const srv = createServer((req, res) => {
     const url = new URL(req.url, 'http://x')
     const p = url.pathname
-    seen.push({ method: req.method, path: p, auth: req.headers.authorization || '', goog: req.headers['x-goog-api-key'] || '' })
+    seen.push({
+      method: req.method, path: p, auth: req.headers.authorization || '',
+      goog: req.headers['x-goog-api-key'] || '',
+      apiKey: req.headers['api-key'] || '', trace: req.headers['ai-trace-id'] || '',
+    })
     const json = (obj, status = 200) => {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(obj))
@@ -28,6 +32,8 @@ async function upstream() {
       if (p === '/v1/images/generations') {
         const j = JSON.parse(body || '{}')
         if (j.model === 'bad-key') return json({ error: { message: 'invalid key' } }, 401)
+        if (j.model === 'sensenova-u1-fast') assert.equal(j.size, '2496x1664', '商汤尺寸映射到白名单')
+        if (j.model === 'step-image-edit-2') assert.equal(j.size, '768x1360', '阶跃尺寸映射到白名单')
         return json({ data: [{ b64_json: PNG.toString('base64') }] })
       }
       if (p === '/api/v1/services/aigc/text2image/image-synthesis') {
@@ -66,6 +72,66 @@ async function upstream() {
           done: true,
           response: { generateVideoResponse: { generatedSamples: [{ video: { uri: `${self}/file/clip.mp4` } }] } },
         })
+      }
+      // 国内服务
+      if (p === '/image-generation/kling-4.0' || p === '/text-to-video/kling-4.0') {
+        const j = JSON.parse(body || '{}')
+        if (p.startsWith('/text-to-video')) assert.equal(j.settings.duration, 5, '可灵时长写死')
+        return json({ code: 0, message: 'SUCCEED', data: { id: p.startsWith('/image') ? 'kimg' : 'kvid' } })
+      }
+      if (p === '/tasks') {
+        const isImg = url.searchParams.get('task_ids') === 'kimg'
+        return json({
+          code: 0,
+          data: [{
+            status: 'succeeded',
+            outputs: [{ type: isImg ? 'image' : 'video', url: `${self}/file/${isImg ? 'pic.png' : 'clip.mp4'}` }],
+          }],
+        })
+      }
+      if (p === '/v1/image_generation') {
+        return json({ data: { image_urls: [`${self}/file/pic.png`] }, base_resp: { status_code: 0 } })
+      }
+      if (p === '/v1/video_generation') {
+        const j = JSON.parse(body || '{}')
+        assert.equal(j.duration, 6, '海螺 5 秒映射到 6 秒档')
+        return json({ task_id: 'mm1', base_resp: { status_code: 0 } })
+      }
+      if (p === '/v1/query/video_generation') {
+        return json({ status: 'Success', file_id: 'f1', base_resp: { status_code: 0 } })
+      }
+      if (p === '/v1/files/retrieve') {
+        return json({ file: { download_url: `${self}/file/clip.mp4` }, base_resp: { status_code: 0 } })
+      }
+      if (p === '/ent/v2/reference2image' || p === '/ent/v2/text2video') {
+        assert.match(req.headers.authorization || '', /^Token /, 'Vidu 用 Token 鉴权')
+        return json({ task_id: p.includes('image') ? 'vimg' : 'vvid', state: 'created' })
+      }
+      if (p === '/ent/v2/tasks/vimg/creations' || p === '/ent/v2/tasks/vvid/creations') {
+        const isImg = p.includes('vimg')
+        return json({ state: 'success', creations: [{ url: `${self}/file/${isImg ? 'pic.png' : 'clip.mp4'}` }] })
+      }
+      if (p === '/openapi/v2/video/text/generate') {
+        assert.ok(req.headers['api-key'], 'PixVerse API-KEY 头')
+        assert.ok(req.headers['ai-trace-id'], 'PixVerse Ai-trace-id 头')
+        return json({ ErrCode: 0, ErrMsg: 'success', Resp: { video_id: 123 } })
+      }
+      if (p === '/openapi/v2/video/result/123') {
+        return json({ ErrCode: 0, Resp: { status: 1, url: `${self}/file/clip.mp4` } })
+      }
+      if (p === '/api/paas/v4/videos/generations') return json({ id: 'zp1', task_status: 'PROCESSING' })
+      if (p === '/api/paas/v4/async-result/zp1') {
+        return json({ task_status: 'SUCCESS', video_result: [{ url: `${self}/file/clip.mp4` }] })
+      }
+      if (p === '/v1/wand/hunyuan-image/v3-generation') {
+        const j = JSON.parse(body || '{}')
+        const [w, h] = String(j.size || '0x0').split('x').map(Number)
+        assert.ok(w * h <= 1024 * 1024, '混元生图面积缩进上限')
+        return json({ data: [{ url: `${self}/file/pic.png` }] })
+      }
+      if (p === '/v1/wand/hunyuan-video/generation') return json({ task_id: 'hy1' })
+      if (p === '/v1/wand/hunyuan-video/tasks/hy1') {
+        return json({ status: 'succeeded', videos: [{ url: `${self}/file/clip.mp4` }] })
       }
       if (p === '/file/pic.png') {
         res.writeHead(200, { 'content-type': 'image/png' })
@@ -126,6 +192,53 @@ test('视频五协议：Sora / 万相 / Seedance / 硅基流动 / Veo', async ()
       assert.deepEqual(got.buf, MP4, protocol)
       assert.equal(got.mime, 'video/mp4', protocol)
     }
+  } finally { up.srv.close() }
+})
+
+test('国内图片协议：可灵 / 海螺 / Vidu / 商汤 / 阶跃 / 混元', async () => {
+  const up = await upstream()
+  try {
+    const cases = [
+      ['kling-image', up.base, 'kling-4.0', '1536x1024'],
+      ['minimax-image', `${up.base}/v1`, 'image-01', '1024x1024'],
+      ['vidu-image', up.base, 'viduq2', '1024x1536'],
+      ['sensenova-image', `${up.base}/v1`, 'sensenova-u1-fast', '1536x1024'],
+      ['stepfun-image', `${up.base}/v1`, 'step-image-edit-2', '1024x1536'],
+      ['hunyuan-image', up.base, 'hy-image-v3', '1536x1024'],
+    ]
+    for (const [protocol, baseURL, model, size] of cases) {
+      const got = await generateMedia({
+        kind: 'image', key: 'kc', prompt: '鲸鱼', size, pollMs: 10,
+        cfg: { protocol, baseURL, model },
+      })
+      assert.deepEqual(got.buf, PNG, protocol)
+      assert.equal(got.mime, 'image/png', protocol)
+    }
+  } finally { up.srv.close() }
+})
+
+test('国内视频协议：可灵 / 海螺 / Vidu / PixVerse / 智谱 / 混元', async () => {
+  const up = await upstream()
+  try {
+    const cases = [
+      ['kling-video', up.base, 'kling-4.0'],
+      ['minimax-video', `${up.base}/v1`, 'MiniMax-Hailuo-2.3'],
+      ['vidu-video', up.base, 'viduq2'],
+      ['pixverse-video', up.base, 'v6'],
+      ['zhipu-video', `${up.base}/api/paas/v4`, 'cogvideox-3'],
+      ['hunyuan-video', up.base, 'hy-video-v1.5'],
+    ]
+    for (const [protocol, baseURL, model] of cases) {
+      const got = await generateMedia({
+        kind: 'video', key: 'kc', prompt: '海浪', duration: 5, pollMs: 10,
+        cfg: { protocol, baseURL, model },
+      })
+      assert.deepEqual(got.buf, MP4, protocol)
+      assert.equal(got.mime, 'video/mp4', protocol)
+    }
+    // PixVerse 每次请求 Ai-trace-id 必须不同，复用会拿不到新任务
+    const traces = up.seen.filter((s) => s.trace).map((s) => s.trace)
+    assert.ok(traces.length >= 2 && new Set(traces).size === traces.length)
   } finally { up.srv.close() }
 })
 

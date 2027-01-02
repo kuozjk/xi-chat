@@ -6,50 +6,111 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../widgets/foreground_poll.dart';
+import '../audio/xi_audio.dart';
 
 /// 生图 / 生视频一家预置：点一下自动填好协议、地址和模型名，只填钥匙。
-/// 模型名可改，以各家最新文档为准；应用不内置、不共用任何人的钥匙。
+/// 地址和模型藏在「高级设置」里（和模型配置页一样），一般不用改；
+/// 模型名以各家最新文档为准；应用不内置、不共用任何人的钥匙。
 class MediaGenPreset {
   final String id;
   final String name;
   final String protocol;
   final String baseUrl;
   final String model;
+  final String keyUrl; // 官方拿钥匙页，空=无
+  final String note; // 选这家前要知道的一句话，空=无
   const MediaGenPreset(
-      this.id, this.name, this.protocol, this.baseUrl, this.model);
+      this.id, this.name, this.protocol, this.baseUrl, this.model,
+      {this.keyUrl = '', this.note = ''});
 }
 
 const List<MediaGenPreset> kImageGenPresets = [
-  MediaGenPreset('openai', 'OpenAI', 'openai-images',
-      'https://api.openai.com/v1', 'gpt-image-1'),
-  MediaGenPreset('siliconflow', '硅基流动', 'openai-images',
-      'https://api.siliconflow.cn/v1', 'black-forest-labs/FLUX.1-schnell'),
-  MediaGenPreset('dashscope', '通义万相', 'dashscope-image',
-      'https://dashscope.aliyuncs.com', 'wanx2.1-t2i-turbo'),
+  MediaGenPreset('kling', '可灵 Kling', 'kling-image',
+      'https://api-beijing.klingai.com', 'kling-4.0',
+      keyUrl: 'https://klingai.com/dev',
+      note: '在可灵开放平台建 API Key；账号要有旗舰资源包或现金余额才能生成。'),
   MediaGenPreset('ark', '豆包 Seedream', 'openai-images',
-      'https://ark.cn-beijing.volces.com/api/v3', 'doubao-seedream-4-0-250828'),
+      'https://ark.cn-beijing.volces.com/api/v3', 'doubao-seedream-4-0-250828',
+      keyUrl: 'https://console.volcengine.com/ark'),
+  MediaGenPreset('dashscope', '通义万相', 'dashscope-image',
+      'https://dashscope.aliyuncs.com', 'wanx2.1-t2i-turbo',
+      keyUrl: 'https://bailian.console.aliyun.com'),
+  MediaGenPreset('siliconflow', '硅基流动', 'openai-images',
+      'https://api.siliconflow.cn/v1', 'black-forest-labs/FLUX.1-schnell',
+      keyUrl: 'https://cloud.siliconflow.cn/account/ak'),
+  MediaGenPreset('minimax', '海螺 MiniMax', 'minimax-image',
+      'https://api.minimaxi.com/v1', 'image-01',
+      keyUrl: 'https://platform.minimaxi.com'),
+  MediaGenPreset('vidu', 'Vidu', 'vidu-image', 'https://api.vidu.com',
+      'viduq2',
+      keyUrl: 'https://platform.vidu.com'),
+  MediaGenPreset('zhipu', '智谱 CogView', 'openai-images',
+      'https://open.bigmodel.cn/api/paas/v4', 'cogview-4',
+      keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys'),
+  MediaGenPreset('hunyuan', '腾讯混元', 'hunyuan-image',
+      'https://tokenhub.tencentmaas.com', 'hy-image-v3',
+      keyUrl: 'https://console.cloud.tencent.com/tokenhub',
+      note: '钥匙在腾讯云 TokenHub 里建，先开通混元生图服务。'),
+  MediaGenPreset('sensenova', '商汤 SenseNova', 'sensenova-image',
+      'https://token.sensenova.cn/v1', 'sensenova-u1-fast',
+      keyUrl: 'https://platform.sensenova.cn'),
+  MediaGenPreset('stepfun', '阶跃 StepFun', 'stepfun-image',
+      'https://api.stepfun.com/v1', 'step-image-edit-2',
+      keyUrl: 'https://platform.stepfun.com'),
+  MediaGenPreset('openai', 'OpenAI', 'openai-images',
+      'https://api.openai.com/v1', 'gpt-image-1',
+      keyUrl: 'https://platform.openai.com/api-keys'),
   MediaGenPreset('gemini', 'Google Gemini', 'gemini-image',
-      'https://generativelanguage.googleapis.com', 'gemini-2.5-flash-image'),
+      'https://generativelanguage.googleapis.com', 'gemini-2.5-flash-image',
+      keyUrl: 'https://aistudio.google.com/apikey'),
   MediaGenPreset('xai', 'xAI Grok', 'openai-images', 'https://api.x.ai/v1',
-      'grok-2-image'),
+      'grok-2-image',
+      keyUrl: 'https://console.x.ai'),
   MediaGenPreset('custom', '其他服务', 'openai-images', '', ''),
 ];
 
 const List<MediaGenPreset> kVideoGenPresets = [
-  MediaGenPreset('openai', 'OpenAI Sora', 'openai-videos',
-      'https://api.openai.com/v1', 'sora-2'),
-  MediaGenPreset('dashscope', '通义万相', 'dashscope-video',
-      'https://dashscope.aliyuncs.com', 'wan2.2-t2v-plus'),
+  MediaGenPreset('kling', '可灵 Kling', 'kling-video',
+      'https://api-beijing.klingai.com', 'kling-4.0',
+      keyUrl: 'https://klingai.com/dev',
+      note: '在可灵开放平台建 API Key；账号要有旗舰资源包或现金余额才能生成。'),
   MediaGenPreset(
       'ark',
       '豆包 Seedance',
       'ark-video',
       'https://ark.cn-beijing.volces.com/api/v3',
-      'doubao-seedance-1-0-pro-250528'),
+      'doubao-seedance-1-0-pro-250528',
+      keyUrl: 'https://console.volcengine.com/ark'),
+  MediaGenPreset('dashscope', '通义万相', 'dashscope-video',
+      'https://dashscope.aliyuncs.com', 'wan2.2-t2v-plus',
+      keyUrl: 'https://bailian.console.aliyun.com'),
   MediaGenPreset('siliconflow', '硅基流动', 'siliconflow-video',
-      'https://api.siliconflow.cn/v1', 'Wan-AI/Wan2.2-T2V-A14B'),
+      'https://api.siliconflow.cn/v1', 'Wan-AI/Wan2.2-T2V-A14B',
+      keyUrl: 'https://cloud.siliconflow.cn/account/ak'),
+  MediaGenPreset('minimax', '海螺 Hailuo', 'minimax-video',
+      'https://api.minimaxi.com/v1', 'MiniMax-Hailuo-2.3',
+      keyUrl: 'https://platform.minimaxi.com',
+      note: '海螺只出 6 秒或 10 秒：选 5 秒会按 6 秒生成。'),
+  MediaGenPreset('vidu', 'Vidu', 'vidu-video', 'https://api.vidu.com',
+      'viduq2',
+      keyUrl: 'https://platform.vidu.com'),
+  MediaGenPreset('pixverse', 'PixVerse', 'pixverse-video',
+      'https://app-api.pixverse.ai', 'v6',
+      keyUrl: 'https://platform.pixverse.ai',
+      note: '钥匙在 PixVerse 开放平台建，API 额度和网页会员不通用。'),
+  MediaGenPreset('zhipu', '智谱 CogVideoX', 'zhipu-video',
+      'https://open.bigmodel.cn/api/paas/v4', 'cogvideox-3',
+      keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys'),
+  MediaGenPreset('hunyuan', '腾讯混元', 'hunyuan-video',
+      'https://tokenhub.tencentmaas.com', 'hy-video-v1.5',
+      keyUrl: 'https://console.cloud.tencent.com/tokenhub',
+      note: '钥匙在腾讯云 TokenHub 里建；混元视频固定 5 秒。'),
+  MediaGenPreset('openai', 'OpenAI Sora', 'openai-videos',
+      'https://api.openai.com/v1', 'sora-2',
+      keyUrl: 'https://platform.openai.com/api-keys'),
   MediaGenPreset('gemini', 'Google Veo', 'gemini-video',
-      'https://generativelanguage.googleapis.com', 'veo-3.0-generate-001'),
+      'https://generativelanguage.googleapis.com', 'veo-3.0-generate-001',
+      keyUrl: 'https://aistudio.google.com/apikey'),
   MediaGenPreset('custom', '其他服务', 'openai-videos', '', ''),
 ];
 
@@ -80,6 +141,7 @@ class _KindForm {
   String keyMasked = '';
   bool saving = false;
   bool clearing = false;
+  bool advanced = false; // 地址/模型藏高级里，只有其他服务/改过才展开
   // 没钥匙不算已配置，生成时必然报错，不能提前假报
   bool get configured => hasConfig && keyConfigured;
   bool get missingKey => hasConfig && !keyConfigured;
@@ -136,8 +198,8 @@ class _MediaGenPageState extends State<MediaGenPage> {
     try {
       final j = await (widget.loader?.call() ?? XiApi.I.mediaGen(force: force));
       if (!mounted || !_gate.isCurrent(gen)) return j;
-      _fill(_image, j['image']);
-      _fill(_video, j['video']);
+      _fill(_image, j['image'], kImageGenPresets);
+      _fill(_video, j['video'], kVideoGenPresets);
       setState(() {
         _loading = false;
         _stale = false;
@@ -154,12 +216,20 @@ class _MediaGenPageState extends State<MediaGenPage> {
     }
   }
 
-  void _fill(_KindForm f, dynamic raw) {
+  void _fill(_KindForm f, dynamic raw, List<MediaGenPreset> presets) {
     final m = raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
     f.provider = (m['provider'] ?? '').toString();
     f.protocol = (m['protocol'] ?? '').toString();
     f.base.text = (m['baseURL'] ?? '').toString();
     f.model.text = (m['model'] ?? '').toString();
+    // 存的地址/模型和预置一模一样就藏进高级；改过或是其他服务才展开，
+    // 不然用户改过的值会被藏起来看不见
+    final preset = presets.where((p) => p.id == f.provider).firstOrNull;
+    f.advanced = f.provider == 'custom' ||
+        (f.base.text.isNotEmpty &&
+            (preset == null ||
+                preset.baseUrl != f.base.text ||
+                preset.model != f.model.text));
     f.hasConfig = f.protocol.isNotEmpty &&
         f.base.text.trim().isNotEmpty &&
         f.model.text.trim().isNotEmpty;
@@ -176,7 +246,8 @@ class _MediaGenPageState extends State<MediaGenPage> {
       return;
     }
     if (f.base.text.trim().isEmpty || f.model.text.trim().isEmpty) {
-      _snack('地址和模型名都要填');
+      setState(() => f.advanced = true);
+      _snack('地址和模型名都要填，在高级设置里');
       return;
     }
     final enteredKey = f.key.text.trim();
@@ -311,6 +382,9 @@ class _MediaGenPageState extends State<MediaGenPage> {
     );
   }
 
+  MediaGenPreset? _presetOf(_KindForm f, List<MediaGenPreset> presets) =>
+      presets.where((p) => p.id == f.provider).firstOrNull;
+
   Widget _kindCard({
     required String kind,
     required String title,
@@ -376,6 +450,8 @@ class _MediaGenPageState extends State<MediaGenPage> {
                     // 切服务就换成这家的地址模型；其他服务清空，不留上一家的误存
                     f.base.text = p.baseUrl;
                     f.model.text = p.model;
+                    // 预置的地址模型已自动填好，藏进高级；其他服务必须手填，展开
+                    f.advanced = p.id == 'custom';
                   }),
                   child: Container(
                     padding:
@@ -396,11 +472,61 @@ class _MediaGenPageState extends State<MediaGenPage> {
               ),
           ],
         ),
-        _field('服务地址', f.base, hint: 'https://…'),
-        _field('模型名', f.model, hint: '以服务商文档为准，可以改'),
-        _field('你的钥匙', f.key,
-            hint: f.keyMasked.isEmpty ? '填你自己的钥匙' : '已保存 ${f.keyMasked}，不填就不改',
-            obscure: true),
+        // 只突出钥匙：地址和模型点预置就自动填好，藏在高级设置里
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Expanded(
+            child: _field('你的钥匙', f.key,
+                hint: f.keyMasked.isEmpty
+                    ? '填你自己的钥匙'
+                    : '已保存 ${f.keyMasked}，不填就不改',
+                obscure: true),
+          ),
+          if (_presetOf(f, presets)?.keyUrl.isNotEmpty ?? false) ...[
+            const SizedBox(width: XiSpace.sm),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Semantics(
+                button: true,
+                label: '去拿钥匙',
+                child: GestureDetector(
+                  onTap: () =>
+                      XiAudio.openUrl(_presetOf(f, presets)!.keyUrl),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: xi.soft,
+                      borderRadius: BorderRadius.circular(XiRadius.capsule),
+                      border: Border.all(color: xi.line),
+                    ),
+                    child: Text('去拿钥匙 ↗',
+                        style: TextStyle(
+                            fontSize: XiType.bodySmall,
+                            fontWeight: FontWeight.w600,
+                            color: xi.text)),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ]),
+        if ((_presetOf(f, presets)?.note ?? '').isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: XiSpace.sm),
+            child: Text(_presetOf(f, presets)!.note,
+                style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => setState(() => f.advanced = !f.advanced),
+            child: Text(f.advanced ? '收起高级设置' : '高级设置'),
+          ),
+        ),
+        if (f.advanced) ...[
+          _field('服务地址', f.base, hint: 'https://…'),
+          _field('模型名', f.model, hint: '以服务商文档为准，可以改'),
+        ],
         const SizedBox(height: XiSpace.md),
         Row(children: [
           Expanded(
@@ -459,7 +585,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
             _kindCard(
               kind: 'image',
               title: '生成图片',
-              subtitle: 'OpenAI、万相、Seedream、Gemini 等',
+              subtitle: '可灵、Seedream、万相、海螺、智谱等',
               icon: Icons.image_outlined,
               f: _image,
               presets: kImageGenPresets,
@@ -469,7 +595,7 @@ class _MediaGenPageState extends State<MediaGenPage> {
             _kindCard(
               kind: 'video',
               title: '生成视频',
-              subtitle: 'Sora、万相、Seedance、Veo 等',
+              subtitle: '可灵、Seedance、万相、海螺、Vidu 等',
               icon: Icons.movie_outlined,
               f: _video,
               presets: kVideoGenPresets,
@@ -484,7 +610,9 @@ class _MediaGenPageState extends State<MediaGenPage> {
 /// 哪些协议不吃尺寸/时长（引擎适配器里根本没传这个参数）：
 /// 选了也不生效，界面必须明说并禁用，不能让用户以为选了有用。
 bool mediaSizeIgnored(String protocol) => protocol == 'gemini-image';
-bool mediaDurationIgnored(String protocol) => protocol == 'siliconflow-video';
+// 硅基流动不传时长；腾讯混元固定 5 秒，选了也不生效
+bool mediaDurationIgnored(String protocol) =>
+    protocol == 'siliconflow-video' || protocol == 'hunyuan-video';
 
 /// 聊天里生成图片/视频：写描述 → 真生成（轮询真实阶段）→ 附件回填输入框。
 /// 没配置时如实提示并可跳去配置页，不假装能生成。

@@ -72,6 +72,8 @@ class AccountPage extends StatefulWidget {
 class _AccountPageState extends State<AccountPage> {
   String _err = '';
   bool _waiting = false;
+  // 点了登录、还没拿到浏览器地址：按钮立刻变状态，不装没点。
+  bool _startingLogin = false;
   ForegroundPoller? _poll;
   Map<String, dynamic>? _data;
   ModelConfig? _config;
@@ -206,7 +208,10 @@ class _AccountPageState extends State<AccountPage> {
       if (widget.accountLoader != null) {
         j = await widget.accountLoader!();
       } else {
-        if (!EngineStatus.I.isConnected) await XiAutoLogin.ensure();
+        // 只等连没连上：登录后同步在后台排队，不堵账号状态和登录按钮。
+        if (!EngineStatus.I.isConnected) {
+          await XiAutoLogin.ensureConnected();
+        }
         // 钥匙状态统一刷新（待同步顺手同步），不挡账号显示；
         // 同步结果经 KeyStatus 通知回本页刷新钥匙区。
         KeyStatus.I.refresh().then((_) {}, onError: (_) {});
@@ -434,8 +439,39 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _startLogin() async {
-    if (_waiting) return;
+    if (_waiting || _startingLogin) return;
+    // 第一一下就给反馈并锁住：以前要等 accountLogin 回话（最长
+    // 60 秒超时）按钮才变样，欢迎页进来第一下像点了个寂寞，
+    // 还能连点出好几份登录尝试。
+    setState(() => _startingLogin = true);
     try {
+      // 引擎还没自动登录上时先补上：以前直接要登录地址，
+      // 未登录被引擎打回，第一下白点、第二下（自动登录好了）才行。
+      if (!XiApi.I.loggedIn) await XiAutoLogin.ensureConnected();
+      if (_data == null) {
+        // 账号状态还没回来就点了：先确认是不是已经登录了，
+        // 别给已登录的人再开一份登录尝试。查不到就照常走登录。
+        try {
+          final a = await XiApi.I.account();
+          if (mounted) {
+            setState(() {
+              _data = a;
+              _stale = false;
+              _err = '';
+            });
+            AccountPage._lastData = a;
+            AccountPage._persist(a);
+          }
+          if (_signedIn) {
+            if (mounted) {
+              setState(() => _startingLogin = false);
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('已经登录好了')));
+            }
+            return;
+          }
+        } catch (_) {}
+      }
       final j = await XiApi.I.accountLogin();
       final st = j['state'];
       final attempt = st is Map ? st['attempt'] : null;
@@ -444,6 +480,7 @@ class _AccountPageState extends State<AccountPage> {
           : '';
       if (url.isEmpty) {
         if (mounted) {
+          setState(() => _startingLogin = false);
           ScaffoldMessenger.of(context)
               .showSnackBar(const SnackBar(content: Text('没拿到登录地址，稍后再试')));
         }
@@ -451,7 +488,10 @@ class _AccountPageState extends State<AccountPage> {
       }
       await XiAudio.openUrl(url);
       if (!mounted) return;
-      setState(() => _waiting = true);
+      setState(() {
+        _startingLogin = false;
+        _waiting = true;
+      });
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('已在浏览器打开登录页，登录完这里会自动更新')));
       _poll?.dispose();
@@ -500,6 +540,7 @@ class _AccountPageState extends State<AccountPage> {
         ..start();
     } catch (e) {
       if (mounted) {
+        setState(() => _startingLogin = false);
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('登录没成：$e')));
       }
@@ -768,19 +809,29 @@ class _AccountPageState extends State<AccountPage> {
               child: TidePillButton(
                   label: '退出登录', primary: false, danger: true, onTap: _logout),
             ),
-          ] else if (_data != null) ...[
+            // 账号状态还没回来（骨架）也先给登录按钮：欢迎页点进来
+            // 第一眼就能点，不用等状态拉完、更不用退出去再点一次。
+            // 已登录的确认在 _startLogin 里做，不会重复开登录尝试。
+          ] else if (_data != null || _err.isEmpty) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Text(
-                '还没登录？点下面这个按钮，会在浏览器里打开 DeepSeek 登录页。',
+                // 状态还没确认时不假报「还没登录」，只说按钮干什么。
+                _data == null
+                    ? '点下面这个按钮，会在浏览器里打开 DeepSeek 登录页。'
+                    : '还没登录？点下面这个按钮，会在浏览器里打开 DeepSeek 登录页。',
                 style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted),
               ),
             ),
             const SizedBox(height: 10),
             Center(
               child: TidePillButton(
-                label: _waiting ? '等你在浏览器里登录…' : '登录 DeepSeek 账号',
-                onTap: _waiting ? null : _startLogin,
+                label: _startingLogin
+                    ? '正在打开登录页…'
+                    : _waiting
+                        ? '等你在浏览器里登录…'
+                        : '登录 DeepSeek 账号',
+                onTap: (_waiting || _startingLogin) ? null : _startLogin,
               ),
             ),
             if (_waiting)
