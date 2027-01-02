@@ -51,9 +51,14 @@ bool chatMessageMatches(String text, String query) {
     toolStepsSummary(List<Map<String, dynamic>> steps,
         {required bool active, String currentLabel = ''}) {
   final total = steps.length;
-  final done = steps.where((s) => s['done'] == true).length;
-  final failed =
-      steps.where((s) => s['done'] == true && s['ok'] == false).length;
+  var done = 0;
+  var failed = 0;
+  for (final s in steps) {
+    if (s['done'] == true) {
+      done++;
+      if (s['ok'] == false) failed++;
+    }
+  }
   final pending = total - done;
   if (active) {
     return (
@@ -128,9 +133,12 @@ String workToolLabel(String name) {
 }
 
 /// 一步的人话名字：优先用它自己写的说明，没有就按工具类型说。
+final _descRe = RegExp(r'description=([^=]+?)(?=\s[a-zA-Z]+=|$)');
+final _cmdRe = RegExp(r'command=([^=]+?)(?=\s[a-zA-Z]+=|$)');
+
 String workStepLabel(Map<String, dynamic> s) {
   final arg = (s['arg'] ?? '').toString();
-  final m = RegExp(r'description=([^=]+?)(?=\s[a-zA-Z]+=|$)').firstMatch(arg);
+  final m = arg.contains('description=') ? _descRe.firstMatch(arg) : null;
   if (m != null) {
     final d = m.group(1)!.trim();
     if (d.isNotEmpty) return d.length > 30 ? '${d.substring(0, 30)}…' : d;
@@ -139,8 +147,16 @@ String workStepLabel(Map<String, dynamic> s) {
 }
 
 bool _mostlyEnglish(String s) {
-  final letters = RegExp(r'[A-Za-z]').allMatches(s).length;
-  final han = RegExp(r'[\u4e00-\u9fff]').allMatches(s).length;
+  // 手工数 code unit，不编译/跑正则：步骤卡每步每帧都问一次
+  var letters = 0;
+  var han = 0;
+  for (final c in s.codeUnits) {
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+      letters++;
+    } else if (c >= 0x4e00 && c <= 0x9fff) {
+      han++;
+    }
+  }
   return letters >= 4 && letters > han * 2;
 }
 
@@ -183,6 +199,8 @@ String localizedApprovalReason(String reason, {String? language}) {
 /// 语音气泡只显示人话，不露文件名/存档说明（历史消息也一样）。
 final _voiceTagRe = RegExp(r'\[语音消息[^\]]*\]');
 final _voiceFileRe = RegExp(r'voice-[A-Za-z0-9._-]+\.(?:wav|m4a|mp3|webm)');
+final _mdLinkStripRe = RegExp(r'!?\[[^\]]*\]\([^)\s]+\)');
+final _wsRunRe = RegExp(r'\s+');
 
 String displayChatText(String text) {
   // 正则静态编译：每条气泡每次重建都调用，别现编译。
@@ -961,6 +979,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String _sessionId = '';
   bool _draftReady = false;
   bool _recording = false;
+  String _speechPartial = '';
+  Timer? _speechTimer;
   bool _resumed = true;
   bool _autoAllow = false;
   bool _planActive = false;
@@ -1027,6 +1047,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Map<String, String>? _mood;
   // 离线排队/未读定位
   bool _flushingOutbox = false;
+  // 流畅性缓存/合并（见各使用处注释）：气泡 widget、干活卡 widget、
+  // 历史重拉合并、审批拉取合并、跟随滚动合并、引擎胶囊状态快照。
+  final Map<String, _CachedBubble> _bubbleCache = {};
+  Widget? _cachedStepsCard;
+  String _cachedStepsCardKey = '';
+  bool _reloadInFlight = false;
+  bool _reloadDirty = false;
+  bool _approvalsInFlight = false;
+  bool _approvalsDirty = false;
+  bool _followScheduled = false;
+  bool _followSoonScheduled = false;
+  String _engineCapsuleKey = '';
   String? _firstUnreadId;
   int _firstUnreadCount = 0;
   bool _unreadCaptured = false;
@@ -1103,29 +1135,47 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _followSoon() {
+    // 干活时工具事件一串串来：合并成一次跟随，别每个事件都排一帧+一个定时器
+    if (_followSoonScheduled) return;
+    _followSoonScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted) {
+        _followSoonScheduled = false;
+        return;
+      }
       _toBottom(animate: false);
       Future<void>.delayed(const Duration(milliseconds: 150), () {
+        _followSoonScheduled = false;
         if (mounted) _toBottom(animate: false);
       });
     });
   }
 
   void _maybeFollow() {
+    if (_followScheduled) return;
+    _followScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followScheduled = false;
       if (!mounted || !_scroll.hasClients) return;
       if (!_everLoaded) {
         _everLoaded = true;
         _toBottom(animate: false);
       } else if (_nearBottom) {
-        _toBottom();
+        // 流式每 80ms 一帧：以前每帧重启 240ms 滚动动画，画面一直
+        // 在追赶、发飘。贴底跟随直接跳到位（点「最新」按钮仍是动画）。
+        _toBottom(animate: false);
       }
     });
   }
 
   void _onEngineStatus() {
-    if (mounted) setState(() {});
+    // 引擎状态通知很频繁（检查/心跳），胶囊文案没变就不整页重建
+    final key =
+        '${EngineStatus.I.isOffline}|${EngineStatus.I.isConnected}|${EngineStatus.I.isChecking}';
+    if (mounted && key != _engineCapsuleKey) {
+      _engineCapsuleKey = key;
+      setState(() {});
+    }
     if (EngineStatus.I.isConnected) _flushOutbox();
   }
 
@@ -1232,12 +1282,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final j = await XiApi.I.queue();
       // 切角色后旧角色的队列不能残留到新角色画面
       if (!_isCurrentSession(gen, characterId)) return;
-      setState(() {
-        _queue = (j['items'] as List? ?? const [])
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
-      });
+      final items = (j['items'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      // 没变不重建：一轮结束/状态事件会反复拉队列，以前每次整页重建
+      if (jsonEncode(items) == jsonEncode(_queue)) return;
+      setState(() => _queue = items);
     } catch (_) {}
   }
 
@@ -1350,9 +1401,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final j = await XiApi.I.goalGet();
       if (!_isCurrentSession(gen, characterId)) return;
       final g = j['goal'];
+      final goal = g is Map ? Map<String, dynamic>.from(g) : null;
+      if (_goalAvailable == (j['available'] != false) &&
+          jsonEncode(goal) == jsonEncode(_goal)) {
+        return;
+      }
       setState(() {
         _goalAvailable = j['available'] != false;
-        _goal = g is Map ? Map<String, dynamic>.from(g) : null;
+        _goal = goal;
       });
     } catch (_) {
       // 拉不到就如实标不可用，菜单里置灰说明，不让用户填完才失败
@@ -1792,6 +1848,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _voiceStripDone.clear();
       _transcriptOpen.clear();
       _msgKeys.clear();
+      _bubbleCache.clear();
+      _cachedStepsCard = null;
+      _cachedStepsCardKey = '';
       _highlightId = null;
       _showJump = false;
       _nearBottom = true;
@@ -2057,12 +2116,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     try {
       final j = await XiApi.I.mood();
       if (!_isCurrentSession(gen, characterId)) return;
-      setState(() {
-        _mood = {
-          'mood': (j['mood'] ?? '').toString(),
-          'energy': (j['energy'] ?? '').toString(),
-        };
-      });
+      final mood = (j['mood'] ?? '').toString();
+      final energy = (j['energy'] ?? '').toString();
+      if (_mood?['mood'] == mood && _mood?['energy'] == energy) return;
+      setState(() => _mood = {'mood': mood, 'energy': energy});
     } catch (_) {}
   }
 
@@ -2072,6 +2129,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     try {
       final j = await XiApi.I.plan();
       if (!_isCurrentSession(gen, characterId)) return;
+      if (_planActive == (j['active'] == true) &&
+          _planNative == (j['native'] == true) &&
+          _planPending == (j['pending'] == true)) {
+        return;
+      }
       setState(() {
         _planActive = j['active'] == true;
         _planNative = j['native'] == true;
@@ -2158,13 +2220,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadApprovals() async {
+    // 轮询(2s)+状态事件+hello 会叠着拉：合并成在途一次+补拉一次，
+    // 不并发打引擎、也不连着整页重建。
+    if (_approvalsInFlight) {
+      _approvalsDirty = true;
+      return;
+    }
+    _approvalsInFlight = true;
+    try {
+      await _loadApprovalsOnce();
+      while (_approvalsDirty && mounted) {
+        _approvalsDirty = false;
+        await _loadApprovalsOnce();
+      }
+    } finally {
+      _approvalsInFlight = false;
+      _approvalsDirty = false;
+    }
+  }
+
+  Future<void> _loadApprovalsOnce() async {
     final gen = _sessionGen;
     final characterId = _boundCharacterId;
     try {
       final j = await XiApi.I.approvals(force: true);
       // 切角色后旧角色的待审批/自动放行不能残留，也不能替旧角色出声
       if (!_isCurrentSession(gen, characterId)) return;
-      setState(() => _autoAllow = j['autoAllow'] == true);
+      final autoAllow = j['autoAllow'] == true;
       final items = j['items'];
       if (items is List && mounted) {
         final fresh = items
@@ -2186,12 +2268,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             _announceApproval(a);
           }
         }
-        setState(() {
-          _approvals
-            ..clear()
-            ..addAll(fresh);
-        });
+        // 审批表没变（轮询绝大多数次）就不 setState：以前每 2 秒
+        // 两次整页重建，干活时滑动/点按都跟着卡。
+        if (autoAllow != _autoAllow ||
+            jsonEncode(fresh) != jsonEncode(_approvals)) {
+          setState(() {
+            _autoAllow = autoAllow;
+            _approvals
+              ..clear()
+              ..addAll(fresh);
+          });
+        }
         _syncApprovalPolling();
+      } else if (autoAllow != _autoAllow) {
+        setState(() => _autoAllow = autoAllow);
       }
     } catch (_) {}
   }
@@ -2241,7 +2331,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final j = await XiApi.I.permission();
       final cur = (j['current'] ?? '').toString();
       // 空值不冲掉已知档位（顶部放手干提醒不能闪没）；旧角色档位不残留
-      if (_isCurrentSession(gen, characterId) && cur.isNotEmpty) {
+      if (_isCurrentSession(gen, characterId) &&
+          cur.isNotEmpty &&
+          cur != _perm) {
         setState(() => _perm = cur);
       }
     } catch (_) {}
@@ -2263,6 +2355,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _reload() async {
+    // hello/状态/一轮结束会叠着喊重拉：合并成在途一次+补拉一次，
+    // 不并发拉 100 条历史再互相覆盖合并（点开聊天/干活收尾最明显）。
+    if (_reloadInFlight) {
+      _reloadDirty = true;
+      return;
+    }
+    _reloadInFlight = true;
+    try {
+      await _reloadOnce();
+      while (_reloadDirty && mounted) {
+        _reloadDirty = false;
+        await _reloadOnce();
+      }
+    } finally {
+      _reloadInFlight = false;
+      _reloadDirty = false;
+    }
+  }
+
+  Future<void> _reloadOnce() async {
     // 没切到当前角色会话之前不拉历史：引擎绑定多半还是旧角色的
     if (!_sessionReady || _sessionBlocked) return;
     final gen = _sessionGen;
@@ -2299,11 +2411,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final queuedIds =
           OutboxStore.forSession(_sessionId).map((e) => e['localId']).toSet();
       final merged = <_Msg>[...msgs];
+      // 对账用索引代替逐条全表扫：100 条历史时旧写法是 O(n²) 长文本比较
+      final timesByRoleText = <String, List<int>>{};
+      if (pending.isNotEmpty) {
+        for (final m in msgs) {
+          (timesByRoleText['${m.role}\x00${m.text}'] ??= []).add(m.time);
+        }
+      }
       for (final p in pending) {
-        final covered = msgs.any((m) =>
-            m.role == p.role &&
-            m.text == p.text &&
-            (m.time - p.time).abs() < 120000);
+        final covered = (timesByRoleText['${p.role}\x00${p.text}'] ?? const [])
+            .any((t) => (t - p.time).abs() < 120000);
         // 离线排队中的气泡留着（标排队中），不被历史刷新冲掉
         if (!covered && (_status != 'idle' || queuedIds.contains(p.id))) {
           merged.add(p);
@@ -2322,18 +2439,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       // 不整段消失、也不从头一段段重发。
       final matchedOld = <String>{};
       final oldFor = <String, _Msg>{};
-      for (final m in merged) {
-        _Msg? hit;
-        for (final o in oldMsgs) {
-          if (o.id == m.id && !matchedOld.contains(o.id)) {
-            hit = o;
-            break;
-          }
+      final oldById = <String, _Msg>{for (final o in oldMsgs) o.id: o};
+      // 同文案对账保持旧口径（从最新往前找第一条没对上的），只是走索引
+      final oldAssistantByText = <String, List<_Msg>>{};
+      for (final o in oldMsgs.reversed) {
+        if (o.role == 'assistant') {
+          (oldAssistantByText[o.text] ??= []).add(o);
         }
+      }
+      for (final m in merged) {
+        _Msg? hit = oldById[m.id];
+        if (hit != null && matchedOld.contains(hit.id)) hit = null;
         if (hit == null && m.role == 'assistant') {
-          for (final o in oldMsgs.reversed) {
-            if (matchedOld.contains(o.id) || o.role != 'assistant') continue;
-            if (o.text == m.text && (o.time - m.time).abs() < 180000) {
+          for (final o in oldAssistantByText[m.text] ?? const <_Msg>[]) {
+            if (matchedOld.contains(o.id)) continue;
+            if ((o.time - m.time).abs() < 180000) {
               hit = o;
               break;
             }
@@ -2402,7 +2522,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             toReveal.add(m.id);
           }
         }
-        _liveIds.removeWhere((id) => !_msgs.any((m) => m.id == id));
+        final liveKeep = _msgs.map((m) => m.id).toSet();
+        _liveIds.removeWhere((id) => !liveKeep.contains(id));
       });
       // 逐段显示中途被重拉打断的，换了 id 也接着一段段发
       for (final id in toReveal) {
@@ -2484,7 +2605,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Widget _searchSnippet(String text, String query) {
     final xi = context.xi;
-    final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final clean = text.replaceAll(_wsRunRe, ' ').trim();
     final at = clean.toLowerCase().indexOf(query.trim().toLowerCase());
     final start = at <= 24 ? 0 : at - 24;
     final end = (at + query.trim().length + 36).clamp(0, clean.length);
@@ -2521,20 +2642,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final ctl = TextEditingController();
     var query = '';
     var loadingOlder = false;
+    // 搜索索引开 sheet 时算一次：以前每敲一个字把全部已加载消息
+    // 重新 displayChatText+转小写，长聊里打字都卡。
+    var searchIndex = <(_Msg, String)>[
+      for (final m in _msgs)
+        if (m.role == 'user' || m.role == 'assistant')
+          (m, displayChatText(m.text).toLowerCase())
+    ];
     final picked = await showGlassSheet<_Msg>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final xi = ctx.xi;
-          final results = query.trim().isEmpty
+          final q = query.trim().toLowerCase();
+          final results = q.isEmpty
               ? const <_Msg>[]
-              : _msgs
-                  .where((m) =>
-                      (m.role == 'user' || m.role == 'assistant') &&
-                      chatMessageMatches(displayChatText(m.text), query))
-                  .toList()
-                  .reversed
-                  .toList();
+              : [
+                  for (final (m, lower) in searchIndex.reversed)
+                    if (lower.contains(q)) m
+                ];
           final scope =
               '只搜这个聊天里已经加载的 ${_msgs.length} 条${_hasMore ? '；更早的还没加载' : '；这个聊天的记录已经全加载了'}';
           return SafeArea(
@@ -2637,6 +2763,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             : () async {
                                 setLocal(() => loadingOlder = true);
                                 await _loadOlder();
+                                searchIndex = <(_Msg, String)>[
+                                  for (final m in _msgs)
+                                    if (m.role == 'user' ||
+                                        m.role == 'assistant')
+                                      (m, displayChatText(m.text).toLowerCase())
+                                ];
                                 if (ctx.mounted) {
                                   setLocal(() => loadingOlder = false);
                                 }
@@ -2670,13 +2802,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _enterSessionBlocked(gen, characterId);
         return;
       }
+      // 隐藏名单只读一次、已有 id 走集合：以前每条更早消息都
+      // 同步读一遍文件再全表扫一遍，分页越深越卡。
+      final hiddenOlder = HiddenMessages.forSession(_sessionId);
+      final existingIds = _msgs.map((x) => x.id).toSet();
       final older = (page['messages'] as List? ?? const [])
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .map(_toMsg)
           .where((m) =>
-              !_msgs.any((x) => x.id == m.id) &&
-              !HiddenMessages.forSession(_sessionId).contains(m.id))
+              !existingIds.contains(m.id) && !hiddenOlder.contains(m.id))
           .toList();
       final keepExtent =
           _scroll.hasClients ? _scroll.position.maxScrollExtent : null;
@@ -2762,7 +2897,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final name = (ev['name'] ?? '').toString().trim();
       final arg = (ev['arg'] ?? '').toString().trim();
       final callId = (ev['callId'] ?? '').toString();
-      if (name.isNotEmpty) {
+      // 重连重放的同一步不重复加（callId 对得上就是同一步）
+      if (name.isNotEmpty &&
+          !(callId.isNotEmpty &&
+              _steps.any((s) => s['callId'] == callId))) {
         setState(() => _steps.add({
               'name': name,
               'arg': arg,
@@ -2779,16 +2917,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final callId = (ev['callId'] ?? '').toString();
       final ok = ev['ok'] != false;
       final summary = (ev['summary'] ?? '').toString();
-      setState(() {
-        for (final s in _steps) {
-          if (callId.isNotEmpty && s['callId'] == callId) {
+      var changed = false;
+      for (final s in _steps) {
+        if (callId.isNotEmpty && s['callId'] == callId) {
+          if (s['done'] != true || s['ok'] != ok || s['summary'] != summary) {
             s['done'] = true;
             s['ok'] = ok;
             s['summary'] = summary;
+            changed = true;
           }
         }
-      });
-      _followSoon();
+      }
+      // 没对上/重复结果不整页重建（干活时这类事件最密）
+      if (changed) {
+        setState(() {});
+        _followSoon();
+      }
       return;
     }
     if (type == 'approval/resolved') {
@@ -2848,6 +2992,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (type == 'status') {
       final prev = _status;
       final s = (ev['status'] ?? 'idle').toString();
+      if (s == prev) {
+        // 状态没变不重建；idle 重复通知仍按旧口径补拉一次历史（已合并并发）
+        _syncApprovalPolling();
+        if (s == 'idle') _reload();
+        return;
+      }
       setState(() {
         _status = s;
         if (s == 'thinking' && prev != 'thinking') {
@@ -2876,7 +3026,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         // 一轮结束对一次审批表：超时/被停的审批卡别残留
         _loadApprovals();
       }
-      if (prev == 'idle' && s == 'idle') _reload();
       return;
     }
     if (type == 'update' || type == 'message') {
@@ -2925,6 +3074,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           !_liveIds.contains(last.id) &&
           text.isNotEmpty &&
           (last.text == text || last.text.startsWith(text))) {
+        return;
+      }
+    }
+    // 重复帧（流式同文案/落盘重放同文案且已落盘）不整页重建；
+    // 流式转落盘那一帧不跳过，逐段显示/语音条等副作用靠它触发。
+    final existIdx = _msgs.indexWhere((x) => x.id == id);
+    if (existIdx >= 0) {
+      final ex = _msgs[existIdx];
+      final sameAtts =
+          jsonEncode(_atts(m['attachments'])) == jsonEncode(ex.attachments);
+      if (!ex.pending &&
+          ex.role == role &&
+          ex.text == text &&
+          sameAtts &&
+          jsonEncode(ex.voiceProposal) ==
+              jsonEncode(m['voiceProposal'] is Map
+                  ? Map<String, dynamic>.from(m['voiceProposal'] as Map)
+                  : null) &&
+          (live || !_liveIds.contains(id))) {
         return;
       }
     }
@@ -3645,7 +3813,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (sum.isNotEmpty) parts.add(sum);
     // 普通用户只看人话结果，命令/参数原文只给专业模式
     if (!AppPrefs.I.professionalMode) return parts.join('\n');
-    final cmd = RegExp(r'command=([^=]+?)(?=\s[a-zA-Z]+=|$)').firstMatch(arg);
+    final cmd = arg.contains('command=') ? _cmdRe.firstMatch(arg) : null;
     if (cmd != null) {
       final c = cmd.group(1)!.trim();
       if (c.isNotEmpty && c != sum) {
@@ -3666,6 +3834,37 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       (_status == 'thinking' && (_planActive || _goal != null));
 
   Widget _stepsCard() {
+    // 干活卡缓存：流式 token/审批轮询整页重建时，步骤和审批没变
+    // 就返回同一 widget，跳过整张卡（含审批按钮）的 rebuild/layout。
+    // 指纹覆盖步骤状态/摘要、审批表、正在提交、语音审批、主题与屏宽。
+    final xi = context.xi;
+    final key = [
+      _status,
+      _hadApproval,
+      _turnFailed,
+      _failedHint,
+      _voiceApprovalRec,
+      _voiceApprovalId,
+      _approvalAnswering.join(','),
+      Theme.of(context).brightness,
+      MediaQuery.of(context).size.width.round(),
+      xi.primary,
+      xi.text,
+      xi.muted,
+      xi.soft,
+      xi.line,
+      xi.danger,
+      xi.onMine,
+      AppPrefs.I.blindMode,
+      AppPrefs.I.professionalMode,
+      AppPrefs.I.language,
+      for (final s in _steps)
+        '${s['callId']}:${s['name']}:${(s['arg'] ?? '').toString().length}:${s['done']}:${s['ok']}:${s['summary']}',
+      jsonEncode(_approvals),
+    ].join('|');
+    if (_cachedStepsCard != null && key == _cachedStepsCardKey) {
+      return _cachedStepsCard!;
+    }
     Map<String, dynamic>? cur;
     for (final s in _steps) {
       if (s['done'] != true) {
@@ -3673,7 +3872,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         break;
       }
     }
-    return WorkProgressCard(
+    final card = WorkProgressCard(
       steps: _steps,
       active: _status == 'thinking',
       currentLabel: cur != null ? _stepLabel(cur) : '',
@@ -3694,6 +3893,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ],
             ),
     );
+    _cachedStepsCard = card;
+    _cachedStepsCardKey = key;
+    return card;
   }
 
   Widget _retryCard() {
@@ -4520,7 +4722,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// 顶栏状态胶囊：连接状态只认 EngineStatus，有 cookie 不等于已连接。
   (String, Color, IconData) _statusCapsule(bool typing) {
     final xi = context.xi;
-    if (_recording) return ('正在听…', xi.danger, Icons.mic_rounded);
+    if (_recording) return (_speechPartial.isEmpty ? '正在听…' : _speechPartial, xi.danger, Icons.mic_rounded);
     if (_sessionBlocked)
       return ('离线 · 会话还没连上', xi.danger, Icons.wifi_off_rounded);
     if (_offline || EngineStatus.I.isOffline)
@@ -4588,17 +4790,29 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (_needPin || _engineWaiting) return _pinView();
     final thinking = _status == 'thinking';
     final typing = thinking || _revealActive > 0;
+    // 行表每次 build 都要过一遍全部已加载消息（流式 80ms 一帧），
+    // 所以这里只做整数比较：5 分钟间隔用毫秒差、跨天用缓存的
+    // 当天边界，不再每条消息都构造 DateTime（口径与旧版一致：
+    // 首条/间隔>=5分钟/跨天才出时间行）。
     final rows = <_Row>[];
-    DateTime? lastTime;
+    final nowForFmt = DateTime.now();
+    int? lastMs;
+    var dayStartMs = 0;
+    var nextDayMs = 0;
     for (final m in _msgs) {
       if (m.time > 0) {
-        final t = DateTime.fromMillisecondsSinceEpoch(m.time);
-        if (lastTime == null ||
-            t.difference(lastTime).inMinutes >= 5 ||
-            t.day != lastTime.day ||
-            t.month != lastTime.month) {
-          rows.add(_Row.time(_fmtTime(m.time)));
-          lastTime = t;
+        if (lastMs == null ||
+            m.time - lastMs >= 300000 ||
+            m.time >= nextDayMs ||
+            m.time < dayStartMs) {
+          rows.add(_Row.time(_fmtTime(m.time, now: nowForFmt)));
+          final t = DateTime.fromMillisecondsSinceEpoch(m.time);
+          final dayStart = DateTime(t.year, t.month, t.day);
+          dayStartMs = dayStart.millisecondsSinceEpoch;
+          nextDayMs =
+              DateTime(t.year, t.month, t.day + 1).millisecondsSinceEpoch;
+          // 间隔从上一个时间行算（与旧口径一致），不是从上一条消息算
+          lastMs = m.time;
         }
       }
       if (m.role == 'system') {
@@ -4628,14 +4842,29 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _typing(),
     ];
     // 行 key 去重：时间/系统行可能同文案，重复 key 会让列表报错。
+    // 同时建 key->下标索引：findChildIndexCallback 以前每找一个孩子
+    // 就全表扫一遍，往顶部插分页时是 O(n²)。
     final rowKeys = <String>[];
+    final rowIndexByKey = <String, int>{};
     final seenKeys = <String, int>{};
-    for (final r in rows) {
-      final base = r.rowKey;
+    for (var i = 0; i < rows.length; i++) {
+      final base = rows[i].rowKey;
       final n = seenKeys[base] ?? 0;
       seenKeys[base] = n + 1;
-      rowKeys.add(n == 0 ? base : '$base#$n');
+      final key = n == 0 ? base : '$base#$n';
+      rowKeys.add(key);
+      rowIndexByKey[key] = i;
     }
+    // 气泡缓存只留当前行表的，分页/删消息后不越积越多
+    if (_bubbleCache.length > rows.length + 64) {
+      _bubbleCache.removeWhere((k, _) => !rowIndexByKey.containsKey(k));
+    }
+    // 排队标签：离线队列只读一次（以前每条待发气泡 build 都读文件）
+    final queuedIds = _msgs.any((m) => m.pending)
+        ? OutboxStore.forSession(_sessionId)
+            .map((e) => (e['localId'] ?? '').toString())
+            .toSet()
+        : const <String>{};
     return GlassRoot(
         child: Scaffold(
       appBar: AppBar(
@@ -4940,12 +5169,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             controller: _scroll,
                             findChildIndexCallback: (key) {
                               if (key is! ValueKey<String>) return null;
-                              final v = key.value;
-                              final off = _loadingOlder ? 1 : 0;
-                              for (var i = 0; i < rows.length; i++) {
-                                if (rowKeys[i] == v) return i + off;
-                              }
-                              return null;
+                              final idx = rowIndexByKey[key.value];
+                              if (idx == null) return null;
+                              return idx + (_loadingOlder ? 1 : 0);
                             },
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 12),
@@ -4994,9 +5220,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                   child: KeyedSubtree(
                                       key:
                                           r.showAtt ? _keyFor(r.msg!.id) : null,
-                                      child: _bubble(r.msg!,
-                                          text: r.text,
-                                          showAttachments: r.showAtt)));
+                                      child: _cachedBubble(
+                                          rowKeys[idx], r, queuedIds)));
                             },
                           ),
               ),
@@ -5195,9 +5420,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     ));
   }
 
-  String _fmtTime(int ms) {
+  String _fmtTime(int ms, {DateTime? now}) {
     final d = DateTime.fromMillisecondsSinceEpoch(ms);
-    final now = DateTime.now();
+    now ??= DateTime.now();
     final hh = d.hour.toString().padLeft(2, '0');
     final mm = d.minute.toString().padLeft(2, '0');
     if (d.year == now.year && d.month == now.month && d.day == now.day) {
@@ -5368,10 +5593,71 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  Widget _bubble(_Msg m, {String? text, bool showAttachments = true}) {
+  /// 气泡缓存入口：指纹覆盖气泡画面依赖的一切外部状态——消息本身
+  /// （identical 判断，换了新 _Msg 对象即重建）、段文本、附件行、
+  /// 高亮、转文字展开、音色提议状态、排队标签、角色头像、主题色、
+  /// 屏宽。任一变了就重建并更新缓存；没变就返回同一 widget 实例，
+  /// 列表跳过这条气泡的 rebuild（流式/干活时绝大多数气泡走这里）。
+  Widget _cachedBubble(String rowKey, _Row r, Set<String> queuedIds) {
+    final m = r.msg!;
+    final xi = context.xi;
+    final profile = CharacterStore.I.profile;
+    final voice = (m.voiceProposal?['voice'] ?? '').toString();
+    final fingerprint = [
+      r.showAtt,
+      _highlightId == m.id,
+      _transcriptOpen.contains(m.id),
+      m.voiceProposal == null
+          ? ''
+          : (_voiceProposalState['${m.id}|$voice'] ?? ''),
+      queuedIds.contains(m.id),
+      profile.id,
+      profile.avatarPath,
+      profile.name,
+      Theme.of(context).brightness,
+      MediaQuery.of(context).size.width.round(),
+      xi.primary,
+      xi.accent,
+      xi.text,
+      xi.muted,
+      xi.surface,
+      xi.soft,
+      xi.line,
+      xi.danger,
+      xi.onMine,
+      AppPrefs.I.blindMode,
+      AppPrefs.I.professionalMode,
+      AppPrefs.I.language,
+    ].join('|');
+    final hit = _bubbleCache[rowKey];
+    if (hit != null &&
+        identical(hit.msg, m) &&
+        hit.text == r.text &&
+        hit.showAtt == r.showAtt &&
+        hit.fingerprint == fingerprint) {
+      return hit.widget;
+    }
+    final w = _bubble(m,
+        text: r.text,
+        showAttachments: r.showAtt,
+        queued: queuedIds.contains(m.id));
+    _bubbleCache[rowKey] = _CachedBubble(m, r.text, r.showAtt, fingerprint, w);
+    return w;
+  }
+
+  Widget _bubble(_Msg m,
+      {String? text, bool showAttachments = true, bool queued = false}) {
     final xi = context.xi;
     final mine = m.role == 'user';
     final shown = displayChatText(text ?? m.text);
+    // 附件只分一次类（以前每条气泡每帧过滤三遍）
+    final voiceAtts = <Map<String, dynamic>>[];
+    final otherAtts = <Map<String, dynamic>>[];
+    if (showAttachments) {
+      for (final a in m.attachments) {
+        (attachmentKind(a) == 'voice' ? voiceAtts : otherAtts).add(a);
+      }
+    }
     final radius = mine
         ? const BorderRadius.only(
             topLeft: Radius.circular(20),
@@ -5448,25 +5734,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       if (showAttachments)
-                        for (final a in m.attachments
-                            .where((a) => attachmentKind(a) == 'voice'))
+                        for (final a in voiceAtts)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 2),
                             child: VoiceStrip(attachment: a, mine: mine),
                           ),
                       if (shown.isNotEmpty &&
                           !(showAttachments &&
-                              m.attachments
-                                  .any((a) => attachmentKind(a) == 'voice') &&
+                              voiceAtts.isNotEmpty &&
                               !_transcriptOpen.contains(m.id)))
                         _msgText(shown, mine),
                       // 转文字改长按：气泡下不再挂「转文字」小字，
                       // 长按语音气泡在菜单里选（见 _showMsgMenu）。
-                      if (showAttachments)
+                      if (showAttachments && otherAtts.isNotEmpty)
                         MediaAttachments(
-                          attachments: m.attachments
-                              .where((a) => attachmentKind(a) != 'voice')
-                              .toList(),
+                          attachments: otherAtts,
                           mine: mine,
                           onOpenFile: _openFile,
                         ),
@@ -5495,17 +5777,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 Padding(
                   padding: const EdgeInsets.only(right: 4, bottom: 2),
                   child: Text(
-                      OutboxStore.forSession(_sessionId)
-                              .any((e) => e['localId'] == m.id)
-                          ? '已排队，连上自动发'
-                          : '发送中…',
+                      queued ? '已排队，连上自动发' : '发送中…',
                       style: TextStyle(fontSize: 10, color: xi.muted)),
                 ),
               // 链接防钓鱼：只显示真域名和风险提示，点开先看清再决定，
               // 不自动打开、不联网抓预览。Markdown 链接/图片正文里已可点
               // 且走同一风险提示，这里只给裸链接出风险条，不重复。
-              for (final url in LinkSafety.extractUrls(
-                  shown.replaceAll(RegExp(r'!?\[[^\]]*\]\([^)\s]+\)'), ' ')))
+              for (final (url, host, warnings) in shown.contains('://')
+                  ? [
+                      for (final u in LinkSafety.extractUrls(
+                          shown.replaceAll(_mdLinkStripRe, ' ')))
+                        (u, LinkSafety.assess(u).$1, LinkSafety.assess(u).$2)
+                    ]
+                  : const <(String, String, List<String>)>[])
                 Padding(
                   padding: const EdgeInsets.only(top: 2, bottom: 2),
                   child: GestureDetector(
@@ -5520,24 +5804,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       ),
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
                         Icon(
-                            LinkSafety.assess(url).$2.isEmpty
+                            warnings.isEmpty
                                 ? Icons.link_rounded
                                 : Icons.warning_amber_rounded,
                             size: 13,
-                            color: LinkSafety.assess(url).$2.isEmpty
+                            color: warnings.isEmpty
                                 ? xi.muted
                                 : xi.danger),
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
-                              LinkSafety.assess(url).$2.isEmpty
-                                  ? '链接 · ${LinkSafety.assess(url).$1}'
-                                  : '可疑链接 · ${LinkSafety.assess(url).$1}，点开看清再说',
+                              warnings.isEmpty
+                                  ? '链接 · $host'
+                                  : '可疑链接 · $host，点开看清再说',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                   fontSize: 11,
-                                  color: LinkSafety.assess(url).$2.isEmpty
+                                  color: warnings.isEmpty
                                       ? xi.muted
                                       : xi.danger)),
                         ),
@@ -5871,7 +6155,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!mounted || _recording) return;
     // 插话先停掉正在播的朗读/语音条，别让它盖着录音说话
     XiAudio.stop();
-    setState(() => _recording = true);
+    setState(() { _recording = true; _speechPartial = ''; });
+    _speechTimer?.cancel();
+    _speechTimer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
+      final t = await XiAudio.speechPartial();
+      if (mounted && _recording && t.isNotEmpty && t != _speechPartial) {
+        setState(() => _speechPartial = t);
+      }
+    });
     // 手机自带识别并行听：引擎识别插件不在/没配自定义识别时，
     // 语音条也能带上转好的文字，角色不再回「没转成文字」。
     XiAudio.startSpeech(
@@ -5889,6 +6180,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _stopRecordSend() async {
+    _speechTimer?.cancel();
     if (!_recording) return;
     if (_sessionBlocked || !_sessionReady) {
       setState(() => _recording = false);
@@ -6214,27 +6506,42 @@ class _Row {
 
   /// 同一条回复拆成几段时的段号：拼进 key，段与段不串。
   final int part;
+
+  /// 稳定 key（构造时算好，build 里不再反复拼字符串）：
+  /// 加载更早消息往顶部插入时，已有气泡的 element 靠 key 认领复用，
+  /// 不再因为下标整体平移把可见气泡全重建一遍。
+  final String rowKey;
   _Row(this.msg, this.text, this.showAtt, [this.part = 0])
       : timeLabel = null,
-        system = false;
+        system = false,
+        rowKey = 'msg-${msg!.id}-$part';
   _Row.time(this.timeLabel)
       : msg = null,
         text = null,
         showAtt = false,
         part = 0,
-        system = false;
+        system = false,
+        rowKey = 'time-$timeLabel';
   _Row.system(this.timeLabel)
       : msg = null,
         text = null,
         showAtt = false,
         part = 0,
-        system = true;
+        system = true,
+        rowKey = 'sys-$timeLabel';
+}
 
-  /// 稳定 key：加载更早消息往顶部插入时，已有气泡的 element
-  /// 靠 key 认领复用，不再因为下标整体平移把可见气泡全重建一遍。
-  String get rowKey => msg != null
-      ? 'msg-${msg!.id}-$part'
-      : '${system ? 'sys' : 'time'}-$timeLabel';
+/// 气泡 widget 缓存条目：指纹没变就把同一个 widget 实例还给列表，
+/// Flutter 见到 identical widget 直接跳过该气泡的 rebuild/layout，
+/// 流式/审批/工具事件整页 setState 时只有真变的那条重建。
+class _CachedBubble {
+  final _Msg msg;
+  final String? text;
+  final bool showAtt;
+  final String fingerprint;
+  final Widget widget;
+  const _CachedBubble(
+      this.msg, this.text, this.showAtt, this.fingerprint, this.widget);
 }
 
 class _Msg {

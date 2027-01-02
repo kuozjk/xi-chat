@@ -305,7 +305,10 @@ class MainActivity : FlutterActivity() {
         try { speechRec?.destroy() } catch (_: Exception) {}
         speechPartial = ""
         speechDone = false
-        val rec = android.speech.SpeechRecognizer.createSpeechRecognizer(this)
+        val rec = if (android.os.Build.VERSION.SDK_INT >= 31 &&
+            android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
+            android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+        else android.speech.SpeechRecognizer.createSpeechRecognizer(this)
         speechRec = rec
         rec.setRecognitionListener(object : android.speech.RecognitionListener {
             override fun onReadyForSpeech(params: android.os.Bundle?) {}
@@ -518,6 +521,31 @@ class MainActivity : FlutterActivity() {
                                 finishSpeech(speechPartial.ifBlank { null })
                             }, 8000)
                         }
+                    }
+                    "speechPartial" -> result.success(speechPartial)
+                    "downloadSpeechModel" -> {
+                        var ok = false
+                        if (android.os.Build.VERSION.SDK_INT >= 31) {
+                            try {
+                                val rec = android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                                val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
+                                }
+                                rec.triggerModelDownload(intent)
+                                ok = true
+                            } catch (_: Exception) {}
+                        }
+                        result.success(ok)
+                    }
+                    "overlayAllowed" -> result.success(
+                        android.os.Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(this))
+                    "requestOverlay" -> {
+                        if (android.os.Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(this)) {
+                            startActivity(android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:$packageName")))
+                        }
+                        result.success(true)
                     }
                     "cancelSpeech" -> {
                         try { speechRec?.cancel() } catch (_: Exception) {}

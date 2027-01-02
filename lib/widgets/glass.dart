@@ -64,7 +64,7 @@ class _GlassBgPainter extends CustomPainter {
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
       colors: dark
-          ? [XiBrand.deepSea3, XiBrand.deepSea2, XiBrand.deepSea]
+          ? const [Color(0xFF050506), Color(0xFF0A0A0C), Color(0xFF101014)]
           : [const Color(0xFFDCEAF6), const Color(0xFFF5F8FB)],
     );
     canvas.drawRect(rect, Paint()..shader = grad.createShader(rect));
@@ -80,19 +80,11 @@ class _GlassBgPainter extends CustomPainter {
     }
 
     if (dark) {
-      // B 套：青蓝辉光 + 深蓝 + 薄荷，径向渐变零模糊成本
-      blob(0.85, 0.05, w * 0.6, const Color(0x403EC6E0));
-      blob(0.05, 0.55, w * 0.5, const Color(0x2E2E7FA8));
-      blob(0.9, 0.95, w * 0.55, const Color(0x263ED6A5));
-      for (var i = 0; i < 3; i++) {
-        canvas.drawCircle(
-            Offset(w * 1.05, -h * 0.02),
-            w * (0.3 + i * 0.15),
-            Paint()
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1
-              ..color = XiBrand.cyan.withValues(alpha: 0.16 - i * 0.04));
-      }
+      // 高级感靠克制：近黑底上只留两团极淡的冷灰/冰蓝光晕，
+      // 让 .55 玻璃面有东西可透，但不抢内容。径向渐变零模糊成本。
+      blob(0.85, 0.02, w * 0.65, const Color(0x1F64D2FF));
+      blob(0.02, 0.62, w * 0.55, const Color(0x14FFFFFF));
+      blob(0.92, 0.98, w * 0.5, const Color(0x1230D158));
     } else {
       blob(0.10, 0.15, w * 0.42, const Color(0x669FC6E8));
       blob(0.92, 0.08, w * 0.36, const Color(0x59B9D7EE));
@@ -107,7 +99,9 @@ class _GlassBgPainter extends CustomPainter {
   bool shouldRepaint(covariant _GlassBgPainter old) => old.dark != dark;
 }
 
-/// 真模糊玻璃（只给固定层：底栏、输入栏、顶栏、弹层、弹窗、海面卡）。
+/// 真模糊玻璃（只给固定层：底栏、输入栏、顶栏、弹层、弹窗）。
+/// 统一参考值：rgba(18,18,22,.55) + blur 24 + 圆角 24。
+/// 滚动列表里的卡不许用这个（逐帧糊背景必卡），用 [XiGlassCard] 假玻璃。
 /// 开「减少动画」/系统关闭动画时自动降级为半透明不模糊。
 class GlassBlur extends StatelessWidget {
   final Widget child;
@@ -121,7 +115,7 @@ class GlassBlur extends StatelessWidget {
     super.key,
     required this.child,
     this.borderRadius,
-    this.blur = 10,
+    this.blur = XiGlass.blur,
     this.decoration,
     this.padding,
     this.margin,
@@ -130,7 +124,7 @@ class GlassBlur extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final r = borderRadius ?? BorderRadius.circular(24);
+    final r = borderRadius ?? BorderRadius.circular(XiGlass.radius);
     final disable =
         MediaQuery.of(context).disableAnimations || AppPrefs.I.reduceMotion;
     final deco = decoration ??
@@ -139,19 +133,18 @@ class GlassBlur extends StatelessWidget {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: dark
-                ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
+                ? const [XiGlass.fillDarkTop, XiGlass.fillDark]
                 : const [XiBrand.glassFillLight, Color(0xC4FFFFFF)],
           ),
           borderRadius: r,
           border: Border.all(
-              color: dark ? const Color(0x3DFFFFFF) : XiBrand.glassBorderLight,
+              color: dark ? XiGlass.borderDark : XiBrand.glassBorderLight,
               width: 1),
           boxShadow: [
             BoxShadow(
-              color: (dark ? Colors.black : XiBrand.deepSea3)
-                  .withValues(alpha: dark ? 0.28 : 0.08),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
+              color: Colors.black.withValues(alpha: dark ? 0.35 : 0.08),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
             ),
           ],
         );
@@ -161,11 +154,13 @@ class GlassBlur extends StatelessWidget {
       decoration: deco,
       child: child,
     );
-    if (disable) {
+    // 固定层统一 blur 24（旧调用传的 8/14 一并归到参考值，
+    // 全应用一个口径；blur<=0 表示明确不要模糊）。
+    // 独立重绘层 + 只糊固定层那一小块，滚动卡本身不挂模糊。
+    final sigma = blur <= 0 ? 0.0 : XiGlass.blur;
+    if (disable || sigma == 0) {
       return ClipRRect(borderRadius: r, child: body);
     }
-    // 模糊克制：上限 14 且独立重绘层，滚动内容不跟着重绘
-    final sigma = blur.clamp(0.0, 3.5); // 真机滚动：模糊上限再降
     return RepaintBoundary(
       child: ClipRRect(
         borderRadius: r,
@@ -194,7 +189,7 @@ Future<T?> showGlassDialog<T>({
   );
 }
 
-/// 玻璃底部弹层：顶部圆角 28、磨砂、深青遮罩、顶部拖动条。
+/// 玻璃底部弹层：顶部圆角 24、blur 24 磨砂、中性遮罩、顶部拖动条。
 /// 默认不再用系统 9/16 屏高上限：附件菜单 6 行在大字号下正好被
 /// 这个上限挤出 0.5px 黄黑条。统一放宽到屏高 92%，内容超高时
 /// 由各弹层自己滚动（菜单类都已包 SingleChildScrollView）。
@@ -216,29 +211,25 @@ Future<T?> showGlassSheet<T>({
     builder: (ctx) {
       final dark = Theme.of(ctx).brightness == Brightness.dark;
       final body = GlassBlur(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        blur: 8,
+        borderRadius:
+            const BorderRadius.vertical(top: Radius.circular(XiGlass.radius)),
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: dark
-                ? const [Color(0xF2163550), Color(0xF20A1E33)]
+                ? const [XiGlass.fillDarkStrongTop, XiGlass.fillDarkStrong]
                 : const [Color(0xF7FFFFFF), Color(0xE8F1F7FB)],
           ),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          borderRadius:
+              const BorderRadius.vertical(top: Radius.circular(XiGlass.radius)),
           border: Border.all(
-              color: dark ? const Color(0x40FFFFFF) : XiBrand.glassBorderLight),
+              color: dark ? XiGlass.borderDark : XiBrand.glassBorderLight),
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.45 : 0.12),
-                blurRadius: 18,
-                offset: const Offset(0, -6)),
-            if (dark)
-              BoxShadow(
-                  color: XiBrand.cyan.withValues(alpha: 0.12),
-                  blurRadius: 16,
-                  offset: const Offset(0, -4)),
+                color: Colors.black.withValues(alpha: dark ? 0.5 : 0.12),
+                blurRadius: 24,
+                offset: const Offset(0, -8)),
           ],
         ),
         padding: const EdgeInsets.only(top: 8),
@@ -250,7 +241,7 @@ Future<T?> showGlassSheet<T>({
               height: 4.5,
               margin: const EdgeInsets.only(bottom: 6),
               decoration: BoxDecoration(
-                color: dark ? const Color(0x55FFFFFF) : const Color(0xFFB9D5DC),
+                color: dark ? const Color(0x4DFFFFFF) : const Color(0xFFB9D5DC),
                 borderRadius: BorderRadius.circular(3),
               ),
             ),
@@ -263,7 +254,7 @@ Future<T?> showGlassSheet<T>({
   );
 }
 
-/// 精致子页弹窗（全应用统一）：深海玻璃、顶部高光、胶囊按钮行。
+/// 精致子页弹窗（全应用统一）：中性黑玻璃、顶部高光、胶囊按钮行。
 /// 替代原生 AlertDialog 的平淡布局；title/content/actions 接口兼容。
 class XiDialog extends StatelessWidget {
   final Widget? title;
@@ -292,29 +283,23 @@ class XiDialog extends StatelessWidget {
       elevation: 0,
       insetPadding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
       child: GlassBlur(
-        borderRadius: BorderRadius.circular(30),
-        blur: 8,
+        borderRadius: BorderRadius.circular(XiGlass.radius),
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: dark
-                ? const [Color(0xF2163550), Color(0xF20A1E33)]
+                ? const [XiGlass.fillDarkStrongTop, XiGlass.fillDarkStrong]
                 : const [Color(0xF7FFFFFF), Color(0xE8F1F7FB)],
           ),
-          borderRadius: BorderRadius.circular(30),
+          borderRadius: BorderRadius.circular(XiGlass.radius),
           border: Border.all(
-              color: dark ? const Color(0x59FFFFFF) : XiBrand.glassBorderLight),
+              color: dark ? XiGlass.borderDark : XiBrand.glassBorderLight),
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withValues(alpha: dark ? 0.45 : 0.12),
-                blurRadius: 18,
+                color: Colors.black.withValues(alpha: dark ? 0.5 : 0.12),
+                blurRadius: 24,
                 offset: const Offset(0, 10)),
-            if (dark)
-              BoxShadow(
-                  color: XiBrand.cyan.withValues(alpha: 0.14),
-                  blurRadius: 16,
-                  offset: const Offset(0, -3)),
           ],
         ),
         child: Stack(
@@ -329,8 +314,7 @@ class XiDialog extends StatelessWidget {
                 decoration: BoxDecoration(
                   gradient: LinearGradient(colors: [
                     Colors.transparent,
-                    (dark ? XiBrand.cyan : Colors.white)
-                        .withValues(alpha: 0.75),
+                    (dark ? XiGlass.highlightDark : Colors.white),
                     Colors.transparent,
                   ]),
                 ),
@@ -348,18 +332,19 @@ class XiDialog extends StatelessWidget {
                         width: 36,
                         height: 36,
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                              colors: danger
-                                  ? const [
-                                      Color(0xFFF08C84),
-                                      XiBrand.dangerDeep
-                                    ]
-                                  : const [XiBrand.cyan, XiBrand.mint]),
-                          borderRadius: BorderRadius.circular(14),
+                          gradient: danger
+                              ? const LinearGradient(
+                                  colors: [XiGlass.stopSoft, XiGlass.stop])
+                              : null,
+                          color: danger ? null : xi.soft,
+                          border: danger
+                              ? null
+                              : Border.all(color: xi.line, width: 0.7),
+                          borderRadius: BorderRadius.circular(12),
                         ),
                         child: Icon(icon ?? Icons.auto_awesome_outlined,
                             size: 18,
-                            color: danger ? Colors.white : XiBrand.onCyan),
+                            color: danger ? Colors.white : xi.primary),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
@@ -539,5 +524,138 @@ class XiSwitch extends StatelessWidget {
             ),
           ),
         ));
+  }
+}
+
+/// 滚动卡假玻璃：和固定层同一套 rgba(18,18,22,.55) + 圆角 24 +
+/// 高光描边，但不挂 BackdropFilter——列表滚动时不逐帧糊背景，
+/// 这是流畅的底线。观感靠半透明填充透出背景光晕 + 顶部高光线。
+class XiGlassCard extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  final EdgeInsetsGeometry? margin;
+  final double radius;
+  final VoidCallback? onTap;
+  const XiGlassCard({
+    super.key,
+    required this.child,
+    this.padding,
+    this.margin,
+    this.radius = XiGlass.radius,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final r = BorderRadius.circular(radius);
+    final body = Container(
+      margin: margin,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? const [XiGlass.fillDarkTop, XiGlass.fillDark]
+              : const [XiBrand.glassFillLight, Color(0xC4FFFFFF)],
+        ),
+        borderRadius: r,
+        border: Border.all(
+            color: dark ? XiGlass.borderDark : XiBrand.glassBorderLight,
+            width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.28 : 0.07),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: r,
+        child: Stack(
+          children: [
+            Positioned(
+              top: 0,
+              left: radius,
+              right: radius,
+              child: Container(
+                height: 1,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(colors: [
+                    Colors.transparent,
+                    dark ? XiGlass.highlightDark : Colors.white,
+                    Colors.transparent,
+                  ]),
+                ),
+              ),
+            ),
+            Padding(padding: padding ?? EdgeInsets.zero, child: child),
+          ],
+        ),
+      ),
+    );
+    if (onTap == null) return body;
+    return Semantics(
+      button: true,
+      child: GestureDetector(onTap: onTap, child: body),
+    );
+  }
+}
+
+/// 红停止按钮：生成中/录音中等「停」动作统一红色玻璃圆钮，
+/// 全应用只此一处定义红色停止，别再各页自调红。
+class XiStopButton extends StatelessWidget {
+  final VoidCallback? onTap;
+  final double size;
+  final String label;
+  const XiStopButton({
+    super.key,
+    required this.onTap,
+    this.size = 36,
+    this.label = '停止',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      label: label,
+      child: Opacity(
+        opacity: onTap == null ? 0.45 : 1,
+        child: GestureDetector(
+          onTap: onTap == null
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  onTap!();
+                },
+          child: Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [XiGlass.stopSoft, XiGlass.stop],
+              ),
+              shape: BoxShape.circle,
+              border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.25), width: 1),
+              boxShadow: [
+                BoxShadow(
+                  color: XiGlass.stop.withValues(alpha: 0.35),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Icon(Icons.stop_rounded,
+                size: size * 0.52, color: Colors.white),
+          ),
+        ),
+      ),
+    );
   }
 }

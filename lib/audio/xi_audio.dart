@@ -139,6 +139,21 @@ class XiAudio {
     }
   }
 
+  /// 流式识别：边说边拿当前文字（partial results）。
+  static Future<String> speechPartial() async {
+    try { return (await _ch.invokeMethod<String>('speechPartial')) ?? ''; } catch (_) { return ''; }
+  }
+  /// 下载系统离线识别包（Android 12+ 系统支持时真触发下载）。
+  static Future<bool> downloadSpeechModel() async {
+    try { return await _ch.invokeMethod<bool>('downloadSpeechModel') == true; } catch (_) { return false; }
+  }
+  static Future<bool> overlayAllowed() async {
+    try { return await _ch.invokeMethod<bool>('overlayAllowed') == true; } catch (_) { return false; }
+  }
+  static Future<void> requestOverlay() async {
+    try { await _ch.invokeMethod('requestOverlay'); } catch (_) {}
+  }
+
   static Future<void> cancelSpeech() async {
     try {
       await _ch.invokeMethod('cancelSpeech');

@@ -1327,6 +1327,46 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
               ),
               _divider(),
               InkWell(
+                onTap: () async {
+                  if (await XiAudio.overlayAllowed()) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                          content: Text('悬浮窗已开，操控时会显示进度和停止按钮')));
+                    }
+                  } else {
+                    await XiAudio.requestOverlay();
+                  }
+                },
+                borderRadius: BorderRadius.circular(XiRadius.small),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: XiSpace.lg, vertical: XiSpace.md),
+                  child: Row(children: [
+                    TideIconCircle(
+                        child: Icon(Icons.picture_in_picture_alt_outlined,
+                            size: XiIconSize.sm, color: xi.primary)),
+                    const SizedBox(width: XiSpace.md),
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text('操控悬浮窗',
+                              style: TextStyle(
+                                  fontSize: XiType.body,
+                                  fontWeight: FontWeight.w500,
+                                  color: xi.text)),
+                          const SizedBox(height: XiSpace.xs),
+                          Text('操控时悬浮显示进度，可拖动、点红色停止',
+                              style: TextStyle(
+                                  fontSize: XiType.caption, color: xi.muted)),
+                        ])),
+                    Icon(Icons.chevron_right,
+                        size: XiIconSize.md, color: xi.muted),
+                  ]),
+                ),
+              ),
+              _divider(),
+              InkWell(
                 onTap: _editBlocklist,
                 borderRadius: BorderRadius.circular(XiRadius.small),
                 child: Padding(

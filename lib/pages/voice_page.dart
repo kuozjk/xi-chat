@@ -957,11 +957,26 @@ class _VoicePageState extends State<VoicePage> {
                   _tile(
                     icon: Icons.auto_mode_outlined,
                     title: '自动识别',
-                    subtitle: '按住说话，自动转成文字',
+                    subtitle: '流式识别，边说边出字；优先用手机离线包',
                     selected: !customHearOn,
                     onTap: () => savePrefOrTell(
                         context, () => p.setAsrMode('auto'),
                         what: '听你说话'),
+                  ),
+                  _div(),
+                  _tile(
+                    icon: Icons.download_outlined,
+                    title: '下载离线识别包',
+                    subtitle: '下好后不用联网、不用钥匙，识别更稳',
+                    onTap: () async {
+                      final ok = await XiAudio.downloadSpeechModel();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(ok
+                                ? '已让系统下载离线识别包，下好自动用'
+                                : '这台手机系统不支持直接下载，先用在线流式识别')));
+                      }
+                    },
                   ),
                   _div(),
                   _tile(

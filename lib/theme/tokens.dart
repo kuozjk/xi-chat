@@ -43,19 +43,21 @@ class XiPalette extends ThemeExtension<XiPalette> {
     soft: Color(0xFFEAF1F7),
   );
 
-  // B 套深色科技毛玻璃：深海底 + 青蓝辉光 + 薄荷点缀
+  // 深色高级毛玻璃（默认）：中性近黑底 + rgba(18,18,22,.55) 玻璃面，
+  // 只留一抹冰蓝作主色、红色只给停止/危险。旧深海蓝底已退役：
+  // 蓝底+青辉光在真机上显廉价，中性黑灰才压得住高级感。
   static const dark = XiPalette(
-    bg: Color(0xFF071826),
-    surface: Color(0x1FFFFFFF),
-    primary: Color(0xFF3EC6E0),
-    accent: Color(0xFF3ED6A5),
-    text: Color(0xFFF2F7FC),
-    muted: Color(0xFF9FB4C8),
-    line: Color(0x1FFFFFFF),
-    danger: Color(0xFFF08C84),
-    mine: Color(0xFF1E6E8C),
+    bg: Color(0xFF0A0A0C),
+    surface: XiGlass.fillDark, // rgba(18,18,22,.55)
+    primary: Color(0xFF64D2FF),
+    accent: Color(0xFF30D158),
+    text: Color(0xFFF5F5F7),
+    muted: Color(0xFF98989F),
+    line: Color(0x1AFFFFFF),
+    danger: XiGlass.stop, // 红停止
+    mine: Color(0xFF1F5C73),
     onMine: Color(0xFF06202E),
-    soft: Color(0x263EC6E0),
+    soft: Color(0x14FFFFFF),
   );
 
   @override
@@ -117,12 +119,12 @@ class XiMotion {
   static const curve = Curves.easeOutCubic;
 }
 
-/// 全应用唯一圆角阶梯：卡片 30 / 弹层 28 / 内嵌面 24 / 气泡与菜单 20 /
+/// 全应用唯一圆角阶梯：卡片 24 / 弹层 24 / 内嵌面 18 / 气泡与菜单 20 /
 /// 小块 14 / 胶囊 999。页面里不许再写阶梯外的值。
 class XiRadius {
-  static const card = 30.0;
-  static const sheet = 28.0;
-  static const inner = 24.0;
+  static const card = 24.0;
+  static const sheet = 24.0;
+  static const inner = 18.0;
   static const bubble = 20.0;
   static const small = 14.0;
   static const control = 999.0;
@@ -177,34 +179,52 @@ class XiControl {
   static const iconCircle = 34.0;
 }
 
-/// 品牌色唯一出处。深色科技 B：深海底 + 青蓝 + 薄荷。
+/// 毛玻璃唯一出处（深色高级版参考值）：填充 rgba(18,18,22,.55)、
+/// 固定层真模糊 sigma 24、圆角 24、停止红。
+/// 流畅铁律：真模糊（BackdropFilter）只许固定层（底栏/输入栏/顶栏/
+/// 弹层/弹窗）用；滚动列表里的卡一律假玻璃——同色半透明填充 +
+/// 1px 高光描边，不挂 BackdropFilter，滚动不逐帧糊背景。
+class XiGlass {
+  static const fillDark = Color(0x8C121216); // rgba(18,18,22,.55)
+  static const fillDarkTop = Color(0x991A1A20); // 渐变上沿，微亮
+  static const fillDarkStrong = Color(0xE6121216); // 弹层/弹窗/菜单 .90
+  static const fillDarkStrongTop = Color(0xF21C1C22);
+  static const borderDark = Color(0x24FFFFFF); // 白 14% 描边
+  static const highlightDark = Color(0x38FFFFFF); // 顶部高光线
+  static const blur = 24.0; // 固定层真模糊 sigma
+  static const radius = 24.0;
+  static const stop = Color(0xFFFF453A); // 红停止/危险
+  static const stopSoft = Color(0xFFFF6B61);
+}
+
+/// 品牌色唯一出处。深色高级：中性近黑 + 冰蓝主色 + 停止红。
 /// 页面/组件不许再写裸 hex，一律引用这里或 context.xi。
 class XiBrand {
   static const name = 'XiCore';
   static const tagline = '陪你说说话，也帮你把事办了';
   static const intro = '陪你说说话，也帮你把事办了。\n回复由你配置的模型生成，不代表真实人物。';
-  static const cyan = Color(0xFF3EC6E0); // 主色（深色）
-  static const mint = Color(0xFF3ED6A5); // 点缀/在线/成功
-  static const deepSea = Color(0xFF071826); // 深色底
-  static const deepSea2 = Color(0xFF0A1E33); // 深色弹层底
-  static const deepSea3 = Color(0xFF06121F); // 深色最深/遮罩
+  static const cyan = Color(0xFF64D2FF); // 主色（深色）
+  static const mint = Color(0xFF30D158); // 点缀/在线/成功
+  static const deepSea = Color(0xFF0A0A0C); // 深色底（近黑）
+  static const deepSea2 = Color(0xFF121216); // 深色弹层底
+  static const deepSea3 = Color(0xFF050506); // 深色最深/遮罩
   static const onCyan = Color(0xFF06202E); // 青蓝面上的字
-  static const mist = Color(0xFFF2F7FC); // 深色主字
-  static const mist2 = Color(0xFFD3F0F5); // 深色卡上次字
-  static const mist3 = Color(0xFF9FB4C8); // 深色弱字
-  static const cyanSoft = Color(0xFF9FE3ED); // 青蓝浅光
-  static const mineDeep = Color(0xFF1E6E8C); // 我的气泡深青
-  static const mineGradA = Color(0xFF1B7D8F);
-  static const mineGradB = Color(0xFF2E9FB5);
+  static const mist = Color(0xFFF5F5F7); // 深色主字
+  static const mist2 = Color(0xFFE4E4EA); // 深色卡上次字
+  static const mist3 = Color(0xFF98989F); // 深色弱字
+  static const cyanSoft = Color(0xFFA8E2FF); // 冰蓝浅光
+  static const mineDeep = Color(0xFF1F5C73); // 我的气泡深青
+  static const mineGradA = Color(0xFF1D6A85);
+  static const mineGradB = Color(0xFF2E8FB0);
   static const warning = Color(0xFFFFB020); // 警告/待处理
   static const warningSoft = Color(0xFFFFC48F);
-  static const dangerDeep = Color(0xFFD9534F);
+  static const dangerDeep = Color(0xFFFF453A); // 红停止
   // 玻璃面（白的透明度阶梯，只许这几档）
-  static const glassBorder = Color(0x33FFFFFF); // 深色描边
+  static const glassBorder = XiGlass.borderDark; // 深色描边
   static const glassBorderLight = Color(0xF2FFFFFF); // 浅色描边
-  static const glassFill = Color(0x1FFFFFFF); // 深色填充
+  static const glassFill = XiGlass.fillDark; // 深色填充 rgba(18,18,22,.55)
   static const glassFillLight = Color(0xE6FFFFFF); // 浅色填充
-  static const scrim = Color(0x6606121F); // 弹窗遮罩
+  static const scrim = Color(0x73000000); // 弹窗遮罩
 }
 
 /// 浮在页面内容之上的提示面（SnackBar / 顶部新消息横幅 / 拍一拍
@@ -212,7 +232,7 @@ class XiBrand {
 /// 压在标题和正文上两边字叠一起、根本看不清。接近不透明 +
 /// 描边，提示和底下内容一眼分开。
 Color xiOverlaySurface(bool dark) =>
-    dark ? const Color(0xF70A1E33) : const Color(0xF7FFFFFF);
+    dark ? const Color(0xF2121216) : const Color(0xF7FFFFFF);
 
 ThemeData xiTheme(bool dark) {
   final p = dark ? XiPalette.dark : XiPalette.light;
@@ -244,6 +264,7 @@ ThemeData xiTheme(bool dark) {
       titleTextStyle: TextStyle(
           fontSize: 17,
           fontWeight: FontWeight.w700,
+          letterSpacing: -0.2,
           color: p.text,
           fontFamilyFallback: XiFont.fallback),
       iconTheme: IconThemeData(color: p.text, size: 22),
@@ -270,7 +291,7 @@ ThemeData xiTheme(bool dark) {
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.card),
           side: BorderSide(
-              color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF),
+              color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF),
               width: 1)),
     ),
     chipTheme: ChipThemeData(
@@ -285,7 +306,7 @@ ThemeData xiTheme(bool dark) {
           fontWeight: FontWeight.w600,
           fontFamilyFallback: XiFont.fallback),
       side: BorderSide(
-          color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF)),
+          color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF)),
       showCheckmark: false,
       checkmarkColor: p.onMine,
       labelPadding: const EdgeInsets.symmetric(horizontal: 6),
@@ -294,13 +315,13 @@ ThemeData xiTheme(bool dark) {
       pressElevation: 0,
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF),
+      backgroundColor: dark ? XiGlass.fillDarkStrong : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.card),
           side: BorderSide(
-              color: dark ? const Color(0x33FFFFFF) : const Color(0xF2FFFFFF),
+              color: dark ? XiGlass.borderDark : const Color(0xF2FFFFFF),
               width: 1)),
       titleTextStyle: TextStyle(
           fontSize: 17,
@@ -336,21 +357,23 @@ ThemeData xiTheme(bool dark) {
     // 不许再自带 behavior/margin 改位置，全应用一个口径。
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: dark ? XiBrand.deepSea2 : const Color(0xFF183A44),
+      backgroundColor: dark ? XiGlass.fillDarkStrong : const Color(0xFF183A44),
       contentTextStyle: const TextStyle(
           fontSize: 13,
           height: 1.4,
           color: Colors.white,
           fontFamilyFallback: XiFont.fallback),
-      actionTextColor: const Color(0xFF8FE0EC),
+      actionTextColor: XiBrand.cyanSoft,
       elevation: 8,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.bubble),
           side: BorderSide(
-              color: XiBrand.cyan.withValues(alpha: dark ? 0.55 : 0.7),
-              width: 1.2)),
+              color: dark
+                  ? XiGlass.borderDark
+                  : XiBrand.cyan.withValues(alpha: 0.7),
+              width: 1)),
       insetPadding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
-      closeIconColor: const Color(0xFF9FB4C8),
+      closeIconColor: XiBrand.mist3,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -365,26 +388,26 @@ ThemeData xiTheme(bool dark) {
       border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(XiRadius.inner),
           borderSide: BorderSide(
-              color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF),
+              color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF),
               width: 1)),
       enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(XiRadius.inner),
           borderSide: BorderSide(
-              color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF),
+              color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF),
               width: 1)),
       focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(XiRadius.inner),
           borderSide: BorderSide(color: p.primary, width: 1.4)),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF),
+      color: dark ? XiGlass.fillDarkStrongTop : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 6,
       shadowColor: Colors.black.withValues(alpha: dark ? 0.35 : 0.14),
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.bubble),
           side: BorderSide(
-              color: dark ? const Color(0x40FFFFFF) : const Color(0xF0FFFFFF),
+              color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF),
               width: 1)),
       textStyle: TextStyle(
           fontSize: XiType.bodySmall,
@@ -403,7 +426,7 @@ ThemeData xiTheme(bool dark) {
     menuTheme: MenuThemeData(
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(
-            dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF)),
+            dark ? XiGlass.fillDarkStrongTop : const Color(0xF7FFFFFF)),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         elevation: const WidgetStatePropertyAll(6),
         shadowColor: WidgetStatePropertyAll(
@@ -413,8 +436,7 @@ ThemeData xiTheme(bool dark) {
         shape: WidgetStatePropertyAll(RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(XiRadius.bubble),
             side: BorderSide(
-                color:
-                    dark ? const Color(0x40FFFFFF) : const Color(0xF0FFFFFF)))),
+                color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF)))),
       ),
     ),
     menuButtonTheme: MenuButtonThemeData(
@@ -452,7 +474,7 @@ ThemeData xiTheme(bool dark) {
         foregroundColor: WidgetStateProperty.resolveWith(
             (s) => s.contains(WidgetState.selected) ? p.onMine : p.text),
         side: WidgetStatePropertyAll(BorderSide(
-            color: dark ? const Color(0x33FFFFFF) : const Color(0xF0FFFFFF))),
+            color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF))),
         textStyle: const WidgetStatePropertyAll(
             TextStyle(fontSize: XiType.bodySmall, fontWeight: FontWeight.w600)),
         padding: const WidgetStatePropertyAll(
@@ -461,12 +483,13 @@ ThemeData xiTheme(bool dark) {
       ),
     ),
     timePickerTheme: TimePickerThemeData(
-      backgroundColor: dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF),
+      backgroundColor:
+          dark ? XiGlass.fillDarkStrongTop : const Color(0xF7FFFFFF),
       elevation: 0,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.card),
           side: BorderSide(
-              color: dark ? const Color(0x40FFFFFF) : const Color(0xF2FFFFFF))),
+              color: dark ? XiGlass.borderDark : const Color(0xF2FFFFFF))),
       dialBackgroundColor: p.soft,
       dialHandColor: p.primary,
       dialTextColor: p.text,
@@ -485,13 +508,14 @@ ThemeData xiTheme(bool dark) {
           textStyle: const TextStyle(fontWeight: FontWeight.w700)),
     ),
     datePickerTheme: DatePickerThemeData(
-      backgroundColor: dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF),
+      backgroundColor:
+          dark ? XiGlass.fillDarkStrongTop : const Color(0xF7FFFFFF),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.card),
           side: BorderSide(
-              color: dark ? const Color(0x40FFFFFF) : const Color(0xF2FFFFFF))),
+              color: dark ? XiGlass.borderDark : const Color(0xF2FFFFFF))),
       headerBackgroundColor: Colors.transparent,
       headerForegroundColor: p.text,
       headerHeadlineStyle:
@@ -503,7 +527,7 @@ ThemeData xiTheme(bool dark) {
       todayForegroundColor: WidgetStatePropertyAll(p.primary),
       todayBorder: BorderSide(color: p.primary),
       rangePickerBackgroundColor:
-          dark ? const Color(0xF2163550) : const Color(0xF7FFFFFF),
+          dark ? XiGlass.fillDarkStrongTop : const Color(0xF7FFFFFF),
       cancelButtonStyle: TextButton.styleFrom(foregroundColor: p.muted),
       confirmButtonStyle: TextButton.styleFrom(
           foregroundColor: p.primary,
@@ -544,13 +568,12 @@ ThemeData xiTheme(bool dark) {
       textStyle: TextStyle(fontSize: XiType.bodySmall, color: p.text),
       menuStyle: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(
-            dark ? const Color(0xF20A1E33) : const Color(0xF7FFFFFF)),
+            dark ? XiGlass.fillDarkStrong : const Color(0xF7FFFFFF)),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
         shape: WidgetStatePropertyAll(RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(XiRadius.bubble),
             side: BorderSide(
-                color:
-                    dark ? const Color(0x40FFFFFF) : const Color(0xF0FFFFFF)))),
+                color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF)))),
         padding: const WidgetStatePropertyAll(
             EdgeInsets.symmetric(vertical: 6, horizontal: 4)),
         elevation: const WidgetStatePropertyAll(6),

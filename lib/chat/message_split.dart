@@ -14,13 +14,33 @@ String stripHiddenTimeMarkers(String text) {
 /// 把一条长回复按句子拆成几条“像真人聊天”的气泡。
 /// 规则：含 Markdown 结构（代码块/列表/标题/引用/表格/粗体/行内代码/链接）不拆，保证格式完整；
 /// 纯文字按句号/问号/叹号/换行拆句，合并成约 12–30 字一条；最多 6 条。
+final _sentenceRe = RegExp(r'[^。！？!?\n]+[。！？!?]*');
+final _mdInlineRe = RegExp(r'\*\*|__|`|\[[^\]]+\]\([^)]+\)');
+final _mdListRe = RegExp(r'^([-*+]|\d+[.)])\s+');
+
+/// 分条结果缓存：拉历史/重连/一轮结束都会把最近 100 条回复重新分条，
+/// 文本没变就别再跑正则切句。LRU 上限 256 条，满了只淘汰最旧一条，
+/// 不整表清空（整表清会让打开长聊时反复全量重算）。返回的列表只读使用。
+final _splitCache = <String, List<String>>{};
+
 List<String> splitReply(String text) {
+  final hit = _splitCache.remove(text);
+  if (hit != null) {
+    _splitCache[text] = hit; // 刷新 LRU 顺序
+    return hit;
+  }
+  final out = _splitReplyUncached(text);
+  if (_splitCache.length >= 256) _splitCache.remove(_splitCache.keys.first);
+  _splitCache[text] = out;
+  return out;
+}
+
+List<String> _splitReplyUncached(String text) {
   final t = text.trim();
   if (t.isEmpty) return const [];
   if (_hasMarkdown(t)) return [t];
-  final re = RegExp(r'[^。！？!?\n]+[。！？!?]*');
   final sentences = <String>[];
-  for (final m in re.allMatches(t)) {
+  for (final m in _sentenceRe.allMatches(t)) {
     final s = m.group(0)!.trim();
     if (s.isNotEmpty) sentences.add(s);
   }
@@ -50,13 +70,20 @@ List<String> splitReply(String text) {
 
 bool _hasMarkdown(String t) {
   if (t.contains('```')) return true;
-  if (RegExp(r'\*\*|__|`|\[[^\]]+\]\([^)]+\)').hasMatch(t)) return true;
+  // 纯文字快路：没有标记字符就不跑正则（绝大多数回复走这里）
+  if ((t.contains('*') ||
+          t.contains('_') ||
+          t.contains('`') ||
+          t.contains('[')) &&
+      _mdInlineRe.hasMatch(t)) {
+    return true;
+  }
   for (final raw in t.split('\n')) {
     final s = raw.trim();
     if (s.startsWith('#') ||
         s.startsWith('>') ||
         s.startsWith('|') ||
-        RegExp(r'^([-*+]|\d+[.)])\s+').hasMatch(s)) {
+        _mdListRe.hasMatch(s)) {
       return true;
     }
   }

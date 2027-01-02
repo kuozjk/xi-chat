@@ -1,7 +1,7 @@
 import '../widgets/tr_text.dart';
 import '../theme/tokens.dart';
 
-/// 潮汐卡片：圆角 20、细描边、轻阴影。
+/// 潮汐卡片：圆角 24、rgba(18,18,22,.55) 假玻璃、细描边、轻阴影。
 class TideCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -35,8 +35,9 @@ class TideCard extends StatelessWidget {
             ? LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
+                // 滚动卡假玻璃：rgba(18,18,22,.55) 同色填充，不挂真模糊
                 colors: dark
-                    ? const [Color(0x3AFFFFFF), Color(0x18FFFFFF)]
+                    ? const [XiGlass.fillDarkTop, XiGlass.fillDark]
                     : const [XiBrand.glassFillLight, Color(0xC4FFFFFF)],
               )
             : null,
@@ -51,8 +52,7 @@ class TideCard extends StatelessWidget {
         // 滚动时每帧要糊的面积约减半。
         boxShadow: [
           BoxShadow(
-            color: (dark ? Colors.black : XiBrand.deepSea3)
-                .withValues(alpha: dark ? 0.28 : 0.07),
+            color: Colors.black.withValues(alpha: dark ? 0.28 : 0.07),
             blurRadius: 8,
             offset: const Offset(0, 3),
           ),

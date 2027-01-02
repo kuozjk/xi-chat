@@ -1,32 +1,54 @@
 import 'dart:convert';
+import 'dart:io';
 
 import '../xi_paths.dart';
 
 /// 聊天补强（本机侧）：离线排队、置顶、收藏、单条本机隐藏、链接防钓鱼。
 /// 全部本机落盘、fail-open：存不上就如实回 false，不假报、不丢消息。
 
-Map<String, dynamic> _readJsonMap(String name) {
+/// 本机 JSON 读缓存：这些文件以前每次读都同步读盘+解码，而调用点在
+/// 气泡 build（排队标签）、拉历史（隐藏名单）、加载更早消息里，
+/// 等于滚动/流式每帧在 UI 线程读文件。按路径+修改时间+大小校验，
+/// 没变就用上次解码结果（返回副本，调用方改副本不污染缓存）；
+/// 本文件内的写统一走 _writeJson 主动失效，外部改文件靠 mtime/大小发现。
+final _jsonCache = <String, ({DateTime modified, int size, Object? value})>{};
+
+Object? _readJsonCached(String name) {
   try {
     final f = XiPaths.file(name);
-    if (!f.existsSync()) return {};
+    final st = f.statSync();
+    if (st.type == FileSystemEntityType.notFound) {
+      _jsonCache.remove(f.path);
+      return null;
+    }
+    final hit = _jsonCache[f.path];
+    if (hit != null && hit.modified == st.modified && hit.size == st.size) {
+      return hit.value;
+    }
     final j = jsonDecode(f.readAsStringSync());
-    return j is Map ? Map<String, dynamic>.from(j) : {};
+    if (_jsonCache.length >= 32) _jsonCache.clear();
+    _jsonCache[f.path] = (modified: st.modified, size: st.size, value: j);
+    return j;
   } catch (_) {
-    return {};
+    return null;
   }
 }
 
+bool _writeJson(String name, String content) {
+  _jsonCache.remove(XiPaths.file(name).path);
+  return XiPaths.writeVerifiedSync(name, content);
+}
+
+Map<String, dynamic> _readJsonMap(String name) {
+  final j = _readJsonCached(name);
+  return j is Map ? Map<String, dynamic>.from(j) : {};
+}
+
 List<Map<String, dynamic>> _readJsonList(String name) {
-  try {
-    final f = XiPaths.file(name);
-    if (!f.existsSync()) return [];
-    final j = jsonDecode(f.readAsStringSync());
-    return j is List
-        ? j.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-        : [];
-  } catch (_) {
-    return [];
-  }
+  final j = _readJsonCached(name);
+  return j is List
+      ? j.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+      : [];
 }
 
 /// 离线排队：发送失败（没连上/超时）的消息落盘排队，连上自动发。
@@ -44,12 +66,12 @@ class OutboxStore {
     final items = all();
     if (items.any((e) => e['id'] == item['id'])) return true;
     items.add(item);
-    return XiPaths.writeVerifiedSync(_file, jsonEncode(items));
+    return _writeJson(_file, jsonEncode(items));
   }
 
   static bool remove(String id) {
     final items = all().where((e) => e['id'] != id).toList();
-    return XiPaths.writeVerifiedSync(_file, jsonEncode(items));
+    return _writeJson(_file, jsonEncode(items));
   }
 
   static bool bumpTries(String id) {
@@ -57,7 +79,7 @@ class OutboxStore {
     for (final e in items) {
       if (e['id'] == id) e['tries'] = ((e['tries'] as num?)?.toInt() ?? 0) + 1;
     }
-    return XiPaths.writeVerifiedSync(_file, jsonEncode(items));
+    return _writeJson(_file, jsonEncode(items));
   }
 }
 
@@ -112,7 +134,7 @@ class FavoriteMessages {
     final next = exists
         ? items.where((e) => e['id'] != item['id']).toList()
         : [item, ...items];
-    if (!XiPaths.writeVerifiedSync(_file, jsonEncode(next))) {
+    if (!_writeJson(_file, jsonEncode(next))) {
       throw StateError('没存上，再试一次');
     }
     return !exists;
@@ -137,7 +159,7 @@ class HiddenMessages {
     final j = _readJsonMap(_file);
     final set = forSession(sessionId)..add(messageId);
     j[sessionId] = set.toList();
-    return XiPaths.writeVerifiedSync(_file, jsonEncode(j));
+    return _writeJson(_file, jsonEncode(j));
   }
 }
 
@@ -158,11 +180,34 @@ class LinkSafety {
     'cutt.ly',
   };
 
-  static List<String> extractUrls(String text) =>
-      _urlRe.allMatches(text).map((m) => m.group(0)!).toSet().toList();
+  static final _ipRe = RegExp(r'^\d+\.\d+\.\d+\.\d+$');
+
+  /// assess 结果缓存：同一链接在气泡每次重建时都会被问好几次，
+  /// Uri 解析+正则别重复跑。LRU 上限 128。
+  static final _assessCache = <String, (String, List<String>)>{};
+
+  static List<String> extractUrls(String text) {
+    // 没链接的普通气泡快路：不跑正则扫全文
+    if (!text.contains('://')) return const [];
+    return _urlRe.allMatches(text).map((m) => m.group(0)!).toSet().toList();
+  }
 
   /// 返回 (host, 风险提示列表)；提示为空 = 没看出明显问题（不等于保证安全）。
   static (String, List<String>) assess(String url) {
+    final hit = _assessCache.remove(url);
+    if (hit != null) {
+      _assessCache[url] = hit;
+      return hit;
+    }
+    final out = _assessUncached(url);
+    if (_assessCache.length >= 128) {
+      _assessCache.remove(_assessCache.keys.first);
+    }
+    _assessCache[url] = out;
+    return out;
+  }
+
+  static (String, List<String>) _assessUncached(String url) {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.host.isEmpty) return ('', const ['链接格式不对']);
     final host = uri.host.toLowerCase();
@@ -171,7 +216,7 @@ class LinkSafety {
     if (host.startsWith('xn--') || host.contains('.xn--')) {
       warnings.add('域名是编码过的（punycode），可能在仿冒真网站');
     }
-    if (RegExp(r'^\d+\.\d+\.\d+\.\d+$').hasMatch(host)) {
+    if (_ipRe.hasMatch(host)) {
       warnings.add('直接用 IP 地址，没有正常域名');
     }
     if (uri.userInfo.isNotEmpty) {

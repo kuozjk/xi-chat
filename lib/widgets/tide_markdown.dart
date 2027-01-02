@@ -363,6 +363,15 @@ class TideMarkdown extends StatelessWidget {
   List<InlineSpan> _inline(
       BuildContext context, String s, TextStyle base, Color baseColor) {
     final xi = context.xi;
+    // 纯文字快路：没有行内标记就不跑正则（绝大多数气泡走这里），
+    // 流式/滚动重建时每条气泡省一次全文正则扫描。
+    if (!s.contains('*') &&
+        !s.contains('`') &&
+        !s.contains('[') &&
+        !s.contains('!') &&
+        !(linkifyBareUrls && s.contains('://'))) {
+      return s.isEmpty ? const [] : [TextSpan(text: s, style: base)];
+    }
     final spans = <InlineSpan>[];
     // 组：1/2 图片 alt/url，3 粗体，4 代码，5/6 链接文字/url，7 斜体，8 裸链接
     // 正则只编译一次（静态）：以前每个气泡每次重建都现编译一遍。
@@ -449,14 +458,20 @@ class TideMarkdown extends StatelessWidget {
 
   /// 解析结果缓存：聊天流式回复时整页 setState，可见气泡全部重建，
   /// 以前每帧把每条消息重新切块解析。文本不变就直接用上次的块
-  /// （块只读、渲染不改它）。上限 160 条，满了整表清掉重来，
-  /// 不让长聊把内存越占越多。
+  /// （块只读、渲染不改它）。LRU 上限 320 条：打开聊天一次拉 100 条
+  /// 历史、拆段后块数常超旧上限 160，整表清空会反复全量重解析；
+  /// 现在满了只淘汰最久没用的一条，可见气泡的块一直留着。
   static final _blockCache = <String, List<_MdBlock>>{};
 
   List<_MdBlock> _parseBlocksCached(String src) {
-    final hit = _blockCache[src];
-    if (hit != null) return hit;
-    if (_blockCache.length >= 160) _blockCache.clear();
+    final hit = _blockCache.remove(src);
+    if (hit != null) {
+      _blockCache[src] = hit; // 刷新 LRU 顺序
+      return hit;
+    }
+    if (_blockCache.length >= 320) {
+      _blockCache.remove(_blockCache.keys.first);
+    }
     final parsed = _parseBlocks(src);
     _blockCache[src] = parsed;
     return parsed;
