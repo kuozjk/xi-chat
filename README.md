@@ -2,11 +2,18 @@
 
 陪你说说话，也帮你把事办了。
 
-XiCore 是一款像真人一样聊天的 Android 应用：角色由你自己创建，模型用你自己的钥匙，数据先存在本机。不是微信官方应用；回复由你配置的模型生成，不代表真实人物。
+XiCore 是一款像真人一样聊天的 Android 应用：角色由你自己创建，模型用你自己的钥匙，数据先存在本机。角色不是真人，回复由你配置的模型生成，不代表任何真实人物；我们不提供模型额度，费用由你自己的账号承担。
+
+## 链接
+
+- 展示页：https://kuozjk.github.io/XiCore/
+- 下载：https://github.com/kuozjk/XiCore/releases
+- 隐私说明：[docs/privacy.md](docs/privacy.md)
+- 反馈：https://github.com/kuozjk/XiCore/issues
 
 ## 怎么用
 
-1. 下载安装（Android）：目前还没有正式发布，只有测试通道 [ci-latest](https://github.com/kuozjk/xi-chat/releases/tag/ci-latest) 的测试包 [app-debug.apk](https://github.com/kuozjk/xi-chat/releases/download/ci-latest/app-debug.apk) 直链；正式版发布后会出现在 [Releases](https://github.com/kuozjk/xi-chat/releases/latest)。测试包和正式包不是一回事，下载前看清文件名。
+1. 下载安装（Android）：目前还没有正式发布，只有测试通道 [ci-latest](https://github.com/kuozjk/XiCore/releases/tag/ci-latest) 的测试包 [app-debug.apk](https://github.com/kuozjk/XiCore/releases/download/ci-latest/app-debug.apk) 直链；正式版发布后会出现在 [Releases](https://github.com/kuozjk/XiCore/releases/latest)。测试包和正式包不是一回事，下载前看清文件名。
 2. 打开应用，按引导创建你的角色，也可以先跳过，之后再补。
 3. 在「模型」里选一家服务、填你自己的钥匙并保存。钥匙只存在你的手机上，模型费用由你自己的账号承担。
 4. 开始聊天。角色的人设、记忆和动态都保存在本机，可以导出备份、导入恢复（聊天记录恢复时存成本机留档，不能变回可继续聊的会话，见「已知限制」）。
@@ -20,7 +27,8 @@ XiCore 是一款像真人一样聊天的 Android 应用：角色由你自己创�
 - 模型：多家服务与自定义接口、真实模型列表、思考等级、账号与用量查看
 - 语音：手机自带朗读，或配置你自己的语音服务发语音条
 - 工具：内置浏览器、生图生视频（自备钥匙）、插件市场、定时任务
-- 无障碍：简单大字模式、盲人模式与读屏标签
+- 无障碍：简单大字模式、盲人模式与读屏标签（TalkBack 真机验证仍在进行）
+- 备份：完整备份与角色包导入导出（不含钥匙和密码）、可选手动 WebDAV 云同步、加密密码本
 - 专业模式：默认关，开启后可用工作区文件、插件、技能与诊断
 
 ## 数据与隐私
@@ -56,6 +64,8 @@ flutter build apk --debug
 - 部分功能需要你自备模型或语音服务的钥匙才能使用。
 - 完整备份里的聊天记录恢复时只存成本机留档（引擎不支持把消息导回会话），角色、记忆、动态、设置可以真恢复。
 - 应用内检查更新先查正式发布，查不到时兜底测试通道，并会标明是测试包还是正式包。
+- English 界面尚未完整翻译，部分文字会回退中文。
+- 插件是第三方代码、没有沙箱，只装信得过的；应用被系统杀掉时通知可能不送达。
 
 ## 开源协议
 
