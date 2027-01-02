@@ -118,10 +118,13 @@ void main() {
     await tester.tap(find.text('自定义声音'));
     await tester.pump(const Duration(milliseconds: 600));
     expect(find.text('添加自定义声音'), findsOneWidget);
-    expect(find.text('Breeze（自备）'), findsOneWidget);
-    expect(find.text('服务地址'), findsOneWidget);
+    expect(find.text('Breeze'), findsOneWidget);
+    // 预置服务地址模型藏高级设置，只填钥匙+音色
+    expect(find.text('服务地址'), findsNothing);
+    expect(find.text('模型'), findsNothing);
+    expect(find.textContaining('高级设置'), findsOneWidget);
     expect(find.text('钥匙'), findsOneWidget);
-    expect(find.text('真发一小段试试'), findsOneWidget);
+    expect(find.text('试听一句（真合成）'), findsOneWidget);
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/voice-configure-tts.png');
   });

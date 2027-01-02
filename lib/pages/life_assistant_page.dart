@@ -40,6 +40,13 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   // 显示的是本机缓存、还没和引擎对齐（进门即时显示，后台刷新）
   bool _proactiveStale = true;
   int _proactiveGen = 0; // 旧刷新结果不覆盖刚保存的新设置
+  // 乐观保存队列：点下立即显示，后台逐个同步，连续切换不吞
+  Future<void> _proactiveQueue = Future<void>.value();
+  int _proactiveSaveSeq = 0;
+  int _proactivePending = 0;
+  final Map<String, int> _proactiveKeySeq = {}; // 每项最后一次切换的序号
+  final Map<int, Map<String, dynamic>> _proactivePendingBodies = {};
+  bool _proactiveReloadQueued = false; // 同步期间想刷新，队列空了再拉
   final _staleRetry = StaleRetry();
 
   bool? _a11yOn;
@@ -65,8 +72,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   void _onEngineStatus() {
     if (!mounted) return;
     setState(() {});
-    if (EngineStatus.I.isConnected &&
-        (_proactive == null || _proactiveStale)) {
+    if (EngineStatus.I.isConnected && (_proactive == null || _proactiveStale)) {
       _loadProactive();
     }
   }
@@ -319,6 +325,12 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   }
 
   Future<void> _loadProactive() async {
+    // 有乐观保存还在同步：现在拉回来的是旧设置，会把刚选的盖掉。
+    // 先记下，队列空了自动补拉一次对齐。
+    if (_proactivePending > 0) {
+      _proactiveReloadQueued = true;
+      return;
+    }
     final gen = ++_proactiveGen;
     Map<String, dynamic>? cfg;
     var failed = false;
@@ -354,23 +366,65 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     }
   }
 
-  Future<void> _saveProactive(Map<String, dynamic> body) async {
-    if (_proactiveBusy) return;
-    setState(() => _proactiveBusy = true);
+  /// 保存主动关心设置：先本地乐观生效、立即显示，后台排队同步引擎。
+  ///
+  /// 以前是 await 引擎（最长 25 秒）回来才 setState，开关点了半天
+  /// 不动；同步期间 busy 还把后面的连点直接吞掉，看着像没反应。
+  /// 现在点下立刻变，连续切换逐个排队同步、不吞；同步失败只回滚
+  /// 还没被后续切换覆盖的那几项并明说，后续已选的不受牵连。
+  Future<void> _saveProactive(Map<String, dynamic> body) {
+    final seq = ++_proactiveSaveSeq;
+    // 乐观生效前的旧值（回滚用）；同一项连点时只有最后一次的
+    // 失败才回滚，中间那次失败不能把最后选的冲掉。
+    final prev = <String, (bool, Object?)>{
+      for (final k in body.keys)
+        k: (_proactive?.containsKey(k) ?? false, _proactive?[k]),
+    };
+    for (final k in body.keys) {
+      _proactiveKeySeq[k] = seq;
+    }
+    _proactivePendingBodies[seq] = body;
+    _proactivePending++;
+    _proactiveGen++; // 在途旧刷新回来不许覆盖刚选的设置
+    if (mounted) {
+      setState(() {
+        _proactive = {...?_proactive, ...body};
+        _proactiveChecked = true;
+        _proactiveLoadFailed = false;
+        _proactiveBusy = true;
+      });
+    } else {
+      _proactive = {...?_proactive, ...body};
+      _proactiveBusy = true;
+    }
+    // 本地先存一份：切走再回来显示的还是刚选的，不闪回旧值；
+    // 同步失败回滚时下面会把缓存一起退回去。
+    ProactiveCache.save(_proactive!);
+    final op = _proactiveQueue.then((_) => _syncProactive(seq, body, prev));
+    // 队列本身不许被一次失败毒死，后面的照常同步
+    _proactiveQueue = op.catchError((_) {});
+    return op;
+  }
+
+  Future<void> _syncProactive(int seq, Map<String, dynamic> body,
+      Map<String, (bool, Object?)> prev) async {
+    var needReload = false;
     try {
+      var send = body;
       // 每次保存都带设备时区，引擎不再写死上海
-      if (!body.containsKey('timeZone')) {
+      if (!send.containsKey('timeZone')) {
         final tz = await XiAudio.deviceTimeZone();
-        if (tz.isNotEmpty) body = {...body, 'timeZone': tz};
+        if (tz.isNotEmpty) send = {...send, 'timeZone': tz};
       }
-      final j = await XiApi.I.setProactiveCfg(body);
-      if (!mounted) return;
+      final j = await XiApi.I.setProactiveCfg(send);
       final p = j['proactive'];
-      // 保存验结果：引擎读回的设置和刚选的对不上，就不报改好了
+      // 保存验结果：引擎读回和刚选的对不上就不报改好了。
+      // 已被后续切换覆盖的项不验（引擎读回的自然是旧值）。
       var mismatch = p is! Map;
       if (p is Map) {
         for (final e in body.entries) {
           if (e.key == 'timeZone') continue;
+          if (_proactiveKeySeq[e.key] != seq) continue;
           final back = p[e.key];
           final same = back is num && e.value is num
               ? back.toInt() == (e.value as num).toInt()
@@ -378,33 +432,79 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
           if (!same) mismatch = true;
         }
       }
-      _proactiveGen++; // 在途旧刷新回来不许覆盖刚保存的设置
-      setState(() {
-        if (p is Map) _proactive = Map<String, dynamic>.from(p);
-        _proactiveLoadFailed = false;
-        _proactiveStale = p is! Map;
-      });
       if (p is Map) {
-        ProactiveCache.save(Map<String, dynamic>.from(p));
+        // 引擎读回为准，但排在后面的乐观选择要盖回去，
+        // 不能让先发的那次响应把刚连点的结果冲掉。
+        final merged = Map<String, dynamic>.from(p);
+        final later = _proactivePendingBodies.entries
+            .where((e) => e.key > seq)
+            .toList()
+          ..sort((a, b) => a.key.compareTo(b.key));
+        for (final e in later) {
+          merged.addAll(e.value);
+        }
+        _proactiveGen++;
+        if (mounted) {
+          setState(() {
+            _proactive = merged;
+            _proactiveLoadFailed = false;
+            _proactiveStale = false;
+          });
+        } else {
+          _proactive = merged;
+          _proactiveStale = false;
+        }
+        ProactiveCache.save(merged);
+      } else if (mounted) {
+        setState(() => _proactiveStale = true);
       }
       if (mismatch) {
         _snack('还没确认改好，显示的是引擎读回的设置，再点一次试试');
-        _loadProactive();
-        return;
-      }
-      if (p is Map && p['applying'] == true) {
+        needReload = true;
+      } else if (p is Map && p['applying'] == true) {
         _snack('正在生效，提醒建好就对上了');
         Future.delayed(const Duration(seconds: 4), () {
           if (mounted) _loadProactive();
         });
       }
     } catch (e) {
+      // 回滚：只退还没被后续切换覆盖的项，退回点之前的样子
+      final rolled = {...?_proactive};
+      var changed = false;
+      for (final entry in prev.entries) {
+        if (_proactiveKeySeq[entry.key] != seq) continue;
+        if (entry.value.$1) {
+          rolled[entry.key] = entry.value.$2;
+        } else {
+          rolled.remove(entry.key);
+        }
+        changed = true;
+      }
+      if (changed) {
+        _proactive = rolled;
+        ProactiveCache.save(rolled);
+        if (mounted) setState(() {});
+      }
       _snack(EngineStatus.I.isConnected
-          ? '聊天是连着的，只是这一步没改成：${e is XiApiException ? e.message : '点重试再试一次'}'
-          : '没改成：${e is XiApiException ? e.message : '引擎还没连上'}');
-      _loadProactive();
+          ? '没改成，已经退回原来的了：${e is XiApiException ? e.message : '点重试再试一次'}'
+          : '没改成，已经退回原来的了：${e is XiApiException ? e.message : '引擎还没连上'}');
+      needReload = true;
     } finally {
-      if (mounted) setState(() => _proactiveBusy = false);
+      _proactivePendingBodies.remove(seq);
+      _proactivePending--;
+      if (_proactivePending <= 0) {
+        _proactivePending = 0;
+        _proactiveBusy = false;
+        if (mounted) setState(() {});
+        // 同步期间被挡下的刷新/失败后的对齐，队列空了再拉，
+        // 拉回来的不会再盖掉乐观选择。
+        if (needReload || _proactiveReloadQueued) {
+          _proactiveReloadQueued = false;
+          if (mounted) _loadProactive();
+        }
+      } else if (needReload) {
+        _proactiveReloadQueued = true;
+      }
     }
   }
 
@@ -661,7 +761,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     final on = cfg?['on'] == true;
     final level = (cfg?['careLevel'] ?? 'normal').toString();
     final dailyMax = (cfg?['dailyMax'] as num?)?.toInt() ?? 2;
-    final editable = known && on && !_proactiveBusy;
+    final editable = known && on; // 同步中也能连点，队列逐个同步不吞
     // 条数/时段以引擎实际存在的任务为准，不拿设置冒充
     final tasksKnown = cfg?['tasksKnown'] != false && cfg?['tasks'] is num;
     final taskCount = (cfg?['tasks'] as num?)?.toInt() ?? 0;
@@ -687,17 +787,17 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                           ? '下面是本机上次的设置，正在和引擎对齐'
                           : !known
                               ? (_proactiveLoadFailed
-                              ? '主动状态没拉到，还不知道开没开，点重试'
-                              : '正在确认主动状态…')
-                          : !on
-                              ? '现在关着，去聊天设置打开「主动找你」'
-                              : quiet
-                                  ? '今天不发，明天打开应用后自动恢复'
-                                  : !tasksKnown
-                                      ? '正在确认提醒条数，稍等一下'
-                                      : taskCount == 0
-                                          ? '任务还没建好，下次打开会自动重试'
-                                          : '每天 $taskCount 条（$taskLabels）· 23:30–7:30 不主动发',
+                                  ? '主动状态没拉到，还不知道开没开，点重试'
+                                  : '正在确认主动状态…')
+                              : !on
+                                  ? '现在关着，去聊天设置打开「主动找你」'
+                                  : quiet
+                                      ? '今天不发，明天打开应用后自动恢复'
+                                      : !tasksKnown
+                                          ? '正在确认提醒条数，稍等一下'
+                                          : taskCount == 0
+                                              ? '任务还没建好，下次打开会自动重试'
+                                              : '每天 $taskCount 条（$taskLabels）· 23:30–7:30 不主动发',
                       style:
                           TextStyle(fontSize: XiType.caption, color: xi.muted),
                     ),
@@ -738,8 +838,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 padding: const EdgeInsets.only(left: 2, top: 2),
                 child: Text(
                   '程度决定时段（少一点只晚上、正常中午晚上、多一点早中晚），「每天最多」再封顶；实际条数以上面写明的为准',
-                  style:
-                      TextStyle(fontSize: XiType.caption, color: xi.muted),
+                  style: TextStyle(fontSize: XiType.caption, color: xi.muted),
                 ),
               ),
               const SizedBox(height: XiSpace.sm),
@@ -747,9 +846,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 title: '今天别管我',
                 subtitle: '今天不发，明天打开应用后自动恢复',
                 value: cfg?['quietToday'] == true,
-                onChanged: known && !_proactiveBusy
-                    ? (v) => _saveProactive({'quietToday': v})
-                    : null,
+                onChanged:
+                    known ? (v) => _saveProactive({'quietToday': v}) : null,
               ),
               _miniSwitch(
                 title: '角色有自己的生活',
@@ -802,8 +900,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                 ),
               _miniSwitch(
                 title: '陪看提建议',
-                subtitle: (!AppPrefs.I.usageStats &&
-                        !AppPrefs.I.notifyDigest)
+                subtitle: (!AppPrefs.I.usageStats && !AppPrefs.I.notifyDigest)
                     ? '还没开下面的日常感知：现在拿不到你在看什么，开了感知才有摘要可参考'
                     : '只参考你允许的日常感知摘要（用得久的应用/通知），摘要每几分钟自动刷新；拿不到正在看的视频或页面，没摘要就明说不知道，不会猜',
                 value: cfg?['companionWatch'] == true,
@@ -1344,7 +1441,9 @@ class _AddReminderDialogState extends State<_AddReminderDialog> {
   }
 }
 
-/// 敏感名单子页：默认名单锁定展示 + 自己加的名单框，保存前校验包名。
+/// 敏感名单子页：已装应用列表点选（图标+应用名+勾选），不用再
+/// 自己查包名手打。默认名单只读展示应用名，包名藏在「高级」里；
+/// 高级里也能手动补没装/没查到的包名。
 class _BlocklistDialog extends StatefulWidget {
   final String initial;
   const _BlocklistDialog({required this.initial});
@@ -1354,31 +1453,64 @@ class _BlocklistDialog extends StatefulWidget {
 }
 
 class _BlocklistDialogState extends State<_BlocklistDialog> {
-  late final TextEditingController _ctl;
+  static const _ch = MethodChannel('xi/audio');
+
+  /// 已勾选的自定义名单（小写包名）。查不到应用列表时也原样保留，
+  /// 保存不会把以前选的清掉。
+  late final Set<String> _selected;
+  final _search = TextEditingController();
+  final _manual = TextEditingController();
+  List<InstalledAppInfo> _apps = const [];
+  bool _loading = true;
+  bool _loadFailed = false;
+  bool _advanced = false;
   bool _busy = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _ctl = TextEditingController(
-        text: customSensitiveApps(widget.initial).join('\n'));
+    _selected = customSensitiveApps(widget.initial).toSet();
+    _loadApps();
   }
 
   @override
   void dispose() {
-    _ctl.dispose();
+    _search.dispose();
+    _manual.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadApps() async {
+    setState(() {
+      _loading = true;
+      _loadFailed = false;
+    });
+    try {
+      final raw = await _ch.invokeMethod<List>('installedApps');
+      if (!mounted) return;
+      setState(() {
+        _apps = parseInstalledApps(raw);
+        _loading = false;
+        _loadFailed = _apps.isEmpty;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadFailed = true;
+      });
+    }
   }
 
   Future<void> _save() async {
     if (_busy) return;
-    final lines = _ctl.text
+    final manual = _manual.text
         .split(RegExp(r'[\n,，]+'))
         .map((e) => e.trim().toLowerCase())
         .where((e) => e.isNotEmpty)
         .toList();
-    final bad = lines.where((e) => !isPackageName(e)).toList();
+    final bad = manual.where((e) => !isPackageName(e)).toList();
     if (bad.isNotEmpty) {
       setState(() => _error = '「${bad.first}」不像包名，包名长这样：com.example.app');
       return;
@@ -1387,7 +1519,8 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
       _busy = true;
       _error = null;
     });
-    final list = customSensitiveApps(lines.join(',')).join(',');
+    final list =
+        customSensitiveApps([..._selected, ...manual].join(',')).join(',');
     // 没存上就明说并留在弹窗里重试，不许关掉假报保存好了；
     // 原生名单没同步上也一样，再点一次保存会重存+重同步。
     if (!await AppPrefs.I.setSensitiveApps(list)) {
@@ -1400,8 +1533,7 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
       return;
     }
     try {
-      await const MethodChannel('xi/audio')
-          .invokeMethod('setPhoneBlocklist', {'list': list});
+      await _ch.invokeMethod('setPhoneBlocklist', {'list': list});
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -1414,9 +1546,179 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
     if (mounted) Navigator.pop(context, true);
   }
 
+  InstalledAppInfo? _appFor(String packageName) {
+    final key = packageName.toLowerCase();
+    for (final a in _apps) {
+      if (a.key == key) return a;
+    }
+    return null;
+  }
+
+  Widget _appIcon(InstalledAppInfo? app, {bool locked = false}) {
+    final xi = context.xi;
+    final png = app?.iconPng;
+    if (png != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(9),
+        child: Image.memory(png,
+            width: 36,
+            height: 36,
+            fit: BoxFit.cover,
+            // 图标字节坏了就占位，不能让一行图标把整个名单拖死
+            errorBuilder: (_, __, ___) => Container(
+                  width: 36,
+                  height: 36,
+                  color: xi.soft,
+                  child: Icon(Icons.apps_rounded,
+                      size: XiIconSize.md, color: xi.muted),
+                )),
+      );
+    }
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: xi.soft,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Icon(locked ? Icons.lock_outline_rounded : Icons.apps_rounded,
+          size: XiIconSize.md, color: xi.muted),
+    );
+  }
+
+  Widget _lockedRow(String pkg) {
+    final xi = context.xi;
+    final app = _appFor(pkg);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+      child: Row(children: [
+        _appIcon(app, locked: true),
+        const SizedBox(width: XiSpace.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(sensitiveAppDisplayName(pkg, _apps),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+              Text(_advanced ? pkg : '默认拦截，删不掉',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+            ],
+          ),
+        ),
+        Icon(Icons.lock_outline_rounded, size: XiIconSize.sm, color: xi.muted),
+      ]),
+    );
+  }
+
+  Widget _pickRow(InstalledAppInfo app) {
+    final xi = context.xi;
+    final checked = _selected.contains(app.key);
+    return InkWell(
+      onTap: _busy
+          ? null
+          : () => setState(() {
+                if (checked) {
+                  _selected.remove(app.key);
+                } else {
+                  _selected.add(app.key);
+                }
+              }),
+      borderRadius: BorderRadius.circular(XiRadius.small),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+        child: Row(children: [
+          _appIcon(app),
+          const SizedBox(width: XiSpace.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(app.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+                if (_advanced)
+                  Text(app.packageName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
+              ],
+            ),
+          ),
+          Checkbox(
+            value: checked,
+            onChanged: _busy
+                ? null
+                : (v) => setState(() {
+                      if (v == true) {
+                        _selected.add(app.key);
+                      } else {
+                        _selected.remove(app.key);
+                      }
+                    }),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  /// 已选但列表里没有的（卸载了/手动加的/没查到）：明说并能取消，
+  /// 保存时不会悄悄丢掉。
+  Widget _missingRow(String pkg) {
+    final xi = context.xi;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+      child: Row(children: [
+        _appIcon(null),
+        const SizedBox(width: XiSpace.md),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(pkg,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: XiType.bodySmall, color: xi.text)),
+              Text('手机上没找到这个应用，还在名单里',
+                  style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+            ],
+          ),
+        ),
+        Checkbox(
+          value: true,
+          onChanged:
+              _busy ? null : (_) => setState(() => _selected.remove(pkg)),
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final lockedKeys = kLockedSensitiveApps.map((e) => e.toLowerCase()).toSet();
+    // 默认名单不重复出现在点选列表里（它本来就拦、也勾不掉）
+    final pickable = _apps.where((a) => !lockedKeys.contains(a.key)).toList();
+    final visible = filterInstalledApps(pickable, _search.text)
+      ..sort((a, b) {
+        final sa = _selected.contains(a.key) ? 0 : 1;
+        final sb = _selected.contains(b.key) ? 0 : 1;
+        if (sa != sb) return sa - sb;
+        return a.name.compareTo(b.name);
+      });
+    final q = _search.text.trim().toLowerCase();
+    final missing = _selected
+        .where((pkg) => _appFor(pkg) == null && (q.isEmpty || pkg.contains(q)))
+        .toList()
+      ..sort();
+    final listHeight =
+        (MediaQuery.sizeOf(context).height * 0.42).clamp(220.0, 430.0);
     return XiDialog(
       icon: Icons.shield_outlined,
       title: const Text('敏感 App 名单'),
@@ -1424,7 +1726,7 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('名单里的 App 角色不会读屏、截图、点按或打开。',
+          Text('名单里的 App 角色不会读屏、截图、点按或打开。勾上就拦，取消就不拦。',
               style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
           const SizedBox(height: XiSpace.md),
           Text('默认就拦（系统和支付类，删不掉）',
@@ -1432,32 +1734,88 @@ class _BlocklistDialogState extends State<_BlocklistDialog> {
                   fontSize: XiType.label,
                   fontWeight: FontWeight.w600,
                   color: xi.text)),
-          const SizedBox(height: XiSpace.xs),
-          for (final pkg in kLockedSensitiveApps)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: Row(children: [
-                Icon(Icons.lock_outline_rounded,
-                    size: XiIconSize.sm, color: xi.muted),
-                const SizedBox(width: XiSpace.sm),
-                Expanded(
-                    child: Text(pkg,
-                        style: TextStyle(
-                            fontSize: XiType.caption, color: xi.muted))),
-              ]),
-            ),
+          for (final pkg in kLockedSensitiveApps) _lockedRow(pkg),
           const SizedBox(height: XiSpace.md),
-          Text('你自己加的（每行一个包名）',
-              style: TextStyle(
-                  fontSize: XiType.label,
-                  fontWeight: FontWeight.w600,
-                  color: xi.text)),
-          const SizedBox(height: XiSpace.xs),
+          Row(children: [
+            Expanded(
+              child: Text('你自己加的（已选 ${_selected.length} 个）',
+                  style: TextStyle(
+                      fontSize: XiType.label,
+                      fontWeight: FontWeight.w600,
+                      color: xi.text)),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _advanced = !_advanced),
+              child: Text(_advanced ? '收起高级' : '高级'),
+            ),
+          ]),
           TextField(
-            controller: _ctl,
-            maxLines: 4,
-            decoration: const InputDecoration(hintText: 'com.example.bank'),
+            controller: _search,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              hintText: '搜应用名',
+              prefixIcon: Icon(Icons.search_rounded),
+            ),
           ),
+          const SizedBox(height: XiSpace.sm),
+          if (_loading)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: XiSpace.lg),
+              child: Row(children: [
+                const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: XiSpace.md),
+                Text('正在看手机上装了哪些应用…',
+                    style:
+                        TextStyle(fontSize: XiType.caption, color: xi.muted)),
+              ]),
+            )
+          else if (_loadFailed)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: XiSpace.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('没查到应用列表，以前选的还在；可以重试，或在高级里手动加包名。',
+                      style:
+                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
+                  const SizedBox(height: XiSpace.sm),
+                  TidePillButton(label: '重新查一次', small: true, onTap: _loadApps),
+                ],
+              ),
+            )
+          else
+            SizedBox(
+              height: listHeight,
+              child: visible.isEmpty && missing.isEmpty
+                  ? Center(
+                      child: Text('没找到这个应用',
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted)),
+                    )
+                  : ListView.builder(
+                      itemCount: visible.length + missing.length,
+                      itemBuilder: (_, i) => i < missing.length
+                          ? _missingRow(missing[i])
+                          : _pickRow(visible[i - missing.length]),
+                    ),
+            ),
+          if (_advanced) ...[
+            const SizedBox(height: XiSpace.md),
+            Text('手动加包名（每行一个，列表里没有的也能加）',
+                style: TextStyle(
+                    fontSize: XiType.label,
+                    fontWeight: FontWeight.w600,
+                    color: xi.text)),
+            const SizedBox(height: XiSpace.xs),
+            TextField(
+              controller: _manual,
+              maxLines: 3,
+              decoration: const InputDecoration(hintText: 'com.example.bank'),
+            ),
+          ],
           if (_error != null) ...[
             const SizedBox(height: XiSpace.sm),
             Text(_error!,

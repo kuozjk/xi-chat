@@ -14,5 +14,7 @@ test('引擎用户文案无 Key/API/Base URL 术语，assets 副本一致', asyn
   for (const term of ['填 Key', 'API Key', 'Base URL', '需要 provider 和 model']) {
     assert.ok(!src.includes(term), `routes.js 仍含术语：${term}`)
   }
-  assert.ok(src.includes('先登录 DeepSeek 账号或填钥匙'))
+  // DeepSeek 声音缺插件时点名真因，不再误报「先登录或填钥匙」
+  assert.ok(src.includes('不是你没填钥匙'))
+  assert.ok(!src.includes('朗读还没启用（先登录'))
 })

@@ -173,19 +173,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         unreadChatIdForEvent(ev, CharacterStore.I.profile.activeSessionId);
     // 已删聊天迟到的消息：不计未读、不弹提醒，删掉的不能冒回来。
     if (SessionCache.isDeleted(chatId)) return;
-    XiNotify.markUnread(chatId, messageId: (m['id'] ?? '').toString());
-    // 正在看这个聊天（或聊天页刚打开、会话还没解析出来）就不弹提醒。
+    // 同一条只提醒一次：聊天页还有一条 SSE 连接会收到同一事件，
+    // 重连还会重放；未读/系统通知/横幅各自认领同一消息键去重。
+    final dedupKey = notifyDedupKeyForMessage(m, chatId, text);
+    XiNotify.markUnread(chatId, messageId: dedupKey);
+    // 正在看这个聊天（或聊天页刚打开、会话还没解析出来）就不弹提醒，
+    // 但要把这条认领成已看，离开后重放不能再补弹一条。
     if (XiNotify.chatOpen &&
         (XiNotify.openChatId.isEmpty || XiNotify.openChatId == chatId)) {
+      XiNotify.markSeen(dedupKey);
       return;
     }
     final preview = text.length > 80 ? '${text.substring(0, 80)}…' : text;
-    XiNotify.show(CharacterStore.I.profile.name, preview);
+    XiNotify.show(CharacterStore.I.profile.name, preview, dedupKey: dedupKey);
     if (AppPrefs.I.notifyNew && !AppPrefs.I.inDnd) {
-      setState(() => _bannerText = preview);
-      _bannerTimer?.cancel();
-      _bannerTimer = Timer(const Duration(seconds: 4), () {
-        if (mounted) setState(() => _bannerText = '');
+      // 横幅也只出一次：同一条被重放时不再顶出来。
+      XiNotify.claimNotification('banner:$dedupKey').then((first) {
+        if (!first || !mounted) return;
+        setState(() => _bannerText = preview);
+        _bannerTimer?.cancel();
+        _bannerTimer = Timer(const Duration(seconds: 4), () {
+          if (mounted) setState(() => _bannerText = '');
+        });
       });
     }
   }
@@ -210,47 +219,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             children: [_ChatsTab(), _DiscoverTab(), _MeTab(visible: idx == 2)],
           ),
           if (_bannerText.isNotEmpty)
-            Positioned(
-              top: MediaQuery.of(context).padding.top + 8,
-              left: 12,
-              right: 12,
-              child: GestureDetector(
-                onTap: _openChatFromBanner,
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                  decoration: BoxDecoration(
-                    color: context.xi.surface,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(
-                        color: Theme.of(context).brightness == Brightness.dark
-                            ? XiBrand.glassBorder
-                            : XiBrand.glassFillLight),
-                    boxShadow: const [
-                      BoxShadow(
-                          color: Color(0x22000000),
-                          blurRadius: 10,
-                          offset: Offset(0, 4))
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.chat_bubble_rounded,
-                          size: 16, color: context.xi.primary),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                            '${CharacterStore.I.profile.name}：$_bannerText',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 12, color: context.xi.text)),
-                      ),
-                      Icon(Icons.chevron_right,
-                          size: 16, color: context.xi.muted),
-                    ],
-                  ),
-                ),
-              ),
+            HomeMessageBanner(
+              text: '${CharacterStore.I.profile.name}：$_bannerText',
+              onTap: _openChatFromBanner,
             ),
         ],
       ),
@@ -260,6 +231,62 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         onChanged: (i) => setState(() => _index = i),
       ),
     ));
+  }
+}
+
+/// 首页顶部新消息横幅。位置在页签标题行（SafeArea + 6 边距 +
+/// 36 高标题）下方，不再压着「XiCore」标题；底色用实色
+/// xiOverlaySurface，不用只有 12% 白的 xi.surface——以前半透明
+/// 压在标题上，两边字叠一起看不清。
+class HomeMessageBanner extends StatelessWidget {
+  final String text;
+  final VoidCallback onTap;
+  const HomeMessageBanner({super.key, required this.text, required this.onTap});
+
+  /// 距状态栏下沿的偏移：标题行占 6+36，再留 14 间距。
+  static const topOffset = 56.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Positioned(
+      top: MediaQuery.of(context).padding.top + topOffset,
+      left: 12,
+      right: 12,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          decoration: BoxDecoration(
+            color: xiOverlaySurface(dark),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+                color: XiBrand.cyan.withValues(alpha: dark ? 0.55 : 0.7),
+                width: 1.2),
+            boxShadow: [
+              BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.35),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6))
+            ],
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.chat_bubble_rounded, size: 16, color: xi.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(text,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: xi.text)),
+              ),
+              Icon(Icons.chevron_right, size: 16, color: xi.muted),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

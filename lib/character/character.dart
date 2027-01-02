@@ -192,6 +192,10 @@ class CharacterProfile {
   /// 那种方式，音色名不能跟着被抹掉，切回自定义声音时还要用它。
   String savedCustomVoice;
 
+  /// Breeze（自备服务）的音色 ID 单独记一份：和 OpenAI 类服务的音色名
+  /// 分开存，两个服务来回切、切到手机自带再切回，都不互相覆盖丢掉。
+  String savedBreezeVoice;
+
   /// 该角色拥有的聊天会话 id（会话隔离：列表只显示当前角色的）。
   List<String> sessionIds;
 
@@ -213,6 +217,7 @@ class CharacterProfile {
     this.avatarPath = '',
     this.voiceId = '',
     this.savedCustomVoice = '',
+    this.savedBreezeVoice = '',
     List<String>? sessionIds,
     this.activeSessionId = '',
     this.version = 1,
@@ -263,6 +268,7 @@ class CharacterProfile {
           avatarPath: avatarPath,
           voiceId: voiceId,
           savedCustomVoice: savedCustomVoice,
+          savedBreezeVoice: savedBreezeVoice,
           sessionIds: keepSessions ? List.of(sessionIds) : <String>[],
           activeSessionId: keepSessions ? activeSessionId : '',
           version: version,
@@ -315,6 +321,7 @@ class CharacterProfile {
         'avatarPath': avatarPath,
         'voiceId': voiceId,
         'savedCustomVoice': savedCustomVoice,
+        'savedBreezeVoice': savedBreezeVoice,
         'sessionIds': sessionIds,
         'activeSessionId': activeSessionId,
         'version': version,
@@ -331,6 +338,7 @@ class CharacterProfile {
         avatarPath: (j['avatarPath'] ?? '').toString(),
         voiceId: (j['voiceId'] ?? '').toString(),
         savedCustomVoice: (j['savedCustomVoice'] ?? '').toString(),
+        savedBreezeVoice: (j['savedBreezeVoice'] ?? '').toString(),
         sessionIds: (j['sessionIds'] as List? ?? const [])
             .map((e) => e.toString())
             .where((e) => e.isNotEmpty)
@@ -540,12 +548,23 @@ class CharacterStore extends ChangeNotifier {
     _normalize();
   }
 
+  // 落盘串行排队：切换/保存/登记会话并发时共用一个 .tmp 会交错
+  // 截断、改名落空。排队后每份快照在轮到它时才取，落的是最新状态。
+  Future<bool> _persistChain = Future<bool>.value(true);
+
   /// 落盘并验读回：写不进去就回 false，上层不许假报已保存。
-  Future<bool> _persist() async {
+  Future<bool> _persist() {
+    final next = _persistChain.then((_) => _persistOnce());
+    _persistChain = next.then((v) => v, onError: (_) => false);
+    return next;
+  }
+
+  Future<bool> _persistOnce() async {
     try {
       final f = XiPaths.file('characters.json');
       await f.parent.create(recursive: true);
-      final tmp = XiPaths.file('characters.json.tmp');
+      final tmp = XiPaths.file(
+          'characters.json.${DateTime.now().microsecondsSinceEpoch}.tmp');
       await tmp.writeAsString(
           jsonEncode({
             'activeId': _activeId,
@@ -579,6 +598,7 @@ class CharacterStore extends ChangeNotifier {
             (e['callUser'] ?? '').toString() == c.callUser &&
             (e['voiceId'] ?? '').toString() == c.voiceId &&
             (e['savedCustomVoice'] ?? '').toString() == c.savedCustomVoice &&
+            (e['savedBreezeVoice'] ?? '').toString() == c.savedBreezeVoice &&
             (e['personaText'] ?? '').toString() == c.personaText;
       });
       if (ok) {
@@ -636,9 +656,15 @@ class CharacterStore extends ChangeNotifier {
   Future<bool> switchTo(String id) async {
     if (!_characters.any((c) => c.id == id)) return false;
     if (id == _activeId) return true;
+    final oldActive = _activeId;
     _activeId = id;
     _applied = false;
-    await _persist();
+    if (!await _persist()) {
+      // 没落盘就切回去：界面显示新角色、重启又变回旧的更糟。
+      _activeId = oldActive;
+      notifyListeners();
+      return false;
+    }
     notifyListeners();
     await applyToEngine(force: true);
     return true;
@@ -655,11 +681,21 @@ class CharacterStore extends ChangeNotifier {
     final victim = _characters[i];
     final wasActive = id == _activeId;
     final wasMain = id == _mainId;
+    final oldActive = _activeId;
+    final oldMain = _mainId;
     _characters.removeAt(i);
     if (wasMain) _mainId = '';
     if (wasActive) _activeId = _characters.first.id;
     _applied = false;
-    await _persist();
+    if (!await _persist()) {
+      // 删除没落盘就整份退回，且不先清记忆/缓存等孤儿数据：
+      // 否则重启角色还在、它的数据却已经被清掉。
+      _characters.insert(i, victim);
+      _activeId = oldActive;
+      _mainId = oldMain;
+      notifyListeners();
+      return false;
+    }
     notifyListeners();
     await LocalMemoryStore.load();
     await LocalMemoryStore.removeForCharacter(id);

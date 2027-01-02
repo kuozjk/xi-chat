@@ -12,6 +12,20 @@
     <!-- 使用时长：不声明这个，系统「使用情况访问」列表里根本没有 XiCore，开不了 -->
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         tools:ignore="ProtectedPermissions"/>
+    <!-- 敏感名单点选要列已装应用：只声明能看见桌面应用和默认名单那几个，
+         不申请 QUERY_ALL_PACKAGES 这种全量可见权限 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+        <package android:name="com.android.settings"/>
+        <package android:name="com.eg.android.AlipayGphone"/>
+        <package android:name="com.tencent.mm"/>
+        <package android:name="com.unionpay"/>
+        <package android:name="com.icbc"/>
+        <package android:name="com.chinamworld.main"/>
+    </queries>
     <application
         android:name="${applicationName}"
         android:extractNativeLibs="true"

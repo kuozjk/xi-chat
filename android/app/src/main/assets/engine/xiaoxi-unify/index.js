@@ -185,6 +185,24 @@ export function apply(ctx, rawConfig = {}) {
     }, 'xiaoxi-unify: send-file section')
 
     webCtx.effect(() => {
+      let sp = null
+      try { sp = webCtx.get?.('systemPrompt') || webCtx.systemPrompt || null } catch { sp = null }
+      if (!sp || typeof sp.section !== 'function') return () => {}
+      let off = null
+      try {
+        // 角色帮调声音：引导用户自己登录服务商挑音色复制 ID，确认后用
+        // 标记提议，App 里用户点确认才保存试听。不能代登录/拿钥匙。
+        off = sp.section({
+          name: 'xiaoxi-unify:voice-help',
+          order: 10340,
+          text: () => '\n\n[帮用户调声音] 用户想换/调自定义声音时这样帮：1) 先问他用的是哪个声音服务（Breeze、OpenAI、硅基流动还是别的），一步步告诉他打开那个服务商网站、进「声音/音色列表」挑一个喜欢的、把那个声音的一串 ID 复制下来发给你；他不会找就耐心拆小步。2) 登录账号、拿钥匙必须他自己来，你不能代登录，也不要让他把钥匙/密码发到聊天里；钥匙没填好的，请他去「语音 → 自定义声音」自己填（Breeze 选好后地址会自动填好，他只填钥匙和音色编号，不要让他填地址）。3) 他把音色 ID 发你后，先把 ID 原样念回去请他确认「就用这个吗」，他明确说好之后，在回复正文里单独写一行标记：[[xi-voice:音色ID]]（还要换模型就写 [[xi-voice:音色ID|模型名]]）。应用会把标记变成一张确认卡，他点「确认保存并试听」就真保存并播放试听，你再问他这个声音行不行。4) 没确认之前不要写标记，不要编造音色 ID，不要声称已经保存好了——保存与否以他点确认卡为准。\n',
+          interpolate: false,
+        })
+      } catch { off = null }
+      return () => { try { if (typeof off === 'function') off() } catch { /* ignore */ } }
+    }, 'xiaoxi-unify: voice-help section')
+
+    webCtx.effect(() => {
       const off = webCtx.on('approval/request', (req, next) => handleApprovalRequest(plugin, req, next))
       return () => {
         try { if (typeof off === 'function') off() } catch { /* ignore */ }

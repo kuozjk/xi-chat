@@ -21,26 +21,41 @@ class XiPaths {
 
   static File file(String name) => File('$dir/$name');
 
+  // 同一文件并发写串行排队：以前共用一个 .tmp，两次保存交错会
+  // 互相截断/改名落空，明明写了却回 false 甚至留下半份内容
+  // （草稿连打、未读连记、缓存连刷都中招）。临时名也带序号，
+  // 和同步写撞上也不共用同一个临时文件。
+  static final Map<String, Future<bool>> _writeChains = {};
+  static int _tmpSeq = 0;
+
   /// 原子写 + 回读验落盘：先写临时文件再改名，读回来逐字对上才回 true。
   /// 保存类代码统一走这里，没存上回 false，不许上层假报「存好了」。
-  static Future<bool> writeVerified(String name, String data) async {
-    try {
-      final f = file(name);
-      await f.parent.create(recursive: true);
-      final tmp = file('$name.tmp');
-      await tmp.writeAsString(data, flush: true);
-      await tmp.rename(f.path);
-      return await f.readAsString() == data;
-    } catch (_) {
-      return false;
-    }
+  static Future<bool> writeVerified(String name, String data) {
+    final prev = _writeChains[name] ?? Future<bool>.value(true);
+    final next = prev.then((_) async {
+      try {
+        final f = file(name);
+        await f.parent.create(recursive: true);
+        final tmp = file('$name.${_tmpSeq++}.tmp');
+        await tmp.writeAsString(data, flush: true);
+        await tmp.rename(f.path);
+        return await f.readAsString() == data;
+      } catch (_) {
+        return false;
+      }
+    });
+    _writeChains[name] = next;
+    next.whenComplete(() {
+      if (_writeChains[name] == next) _writeChains.remove(name);
+    });
+    return next;
   }
 
   static bool writeVerifiedSync(String name, String data) {
     try {
       final f = file(name);
       f.parent.createSync(recursive: true);
-      final tmp = file('$name.tmp');
+      final tmp = file('$name.${_tmpSeq++}.tmp');
       tmp.writeAsStringSync(data, flush: true);
       tmp.renameSync(f.path);
       return f.readAsStringSync() == data;

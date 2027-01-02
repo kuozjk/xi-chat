@@ -1,4 +1,6 @@
+import 'package:flutter/services.dart';
 import '../widgets/tr_text.dart';
+import 'chat_page.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
@@ -11,6 +13,78 @@ import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../widgets/prefs_save.dart';
 
+/// Breeze 官方 API 地址（官方文档 docs.breezeblue.ai 与官方 SDK
+/// breeze-blue 的默认 base_url 都是它）。选 Breeze 就自动填好，
+/// 用户不用懂地址，只填钥匙和音色编号；地址藏在高级设置里可改
+/// （改成自己的服务地址则按自备服务走，引擎自动区分）。
+const breezeOfficialBaseUrl = 'https://api.breeze.blue';
+
+bool isBreezeOfficialUrl(String url) =>
+    Uri.tryParse(url.trim())?.host == 'api.breeze.blue';
+
+/// 自定义声音/识别的服务预置（唯一来源）：选哪个服务，地址和模型
+/// 就自动填好并藏进「高级设置」，用户只填钥匙（朗读再加音色）；
+/// 只有选「其他服务」才把地址和模型展开让他自己填。
+/// 地址/模型/默认音色核于 2027-01-02 各家官方文档，不编造：
+/// - OpenAI：api.openai.com/v1，朗读 tts-1 + 内置音色 alloy、
+///   识别 whisper-1。注意官方已公告 tts-1 等 Speech API 模型
+///   2027-01-06 停用且无同接口替代（新路是 Realtime，协议不同），
+///   停用后可在高级设置改模型，或换别的服务——预置先如实保留。
+/// - 硅基流动：api.siliconflow.cn/v1，朗读 FunAudioLLM/CosyVoice2-0.5B，
+///   音色是「模型:名字」格式（官方枚举 alex/anna/bella/benjamin/
+///   charles/claire/david/diana），默认填第一个 alex；识别
+///   FunAudioLLM/SenseVoiceSmall。
+/// - Breeze：官方地址如上，模型留空用官方默认（官方模型名未核实，
+///   不写死），音色必须用户填自己声音的 voc_ 编号，没有默认。
+class VoiceServicePreset {
+  final String name;
+  final String provider; // 引擎侧类型：openai（兼容接口）/ breeze
+  final String baseUrl;
+  final String model;
+  final String voice; // 默认音色，空=必须用户填（Breeze）或无音色（识别）
+  const VoiceServicePreset(
+      this.name, this.provider, this.baseUrl, this.model, this.voice);
+}
+
+const voiceOtherService = '其他服务';
+
+const kVoiceTtsPresets = <VoiceServicePreset>[
+  VoiceServicePreset(
+      'OpenAI', 'openai', 'https://api.openai.com/v1', 'tts-1', 'alloy'),
+  VoiceServicePreset('硅基流动', 'openai', 'https://api.siliconflow.cn/v1',
+      'FunAudioLLM/CosyVoice2-0.5B', 'FunAudioLLM/CosyVoice2-0.5B:alex'),
+  VoiceServicePreset('Breeze', 'breeze', breezeOfficialBaseUrl, '', ''),
+];
+
+const kVoiceAsrPresets = <VoiceServicePreset>[
+  VoiceServicePreset(
+      'OpenAI', 'openai', 'https://api.openai.com/v1', 'whisper-1', ''),
+  VoiceServicePreset('硅基流动', 'openai', 'https://api.siliconflow.cn/v1',
+      'FunAudioLLM/SenseVoiceSmall', ''),
+];
+
+List<VoiceServicePreset> voicePresetsFor(String kind) =>
+    kind == 'tts' ? kVoiceTtsPresets : kVoiceAsrPresets;
+
+VoiceServicePreset? voicePresetNamed(String kind, String name) {
+  for (final p in voicePresetsFor(kind)) {
+    if (p.name == name) return p;
+  }
+  return null;
+}
+
+/// 已存配置对应哪个服务：地址对上预置就是那个预置，Breeze 类型
+/// 就是 Breeze，地址非空又对不上任何预置就是「其他服务」，
+/// 没配过返回空（调用方默认选第一个预置，只剩填钥匙）。
+String voiceServiceNameFor(String kind, String provider, String baseUrl) {
+  if (kind == 'tts' && provider == 'breeze') return 'Breeze';
+  final base = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  for (final p in voicePresetsFor(kind)) {
+    if (p.baseUrl == base) return p.name;
+  }
+  return base.isEmpty ? '' : voiceOtherService;
+}
+
 class VoicePage extends StatefulWidget {
   const VoicePage({super.key});
 
@@ -21,6 +95,9 @@ class VoicePage extends StatefulWidget {
 class _VoicePageState extends State<VoicePage> {
   Map<String, dynamic>? _vc;
   bool _playing = false;
+  // 语速拖动中的临时值：拖动每格都落盘会连环写文件、界面跟着卡；
+  // 拖动只改本地显示，松手才保存一次（失败明说、退回已存值）。
+  double? _speedDrag;
   int _previewGen = 0; // 合成中点停止/离开页面：在途试听回来也不许再播
   bool _loading = true;
   // 连接状态只认 EngineStatus；_stale 表示引擎声音配置没拉到、是本机设置。
@@ -151,7 +228,7 @@ class _VoicePageState extends State<VoicePage> {
     final p = AppPrefs.I;
     if (p.ttsMode == 'breeze' && !_offline && _vc?['breezeAvailable'] != true) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('你添加的 Breeze 服务连不上，检查一下地址')));
+          const SnackBar(content: Text('Breeze 连不上，检查一下钥匙和音色编号')));
       return;
     }
     if (p.ttsMode != 'system' && _offline) {
@@ -171,7 +248,9 @@ class _VoicePageState extends State<VoicePage> {
       final j = await XiApi.I.ttsText('你好呀，我是${CharacterStore.I.profile.name}～',
           mode: p.ttsMode,
           speed: p.ttsSpeed,
-          voice: customVoiceName(CharacterStore.I.profile.voiceId));
+          voice: p.ttsMode == 'breeze'
+              ? CharacterStore.I.profile.savedBreezeVoice
+              : customVoiceName(CharacterStore.I.profile.voiceId));
       final att = j['attachment'];
       final id = att is Map ? (att['id'] ?? '').toString() : '';
       if (id.isEmpty) throw Exception('没有返回语音');
@@ -189,47 +268,87 @@ class _VoicePageState extends State<VoicePage> {
     }
   }
 
-  Future<void> _configure(String kind, String provider) async {
+  Future<void> _configure(String kind) async {
     final cur = _svc(kind);
-    final baseCtl =
-        TextEditingController(text: (cur['baseURL'] ?? '').toString());
-    final modelCtl = TextEditingController(
-        text: (cur['model'] ?? (kind == 'tts' ? 'tts-1' : 'whisper-1'))
-            .toString());
     final savedVoice = CharacterStore.I.profile.savedCustomVoice;
-    final voiceCtl = TextEditingController(
-        text: (cur['voice'] ??
-                (kind == 'tts'
-                    ? (savedVoice.isNotEmpty ? savedVoice : 'alloy')
-                    : ''))
-            .toString());
-    final keyCtl = TextEditingController();
-    bool busy = false;
-    // 小白添加：选服务自动填地址/模型，只填钥匙；Breeze 是自备服务，只填地址+钥匙
-    String svcType =
-        (kind == 'tts' && cur['provider'] == 'breeze') ? 'breeze' : provider;
+    final savedBreezeVoice = CharacterStore.I.profile.savedBreezeVoice;
+    // 小白添加，朗读/识别统一：选预置服务自动填地址+模型并藏进高级
+    // 设置，只填钥匙（朗读再加音色）；选「其他服务」才展开地址模型。
     // 选中哪个服务单独记：只靠 svcType+地址判断会让「其他服务」和
     // OpenAI 同时亮（都是 openai 类型），小白看不懂到底选了哪个。
-    const presetUrls = {
-      'OpenAI': 'https://api.openai.com/v1',
-      '硅基流动': 'https://api.siliconflow.cn/v1',
-    };
-    String svcName;
-    if (svcType == 'breeze') {
-      svcName = 'Breeze（自备）';
-    } else if (presetUrls.values.contains(baseCtl.text.trim())) {
-      svcName = presetUrls.entries
-          .firstWhere((e) => e.value == baseCtl.text.trim())
-          .key;
-    } else if (baseCtl.text.trim().isNotEmpty) {
-      svcName = '其他服务';
-    } else {
-      // 没配过：默认选 OpenAI 并填好地址模型，只剩填钥匙
-      svcName = 'OpenAI';
-      baseCtl.text = presetUrls['OpenAI']!;
+    String svcName = voiceServiceNameFor(kind,
+        (cur['provider'] ?? '').toString(), (cur['baseURL'] ?? '').toString());
+    if (svcName.isEmpty) svcName = voicePresetsFor(kind).first.name;
+    final preset0 = voicePresetNamed(kind, svcName);
+    String svcType = preset0?.provider ?? 'openai';
+    // 音色只认本服务的格式：OpenAI 的 alloy 串到硅基流动、硅基的
+    // 「模型:名字」串到 OpenAI 都会被上游拒，串台的当没填、用默认。
+    bool voiceFits(String name, String v) {
+      if (v.isEmpty) return false;
+      return switch (name) {
+        '硅基流动' => v.startsWith('FunAudioLLM/CosyVoice2-0.5B:'),
+        'OpenAI' => !v.contains('/') && !v.contains(':'),
+        _ => true,
+      };
     }
+
+    (String, String, String) svcDefaults(String name) {
+      final p = voicePresetNamed(kind, name);
+      if (p == null) return ('', '', '');
+      final saved = name == 'Breeze' ? savedBreezeVoice : savedVoice;
+      return (
+        p.baseUrl,
+        p.model,
+        voiceFits(name, saved) ? saved : p.voice,
+      );
+    }
+
+    final baseCtl =
+        TextEditingController(text: (cur['baseURL'] ?? '').toString());
+    final modelCtl =
+        TextEditingController(text: (cur['model'] ?? '').toString());
+    final curVoice = (cur['voice'] ?? '').toString();
+    final voiceCtl = TextEditingController(
+        text: kind != 'tts'
+            ? ''
+            : voiceFits(svcName, curVoice)
+                ? curVoice
+                : svcDefaults(svcName).$3);
+    if (preset0 != null) {
+      // 预置服务：地址没存/模型没存或串台（旧配置硅基模型存成
+      // tts-1 之类）就补预置值，用户不用看懂也不用填。
+      if (baseCtl.text.trim().isEmpty) baseCtl.text = preset0.baseUrl;
+      final m = modelCtl.text.trim();
+      final foreign = voicePresetsFor(kind)
+          .any((p) => p.name != svcName && p.model.isNotEmpty && p.model == m);
+      if (m.isEmpty || foreign) modelCtl.text = preset0.model;
+    }
+    final keyCtl = TextEditingController();
+    bool busy = false;
     String status = '';
     bool statusOk = false;
+    bool showAdvanced = false; // 预置的地址/模型藏这里，一般不用改
+    // 每个服务的地址/模型/音色 ID 各记一份：切到别的服务再切回来，
+    // 刚才填的还在，不被预置值冲掉（钥匙不记，只在本机凭据里）。
+    final svcStash = <String, (String, String, String)>{
+      svcName: (baseCtl.text, modelCtl.text, voiceCtl.text),
+    };
+    // 预置服务的地址/模型被清空（高级设置里删了）就自动补回预置值，
+    // 不让小白对着「先填服务器地址」发懵；改成非空的自备值则尊重。
+    void restorePresetDefaults() {
+      final p = voicePresetNamed(kind, svcName);
+      if (p == null) return;
+      if (baseCtl.text.trim().isEmpty) baseCtl.text = p.baseUrl;
+      if (modelCtl.text.trim().isEmpty && p.model.isNotEmpty) {
+        modelCtl.text = p.model;
+      }
+      if (kind == 'tts' &&
+          p.voice.isNotEmpty &&
+          !voiceFits(svcName, voiceCtl.text.trim())) {
+        voiceCtl.text = p.voice;
+      }
+    }
+
     await showGlassDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
@@ -239,6 +358,7 @@ class _VoicePageState extends State<VoicePage> {
               statusOk = false;
             });
         Future<void> save() async {
+          restorePresetDefaults();
           final base = baseCtl.text.trim();
           if (base.isEmpty) {
             fail('先填服务器地址');
@@ -257,6 +377,16 @@ class _VoicePageState extends State<VoicePage> {
               cur['keyConfigured'] != true) {
             fail('还差钥匙，填了保存才能用');
             return;
+          }
+          if (svcType == 'breeze' && isBreezeOfficialUrl(base)) {
+            if (voiceCtl.text.trim().isEmpty) {
+              fail('还差音色编号：在 Breeze 网站声音列表里复制 voc_ 开头的编号填上');
+              return;
+            }
+            if (keyCtl.text.trim().isEmpty && cur['keyConfigured'] != true) {
+              fail('还差钥匙，填了保存才能用');
+              return;
+            }
           }
           setS(() {
             busy = true;
@@ -277,6 +407,7 @@ class _VoicePageState extends State<VoicePage> {
               final ch = CharacterStore.I.profile;
               final oldVoiceId = ch.voiceId;
               final oldSaved = ch.savedCustomVoice;
+              final oldSavedBreeze = ch.savedBreezeVoice;
               final prefsOk = await AppPrefs.I.setTtsMode(svcType);
               // 同步到当前角色：音色名存角色身上，切走再切回/重启都还是它
               ch.voiceId = svcType == 'breeze'
@@ -287,17 +418,22 @@ class _VoicePageState extends State<VoicePage> {
               if (isCustomVoiceId(ch.voiceId)) {
                 ch.savedCustomVoice = ch.voiceId;
               }
+              if (svcType == 'breeze') {
+                // Breeze 音色 ID 记角色身上：切走/切别的服务再回来还在
+                ch.savedBreezeVoice = voiceCtl.text.trim();
+              }
               if (!prefsOk || !await CharacterStore.I.persistOnly()) {
                 // 本机两处回滚；引擎那份配置已存，如实说明不混报
                 await AppPrefs.I.setTtsMode(oldMode);
                 ch.voiceId = oldVoiceId;
                 ch.savedCustomVoice = oldSaved;
+                ch.savedBreezeVoice = oldSavedBreeze;
                 await CharacterStore.I.persistOnly();
                 fail('引擎那份存上了，但本机没切过去，声音还是原来的，再试一次');
                 return;
               }
             } else {
-              if (!await AppPrefs.I.setAsrMode(provider)) {
+              if (!await AppPrefs.I.setAsrMode(svcType)) {
                 fail('引擎那份存上了，但本机没切过去，再试一次');
                 return;
               }
@@ -305,8 +441,14 @@ class _VoicePageState extends State<VoicePage> {
             await _load(force: true);
             // 回读验落盘：地址/服务/钥匙状态对上了才报存好
             final back = _svc(kind);
+            String capped(String v) => v.length > 200 ? v.substring(0, 200) : v;
             final landed = (back['baseURL'] ?? '').toString() == base &&
                 (back['provider'] ?? '').toString() == svcType &&
+                (back['model'] ?? '').toString() ==
+                    capped(modelCtl.text.trim()) &&
+                (kind != 'tts' ||
+                    (back['voice'] ?? '').toString() ==
+                        capped(voiceCtl.text.trim())) &&
                 (svcType == 'breeze' || back['keyConfigured'] == true);
             if (!landed) {
               fail('没存上，读回来对不上，再试一次');
@@ -324,6 +466,7 @@ class _VoicePageState extends State<VoicePage> {
         }
 
         Future<void> test() async {
+          restorePresetDefaults();
           final base = baseCtl.text.trim();
           if (base.isEmpty) {
             fail('先填服务器地址再测');
@@ -336,6 +479,12 @@ class _VoicePageState extends State<VoicePage> {
           try {
             if (svcType != 'breeze' && modelCtl.text.trim().isEmpty) {
               fail('先填模型名再测');
+              return;
+            }
+            if (svcType == 'breeze' &&
+                isBreezeOfficialUrl(base) &&
+                voiceCtl.text.trim().isEmpty) {
+              fail('还差音色编号：在 Breeze 网站声音列表里复制 voc_ 开头的编号填上');
               return;
             }
             final j = await XiApi.I.voiceTest({
@@ -351,6 +500,21 @@ class _VoicePageState extends State<VoicePage> {
               status = (j['message'] ?? '连上了').toString();
               statusOk = true;
             });
+            // 试听真播放：引擎回了合成好的音频附件就播出来确认音色
+            final att = j['attachment'];
+            final attId = att is Map ? (att['id'] ?? '').toString() : '';
+            if (attId.isNotEmpty) {
+              XiAudio.play('${XiApi.base}/api/att?id=$attId',
+                      cookie: XiApi.I.cookie)
+                  .then((ok) {
+                if (!ok && ctx.mounted) {
+                  setS(() {
+                    status = '合成好了，但没播出来，再点一次试听';
+                    statusOk = false;
+                  });
+                }
+              });
+            }
           } catch (e) {
             fail(_human(e));
           }
@@ -384,64 +548,144 @@ class _VoicePageState extends State<VoicePage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('选一个服务，地址和模型会自动填好，你只填钥匙。钥匙只存在本机。',
+              Text(
+                  svcName == voiceOtherService
+                      ? '其他服务要自己填地址和模型，再填钥匙${kind == 'tts' ? '和音色 ID' : ''}。钥匙只存在本机。'
+                      : kind != 'tts'
+                          ? '选一个服务，地址和模型已经自动填好，你只填钥匙。钥匙只存在本机。'
+                          : svcType == 'breeze'
+                              ? 'Breeze 官方地址已经自动填好了，你只填钥匙和音色编号。钥匙只存在本机。'
+                              : '选一个服务，地址和模型已经自动填好，你只填钥匙；音色也填好了默认的，想换再改。钥匙只存在本机。',
                   style:
                       TextStyle(fontSize: XiType.label, color: ctx.xi.muted)),
               const SizedBox(height: XiSpace.md),
-              if (kind == 'tts') ...[
-                Wrap(spacing: XiSpace.sm, runSpacing: XiSpace.sm, children: [
-                  for (final e in const [
-                    ('openai', 'OpenAI', 'https://api.openai.com/v1', 'tts-1'),
-                    (
-                      'openai',
-                      '硅基流动',
-                      'https://api.siliconflow.cn/v1',
-                      'FunAudioLLM/CosyVoice2-0.5B'
-                    ),
-                    ('breeze', 'Breeze（自备）', '', ''),
-                    ('openai', '其他服务', '', ''),
-                  ])
-                    ChoiceChip(
-                      label: Text(e.$2,
-                          style: const TextStyle(fontSize: XiType.label)),
-                      showCheckmark: false,
-                      selected: svcName == e.$2,
-                      onSelected: (_) => setS(() {
-                        svcType = e.$1;
-                        svcName = e.$2;
-                        if (e.$3.isNotEmpty) {
-                          baseCtl.text = e.$3;
-                          modelCtl.text = e.$4;
-                        } else if (presetUrls.values
-                            .contains(baseCtl.text.trim())) {
-                          // 切到自备/其他服务：别把上一个服务的地址留着，
-                          // 免得把钥匙发到错的地方；自己手填的地址不清
-                          baseCtl.text = '';
-                        }
-                      }),
-                    ),
-                ]),
+              // 朗读/识别统一：预置服务一排选，末尾「其他服务」
+              Wrap(spacing: XiSpace.sm, runSpacing: XiSpace.sm, children: [
+                for (final name in [
+                  ...voicePresetsFor(kind).map((e) => e.name),
+                  voiceOtherService,
+                ])
+                  ChoiceChip(
+                    label: Text(name,
+                        style: const TextStyle(fontSize: XiType.label)),
+                    showCheckmark: false,
+                    selected: svcName == name,
+                    onSelected: (_) => setS(() {
+                      // 先把当前服务填的记下，再换成目标服务记的那份
+                      // （没填过就用它的默认），来回切不丢、也不串。
+                      svcStash[svcName] =
+                          (baseCtl.text, modelCtl.text, voiceCtl.text);
+                      svcName = name;
+                      svcType =
+                          voicePresetNamed(kind, name)?.provider ?? 'openai';
+                      final v = svcStash[name] ?? svcDefaults(name);
+                      baseCtl.text = v.$1;
+                      modelCtl.text = v.$2;
+                      voiceCtl.text = v.$3;
+                      showAdvanced = false;
+                    }),
+                  ),
+              ]),
+              const SizedBox(height: XiSpace.md),
+              // 只有「其他服务」展开地址+模型；预置的藏在下面高级设置
+              if (svcName == voiceOtherService) ...[
+                field('服务地址', baseCtl, 'https://…/v1'),
+                const SizedBox(height: XiSpace.md),
+                field('模型', modelCtl, '服务商给的模型名'),
                 const SizedBox(height: XiSpace.md),
               ],
-              field(svcType == 'breeze' ? '你的 Breeze 服务地址' : '服务地址', baseCtl,
-                  svcType == 'breeze' ? '如 https://你的服务/tts' : '选上面会自动填'),
-              const SizedBox(height: XiSpace.md),
-              if (kind == 'tts' && svcType != 'breeze')
+              if (kind == 'tts') ...[
                 Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    Expanded(child: field('模型（不用改）', modelCtl, '自动填好')),
-                    const SizedBox(width: XiSpace.md),
-                    Expanded(child: field('音色（可不填）', voiceCtl, '不填用默认音色')),
+                    Expanded(
+                        child: field(
+                            svcType == 'breeze'
+                                ? '音色编号'
+                                : svcName == voiceOtherService
+                                    ? '音色 ID（可不填）'
+                                    : '音色（已填好默认，可换）',
+                            voiceCtl,
+                            svcType == 'breeze'
+                                ? '粘贴 voc_ 开头的编号'
+                                : '粘贴服务商声音列表里的 ID')),
+                    const SizedBox(width: XiSpace.sm),
+                    TidePillButton(
+                        label: '粘贴',
+                        primary: false,
+                        small: true,
+                        onTap: () async {
+                          final data =
+                              await Clipboard.getData(Clipboard.kTextPlain);
+                          final t = (data?.text ?? '').trim();
+                          if (t.isEmpty) {
+                            setS(() {
+                              status = svcType == 'breeze'
+                                  ? '剪贴板是空的，先去 Breeze 网站复制音色编号'
+                                  : '剪贴板是空的，先去服务商那复制音色 ID';
+                              statusOk = false;
+                            });
+                            return;
+                          }
+                          setS(() {
+                            voiceCtl.text = t;
+                            status = '填好了，点试听听听这个声音';
+                            statusOk = true;
+                          });
+                        }),
                   ],
-                )
-              else if (kind != 'tts')
-                field('模型（自动填好，不用改）', modelCtl, '自动填好'),
-              const SizedBox(height: XiSpace.md),
+                ),
+                const SizedBox(height: XiSpace.xs),
+                Text(
+                    svcType == 'breeze'
+                        ? '音色编号去哪拿：打开 Breeze 网站，登录后进声音列表，挑一个喜欢的声音，把它 voc_ 开头的那串编号复制粘贴到这里。钥匙也在 Breeze 网站里拿，登录和拿钥匙要你自己来，钥匙别发到聊天里。'
+                        : svcName == '硅基流动'
+                            ? '音色已经填好一个默认的，填上钥匙就能试听。想换声音：去硅基流动的声音列表挑一个，把它那串 ID（模型名:名字 这种）复制粘贴到这里。登录和拿钥匙要你自己来，钥匙别发到聊天里。'
+                            : svcName == 'OpenAI'
+                                ? '音色已经填好默认的 alloy，填上钥匙就能试听。想换声音，把服务商声音列表里的音色 ID 复制粘贴到这里。登录和拿钥匙要你自己来，钥匙别发到聊天里。'
+                                : '音色 ID 去哪拿：打开你用的那个声音服务商网站，登录后进「声音 / 音色列表」，挑一个喜欢的声音，把它那一串 ID 复制粘贴到这里就行。不填就用服务商默认声音。登录和拿钥匙要你自己来，钥匙别发到聊天里。',
+                    style: TextStyle(
+                        fontSize: XiType.caption,
+                        height: 1.45,
+                        color: ctx.xi.muted)),
+                const SizedBox(height: XiSpace.md),
+              ],
               field('钥匙', keyCtl, '留空保留原来的', obscure: true),
+              if (svcName != voiceOtherService) ...[
+                const SizedBox(height: XiSpace.sm),
+                InkWell(
+                  onTap: () => setS(() => showAdvanced = !showAdvanced),
+                  child: Row(children: [
+                    Icon(showAdvanced ? Icons.expand_less : Icons.expand_more,
+                        size: 18, color: ctx.xi.muted),
+                    const SizedBox(width: XiSpace.xs),
+                    Text('高级设置（地址和模型已自动填好，一般不用改）',
+                        style: TextStyle(
+                            fontSize: XiType.label, color: ctx.xi.muted)),
+                  ]),
+                ),
+                if (showAdvanced) ...[
+                  const SizedBox(height: XiSpace.md),
+                  field('服务地址', baseCtl, '自动填好'),
+                  const SizedBox(height: XiSpace.xs),
+                  Text(
+                      svcType == 'breeze'
+                          ? '默认是 Breeze 官方地址，不用改。只有用自己搭的服务时才改这里。'
+                          : '默认是 $svcName 官方地址，不用改。',
+                      style: TextStyle(
+                          fontSize: XiType.caption,
+                          height: 1.45,
+                          color: ctx.xi.muted)),
+                  const SizedBox(height: XiSpace.md),
+                  field(svcType == 'breeze' ? '模型（可不填）' : '模型', modelCtl,
+                      svcType == 'breeze' ? '没有就不填，用官方默认' : '自动填好'),
+                ],
+              ],
               const SizedBox(height: XiSpace.md),
               TidePillButton(
-                  label: busy ? '真发一小段试着…' : '真发一小段试试',
+                  label: busy
+                      ? (kind == 'tts' ? '真合成试听中…' : '真发一小段试着…')
+                      : (kind == 'tts' ? '试听一句（真合成）' : '真发一小段试试'),
                   primary: false,
                   small: true,
                   onTap: busy ? null : test),
@@ -467,6 +711,7 @@ class _VoicePageState extends State<VoicePage> {
         );
       }),
     );
+    XiAudio.stop();
     baseCtl.dispose();
     modelCtl.dispose();
     voiceCtl.dispose();
@@ -555,6 +800,15 @@ class _VoicePageState extends State<VoicePage> {
         builder: (context, _) {
           final p = AppPrefs.I;
           final asr = _svc('asr');
+          final ds = _svc('deepseek');
+          final dsSubtitle = _offline || _stale
+              ? '引擎里的 DeepSeek 朗读，能发语音条；点选先确认能用'
+              : ds['ttsAvailable'] == true
+                  ? '引擎里的 DeepSeek 朗读，能发语音条；点选先确认能用'
+                  : (ds['keyConfigured'] == true ||
+                          ds['accountSignedIn'] == true)
+                      ? '账号/钥匙已认到，但引擎朗读插件还没启用，现在还用不了'
+                      : '还没查到 DeepSeek 钥匙或登录，引擎朗读插件也还没启用';
           // 真探活：只看配置会在无服务时假报可用
           final customVoiceOn = p.ttsMode == 'openai';
           final customHearOn = p.asrMode == 'openai';
@@ -593,7 +847,7 @@ class _VoicePageState extends State<VoicePage> {
                   _tile(
                     icon: Icons.auto_awesome_outlined,
                     title: 'DeepSeek 声音',
-                    subtitle: '引擎里的 DeepSeek 朗读，能发语音条；点选先确认能用',
+                    subtitle: dsSubtitle,
                     selected: p.ttsMode == 'deepseek',
                     onTap: () => _selectVoice('deepseek'),
                   ),
@@ -602,10 +856,26 @@ class _VoicePageState extends State<VoicePage> {
                     icon: Icons.settings_voice_outlined,
                     title: '自定义声音',
                     subtitle: (customVoiceOn || p.ttsMode == 'breeze')
-                        ? '正在用你自己添加的声音，点这里修改'
-                        : '用你自己的声音服务，填好钥匙就能发语音条',
+                        ? ((_svc('tts')['voice'] ?? '').toString().isNotEmpty
+                            ? '正在用你添加的声音（音色 ID：${_svc('tts')['voice']}），点这里修改'
+                            : '正在用你自己添加的声音，点这里修改或填音色 ID')
+                        : '用你自己的声音服务，填好钥匙就能发语音条，还能填音色 ID 换声音',
                     selected: customVoiceOn || p.ttsMode == 'breeze',
-                    onTap: () => _configure('tts', 'openai'),
+                    onTap: () => _configure('tts'),
+                  ),
+                  _div(),
+                  _tile(
+                    icon: Icons.support_agent_outlined,
+                    title: '让角色帮我调',
+                    subtitle:
+                        '去聊天里让角色一步步带你挑音色；你把音色 ID 发它，确认后它帮你填好保存试听。登录和钥匙要你自己来',
+                    selected: false,
+                    onTap: () {
+                      Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const ChatPage(
+                              initialDraft:
+                                  '我想换个声音，你帮我调一下：先一步步告诉我去哪挑音色、怎么复制音色 ID，我把 ID 发你后，你先念回去让我确认，确认了再帮我填好保存、发试听让我听。登录账号和拿钥匙我自己来，你别让我把钥匙发聊天里。')));
+                    },
                   ),
                   _div(),
                   Padding(
@@ -631,21 +901,25 @@ class _VoicePageState extends State<VoicePage> {
                               fontSize: XiType.caption, color: xi.muted)),
                       Expanded(
                         child: Slider(
-                          value: p.ttsSpeed,
+                          value: _speedDrag ?? p.ttsSpeed,
                           min: 0.5,
                           max: 2.0,
                           divisions: 15,
-                          label: '${p.ttsSpeed.toStringAsFixed(1)}x',
-                          onChanged: (v) => p.setTtsSpeed(v),
-                          onChangeEnd: (v) => savePrefOrTell(
-                              context, () => p.setTtsSpeed(v),
-                              what: '语速'),
+                          label:
+                              '${(_speedDrag ?? p.ttsSpeed).toStringAsFixed(1)}x',
+                          onChanged: (v) => setState(() => _speedDrag = v),
+                          onChangeEnd: (v) async {
+                            await savePrefOrTell(
+                                context, () => p.setTtsSpeed(v),
+                                what: '语速');
+                            if (mounted) setState(() => _speedDrag = null);
+                          },
                         ),
                       ),
                       Text('快 ',
                           style: TextStyle(
                               fontSize: XiType.caption, color: xi.muted)),
-                      Text('${p.ttsSpeed.toStringAsFixed(1)}x',
+                      Text('${(_speedDrag ?? p.ttsSpeed).toStringAsFixed(1)}x',
                           style: TextStyle(
                               fontSize: XiType.label, color: xi.text)),
                     ]),
@@ -669,7 +943,8 @@ class _VoicePageState extends State<VoicePage> {
                     title: '自动识别',
                     subtitle: '按住说话，自动转成文字',
                     selected: !customHearOn,
-                    onTap: () => savePrefOrTell(context, () => p.setAsrMode('auto'),
+                    onTap: () => savePrefOrTell(
+                        context, () => p.setAsrMode('auto'),
                         what: '听你说话'),
                   ),
                   _div(),
@@ -677,7 +952,7 @@ class _VoicePageState extends State<VoicePage> {
                     icon: Icons.cloud_outlined,
                     title: '自定义识别',
                     subtitle: (asr['baseURL'] ?? '').toString().isEmpty
-                        ? (_offline ? '连上引擎后可配自己的识别服务' : '还没配，打开开关去填地址和钥匙')
+                        ? (_offline ? '连上引擎后可配自己的识别服务' : '还没配，打开开关选个服务、填钥匙就行')
                         : (customHearOn ? '开着，正在用你配的识别' : '已配好，关着；打开就用它'),
                     selected: customHearOn,
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -686,13 +961,12 @@ class _VoicePageState extends State<VoicePage> {
                             label: '修改',
                             small: true,
                             primary: false,
-                            onTap: () => _configure('asr', 'openai')),
+                            onTap: () => _configure('asr')),
                       XiSwitch(
                         value: customHearOn,
                         onChanged: (v) {
                           if (!v) {
-                            savePrefOrTell(
-                                context, () => p.setAsrMode('auto'),
+                            savePrefOrTell(context, () => p.setAsrMode('auto'),
                                 what: '自定义识别');
                           } else if ((asr['baseURL'] ?? '')
                                   .toString()
@@ -702,7 +976,7 @@ class _VoicePageState extends State<VoicePage> {
                                 context, () => p.setAsrMode('openai'),
                                 what: '自定义识别');
                           } else if (!_offline) {
-                            _configure('asr', 'openai');
+                            _configure('asr');
                           } else {
                             ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
@@ -714,7 +988,7 @@ class _VoicePageState extends State<VoicePage> {
                     onTap: () {
                       if ((asr['baseURL'] ?? '').toString().isEmpty) {
                         if (!_offline) {
-                          _configure('asr', 'openai');
+                          _configure('asr');
                         } else {
                           ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -723,8 +997,8 @@ class _VoicePageState extends State<VoicePage> {
                       } else {
                         savePrefOrTell(
                             context,
-                            () => p.setAsrMode(
-                                customHearOn ? 'auto' : 'openai'),
+                            () =>
+                                p.setAsrMode(customHearOn ? 'auto' : 'openai'),
                             what: '自定义识别');
                       }
                     },

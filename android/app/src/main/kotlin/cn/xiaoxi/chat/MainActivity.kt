@@ -34,7 +34,8 @@ class MainActivity : FlutterActivity() {
     private var pendingTtsText: String? = null
     private var pendingTtsRate: Float = 1.0f
     private var ttsSeq = 0
-    // 通知 id 每条递增：以前固定 5001，新消息/审批/提醒互相覆盖只剩最后一条
+    // 没稳定身份的通知 id 每条递增（固定 id 会互相覆盖只剩最后一条）；
+    // 带 dedupKey 的走稳定派生 id，同一条重复送达只原地更新。
     private var notifySeq = (System.currentTimeMillis() % 100000).toInt()
 
     // TTS 回调可能不在主线程，Result 必须回主线程完成
@@ -73,6 +74,24 @@ class MainActivity : FlutterActivity() {
         val rc = engine.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id)
         return rc == android.speech.tts.TextToSpeech.SUCCESS
     }
+    /** 应用图标转 96px PNG 字节给 Dart 显示；画不出来回 null，界面用占位图标。 */
+    private fun xiDrawablePng(d: android.graphics.drawable.Drawable): ByteArray? {
+        return try {
+            val size = 96
+            val bmp = android.graphics.Bitmap.createBitmap(
+                size, size, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            d.setBounds(0, 0, size, size)
+            d.draw(canvas)
+            val out = ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+            bmp.recycle()
+            out.toByteArray().takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingVerifyResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
@@ -624,7 +643,13 @@ class MainActivity : FlutterActivity() {
                                 action = "cn.xiaoxi.chat.OPEN_CHAT"
                                 addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
                             }
-                            val notifyId = 100000 + (++notifySeq)
+                            // 有稳定身份（消息/审批 id）的通知 id 由它派生：
+                            // 同一条重复送达只原地更新同一条，不再每条
+                            // 换新 id 在通知栏叠好几条。没身份的才递增。
+                            val dedupKey = call.argument<String>("dedupKey")?.takeIf { it.isNotEmpty() }
+                            val notifyId = if (dedupKey != null)
+                                200000 + (dedupKey.hashCode() and 0x3FFFF)
+                            else 100000 + (++notifySeq)
                             val pi = android.app.PendingIntent.getActivity(
                                 this, notifyId, openIntent,
                                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
@@ -636,6 +661,8 @@ class MainActivity : FlutterActivity() {
                                 .setSmallIcon(R.drawable.ic_stat_tide_x)
                                 .setLargeIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_tide_x_foreground))
                                 .setColor(0xFF2F9BE8.toInt()).setContentIntent(pi)
+                                // 同 id 原地更新时不再响第二遍
+                                .setOnlyAlertOnce(dedupKey != null)
                                 .setAutoCancel(true).build()
                             nm.notify(notifyId, n)
                             result.success(true)
@@ -953,6 +980,68 @@ class MainActivity : FlutterActivity() {
                         } catch (e: Exception) {
                             result.error("blocklist_failed", e.message, null)
                         }
+                    }
+                    "installedApps" -> {
+                        // 敏感名单点选：列桌面上能打开的应用（名+图标+包名）。
+                        // Manifest 用 <queries> 声明可见范围，没申请
+                        // QUERY_ALL_PACKAGES。查图标要画图，放后台线程，
+                        // 结果回主线程交。
+                        Thread {
+                            try {
+                                val pm = packageManager
+                                val intent = android.content.Intent(android.content.Intent.ACTION_MAIN)
+                                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                                val resolved = if (Build.VERSION.SDK_INT >= 33)
+                                    pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+                                else
+                                    // 旧系统走 int 版（已弃用只是警告，功能一样）
+                                    pm.queryIntentActivities(intent, 0)
+                                val byPkg = LinkedHashMap<String, Map<String, Any?>>()
+                                for (ri in resolved) {
+                                    val pkg = ri.activityInfo?.packageName ?: continue
+                                    if (pkg == packageName || byPkg.containsKey(pkg)) continue
+                                    val label = try {
+                                        ri.loadLabel(pm).toString()
+                                    } catch (_: Exception) { pkg }
+                                    val icon = try {
+                                        ri.loadIcon(pm)?.let { xiDrawablePng(it) }
+                                    } catch (_: Exception) { null }
+                                    byPkg[pkg] = mapOf(
+                                        "name" to label.ifEmpty { pkg },
+                                        "package" to pkg,
+                                        "icon" to icon
+                                    )
+                                }
+                                // 默认拦截那几个就算没桌面入口也要能显示真名/图标
+                                for (pkg in listOf(
+                                    "com.android.settings", "com.eg.android.AlipayGphone",
+                                    "com.tencent.mm", "com.unionpay", "com.icbc",
+                                    "com.chinamworld.main"
+                                )) {
+                                    if (byPkg.containsKey(pkg)) continue
+                                    try {
+                                        val info = pm.getApplicationInfo(pkg, 0)
+                                        byPkg[pkg] = mapOf(
+                                            "name" to pm.getApplicationLabel(info).toString(),
+                                            "package" to pkg,
+                                            "icon" to try {
+                                                pm.getApplicationIcon(info)?.let { xiDrawablePng(it) }
+                                            } catch (_: Exception) { null }
+                                        )
+                                    } catch (_: Exception) {
+                                        // 没装就跳过，界面用兜底名字显示
+                                    }
+                                }
+                                val rows = byPkg.values.sortedBy {
+                                    (it["name"] as? String ?: "").lowercase()
+                                }
+                                runOnUiThread { result.success(rows) }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.error("installed_apps_failed", e.message, null)
+                                }
+                            }
+                        }.start()
                     }
                     "setSecureScreen" -> {
                         try {

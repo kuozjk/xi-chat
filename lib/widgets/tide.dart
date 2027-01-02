@@ -170,7 +170,12 @@ class TidePillButton extends StatelessWidget {
                       child: Padding(
                         padding:
                             EdgeInsets.symmetric(horizontal: small ? 14 : 20),
-                        child: Center(child: child),
+                        // heightFactor 必须给：裸 Center 在有界高里
+                        // （bottomNavigationBar / Expanded）会把按钮
+                        // 撑满整高，变成巨大竖椭圆。宽度仍撑满，
+                        // 列表里整行宽的主按钮不受影响；高度只认
+                        // 文字 + 上面的 minHeight 定高。
+                        child: Center(heightFactor: 1, child: child),
                       ),
                     ),
                   ),

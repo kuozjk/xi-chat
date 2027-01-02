@@ -60,8 +60,7 @@ class _PersonaPageState extends State<PersonaPage> {
 
   void _snack(String msg) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(msg)));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
 
@@ -71,9 +70,7 @@ class _PersonaPageState extends State<PersonaPage> {
       return '已存在本机；引擎还没连上，连上后下一条回复会带上新的设置';
     }
     final pushed = await CharacterStore.I.applyToEngine(force: true);
-    return pushed
-        ? okText
-        : '已存在本机，但这次没同步到引擎；下一条发送前会自动再同步，没同步前可能还是旧的';
+    return pushed ? okText : '已存在本机，但这次没同步到引擎；下一条发送前会自动再同步，没同步前可能还是旧的';
   }
 
   Future<void> _edit() async {
@@ -149,16 +146,21 @@ class _PersonaPageState extends State<PersonaPage> {
               primary: false,
               onTap: () async {
                 await Navigator.of(context).push(MaterialPageRoute(
-                  builder: (_) => Scaffold(
-                    appBar: AppBar(title: const Text('编辑资料')),
-                    body: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                      children: [
-                        CharacterEditForm(
-                          character: CharacterStore.I.profile,
-                          onSaved: () => Navigator.of(context).pop(),
-                        ),
-                      ],
+                  // 必须带 GlassRoot：主题 scaffoldBackgroundColor 是
+                  // 透明的，裸 Scaffold 推出来就是纯黑底（全仓只有
+                  // 图片/视频全屏查看是故意纯黑，其余页面都带背景层）。
+                  builder: (ctx) => GlassRoot(
+                    child: Scaffold(
+                      appBar: AppBar(title: const Text('编辑资料')),
+                      body: ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                        children: [
+                          CharacterEditForm(
+                            character: CharacterStore.I.profile,
+                            onSaved: () => Navigator.of(ctx).pop(),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ));
@@ -172,8 +174,8 @@ class _PersonaPageState extends State<PersonaPage> {
               label: '声音设置',
               primary: false,
               onTap: () async {
-                await Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const VoicePage()));
+                await Navigator.of(context)
+                    .push(MaterialPageRoute(builder: (_) => const VoicePage()));
                 _load();
               },
             ),
@@ -198,8 +200,7 @@ class _PersonaPageState extends State<PersonaPage> {
             radius: 30,
             padding: const EdgeInsets.fromLTRB(18, 18, 16, 18),
             child: Row(children: [
-              CharacterAvatar(
-                  character: CharacterStore.I.profile, size: 56),
+              CharacterAvatar(character: CharacterStore.I.profile, size: 56),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -257,7 +258,6 @@ class _PersonaPageState extends State<PersonaPage> {
     ));
   }
 }
-
 
 class PersonaEditPage extends StatefulWidget {
   final String name;
@@ -326,16 +326,22 @@ class _PersonaEditPageState extends State<PersonaEditPage> {
               TideCard(
                 radius: 30,
                 padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(d.$2, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: xi.text)),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _ctls[d.$1],
-                    minLines: 3,
-                    maxLines: 6,
-                    decoration: InputDecoration(hintText: d.$3),
-                  ),
-                ]),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(d.$2,
+                          style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: xi.text)),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _ctls[d.$1],
+                        minLines: 3,
+                        maxLines: 6,
+                        decoration: InputDecoration(hintText: d.$3),
+                      ),
+                    ]),
               ),
               const SizedBox(height: 12),
             ],
@@ -344,9 +350,17 @@ class _PersonaEditPageState extends State<PersonaEditPage> {
         bottomNavigationBar: SafeArea(
           minimum: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           child: Row(children: [
-            Expanded(child: TidePillButton(label: '算了', primary: false, onTap: () => Navigator.pop(context))),
+            Expanded(
+                child: TidePillButton(
+                    label: '算了',
+                    primary: false,
+                    onTap: () => Navigator.pop(context))),
             const SizedBox(width: 12),
-            Expanded(flex: 2, child: TidePillButton(label: '保存人设', onTap: () => Navigator.pop(context, _compose()))),
+            Expanded(
+                flex: 2,
+                child: TidePillButton(
+                    label: '保存人设',
+                    onTap: () => Navigator.pop(context, _compose()))),
           ]),
         ),
       ),

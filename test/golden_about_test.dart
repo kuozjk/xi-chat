@@ -94,10 +94,11 @@ void main() {
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     expect(find.text('检查更新'), findsOneWidget);
-    expect(find.text(kAppVersion), findsOneWidget);
+    expect(find.text(kAppVersionFull), findsOneWidget);
     expect(find.text('v1.1.0'), findsOneWidget);
     expect(find.text('下载并安装'), findsOneWidget);
-    await expectGoldenFile(find.byType(MaterialApp), 'goldens/about-update.png');
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/about-update.png');
   });
 
   testWidgets('license subpage list + detail dialog', (tester) async {
@@ -110,11 +111,13 @@ void main() {
     expect(find.textContaining('用到的开源组件'), findsOneWidget);
     expect(find.text('flutter'), findsOneWidget);
     expect(find.text('http'), findsOneWidget);
-    await expectGoldenFile(find.byType(MaterialApp), 'goldens/about-license.png');
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/about-license.png');
     await tester.tap(find.text('flutter'));
     await tester.pumpAndSettle();
     expect(find.textContaining('示例许可全文'), findsOneWidget);
     expect(find.text('知道了'), findsOneWidget);
-    await expectGoldenFile(find.byType(MaterialApp), 'goldens/about-license-detail.png');
+    await expectGoldenFile(
+        find.byType(MaterialApp), 'goldens/about-license-detail.png');
   });
 }

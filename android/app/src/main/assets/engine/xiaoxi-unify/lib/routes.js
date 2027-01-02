@@ -988,6 +988,27 @@ export function attachRoleFiles(plugin, message) {
   return changed
 }
 
+/* 角色帮调声音通道：用户在聊天里确认音色 ID 后，角色在正文单独写一行
+   [[xi-voice:音色ID]] 或 [[xi-voice:音色ID|模型名]]，引擎把标记转成
+   voiceProposal 提议卡数据（正文里不露标记）。这里只提议、不直接改
+   配置：App 里用户点「确认保存并试听」才真保存，防角色被带偏乱改。
+   标记只能带音色 ID/模型，带不了地址和钥匙。 */
+const ROLE_VOICE_MARKER = /\[\[xi-voice:([^\]\n]+)\]\]/g
+export function attachVoiceProposal(plugin, message) {
+  if (!message || message.role !== 'assistant' || typeof message.text !== 'string') return false
+  if (!message.text.includes('[[xi-voice:')) return false
+  let proposal = null
+  message.text = message.text.replace(ROLE_VOICE_MARKER, (whole, raw) => {
+    const [voicePart, modelPart] = String(raw).split('|')
+    const voice = String(voicePart || '').trim().slice(0, 200)
+    const model = String(modelPart || '').trim().slice(0, 200)
+    if (voice && !/\s/.test(voice)) proposal = { voice, ...(model ? { model } : {}) }
+    return ''
+  }).replace(/\n{3,}/g, '\n\n').trim()
+  if (proposal) message.voiceProposal = proposal
+  return Boolean(proposal)
+}
+
 function attachRoleFilesToHistory(plugin, messages) {
   for (const msg of messages || []) {
     try { attachRoleFiles(plugin, msg) } catch { /* 单条失败不挡历史 */ }
@@ -1021,6 +1042,9 @@ async function handleHistory(plugin, req, res, url) {
   }
   attachVoiceToHistory(plugin, messages)
   attachRoleFilesToHistory(plugin, messages)
+  for (const m of messages) {
+    try { attachVoiceProposal(plugin, m) } catch { /* 单条失败不挡历史 */ }
+  }
   const [title, state] = await Promise.all([sessionTitle(plugin, sessionId), sessionState(plugin, sessionId)])
   sendJson(res, 200, {
     ok: true,
@@ -1265,7 +1289,7 @@ async function handleAsr(plugin, req, res, url) {
       // 文件名带真扩展名：不少识别服务靠它判断格式，audio.bin 会被直接拒
       const ext = mediaExtension(parsed.mime, '.wav')
       fm.append('file', new Blob([parsed.bytes], { type: parsed.mime || 'audio/wav' }), `audio${ext}`)
-      fm.append('model', vcfg.model || 'whisper-1')
+      fm.append('model', resolveVoicePreset('asr', vcfg.baseURL, vcfg.model).model)
       const lang = String(body.lang || vcfg.lang || '').trim()
       if (lang) fm.append('language', lang)
       const r = await fetch(base + '/audio/transcriptions', {
@@ -1287,7 +1311,7 @@ async function handleAsr(plugin, req, res, url) {
   }
   const speech = plugin.ctx.get?.('speechController')
   if (!speech || typeof speech.transcribe !== 'function') {
-    throw new HttpError(503, '引擎自带的语音识别没启用。去「语音」换自定义识别，或先打字发。')
+    throw new HttpError(503, deepseekVoiceMissingMessage('asr', await deepseekVoiceState(plugin, 'asr')))
   }
   const converted = await toWav(plugin, parsed.bytes, parsed.mime, `audio${mediaExtension(parsed.mime, '.bin')}`)
   if (!converted.wav) throw new HttpError(converted.status || 400, converted.error)
@@ -1307,6 +1331,81 @@ async function voiceKey(plugin, ref) {
     return got?.value ? String(got.value) : ''
   } catch { return '' }
 }
+
+/**
+ * DeepSeek 声音的真因拆分（2027-01-02 真机：账号已登、钥匙已填，
+ * 仍报「朗读没启用、先去登录填钥匙」）：
+ * 官方渠道钥匙存 DEEPSEEK_API_KEY、账号走 deepseekAccount 服务，
+ * 而朗读/识别走引擎插件注册的 textToSpeech / speechController。
+ * 三者互不注册：填钥匙/登录不会把语音插件装进引擎，旧探测只看
+ * 语音服务在不在、又把缺插件误报成没填钥匙。探测必须三处都查，
+ * 错误点名到底缺哪一环；插件不在时绝不假报「可以用」。
+ */
+async function credConfigured(plugin, ref) {
+  if (!ref) return false
+  try {
+    const creds = plugin.ctx.get?.('credentials')
+    if (creds?.describe) {
+      const d = await creds.describe(ref)
+      if (d?.configured === true) return true
+    }
+    if (creds?.resolve) {
+      const got = await creds.resolve(ref)
+      if (got?.value) return true
+    }
+  } catch { /* 查不到就按没查到，不猜 */ }
+  return false
+}
+async function deepseekAccountSignedIn(plugin) {
+  try {
+    const svc = plugin.ctx.get?.('deepseekAccount')
+    if (!svc || typeof svc.getState !== 'function') return false
+    // 账号服务卡住不能拖住开关探测：1.5 秒查不到按未确认处理
+    const state = await Promise.race([
+      svc.getState(),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+    ])
+    const status = String(state?.status || '')
+    return ['credential-stored', 'signed-in', 'authenticated'].includes(status)
+      || state?.signedIn === true || state?.authenticated === true
+  } catch { return false }
+}
+function voiceService(plugin, kind) {
+  const svc = kind === 'tts'
+    ? plugin.ctx.get?.('textToSpeech')
+    : plugin.ctx.get?.('speechController')
+  const callable = kind === 'tts'
+    ? Boolean(svc && typeof svc.resolve === 'function' && typeof svc.synthesize === 'function')
+    : Boolean(svc && typeof svc.transcribe === 'function')
+  return { svc: callable ? svc : null, available: callable }
+}
+async function deepseekVoiceState(plugin, kind) {
+  const saved = (plugin.store.state.voice || {})[kind] || {}
+  const refs = [...new Set(['DEEPSEEK_API_KEY', saved.keyRef, voiceRef(kind)].filter(Boolean))]
+  const [keyFlags, accountSignedIn] = await Promise.all([
+    Promise.all(refs.map((ref) => credConfigured(plugin, ref))),
+    deepseekAccountSignedIn(plugin),
+  ])
+  const { available } = voiceService(plugin, kind)
+  return {
+    serviceAvailable: available,
+    keyConfigured: keyFlags.some(Boolean),
+    accountSignedIn,
+  }
+}
+function deepseekVoiceMissingMessage(kind, state) {
+  const what = kind === 'tts' ? '朗读' : '识别'
+  const tail = kind === 'tts'
+    ? '先用手机自带或自定义声音，等引擎更新带上朗读插件再切。'
+    : '先用自定义识别或打字发，等引擎更新带上识别插件再切。'
+  if (state.keyConfigured || state.accountSignedIn) {
+    const recognized = state.keyConfigured && state.accountSignedIn
+      ? 'DeepSeek 账号已登录、钥匙也已填'
+      : state.accountSignedIn ? 'DeepSeek 账号已登录' : 'DeepSeek 钥匙已填'
+    return `${recognized}，但引擎里的${what}插件还没启用，所以现在还用不了 DeepSeek ${what}——不是你没填钥匙。${tail}`
+  }
+  return `引擎里的 DeepSeek ${what}插件还没启用，而且没查到 DeepSeek 钥匙或账号登录。先在「模型」或「账号」里填钥匙/登录；就算填好了，也要等引擎带上${what}插件才能用。${tail}`
+}
 function saveVoiceAudio(plugin, buf, mime, name) {
   const attId = `up-${randomUUID()}`
   const isWav = String(mime || '').includes('wav')
@@ -1320,6 +1419,93 @@ function saveVoiceAudio(plugin, buf, mime, name) {
   plugin.store.save()
   return { id: attId, name: meta.name, mime: meta.mime, size: meta.size, kind: meta.kind, dur: meta.dur }
 }
+/* Breeze（自备服务）请求体：填了音色 ID/模型就真传过去（voice 与
+   voice_id 两种常见字段名都带，服务认哪个用哪个），没填就只发 text，
+   和旧版自备服务完全兼容。 */
+export function breezeTtsBody(text, voice, model) {
+  const v = String(voice || '').trim().slice(0, 200)
+  const m = String(model || '').trim().slice(0, 200)
+  return {
+    text,
+    ...(v ? { voice: v, voice_id: v } : {}),
+    ...(m ? { model: m } : {}),
+  }
+}
+/* Breeze 官方地址（docs.breezeblue.ai / 官方 SDK breeze-blue 默认
+   base_url）：https://api.breeze.blue。官方接口和自备服务不一样：
+   POST /v1/text-to-speech/{voice_id}?output_format=mp3，钥匙放
+   xi-api-key 头，模型字段叫 model_id。地址是官方域名就按官方格式
+   发；用户在高级设置改成自己的服务地址则保持旧的自备格式不变。 */
+export const BREEZE_OFFICIAL_BASE = 'https://api.breeze.blue'
+export function isBreezeOfficial(baseURL) {
+  try { return new URL(String(baseURL || '').trim()).hostname === 'api.breeze.blue' } catch { return false }
+}
+export function breezeRequest(baseURL, { text, voice, model, key } = {}) {
+  const base = String(baseURL || '').trim().replace(/\/+$/, '')
+  const v = String(voice || '').trim().slice(0, 200)
+  const m = String(model || '').trim().slice(0, 200)
+  if (!isBreezeOfficial(base)) {
+    return {
+      url: base,
+      headers: { 'content-type': 'application/json', ...(key ? { Authorization: 'Bearer ' + key } : {}) },
+      body: breezeTtsBody(text, v, m),
+    }
+  }
+  if (!v) throw new HttpError(400, '还差音色编号：在 Breeze 网站声音列表里复制 voc_ 开头的编号填上')
+  const u = new URL(base)
+  // 用户可能粘了完整接口地址或带 /v1：不重复拼路径
+  const path = u.pathname.replace(/\/+$/, '')
+  const url = path.includes('/v1/text-to-speech/')
+    ? base + (base.includes('output_format=') ? '' : (base.includes('?') ? '&' : '?') + 'output_format=mp3')
+    : u.origin + '/v1/text-to-speech/' + encodeURIComponent(v) + '?output_format=mp3'
+  return {
+    url,
+    headers: { 'content-type': 'application/json', ...(key ? { 'xi-api-key': key } : {}) },
+    body: { text, ...(m ? { model_id: m } : {}) },
+  }
+}
+/* 自定义声音/识别预置的引擎侧兜底（与 App 预置表同源口径，
+   核于 2027-01-02 官方文档）：地址是硅基流动/OpenAI 官方域名时，
+   模型/音色没填或串台（旧版硅基音色留空被默认成 OpenAI 的 alloy、
+   模型存成 tts-1 之类）就补该服务的真默认；用户在高级设置改的
+   非空自备值尊重。其他地址只在没填时用 OpenAI 兼容的旧默认。
+   OpenAI tts-1 官方已公告 2027-01-06 停用、无同接口替代，
+   停用后用户可在高级设置改模型或换服务，这里不编造新模型名。 */
+export const VOICE_PRESET_DEFAULTS = {
+  siliconflow: {
+    ttsModel: 'FunAudioLLM/CosyVoice2-0.5B',
+    ttsVoice: 'FunAudioLLM/CosyVoice2-0.5B:alex',
+    asrModel: 'FunAudioLLM/SenseVoiceSmall',
+  },
+  openai: { ttsModel: 'tts-1', ttsVoice: 'alloy', asrModel: 'whisper-1' },
+}
+export function resolveVoicePreset(kind, baseURL, model, voice) {
+  let host = ''
+  try { host = new URL(String(baseURL || '').trim()).hostname } catch { /* 非法地址后面会报错 */ }
+  const svc = (host === 'api.siliconflow.cn' || host === 'api.siliconflow.com')
+    ? 'siliconflow'
+    : host === 'api.openai.com' ? 'openai' : ''
+  const d = VOICE_PRESET_DEFAULTS[svc] || VOICE_PRESET_DEFAULTS.openai
+  const other = svc === 'siliconflow' ? VOICE_PRESET_DEFAULTS.openai
+    : svc === 'openai' ? VOICE_PRESET_DEFAULTS.siliconflow : null
+  let m = String(model || '').trim().slice(0, 200)
+  const wantModel = kind === 'tts' ? d.ttsModel : d.asrModel
+  const foreignModels = other
+    ? [other.ttsModel, other.asrModel]
+    : []
+  if (!m || (svc && foreignModels.includes(m))) m = wantModel
+  let v = String(voice || '').trim().slice(0, 200)
+  if (kind === 'tts') {
+    if (svc === 'siliconflow' && !v.startsWith('FunAudioLLM/CosyVoice2-0.5B:')) {
+      v = d.ttsVoice
+    } else if (svc === 'openai' && (!v || v.includes('/') || v.includes(':'))) {
+      v = d.ttsVoice
+    } else if (!svc && !v) {
+      v = d.ttsVoice
+    }
+  }
+  return { model: m, voice: v }
+}
 async function synthesizeVoice(plugin, { text, mode: rawMode, voice, speed }) {
   const vcfg = plugin.store.state.voice?.tts || {}
   const ttsUrl = String(vcfg.provider === 'breeze' ? (vcfg.baseURL || '') : '').trim()
@@ -1328,6 +1514,8 @@ async function synthesizeVoice(plugin, { text, mode: rawMode, voice, speed }) {
     if (!vcfg.baseURL) throw new HttpError(400, '还没配置自定义朗读服务地址')
     const key = await voiceKey(plugin, vcfg.keyRef)
     const base = String(vcfg.baseURL).replace(/\/+$/, '')
+    const preset = resolveVoicePreset('tts', vcfg.baseURL, vcfg.model,
+      String(voice || '').trim() || vcfg.voice)
     let r
     try {
       r = await fetch(base + '/audio/speech', {
@@ -1337,9 +1525,9 @@ async function synthesizeVoice(plugin, { text, mode: rawMode, voice, speed }) {
           ...(key ? { Authorization: 'Bearer ' + key } : {}),
         },
         body: JSON.stringify({
-          model: vcfg.model || 'tts-1',
+          model: preset.model,
           input: text,
-          voice: String(voice || '').trim().slice(0, 80) || vcfg.voice || 'alloy',
+          voice: preset.voice,
           speed: Math.max(0.5, Math.min(2, Number(speed ?? vcfg.speed ?? 1) || 1)),
         }),
         signal: AbortSignal.timeout(60000),
@@ -1363,10 +1551,18 @@ async function synthesizeVoice(plugin, { text, mode: rawMode, voice, speed }) {
     let wav
     try {
       const breezeKey = await voiceKey(plugin, vcfg.keyRef || voiceRef('tts'))
-      const upstream = await fetch(ttsUrl, {
+      // 保存的音色编号/模型为准真传；没存过才用这次带的参数兜底。
+      // 官方地址走官方接口格式（xi-api-key + 路径里的音色编号）。
+      const req = breezeRequest(ttsUrl, {
+        text,
+        voice: String(vcfg.voice || '').trim() || voice,
+        model: vcfg.model,
+        key: breezeKey,
+      })
+      const upstream = await fetch(req.url, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...(breezeKey ? { Authorization: 'Bearer ' + breezeKey } : {}) },
-        body: JSON.stringify({ text }),
+        headers: req.headers,
+        body: JSON.stringify(req.body),
         signal: AbortSignal.timeout(Number(plugin.config.ttsTimeoutMs) || 90000),
       })
       if (!upstream.ok) {
@@ -1375,14 +1571,17 @@ async function synthesizeVoice(plugin, { text, mode: rawMode, voice, speed }) {
       }
       wav = Buffer.from(await upstream.arrayBuffer())
       if (wav.length === 0) throw new Error('没有返回音频')
+      var breezeCt = upstream.headers.get('content-type') || 'audio/wav'
     } catch (error) {
+      if (error instanceof HttpError) throw error
       throw new HttpError(503, `Breeze 朗读失败：${error?.message || '服务不可用'}`)
     }
-    return saveVoiceAudio(plugin, wav, 'audio/wav', `voice-${Date.now()}.wav`)
+    const bct = String(breezeCt || 'audio/wav')
+    return saveVoiceAudio(plugin, wav, bct, `voice-${Date.now()}.${bct.includes('mpeg') || bct.includes('mp3') ? 'mp3' : 'wav'}`)
   }
   const tts = plugin.ctx.get?.('textToSpeech')
   if (!tts || typeof tts.resolve !== 'function' || typeof tts.synthesize !== 'function') {
-    throw new HttpError(503, '本体的语音合成服务没有启用（web profile 当前没装 TTS 插件）')
+    throw new HttpError(503, deepseekVoiceMissingMessage('tts', await deepseekVoiceState(plugin, 'tts')))
   }
   let spec
   try {
@@ -2672,6 +2871,7 @@ async function handleEvents(plugin, req, res, url) {
     if (!mapped) return
     if (mapped.type === 'message') {
       try { attachRoleFiles(plugin, mapped.message) } catch { /* ignore */ }
+      try { attachVoiceProposal(plugin, mapped.message) } catch { /* ignore */ }
       write({ type: 'message', message: mapped.message, replay })
     }
     else if (mapped.type === 'status') write({ type: 'status', status: mapped.status })
@@ -2698,7 +2898,7 @@ async function handleEvents(plugin, req, res, url) {
       write({
         type: 'update',
         // 发文件标记流式时先藏起来，落盘消息会带真附件卡
-        message: { id, role: 'assistant', text: text.replace(/\[\[xi-file:[^\]]*\]\]/g, ''), time: Number(frame.time) || Date.now(), live: true },
+        message: { id, role: 'assistant', text: text.replace(/\[\[xi-file:[^\]]*\]\]/g, '').replace(/\[\[xi-voice:[^\]]*\]\]/g, ''), time: Number(frame.time) || Date.now(), live: true },
       })
       return
     }
@@ -3825,10 +4025,20 @@ async function handleVoiceConfig(plugin, req, res, url) {
   const breeze = await probeBreeze(breezeUrl, {
     timeoutMs: Number(plugin.config.ttsProbeTimeoutMs) || 1500,
   })
+  const [dsTts, dsAsr] = await Promise.all([
+    deepseekVoiceState(plugin, 'tts'),
+    deepseekVoiceState(plugin, 'asr'),
+  ])
   sendJson(res, 200, {
     ok: true,
     tts: await view('tts'),
     asr: await view('asr'),
+    deepseek: {
+      ttsAvailable: dsTts.serviceAvailable,
+      asrAvailable: dsAsr.serviceAvailable,
+      keyConfigured: dsTts.keyConfigured || dsAsr.keyConfigured,
+      accountSignedIn: dsTts.accountSignedIn || dsAsr.accountSignedIn,
+    },
     breezeConfigured: breeze.configured,
     breezeAvailable: breeze.available,
     breezeStatus: breeze.status,
@@ -3854,8 +4064,8 @@ async function handleVoiceSave(plugin, req, res) {
   next[kind] = {
     provider,
     baseURL: base,
-    model: String(body.model || '').trim().slice(0, 80),
-    voice: String(body.voice || '').trim().slice(0, 80),
+    model: String(body.model || '').trim().slice(0, 200),
+    voice: String(body.voice ?? body.voiceId ?? '').trim().slice(0, 200),
     speed: Number(body.speed ?? 1) || 1,
     lang: String(body.lang || '').trim().slice(0, 20),
     keyRef: ref,
@@ -3886,25 +4096,94 @@ async function handleVoiceTest(plugin, req, res) {
   const provider = String(body.provider || '').trim()
   const saved = (plugin.store.state.voice || {})[kind] || {}
   if (provider === 'deepseek') {
-    const svc = kind === 'tts' ? plugin.ctx.get?.('textToSpeech') : plugin.ctx.get?.('speechController')
-    if (!svc) throw new HttpError(503, kind === 'tts' ? 'DeepSeek 朗读还没启用（先登录 DeepSeek 账号或填钥匙）' : '本机语音识别还没启用（先登录 DeepSeek 账号或填钥匙）')
-    sendJson(res, 200, { ok: true, message: '可以用' })
+    const state = await deepseekVoiceState(plugin, kind)
+    if (!state.serviceAvailable) {
+      sendJson(res, 503, {
+        ok: false,
+        error: deepseekVoiceMissingMessage(kind, state),
+        reason: 'voice-plugin-missing',
+        serviceAvailable: false,
+        keyConfigured: state.keyConfigured,
+        accountSignedIn: state.accountSignedIn,
+      })
+      return
+    }
+    if (kind === 'tts') {
+      // 服务在也要真探一层：resolve 抛错/无规格时合成必失败，
+      // 不能只看服务对象存在就假报「可以用」。
+      try {
+        const spec = plugin.ctx.get('textToSpeech').resolve({ text: '你好' })
+        if (!spec) throw new Error('没有可用的朗读规格')
+      } catch (e) {
+        sendJson(res, 503, {
+          ok: false,
+          error: `引擎朗读插件在，但现在合成不了：${String(e?.message || '未知原因').slice(0, 80)}。先用手机自带或自定义声音。`,
+          reason: 'voice-service-unusable',
+          serviceAvailable: true,
+          keyConfigured: state.keyConfigured,
+          accountSignedIn: state.accountSignedIn,
+        })
+        return
+      }
+    }
+    sendJson(res, 200, {
+      ok: true,
+      message: '可以用',
+      serviceAvailable: true,
+      keyConfigured: state.keyConfigured,
+      accountSignedIn: state.accountSignedIn,
+    })
     return
   }
   if (provider === 'breeze') {
-    const breeze = await probeBreeze(String(body.baseURL || saved.baseURL || ''), {
-      timeoutMs: Number(plugin.config.ttsProbeTimeoutMs) || 1500,
+    // 试听就真合成一句（带上填的音色 ID/模型），只探活会在音色 ID
+    // 写错时假报能用；合成的音频回给 App 直接播放确认。
+    const url = String(body.baseURL || saved.baseURL || '').trim()
+    if (!/^https?:\/\//i.test(url)) throw new HttpError(400, '先填你的 Breeze 服务地址')
+    const key = String(body.apiKey || '').trim() || await voiceKey(plugin, voiceRef(kind))
+    const voice = String(body.voice ?? body.voiceId ?? saved.voice ?? '').trim()
+    const model = String(body.model ?? saved.model ?? '').trim()
+    const req = breezeRequest(url, {
+      text: '你好呀，这句是试听，听听这个声音行不行。', voice, model, key,
     })
-    if (!breeze.configured) throw new HttpError(400, '先填你的 Breeze 服务地址')
-    if (!breeze.available) throw new HttpError(503, '这个 Breeze 服务连不上，检查地址')
-    sendJson(res, 200, { ok: true, message: '可以用' })
+    let r
+    try {
+      r = await fetch(req.url, {
+        method: 'POST',
+        headers: req.headers,
+        body: JSON.stringify(req.body),
+        signal: AbortSignal.timeout(Number(plugin.config.ttsTimeoutMs) || 90000),
+      })
+    } catch (e) {
+      throw new HttpError(503, isBreezeOfficial(url)
+        ? 'Breeze 官方服务连不上，检查一下网络：' + (e?.message || '网络不通')
+        : '这个 Breeze 服务连不上，检查地址：' + (e?.message || '网络不通'))
+    }
+    if (!r.ok) {
+      const detail = (await r.text().catch(() => '')).slice(0, 160)
+      const hint = r.status === 401 || r.status === 403
+        ? '钥匙不对或没权限'
+        : '地址、音色 ID 或模型可能不对'
+      throw new HttpError(503, `Breeze 试听没成，${hint}（HTTP ${r.status}）${detail ? '：' + detail : ''}`)
+    }
+    const buf = Buffer.from(await r.arrayBuffer())
+    if (buf.length < 100) throw new HttpError(503, 'Breeze 回了空语音，音色 ID 或模型可能不对')
+    const att = saveVoiceAudio(plugin, buf, r.headers.get('content-type') || 'audio/wav', `voice-${Date.now()}.wav`)
+    sendJson(res, 200, { ok: true, message: '真合成了一句，正在播放', attachment: att })
     return
   }
   if (provider === 'openai') {
     const base = String(body.baseURL || saved.baseURL || '').trim().replace(/\/+$/, '')
     if (!/^https?:\/\//i.test(base)) throw new HttpError(400, '先填地址')
     const key = String(body.apiKey || '').trim() || await voiceKey(plugin, voiceRef(kind))
-    const model = String(body.model || saved.model || '').trim()
+    // 预置地址没填/串台的模型音色补真默认（与合成同口径），
+    // 其他服务没填模型仍明说先填，不假测。
+    const resolved = resolveVoicePreset(kind, base,
+      String(body.model || saved.model || '').trim(),
+      String(body.voice ?? body.voiceId ?? saved.voice ?? '').trim())
+    const isPresetHost = /api\.(openai\.com|siliconflow\.(cn|com))/.test(base)
+    const model = (body.model || saved.model || isPresetHost)
+      ? resolved.model : ''
     if (!model) throw new HttpError(400, '先填模型名再测')
     const headers = key ? { Authorization: 'Bearer ' + key } : {}
     // 真发一小段：只查 /models 会在模型名/音色写错时假报连上。
@@ -3917,7 +4196,7 @@ async function handleVoiceTest(plugin, req, res) {
           headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model,
-            voice: String(body.voice || saved.voice || 'alloy').trim() || 'alloy',
+            voice: resolved.voice,
             input: '你好',
             response_format: 'mp3',
           }),
@@ -3947,9 +4226,11 @@ async function handleVoiceTest(plugin, req, res) {
       throw new HttpError(400, hint + '（HTTP ' + r.status + '）' + (t ? '：' + t.slice(0, 120) : ''))
     }
     if (kind === 'tts') {
-      const buf = await r.arrayBuffer().catch(() => null)
-      if (!buf || buf.byteLength < 100) throw new HttpError(400, '服务回了空语音，模型或音色可能不对')
-      sendJson(res, 200, { ok: true, message: '真合成了一句，能用' })
+      const buf = Buffer.from(await r.arrayBuffer().catch(() => new ArrayBuffer(0)))
+      if (buf.length < 100) throw new HttpError(400, '服务回了空语音，模型或音色 ID 可能不对')
+      const ct = r.headers.get('content-type') || 'audio/mpeg'
+      const att = saveVoiceAudio(plugin, buf, ct, `voice-${Date.now()}.${ct.includes('wav') ? 'wav' : 'mp3'}`)
+      sendJson(res, 200, { ok: true, message: '真合成了一句，正在播放', attachment: att })
     } else {
       await r.text().catch(() => '')
       sendJson(res, 200, { ok: true, message: '真识别了一小段，能用' })

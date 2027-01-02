@@ -210,6 +210,8 @@ const Map<String, String> kEn = {
   '检查': 'Check',
   '当前版本': 'Current version',
   '最新发布': 'Latest release',
+  '测试通道最新包': 'Latest test build',
+  '正式发布最新版': 'Latest stable release',
   '下载并安装': 'Download & install',
   '隐私说明': 'Privacy',
   '开源许可': 'Open-source licenses',

@@ -461,10 +461,9 @@ class _ImportPreviewSheetState extends State<ImportPreviewSheet> {
                       child: Text('导入后切换到「${p.characters.first.name}」',
                           style: TextStyle(fontSize: 13, color: xi.text)),
                     ),
-                    Switch(
+                    XiSwitch(
                       value: _switchToFirst,
                       onChanged: (v) => setState(() => _switchToFirst = v),
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ]),
                 ),

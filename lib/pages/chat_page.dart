@@ -557,7 +557,7 @@ class _ToolStepsCardState extends State<ToolStepsCard> {
               const SizedBox(height: 12),
               Divider(height: 1, color: xi.line),
               const SizedBox(height: 12),
-              approvalChild!,
+              approvalChild,
             ],
           ],
         ),
@@ -927,7 +927,9 @@ class _ChatFilePreviewPageState extends State<ChatFilePreviewPage> {
 }
 
 class ChatPage extends StatefulWidget {
-  const ChatPage({super.key});
+  /// 预填输入框（不自动发送）：如语音页「让角色帮我调」带过来的引导话。
+  final String initialDraft;
+  const ChatPage({super.key, this.initialDraft = ''});
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -981,6 +983,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   final Set<String> _blindReadIds = {};
   final Set<String> _voiceStripDone = {};
   final Set<String> _transcriptOpen = {};
+  // 音色提议卡状态：key=消息id+音色ID，值=已保存/已不用/保存中
+  final Map<String, String> _voiceProposalState = {};
   _Msg? _quote;
   String? _perm;
   bool _offline = false;
@@ -1022,6 +1026,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     _controller.addListener(_onDraftChanged);
+    if (widget.initialDraft.isNotEmpty) {
+      _controller.text = widget.initialDraft;
+      _controller.selection =
+          TextSelection.collapsed(offset: _controller.text.length);
+    }
     // 目标状态走事件刷新（status/hello 时拉），不再 3 秒轮询
     // 未读按聊天计：进聊天不清总数，会话解析出来后只清这个聊天的
     // （见 _start 里的 setOpenChat），别的聊天未读保留。
@@ -2357,6 +2366,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             .replaceFirst(RegExp(r'^\[\[time:[^\]]*\]\]\n?'), ''),
         time: (m['time'] as num?)?.toInt() ?? 0,
         attachments: _atts(m['attachments']),
+        voiceProposal: m['voiceProposal'] is Map
+            ? Map<String, dynamic>.from(m['voiceProposal'] as Map)
+            : null,
       );
 
   String _humanErr(Object e) {
@@ -2721,9 +2733,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final a = ev['approval'];
       if (a is Map) {
         _onApproval(Map<String, dynamic>.from(a));
-        if (!_resumed)
+        if (!_resumed) {
+          // 审批每次重连都会被引擎重发一遍：按审批 id 去重，
+          // 同一个审批只弹一次系统通知。
           XiNotify.show(CharacterStore.I.profile.name, '有点事想请你点头',
-              channel: 'alert');
+              channel: 'alert', dedupKey: (a['id'] ?? '').toString());
+        }
       }
       return;
     }
@@ -2802,7 +2817,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _liveTimer?.cancel();
       _liveTimer = null;
       _pendingLive = null;
-      _applyMessageEvent(ev, live: false);
+      _applyMessageEvent(ev, live: false, replay: ev['replay'] == true);
       return;
     }
     if (type == 'hello') {
@@ -2811,7 +2826,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
-  void _applyMessageEvent(Map<String, dynamic> ev, {required bool live}) {
+  void _applyMessageEvent(Map<String, dynamic> ev,
+      {required bool live, bool replay = false}) {
     final m = ev['message'];
     if (m is! Map) return;
     final id = (m['id'] ?? '').toString();
@@ -2856,10 +2872,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           role: role,
           text: text,
           time: time,
-          attachments: _atts(m['attachments']));
+          attachments: _atts(m['attachments']),
+          voiceProposal: m['voiceProposal'] is Map
+              ? Map<String, dynamic>.from(m['voiceProposal'] as Map)
+              : null);
       if (i >= 0) {
         _msgs[i] = msg;
-      } else if (text.isNotEmpty) {
+      } else if (text.isNotEmpty || msg.voiceProposal != null) {
         _msgs.add(msg);
       }
       if (role == 'user') {
@@ -2901,6 +2920,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (role == 'assistant' && !live) _maybeStartReveal(id);
     if (role == 'assistant' &&
         !live &&
+        !replay &&
         text.trim().isNotEmpty &&
         AppPrefs.I.blindMode &&
         _blindReadIds.add(id)) {
@@ -2917,13 +2937,20 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (role == 'assistant' && !live && text.trim().isNotEmpty) {
       _maybeMakeVoiceStrip(id, text);
     }
-    if (role == 'assistant' && text.trim().isNotEmpty && !_resumed) {
-      final t = text.trim();
-      final preview = t.length > 80 ? t.substring(0, 80) + '…' : t;
-      // 未读记到这个聊天头上；正打开着它时 markUnread 会跳过，
-      // 回到前台 setOpenChat 也会清，不会自己给自己攒红点。
-      XiNotify.markUnread(_sessionId, messageId: id);
-      XiNotify.show(CharacterStore.I.profile.name, preview);
+    if (role == 'assistant' && !live && text.trim().isNotEmpty) {
+      if (replay || _resumed) {
+        // 重放的是历史、正看着的是已看：只认领不提醒。
+        // 以前重放不设防，每次重连都把最近消息再弹一遍通知、
+        // 未读再涨一轮；消息页那边一直是过滤重放的，两边对齐。
+        XiNotify.markSeen(id);
+      } else {
+        final t = text.trim();
+        final preview = t.length > 80 ? '${t.substring(0, 80)}…' : t;
+        // 未读记到这个聊天头上，系统通知按消息 id 去重：
+        // 消息页的 SSE 也会收到同一条，两边只弹一次。
+        XiNotify.markUnread(_sessionId, messageId: id);
+        XiNotify.show(CharacterStore.I.profile.name, preview, dedupKey: id);
+      }
     }
     _maybeFollow();
   }
@@ -2958,6 +2985,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             text: m.text,
             time: m.time,
             pending: m.pending,
+            voiceProposal: m.voiceProposal,
             attachments: [...m.attachments, attMap]);
       });
       _maybeFollow();
@@ -4534,14 +4562,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   child: Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    // 浮在消息之上的提示用实色底，xi.surface 深色下
+                    // 只有 12% 白，压在气泡上看不清（同顶部横幅）。
                     decoration: BoxDecoration(
-                      color: context.xi.surface,
+                      color: xiOverlaySurface(
+                          Theme.of(context).brightness == Brightness.dark),
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: context.xi.line, width: 0.6),
+                      border: Border.all(
+                          color: XiBrand.cyan.withValues(alpha: 0.55),
+                          width: 1),
                     ),
                     child: Text(_patNotice!,
-                        style:
-                            TextStyle(fontSize: 12, color: context.xi.muted)),
+                        style: TextStyle(fontSize: 12, color: context.xi.text)),
                   ),
                 ),
               ),
@@ -4960,6 +4992,136 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  /// 角色帮调声音提议卡：用户点确认才真保存（沿用已配的服务地址/钥匙，
+  /// 只换音色 ID/模型），保存后回读验证并真合成试听播放。
+  Widget _voiceProposalCard(_Msg m) {
+    final xi = context.xi;
+    final voice = (m.voiceProposal!['voice'] ?? '').toString();
+    final model = (m.voiceProposal!['model'] ?? '').toString();
+    final key = '${m.id}|$voice';
+    final state = _voiceProposalState[key] ?? '';
+    return Container(
+      margin: const EdgeInsets.only(top: 2, bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      constraints:
+          BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.74),
+      decoration: BoxDecoration(
+        color: xi.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: xi.line),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('帮你把音色 ID 填成这个？',
+            style: TextStyle(
+                fontSize: 13, fontWeight: FontWeight.w600, color: xi.text)),
+        const SizedBox(height: 4),
+        SelectableText(model.isEmpty ? voice : '$voice（模型 $model）',
+            style: TextStyle(fontSize: 12, color: xi.muted)),
+        const SizedBox(height: 8),
+        if (state == 'done')
+          Text('已保存，试听在上面播放了；不喜欢再让我换',
+              style: TextStyle(fontSize: 12, color: xi.muted))
+        else if (state == 'dismissed')
+          Text('好，没改', style: TextStyle(fontSize: 12, color: xi.muted))
+        else
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            FilledButton(
+              onPressed: state == 'busy' ? null : () => _applyVoiceProposal(m),
+              child: Text(state == 'busy' ? '保存试听中…' : '确认保存并试听'),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: state == 'busy'
+                  ? null
+                  : () =>
+                      setState(() => _voiceProposalState[key] = 'dismissed'),
+              child: const Text('不用'),
+            ),
+          ]),
+      ]),
+    );
+  }
+
+  Future<void> _applyVoiceProposal(_Msg m) async {
+    final voice = (m.voiceProposal!['voice'] ?? '').toString().trim();
+    final model = (m.voiceProposal!['model'] ?? '').toString().trim();
+    final key = '${m.id}|$voice';
+    void snack(String msg) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
+      }
+    }
+
+    setState(() => _voiceProposalState[key] = 'busy');
+    try {
+      final cfg = await XiApi.I.voice(force: true);
+      final tts = cfg['tts'] is Map
+          ? Map<String, dynamic>.from(cfg['tts'] as Map)
+          : <String, dynamic>{};
+      final provider = (tts['provider'] ?? '').toString();
+      final base = (tts['baseURL'] ?? '').toString();
+      if ((provider != 'openai' && provider != 'breeze') || base.isEmpty) {
+        setState(() => _voiceProposalState.remove(key));
+        snack('还没添加自定义声音：先去「语音 → 自定义声音」选好服务、填好钥匙（要你自己填），再回来点确认');
+        return;
+      }
+      final useModel =
+          model.isNotEmpty ? model : (tts['model'] ?? '').toString();
+      await XiApi.I.voiceSave({
+        'kind': 'tts',
+        'provider': provider,
+        'baseURL': base,
+        'model': useModel,
+        'voice': voice,
+        'apiKey': '',
+        'speed': AppPrefs.I.ttsSpeed,
+      });
+      // 回读验证真存上了
+      final back = await XiApi.I.voice(force: true);
+      final backTts = back['tts'] is Map
+          ? Map<String, dynamic>.from(back['tts'] as Map)
+          : <String, dynamic>{};
+      if ((backTts['voice'] ?? '').toString() != voice ||
+          (backTts['model'] ?? '').toString() != useModel) {
+        setState(() => _voiceProposalState.remove(key));
+        snack('没存上，读回来对不上，再点一次确认');
+        return;
+      }
+      // 切到这个声音并记到角色身上，切换/重启不丢
+      await AppPrefs.I.setTtsMode(provider);
+      final ch = CharacterStore.I.profile;
+      if (provider == 'breeze') {
+        ch.voiceId = 'breeze';
+        ch.savedBreezeVoice = voice;
+      } else {
+        ch.voiceId = voice;
+        ch.savedCustomVoice = voice;
+      }
+      await CharacterStore.I.persistOnly();
+      // 真合成试听播放
+      final j = await XiApi.I.voiceTest({
+        'kind': 'tts',
+        'provider': provider,
+        'baseURL': base,
+        'model': useModel,
+        'voice': voice,
+        'apiKey': '',
+      });
+      final att = j['attachment'];
+      final attId = att is Map ? (att['id'] ?? '').toString() : '';
+      if (attId.isNotEmpty) {
+        await XiAudio.play('${XiApi.base}/api/att?id=$attId',
+            cookie: XiApi.I.cookie);
+      }
+      if (mounted) setState(() => _voiceProposalState[key] = 'done');
+      snack('音色 ID 已保存，这个声音行不行？');
+    } catch (e) {
+      if (mounted) setState(() => _voiceProposalState.remove(key));
+      snack('没保存成：${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
   Widget _bubble(_Msg m, {String? text, bool showAttachments = true}) {
     final xi = context.xi;
     final mine = m.role == 'user';
@@ -5084,6 +5246,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
+              if (!mine && m.voiceProposal != null) _voiceProposalCard(m),
               if (mine && m.pending)
                 Padding(
                   padding: const EdgeInsets.only(right: 4, bottom: 2),
@@ -5727,6 +5890,9 @@ class _Msg {
   final int time;
   final List<Map<String, dynamic>> attachments;
   final bool pending;
+
+  /// 角色帮调声音的提议 {voice, model?}：用户点确认才真保存，不自动改。
+  final Map<String, dynamic>? voiceProposal;
   _Msg({
     required this.id,
     required this.role,
@@ -5734,6 +5900,7 @@ class _Msg {
     required this.time,
     this.attachments = const [],
     this.pending = false,
+    this.voiceProposal,
   });
 }
 

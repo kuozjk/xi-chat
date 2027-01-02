@@ -40,6 +40,12 @@ void main() {
             {'app': '微信', 'title': '新消息', 'text': '在吗'},
             {'app': '微信', 'title': '新消息', 'text': '在吗'},
           ]);
+        case 'installedApps':
+          return [
+            {'name': '微信', 'package': 'com.tencent.mm', 'icon': null},
+            {'name': '示例银行', 'package': 'com.example.bank', 'icon': null},
+            {'name': '示例游戏', 'package': 'com.example.game', 'icon': null},
+          ];
         case 'isAccessibilityEnabled':
           return false;
         default:
@@ -137,7 +143,10 @@ void main() {
     await tester.tap(find.text('敏感 App 名单'));
     await tester.pumpAndSettle();
     expect(find.text('敏感 App 名单'), findsWidgets);
-    expect(find.textContaining('每行一个包名'), findsOneWidget);
+    expect(find.textContaining('默认就拦'), findsOneWidget);
+    expect(find.text('示例银行'), findsOneWidget);
+    expect(find.text('com.example.bank'), findsNothing,
+        reason: '包名藏在高级里，默认只显应用名');
     await expectGoldenFile(find.byType(MaterialApp), 'goldens/life-blocklist.png');
   });
 

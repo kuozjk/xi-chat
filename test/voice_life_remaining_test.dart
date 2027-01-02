@@ -214,7 +214,9 @@ void main() {
     await tester.tap(find.text('敏感 App 名单'));
     await tester.pumpAndSettle();
     expect(find.textContaining('默认就拦'), findsOneWidget);
-    expect(find.text('com.android.settings'), findsOneWidget);
+    expect(find.text('系统设置'), findsOneWidget);
+    expect(find.text('com.android.settings'), findsNothing,
+        reason: '包名藏在高级里，默认只显应用名');
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/voice-sensitive-list.png');
   });

@@ -156,8 +156,8 @@ test('asr: broken wav and missing speech service get distinct next steps', async
       data: `data:audio/wav;base64,${wav.toString('base64')}`,
     })
     assert.equal(status, 503)
-    assert.match(j.error, /识别没启用/)
-    assert.match(j.error, /自定义识别服务|打字/)
+    assert.match(j.error, /识别插件还没启用/)
+    assert.match(j.error, /自定义识别|打字/)
   } finally { b.srv.close() }
 })
 

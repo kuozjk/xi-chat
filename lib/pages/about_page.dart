@@ -45,6 +45,20 @@ bool isNewerVersion(String tag, [String? current]) {
   return false;
 }
 
+/// x.y.z 明确比当前旧（如当前 1.0.0、测试通道标题还写着
+/// 0.5.0+207）。只比 x.y.z 不比构建号：同版本构建号滞后
+/// 可能是标题没跟上资产，仍走热修复判断；跨版本更低则
+/// 一律不提醒、不显示成「最新发布」，免得让人降级装回去。
+bool isOlderReleaseVersion(String v, [String? current]) {
+  final a = _parseVersion(v);
+  final b = _parseVersion(current ?? kAppVersionFull);
+  if (a.isEmpty || b.isEmpty) return false;
+  for (var i = 0; i < 3; i++) {
+    if (a[i] != b[i]) return a[i] < b[i];
+  }
+  return false;
+}
+
 /// 一次发布里能拿到的更新信息（正式发布或测试通道 ci-latest）。
 class UpdateInfo {
   /// 发布标签（正式版是版本号标签，测试通道是 ci-latest）。
@@ -163,6 +177,12 @@ UpdateVerdict judgeUpdate(UpdateInfo info,
   if (isNewerVersion(info.version, current)) {
     return UpdateVerdict.newerVersion;
   }
+  // x.y.z 比当前还低：测试通道标题常年滞后（ci 只覆盖资产、
+  // 不改标题，标题可能还停在 0.5.0+207），资产时间再新也不
+  // 当热修复提醒——那等于让人降级。等标题/正式发布跟上再说。
+  if (isOlderReleaseVersion(info.version, current)) {
+    return UpdateVerdict.upToDate;
+  }
   // 版本没涨：正式发布不做降级提醒；测试通道标题版本可能滞后于
   // 实际包（ci 只覆盖资产不改标题），按发布时间判断热修复。
   final parsed = _parseVersion(info.version);
@@ -203,10 +223,20 @@ Future<bool?> showUpdateDialog(BuildContext context,
       v != UpdateVerdict.upToDate &&
       v != UpdateVerdict.noPackage;
   final xi = context.xi;
-  final latestLabel = info != null && info.version.isNotEmpty
+  final rawLabel = info != null && info.version.isNotEmpty
       ? info.version
       : (tag.isEmpty ? '（没有）' : tag);
+  // 测试通道标题版本比当前还低时明说旧版本，不冒充最新发布；
+  // 行标题也按来源分正式/测试，不混用「最新发布」一个词。
+  final older = info != null && isOlderReleaseVersion(info.version);
+  final latestLabel = older ? '$rawLabel · 旧版本' : rawLabel;
+  final latestRowLabel =
+      info == null ? '最新发布' : (info.fromTestChannel ? '测试通道最新包' : '正式发布最新版');
   final detail = switch (v) {
+    UpdateVerdict.upToDate when older =>
+      '已经是最新版了，不用更新。${info.fromTestChannel ? '测试通道' : '这个发布'}'
+          '写的还是旧版本 ${info.version}，比你现在的 $kAppVersionFull 旧，'
+          '不会让你降级装回去。',
     UpdateVerdict.upToDate => '已经是最新版了，不用更新。',
     UpdateVerdict.noPackage => '有新版，但这个发布没有带安装包，先不用更新。',
     UpdateVerdict.newerVersion => '可以直接在 App 里下载安装，第一次要允许“安装未知应用”。',
@@ -214,6 +244,17 @@ Future<bool?> showUpdateDialog(BuildContext context,
       '版本号和你现在的一样，但这个包是 ${_fmtDate(info?.publishedAt)} 发布的，'
           '可能是同版本热修复。可以重新下载覆盖安装；点“算了”后这一包不再提醒。',
   };
+  // 标签行：左边名称、右边胶囊。胶囊必须 Flexible 有界——
+  // 以前 Row+Spacer 里胶囊拿无界宽，长文本（测试包 · 测试通道
+  // · app-debug.apk）直接溢出弹窗 47px。给界后胶囊内文字
+  // 自己折行/省略，名称也不会被挤没。
+  Widget infoRow(String label, Widget tagWidget) => Row(children: [
+        Expanded(child: Text(label)),
+        const SizedBox(width: XiSpace.md),
+        Flexible(
+          child: Align(alignment: Alignment.centerRight, child: tagWidget),
+        ),
+      ]);
   return showGlassDialog<bool>(
     context: context,
     builder: (ctx) => XiDialog(
@@ -223,33 +264,22 @@ Future<bool?> showUpdateDialog(BuildContext context,
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(children: [
-            const Text('当前版本'),
-            const Spacer(),
-            TideCapsuleTag(kAppVersion),
-          ]),
+          infoRow('当前版本', TideCapsuleTag(kAppVersionFull)),
           const SizedBox(height: XiSpace.sm),
-          Row(children: [
-            const Text('最新发布'),
-            const Spacer(),
-            TideCapsuleTag(latestLabel, filled: url.isNotEmpty),
-          ]),
+          // 只有真能下载的新包才填色高亮；旧版本/已最新不填色，
+          // 不给「有新版」的错觉。
+          infoRow(
+              latestRowLabel, TideCapsuleTag(latestLabel, filled: canDownload)),
           if (info != null) ...[
             const SizedBox(height: XiSpace.sm),
-            Row(children: [
-              const Text('安装包'),
-              const Spacer(),
-              TideCapsuleTag(
-                  '${info.packageLabel} · ${info.sourceLabel}'
-                  '${info.assetName.isEmpty ? '' : ' · ${info.assetName}'}',
-                  filled: info.isTestPackage),
-            ]),
+            infoRow(
+                '安装包',
+                TideCapsuleTag(
+                    '${info.packageLabel} · ${info.sourceLabel}'
+                    '${info.assetName.isEmpty ? '' : ' · ${info.assetName}'}',
+                    filled: info.isTestPackage)),
             const SizedBox(height: XiSpace.sm),
-            Row(children: [
-              const Text('发布时间'),
-              const Spacer(),
-              TideCapsuleTag(_fmtDate(info.publishedAt)),
-            ]),
+            infoRow('发布时间', TideCapsuleTag(_fmtDate(info.publishedAt))),
           ],
           const SizedBox(height: XiSpace.md),
           Text(
@@ -364,8 +394,11 @@ class _AboutPageState extends State<AboutPage> {
       final go = await showUpdateDialog(context,
           tag: info.tag, url: info.url, info: info, verdict: verdict);
       if (go == true) {
-        await _downloadAndInstall(info.url);
-        await _markSeen(info);
+        // 下载/打开安装器真成了才记「提醒过」：没下成或没给安装
+        // 权限时不记，下次检查还能再提醒同一包，不会装不上还消失。
+        if (await _downloadAndInstall(info.url)) {
+          await _markSeen(info);
+        }
       } else if (verdict == UpdateVerdict.possibleHotfix) {
         // 这一包提醒过了，用户不想装就不再 nag 同一包。
         await _markSeen(info);
@@ -377,8 +410,9 @@ class _AboutPageState extends State<AboutPage> {
     }
   }
 
-  Future<void> _downloadAndInstall(String url) async {
-    if (_downloading) return;
+  /// 回 true = 安装包下完整且安装器已打开。
+  Future<bool> _downloadAndInstall(String url) async {
+    if (_downloading) return false;
     setState(() {
       _downloading = true;
       _progress = 0;
@@ -406,22 +440,37 @@ class _AboutPageState extends State<AboutPage> {
           }
         }
         await sink.close();
+        // 下到一半断了不能拿残包去装：长度对不上就删残包明说。
+        if (total > 0 && got != total) {
+          try {
+            await tmp.delete();
+          } catch (_) {}
+          throw HttpException('安装包没下完整（$got/$total），检查网络再试');
+        }
+        if (got == 0) throw const HttpException('安装包是空的，稍后再试');
         if (await out.exists()) await out.delete();
         await tmp.rename(out.path);
       } finally {
         client.close();
       }
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() => _progress = 1);
       try {
         await _ch.invokeMethod('installApk', {'path': out.path});
+        return true;
       } on PlatformException catch (e) {
         _snack(e.message ?? '要先允许“安装未知应用”');
+        return false;
       } catch (_) {
         _snack('打不开安装器，稍后再试');
+        return false;
       }
+    } on HttpException catch (e) {
+      _snack(e.message);
+      return false;
     } catch (_) {
       _snack('下载没成，检查网络再试');
+      return false;
     } finally {
       if (mounted) {
         setState(() {

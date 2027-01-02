@@ -207,6 +207,13 @@ class XiBrand {
   static const scrim = Color(0x6606121F); // 弹窗遮罩
 }
 
+/// 浮在页面内容之上的提示面（SnackBar / 顶部新消息横幅 / 拍一拍
+/// 小提示）专用实色底。不能用 xi.surface：深色下它只有 12% 白，
+/// 压在标题和正文上两边字叠一起、根本看不清。接近不透明 +
+/// 描边，提示和底下内容一眼分开。
+Color xiOverlaySurface(bool dark) =>
+    dark ? const Color(0xF70A1E33) : const Color(0xF7FFFFFF);
+
 ThemeData xiTheme(bool dark) {
   final p = dark ? XiPalette.dark : XiPalette.light;
   final scheme = ColorScheme.fromSeed(
@@ -323,19 +330,26 @@ ThemeData xiTheme(bool dark) {
       dragHandleSize: const Size(44, 4.5),
       constraints: const BoxConstraints(maxWidth: 640),
     ),
+    // 提示一律底部悬浮（floating 默认就贴底、并自动避开
+    // bottomNavigationBar），不往顶部标题上压；实色底 + 青蓝
+    // 描边 + 阴影，压在任何内容上都看得清。个别 SnackBar
+    // 不许再自带 behavior/margin 改位置，全应用一个口径。
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: dark ? const Color(0xF00A1E33) : const Color(0xF0183A44),
+      backgroundColor: dark ? XiBrand.deepSea2 : const Color(0xFF183A44),
       contentTextStyle: const TextStyle(
           fontSize: 13,
+          height: 1.4,
           color: Colors.white,
           fontFamilyFallback: XiFont.fallback),
       actionTextColor: const Color(0xFF8FE0EC),
-      elevation: 0,
+      elevation: 8,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(XiRadius.bubble),
-          side: const BorderSide(color: Color(0x33FFFFFF), width: 1)),
-      insetPadding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+          side: BorderSide(
+              color: XiBrand.cyan.withValues(alpha: dark ? 0.55 : 0.7),
+              width: 1.2)),
+      insetPadding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
       closeIconColor: const Color(0xFF9FB4C8),
     ),
     inputDecorationTheme: InputDecorationTheme(
