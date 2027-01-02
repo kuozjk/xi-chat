@@ -108,10 +108,21 @@ void main() {
     expect(p.avatarAsset, 'assets/avatars/xi.webp');
     final avatarBytes = await rootBundle.load(t.avatarAsset);
     expect(avatarBytes.lengthInBytes, greaterThan(10000));
-    // 其他模板不预置形象
+    // AI娘模板带生成头像+推荐模型；其余通用模板不预置形象
     for (final other in kCharacterTemplates.skip(1)) {
-      expect(other.avatarAsset, isEmpty, reason: other.id);
+      if (other.id.startsWith('ai-')) {
+        expect(other.avatarAsset, isNotEmpty, reason: other.id);
+        expect(other.recommendedProviderId, isNotEmpty, reason: other.id);
+        final b = await rootBundle.load(other.avatarAsset);
+        expect(b.lengthInBytes, greaterThan(10000), reason: other.id);
+      } else {
+        expect(other.avatarAsset, isEmpty, reason: other.id);
+        expect(other.recommendedProviderId, isEmpty, reason: other.id);
+      }
     }
+    expect(
+        kCharacterTemplates.where((e) => e.id.startsWith('ai-')).length, 7);
+    expect(templateOf('ai-deepseek').name, 'DeepSeek娘');
     expect(p.voiceId, isEmpty);
     expect(LocalMemoryStore.forCharacter(p.id), isEmpty);
     expect(p.composedPersona(), contains('你是汐'));

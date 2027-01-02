@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import '../widgets/tr_text.dart';
 import '../character/character.dart';
+import '../character/template_model_choice.dart';
+import '../character/template_avatar.dart';
+import 'model_page.dart';
 import '../character/character_switch.dart';
 import '../memory/local_memory.dart';
 import '../memory/memory_merge.dart';
@@ -59,7 +62,19 @@ class _CharacterAvatarState extends State<CharacterAvatar> {
     // 模板自带头像只在用户没设自己的头像时用；
     // 设了但文件没了就回退首字，不拿官方图冒充。
     final asset = path.isEmpty ? widget.character.avatarAsset : '';
-    final hasImage = _hasImage || asset.isNotEmpty;
+    if (!_hasImage && asset.isNotEmpty) {
+      return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+              color: Colors.white.withValues(alpha: 0.9), width: 1.5),
+        ),
+        child: ClipOval(child: TemplateAvatar(asset: asset, size: size)),
+      );
+    }
+    final hasImage = _hasImage;
     return Container(
       width: size,
       height: size,
@@ -70,10 +85,7 @@ class _CharacterAvatarState extends State<CharacterAvatar> {
             hasImage ? null : LinearGradient(colors: [xi.primary, xi.accent]),
         image: hasImage
             ? DecorationImage(
-                image: ResizeImage(
-                    _hasImage
-                        ? FileImage(File(path))
-                        : AssetImage(asset) as ImageProvider,
+                image: ResizeImage(FileImage(File(path)),
                     width: (size * 3).round()),
                 fit: BoxFit.cover,
                 onError: (_, __) {
@@ -602,6 +614,9 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
 
   Future<void> _submit() async {
     if (_busy) return;
+    // AI娘模板先二选一：绑定推荐模型 / 继续使用当前模型
+    final bind = await askTemplateModelChoice(context, _tpl);
+    if (bind == null || !mounted) return;
     setState(() => _busy = true);
     final name =
         _nameCtl.text.trim().isEmpty ? _tpl.name : _nameCtl.text.trim();
@@ -609,7 +624,15 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
         name: name,
         callUser: _callCtl.text.trim().isEmpty ? '你' : _callCtl.text.trim());
     await switchCharacter(created.id);
-    if (mounted) Navigator.pop(context, created);
+    var needKey = false;
+    if (bind) needKey = !await bindRecommendedModel(_tpl);
+    if (!mounted) return;
+    Navigator.pop(context, created);
+    if (needKey) {
+      // 还没那家的钥匙：去模型页填，不假装已经绑好
+      Navigator.of(context)
+          .push(MaterialPageRoute(builder: (_) => const ModelPage()));
+    }
   }
 
   @override
@@ -673,11 +696,9 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       if (t.avatarAsset.isNotEmpty) ...[
                         ClipOval(
-                          child: Image.asset(t.avatarAsset,
-                              width: 20,
-                              height: 20,
-                              fit: BoxFit.cover,
-                              cacheWidth: 60,
+                          child: TemplateAvatar(
+                              asset: t.avatarAsset,
+                              size: 20,
                               semanticLabel: '${t.name}头像'),
                         ),
                         const SizedBox(width: 6),

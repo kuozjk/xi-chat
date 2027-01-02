@@ -60,7 +60,7 @@ void main() {
   });
 
   test('创建模板与空白，模板名不等于角色名可改名', () async {
-    expect(kCharacterTemplates.length, 10);
+    expect(kCharacterTemplates.length, 17);
     expect(kCharacterTemplates.first.name, '汐');
     final a = await store.createFromTemplate(templateOf('gentle'), name: '小满');
     expect(a.name, '小满');

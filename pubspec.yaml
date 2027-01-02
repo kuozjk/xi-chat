@@ -23,3 +23,10 @@ flutter:
   assets:
     # 汐官方模板头像（用户定版图，模板自带、不带记忆）
     - assets/avatars/xi.webp
+    - assets/avatars/gpt.webp.b64
+    - assets/avatars/gemini.webp.b64
+    - assets/avatars/claude.webp.b64
+    - assets/avatars/glm.webp.b64
+    - assets/avatars/deepseek.webp.b64
+    - assets/avatars/qwen.webp.b64
+    - assets/avatars/grok.webp.b64

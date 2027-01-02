@@ -5,6 +5,8 @@ import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../audio/xi_notify.dart';
 import '../character/character.dart';
+import '../character/template_model_choice.dart';
+import '../character/template_avatar.dart';
 import '../character/character_switch.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
@@ -36,6 +38,7 @@ class _WelcomePageState extends State<WelcomePage> {
   bool _busy = false;
   String _voiceId = 'system';
   String _mode = 'standard';
+  bool _bindRecommended = false;
 
   static const _perms = [
     ('read-only', '只看看', '只能看、查、说'),
@@ -168,11 +171,14 @@ class _WelcomePageState extends State<WelcomePage> {
         View.of(context), label, TextDirection.ltr);
   }
 
-  void _pickTemplate(int i) {
-    // 模板里没有成年限定模板，不留永不触发的成年确认死分支。
+  Future<void> _pickTemplate(int i) async {
     final t = kCharacterTemplates[i];
+    // AI娘模板二选一：绑定推荐模型 / 继续使用当前模型
+    final bind = await askTemplateModelChoice(context, t);
+    if (bind == null || !mounted) return;
     setState(() {
       _tpl = i;
+      _bindRecommended = bind;
       if (!_nameEdited) _nameCtl.text = t.name;
     });
     _saveDraft();
@@ -372,11 +378,9 @@ class _WelcomePageState extends State<WelcomePage> {
                 if (t.avatarAsset.isNotEmpty)
                   // 官方模板「汐」定版头像
                   ClipOval(
-                    child: Image.asset(t.avatarAsset,
-                        width: 36,
-                        height: 36,
-                        fit: BoxFit.cover,
-                        cacheWidth: 108,
+                    child: TemplateAvatar(
+                        asset: t.avatarAsset,
+                        size: 36,
                         semanticLabel: '${t.name}头像'),
                   )
                 else
@@ -616,7 +620,11 @@ class _WelcomePageState extends State<WelcomePage> {
           const Text('接上模型',
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
-          Text('选一个方式接上，之后也能在「设置 → 模型」里改',
+          Text(
+              _bindRecommended &&
+                      kCharacterTemplates[_tpl].recommendedLabel.isNotEmpty
+                  ? '你选了绑定推荐模型：${kCharacterTemplates[_tpl].recommendedLabel}，在下面填那家的钥匙；没有可以先跳过，以后再填。'
+                  : '选一个方式接上，之后也能在「设置 → 模型」里改',
               style: TextStyle(fontSize: 12, color: xi.muted)),
           const SizedBox(height: 18),
           TideCard(
