@@ -240,7 +240,7 @@ const Map<String, String> kEn = {
   '已放行': 'Allowed',
   '未放行': 'Not allowed',
   '更多操作': 'More actions',
-  '深色科技': 'Dark tech',
+  '极光夜汐': 'Aurora Night Tide',
   '字号 · 标准': 'Text · Standard',
   '字号 · 大': 'Text · Large',
   '字号 · 特大': 'Text · Extra large',

@@ -42,6 +42,11 @@ public final class PhoneBridge {
     private static final String NOTIFY_CHANNEL = "xiaoxi-phone-control-v3";
     private static volatile int indicatorGen = 0;
     private static volatile boolean phoneActive = false;
+    // 用户在悬浮窗点了停止：后续手机工具一律拦下（当前这一步是短动作，
+    // 拦不住也无需拦，下一步起真停）。这轮结束（phone-run-end/超时）
+    // 或点「重新开始」后清掉，不挡下一轮。
+    private static volatile boolean userStopped = false;
+    private static volatile String lastStep = "操作";
 
     private PhoneBridge() {}
 
@@ -49,6 +54,47 @@ public final class PhoneBridge {
         if (started) return;
         started = true;
         appContext = context.getApplicationContext();
+        PhoneOverlay.setListener(new PhoneOverlay.Listener() {
+            @Override public void onStop() {
+                userStopped = true;
+                phoneActive = false;
+                indicatorGen++; // 90 秒超时别把「已停止」改成「做完了」
+                MAIN.post(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            NotificationManager nm = (NotificationManager)
+                                    appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+                            if (nm != null) nm.cancel(4301);
+                        } catch (Exception ignored) {}
+                        if (PhoneOverlay.canShow(appContext)) {
+                            PhoneOverlay.showStopped(appContext,
+                                    "停在「" + lastStep + "」这一步，下一步不会再动");
+                        }
+                    }
+                });
+            }
+
+            @Override public void onStoppedDismissed() {
+                // 已停止卡被关掉 = 这轮翻篇，清标记不挡下一轮
+                userStopped = false;
+            }
+
+            @Override public void onRestart() {
+                // 原生这边没法替引擎重跑任务：清掉停止标记并回应用，
+                // 让用户跟汐说一声继续，不假装已经重新开始干活。
+                userStopped = false;
+                PhoneOverlay.hide();
+                try {
+                    Intent open = new Intent(appContext, MainActivity.class);
+                    open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    appContext.startActivity(open);
+                    Toast.makeText(appContext, "跟汐说一声，就能继续了",
+                            Toast.LENGTH_SHORT).show();
+                } catch (Exception ignored) {}
+            }
+        });
         token = UUID.randomUUID().toString().replace("-", "");
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
@@ -123,10 +169,11 @@ public final class PhoneBridge {
         final int gen = ++indicatorGen;
         phoneActive = true;
         final String label = toolLabel(tool);
+        lastStep = label;
         MAIN.post(new Runnable() {
             @Override public void run() {
                 if (PhoneOverlay.canShow(appContext)) {
-                    PhoneOverlay.show(appContext, "汐正在操作手机…  " + label, false, 0);
+                    PhoneOverlay.showRunning(appContext, "正在：" + label);
                 } else {
                     showIndicator("汐正在操作手机…", "正在：" + label, true, 0);
                     try { Toast.makeText(appContext, "汐正在操作手机（想一直看到悬浮提示，请在设置里开悬浮窗权限）", Toast.LENGTH_LONG).show(); } catch (Exception ignored) {}
@@ -142,12 +189,12 @@ public final class PhoneBridge {
     }
 
     private static void indicatorDone(final boolean error, final int gen) {
-        if (gen != indicatorGen || !error) return;
+        if (gen != indicatorGen || !error || userStopped) return;
         MAIN.post(new Runnable() {
             @Override public void run() {
-                if (gen != indicatorGen) return;
+                if (gen != indicatorGen || userStopped) return;
                 if (PhoneOverlay.canShow(appContext)) {
-                    PhoneOverlay.show(appContext, "汐正在操作手机…（有一步没成功）", false, 0);
+                    PhoneOverlay.showRunning(appContext, "有一步没成功，正在继续");
                 } else {
                     showIndicator("汐正在操作手机…", "有一步没成功，正在继续", true, 0);
                 }
@@ -156,13 +203,21 @@ public final class PhoneBridge {
     }
 
     private static void finishPhoneRun() {
+        if (userStopped) {
+            // 用户停的这轮结束了：清标记放行下一轮，但「已停止」卡
+            // 留着等用户点重新开始/关闭，不改口说做完了。
+            userStopped = false;
+            phoneActive = false;
+            indicatorGen++;
+            return;
+        }
         if (!phoneActive) return;
         phoneActive = false;
         indicatorGen++;
         MAIN.post(new Runnable() {
             @Override public void run() {
                 if (PhoneOverlay.canShow(appContext)) {
-                    PhoneOverlay.show(appContext, "汐操作完了 ✓", true, 2000);
+                    PhoneOverlay.showDone(appContext, "这轮手机操控结束了", 2000);
                 } else {
                     showIndicator("汐操作完了", "手机操控已结束", false, 2500);
                 }
@@ -363,6 +418,19 @@ public final class PhoneBridge {
 
     private static JSONObject callTool(String name, JSONObject args) throws Exception {
         if (args == null) args = new JSONObject();
+        if (userStopped) {
+            // 悬浮窗停止后真拦：不亮运行态、不执行，直接把原因回引擎
+            JSONObject stopped = new JSONObject();
+            JSONArray content = new JSONArray();
+            JSONObject item = new JSONObject();
+            item.put("type", "text");
+            item.put("text", "用户在悬浮窗点了停止，这轮手机操控已停。"
+                    + "不要再调用手机工具，等用户重新发话。");
+            content.put(item);
+            stopped.put("content", content);
+            stopped.put("isError", true);
+            return stopped;
+        }
         int gen = indicatorStart(name);
         String text = "";
         boolean error = false;

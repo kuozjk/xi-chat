@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../chat/model_error.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -322,7 +323,7 @@ class _BrowserPageState extends State<BrowserPage> {
         if (mounted) {
           setState(() {
             tab.loading = false;
-            tab.error = '网页打不开：$e';
+            tab.error = '网页打不开：${humanErrorText(e, layer: '网络')}';
           });
         }
         return;
@@ -609,7 +610,10 @@ class _BrowserPageState extends State<BrowserPage> {
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           title: Text(tab.label == '新标签页' ? '浏览器' : tab.label,
-              maxLines: 1, overflow: TextOverflow.ellipsis),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
           actions: [
             IconButton(
               tooltip: tr(_isBookmarked ? '取消收藏' : '收藏这一页'),
@@ -654,16 +658,15 @@ class _BrowserPageState extends State<BrowserPage> {
               // 不再一排光秃秃的灰字让人猜为什么点不了。
               itemBuilder: (_) {
                 final hasPage = tab.url.isNotEmpty;
-                PopupMenuItem<String> item(String value, IconData icon,
-                        String title,
+                PopupMenuItem<String> item(
+                        String value, IconData icon, String title,
                         {String? subtitle, bool enabled = true}) =>
                     PopupMenuItem<String>(
                       value: value,
                       enabled: enabled,
                       child: Row(children: [
                         Icon(icon,
-                            size: 19,
-                            color: enabled ? xi.primary : xi.muted),
+                            size: 19, color: enabled ? xi.primary : xi.muted),
                         const SizedBox(width: 12),
                         Expanded(
                           child: Column(
@@ -714,9 +717,8 @@ class _BrowserPageState extends State<BrowserPage> {
                       enabled: hasPage && tab.zoom != 100),
                   const PopupMenuDivider(),
                   item('history', Icons.history_rounded, '历史记录',
-                      subtitle: _history.isEmpty
-                          ? '还没有'
-                          : '${_history.length} 条'),
+                      subtitle:
+                          _history.isEmpty ? '还没有' : '${_history.length} 条'),
                   item('bookmarks', Icons.bookmarks_outlined, '收藏',
                       subtitle: _bookmarks.isEmpty
                           ? '还没有'
@@ -759,7 +761,16 @@ class _BrowserPageState extends State<BrowserPage> {
                       fillColor: xi.soft,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(XiRadius.capsule),
-                        borderSide: BorderSide.none,
+                        borderSide: BorderSide(color: xi.line, width: 0.7),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(XiRadius.capsule),
+                        borderSide: BorderSide(color: xi.line, width: 0.7),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(XiRadius.capsule),
+                        borderSide: const BorderSide(
+                            color: XiBrand.primaryGradA, width: 0.9),
                       ),
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 12),
@@ -840,16 +851,21 @@ class _BrowserPageState extends State<BrowserPage> {
                     constraints: const BoxConstraints(maxWidth: 168),
                     padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
                     decoration: BoxDecoration(
-                      color: i == _active ? xi.soft : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
+                      gradient: i == _active
+                          ? const LinearGradient(colors: [
+                              XiBrand.primaryGradA,
+                              XiBrand.primaryGradB
+                            ])
+                          : null,
+                      color: i == _active ? null : Colors.transparent,
+                      borderRadius: BorderRadius.circular(999),
                       border: Border.all(
-                          color: i == _active ? xi.line : Colors.transparent,
+                          color: i == _active ? Colors.transparent : xi.line,
                           width: 0.7),
                     ),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Icon(Icons.language_rounded,
-                          size: 15,
-                          color: i == _active ? xi.primary : xi.muted),
+                          size: 15, color: i == _active ? xi.onMine : xi.muted),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(_tabs[i].label,
@@ -860,7 +876,7 @@ class _BrowserPageState extends State<BrowserPage> {
                                 fontWeight: i == _active
                                     ? FontWeight.w600
                                     : FontWeight.w400,
-                                color: i == _active ? xi.text : xi.muted)),
+                                color: i == _active ? xi.onMine : xi.muted)),
                       ),
                       IconButton(
                         tooltip: '关闭标签页',
@@ -870,18 +886,29 @@ class _BrowserPageState extends State<BrowserPage> {
                             const BoxConstraints(minWidth: 30, minHeight: 30),
                         onPressed: () => _closeTab(i),
                         icon: Icon(Icons.close_rounded,
-                            size: 15, color: xi.muted),
+                            size: 15,
+                            color: i == _active ? xi.onMine : xi.muted),
                       ),
                     ]),
                   ),
                 ),
               ),
             ),
-          IconButton(
-            tooltip: '新标签页',
-            visualDensity: VisualDensity.compact,
-            onPressed: () => _newTab(),
-            icon: Icon(Icons.add_rounded, size: 20, color: xi.text),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: xi.soft,
+              shape: BoxShape.circle,
+              border: Border.all(color: xi.line, width: 0.7),
+            ),
+            child: IconButton(
+              tooltip: '新标签页',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              onPressed: () => _newTab(),
+              icon: Icon(Icons.add_rounded, size: 20, color: xi.text),
+            ),
           ),
         ],
       ),
@@ -1055,20 +1082,30 @@ class _BrowserPageState extends State<BrowserPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
       children: [
-        Icon(Icons.travel_explore_rounded, size: 44, color: xi.primary),
-        const SizedBox(height: XiSpace.md),
-        Text('查资料、看网页',
-            style: TextStyle(
-                fontSize: XiType.title,
-                fontWeight: FontWeight.w700,
-                color: xi.text)),
-        const SizedBox(height: XiSpace.sm),
-        Text(
-          tab.loading
-              ? '正在打开…'
-              : '像电脑浏览器一样用：多标签、点链接、填表单、电脑版网页都在菜单里。打开后可以发给角色一起看。',
-          style: TextStyle(
-              fontSize: XiType.bodySmall, height: 1.5, color: xi.muted),
+        TideCard(
+          tier: XiGlassTier.hero,
+          radius: XiRadius.hero,
+          padding: const EdgeInsets.all(XiSpace.lg),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.travel_explore_outlined, size: 22, color: xi.primary),
+              const SizedBox(width: XiSpace.sm),
+              Text('查资料、看网页',
+                  style: TextStyle(
+                      fontSize: XiType.title,
+                      fontWeight: FontWeight.w700,
+                      color: xi.text)),
+            ]),
+            const SizedBox(height: XiSpace.sm),
+            Text(
+              tab.loading
+                  ? '正在打开…'
+                  : '像电脑浏览器一样用：多标签、点链接、填表单、电脑版网页都在菜单里。打开后可以发给角色一起看。',
+              style: TextStyle(
+                  fontSize: XiType.bodySmall, height: 1.5, color: xi.muted),
+            ),
+          ]),
         ),
         if (shortcuts.isNotEmpty) ...[
           const SizedBox(height: XiSpace.lg),
@@ -1109,9 +1146,18 @@ class _BrowserPageState extends State<BrowserPage> {
           icon: Icon(icon, size: 22, color: onTap == null ? xi.muted : xi.text),
         );
     return Container(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
       decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: xi.line, width: 0.7)),
+        color: xi.surface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: xi.line, width: 0.7),
+        boxShadow: [
+          BoxShadow(
+              color: Colors.black.withValues(alpha: 0.28),
+              blurRadius: 12,
+              offset: const Offset(0, 4)),
+        ],
       ),
       child: Row(children: [
         btn(Icons.arrow_back_rounded, '后退',

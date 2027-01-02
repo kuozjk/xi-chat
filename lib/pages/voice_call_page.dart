@@ -523,8 +523,12 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
               ),
               const Spacer(),
               Container(
+                padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
+                  border: Border.all(
+                      color: XiBrand.primaryGradA.withValues(alpha: 0.55),
+                      width: 1.4),
                   boxShadow: [
                     BoxShadow(
                         color: xi.primary.withValues(alpha: 0.35),
@@ -532,7 +536,14 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                         offset: const Offset(0, 10)),
                   ],
                 ),
-                child: CharacterAvatar(character: ch, size: 116),
+                child: Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: xi.line, width: 0.8),
+                  ),
+                  child: CharacterAvatar(character: ch, size: 116),
+                ),
               ),
               const SizedBox(height: 18),
               Text(ch.name,
@@ -554,6 +565,37 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                 TidePillButton(
                     label: '重试连接', primary: false, small: true, onTap: s.boot),
               ],
+              const SizedBox(height: 20),
+              // 声波条只反映真实状态：录音/思考时亮起，静默时压暗，
+              // 不假装在听/在说
+              Semantics(
+                label: s.recording
+                    ? '正在听你说话'
+                    : s.thinking
+                        ? '正在想怎么回'
+                        : '安静中',
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    for (final h in const [
+                      10.0, 18.0, 28.0, 38.0, 26.0, 42.0, 30.0, 18.0,
+                      34.0, 22.0, 40.0, 28.0, 16.0, 24.0, 12.0
+                    ])
+                      Container(
+                        width: 3.5,
+                        height: (s.recording || s.thinking) ? h : h * 0.35,
+                        margin: const EdgeInsets.symmetric(horizontal: 2.5),
+                        decoration: BoxDecoration(
+                          color: (s.recording || s.thinking)
+                              ? XiBrand.primaryGradA
+                              : xi.muted.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 20),
               if (s.lastText.isNotEmpty)
                 Container(
@@ -636,11 +678,10 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                           height: s.recording ? 84 : 76,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            gradient: s.recording
-                                ? LinearGradient(
-                                    colors: [xi.accent, xi.primary])
-                                : LinearGradient(
-                                    colors: [xi.primary, xi.accent]),
+                            gradient: const LinearGradient(colors: [
+                              XiBrand.primaryGradA,
+                              XiBrand.primaryGradB
+                            ]),
                             boxShadow: [
                               BoxShadow(
                                   color: xi.primary.withValues(

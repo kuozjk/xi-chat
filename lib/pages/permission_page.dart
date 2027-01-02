@@ -1,8 +1,12 @@
 import '../widgets/tr_text.dart';
+import '../design/xicore_design.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
+import '../life/sensitive_apps.dart';
 import '../permission/permission_cache.dart';
+import '../permission/sensitive_apps_page.dart';
+import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
@@ -313,54 +317,64 @@ class _PermissionPageState extends State<PermissionPage> {
   Widget build(BuildContext context) {
     final xi = context.xi;
     final status = EngineStatus.I.label(offlineSuffix: '本机记录');
-    return GlassRoot(
+    return XiAuroraBackground(
       child: Scaffold(
-        appBar: AppBar(title: const Text('权限')),
+        appBar: AppBar(
+            title: Text('权限',
+                style: const TextStyle(
+                    fontSize: 26, fontWeight: FontWeight.w700))),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
             Row(children: [
-              TideCapsuleTag(status,
-                  filled: _online,
+              XiStatusPill(tr(status),
+                  tone: _online ? XiTone.ok : XiTone.neutral,
                   icon:
                       _online ? Icons.check_rounded : Icons.cloud_off_outlined),
               const Spacer(),
               if (_checked && (!_online || _stale))
-                TidePillButton(
-                    label: _retrying ? '重试中…' : '重试',
-                    small: true,
-                    primary: false,
+                XiSecondaryButton(
+                    label: tr(_retrying ? '重试中…' : '重试'),
                     onTap: _retrying ? null : _retry),
             ]),
             const SizedBox(height: 14),
-            TideSectionTitle('这个聊天能做多少',
+            XiSectionTitle(tr('这个聊天能做多少'),
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
             Opacity(
               opacity: _online ? 1 : 0.55,
-              child: TideCard(
+              child: XiGroupCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   for (var i = 0; i < _presets.length; i++) ...[
                     if (i > 0) Divider(height: 1, indent: 62, color: xi.line),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(_presets[i].$4,
-                              size: XiIconSize.md,
-                              color: _presets[i].$1 == 'danger-full-access'
-                                  ? xi.danger
-                                  : xi.primary)),
-                      title: _presets[i].$2,
-                      subtitle: _presets[i].$3,
-                      showChevron: false,
-                      trailing: _busyPreset == _presets[i].$1
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2))
-                          : _current == _presets[i].$1
-                              ? const TideCapsuleTag('当前', filled: true)
-                              : null,
-                      onTap: _online ? () => _pick(_presets[i].$1) : null,
+                    // 当前档蓝绿染色底（成品图），放手干图标红色提醒
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: _current == _presets[i].$1
+                            ? XiGlass.selectedFill
+                            : Colors.transparent,
+                      ),
+                      child: XiListRow(
+                        leading: TideIconCircle(
+                            child: Icon(_presets[i].$4,
+                                size: XiIconSize.md,
+                                color: _presets[i].$1 == 'danger-full-access'
+                                    ? xi.danger
+                                    : xi.text)),
+                        title: tr(_presets[i].$2),
+                        subtitle: tr(_presets[i].$3),
+                        showChevron: false,
+                        trailing: _busyPreset == _presets[i].$1
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2))
+                            : _current == _presets[i].$1
+                                ? XiStatusPill(tr('当前'), tone: XiTone.ok)
+                                : null,
+                        onTap: _online ? () => _pick(_presets[i].$1) : null,
+                      ),
                     ),
                   ],
                 ]),
@@ -385,7 +399,26 @@ class _PermissionPageState extends State<PermissionPage> {
               ),
             ),
             const SizedBox(height: 18),
-            TideSectionTitle('最近审批',
+            XiSectionTitle(tr('手机操控'),
+                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
+            XiGroupCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: AnimatedBuilder(
+                animation: AppPrefs.I,
+                builder: (_, __) => XiListRow(
+                  leading: const TideIconCircle(
+                      child: Icon(Icons.shield_outlined, size: XiIconSize.md)),
+                  title: tr('敏感 App 名单'),
+                  subtitle: tr('点选已装应用勾选；名单里的不读屏、不截图、不点按、不打开'),
+                  value:
+                      '${kLockedSensitiveApps.length + customSensitiveApps(AppPrefs.I.sensitiveApps).length} ${tr('个')}',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const SensitiveAppsPage())),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            XiSectionTitle(tr('最近审批'),
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
             if (_log.isEmpty)
               Padding(
@@ -394,7 +427,7 @@ class _PermissionPageState extends State<PermissionPage> {
                     style: TextStyle(fontSize: XiType.label, color: xi.muted)),
               )
             else
-              TideCard(
+              XiGroupCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   for (var i = 0; i < _log.length && i < 10; i++) ...[
@@ -404,14 +437,14 @@ class _PermissionPageState extends State<PermissionPage> {
                       final (label, icon, color) =
                           _decision(it['decision'], xi);
                       final time = _time(it['at']);
-                      return TideListTile(
+                      return XiListRow(
                         leading: TideIconCircle(
                             child:
                                 Icon(icon, size: XiIconSize.md, color: color)),
-                        title: _toolLabel(it['toolName']),
+                        title: tr(_toolLabel(it['toolName'])),
                         subtitle: [
-                          label,
-                          if (it['auto'] == true) '30分钟内放行',
+                          tr(label),
+                          if (it['auto'] == true) tr('30分钟内放行'),
                           if (time.isNotEmpty) time,
                         ].join(' · '),
                         onTap: () => _detail(it),

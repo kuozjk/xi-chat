@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../chat/model_error.dart';
 import '../widgets/tr_text.dart';
 import '../api/engine_status.dart';
 import '../api/key_status.dart';
@@ -7,12 +8,12 @@ import '../api/xi_api.dart';
 import '../audio/xi_audio.dart';
 import '../xi_paths.dart';
 import '../theme/tokens.dart';
-import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../widgets/foreground_poll.dart';
 import 'model_page.dart';
 import '../api/local_model_store.dart';
 import '../api/model_provider.dart';
+import 'role_model_ui.dart';
 
 class AccountPage extends StatefulWidget {
   final Map<String, dynamic>? initialData;
@@ -230,7 +231,7 @@ class _AccountPageState extends State<AccountPage> {
       if (mounted && gen == _loadGen) {
         setState(() {
           _stale = true;
-          _err = '$e';
+          _err = humanErrorText(e, layer: '钥匙');
         });
       }
     } finally {
@@ -501,48 +502,48 @@ class _AccountPageState extends State<AccountPage> {
       _poll = ForegroundPoller(
           interval: const Duration(seconds: 3),
           onTick: () async {
-        tries++;
-        // 最多等 3 分钟，超时就停，别无限轮询装“等你登录”
-        if (tries > 60) {
-          _poll?.dispose();
-          _poll = null;
-          if (mounted) {
-            setState(() => _waiting = false);
-            ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('等了 3 分钟还没登录上，先不等了；登完点刷新就行')));
-          }
-          return;
-        }
-        try {
-          final a = await XiApi.I.account();
-          final st = a['state'];
-          final status = st is Map ? (st['status'] ?? '').toString() : '';
-          if (const {'credential-stored', 'signed-in', 'authenticated'}
-              .contains(status)) {
-            _poll?.dispose();
-            _poll = null;
-            if (mounted) {
-              setState(() {
-                _waiting = false;
-                _data = a;
-                _stale = false;
-                _err = '';
-              });
-              AccountPage._lastData = a;
-              AccountPage._persist(a);
-              KeyStatus.I.refresh().then((_) {}, onError: (_) {});
-              ScaffoldMessenger.of(context)
-                  .showSnackBar(const SnackBar(content: Text('登录好了')));
+            tries++;
+            // 最多等 3 分钟，超时就停，别无限轮询装“等你登录”
+            if (tries > 60) {
+              _poll?.dispose();
+              _poll = null;
+              if (mounted) {
+                setState(() => _waiting = false);
+                ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('等了 3 分钟还没登录上，先不等了；登完点刷新就行')));
+              }
+              return;
             }
-          }
-        } catch (_) {}
+            try {
+              final a = await XiApi.I.account();
+              final st = a['state'];
+              final status = st is Map ? (st['status'] ?? '').toString() : '';
+              if (const {'credential-stored', 'signed-in', 'authenticated'}
+                  .contains(status)) {
+                _poll?.dispose();
+                _poll = null;
+                if (mounted) {
+                  setState(() {
+                    _waiting = false;
+                    _data = a;
+                    _stale = false;
+                    _err = '';
+                  });
+                  AccountPage._lastData = a;
+                  AccountPage._persist(a);
+                  KeyStatus.I.refresh().then((_) {}, onError: (_) {});
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(const SnackBar(content: Text('登录好了')));
+                }
+              }
+            } catch (_) {}
           })
         ..start();
     } catch (e) {
       if (mounted) {
         setState(() => _startingLogin = false);
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('登录没成：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('登录没成：${humanErrorText(e, layer: '钥匙')}')));
       }
     }
   }
@@ -581,8 +582,8 @@ class _AccountPageState extends State<AccountPage> {
       await _load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没退成：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('没退成：${humanErrorText(e, layer: '钥匙')}')));
       }
     }
   }
@@ -646,13 +647,23 @@ class _AccountPageState extends State<AccountPage> {
         height: 12,
         decoration: BoxDecoration(
             color: xi.soft, borderRadius: BorderRadius.circular(6)));
-    return TideCard(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    return Xi3Card(
+      tier: Xi3Tier.hero,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          TideIconCircle(
-              child: Icon(Icons.account_circle_outlined,
-                  size: 18, color: xi.primary)),
+          Container(
+            width: 52,
+            height: 52,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: xi.soft,
+              shape: BoxShape.circle,
+              border: Border.all(color: xi.line, width: 0.8),
+            ),
+            child:
+                Icon(Icons.account_circle_outlined, size: 24, color: xi.muted),
+          ),
           const SizedBox(width: 12),
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             bar(120),
@@ -666,6 +677,40 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
+  Widget _balanceBlock(BuildContext context) {
+    final xi = context.xi;
+    final rows = _balanceRows;
+    if (rows.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Text('余额还没确认到，刷新后这里会显示真的',
+            style: TextStyle(fontSize: 12.5, color: xi.muted)),
+      );
+    }
+    Widget cell((String, String) row) => Column(children: [
+          Text(row.$1, style: TextStyle(fontSize: 12.5, color: xi.muted)),
+          const SizedBox(height: 5),
+          Text(row.$2,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 22, fontWeight: FontWeight.w800, color: xi.text)),
+        ]);
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: rows.length == 2
+          ? Row(children: [
+              Expanded(child: cell(rows[0])),
+              Container(width: 0.8, height: 44, color: xi.line),
+              Expanded(child: cell(rows[1])),
+            ])
+          : Wrap(
+              spacing: 28,
+              runSpacing: 12,
+              children: [for (final r in rows) cell(r)]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
@@ -675,26 +720,37 @@ class _AccountPageState extends State<AccountPage> {
     final topup = links is Map ? (links['topUpUrl'] ?? '').toString() : '';
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(title: const Text('账号')),
+      appBar: Xi3Header(
+        title: '账号',
+        subtitle: '填了才能用这个模型，费用走你自己的账号',
+        actions: [
+          Xi3CircleButton(
+              icon: Icons.refresh_rounded,
+              label: '刷新账号',
+              onTap: _busy ? null : _retry),
+        ],
+      ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
         children: [
           Row(children: [
-            const Expanded(
-              child: TideSectionTitle('账号',
-                  padding: EdgeInsets.fromLTRB(8, 4, 8, 6)),
+            Expanded(
+              child: Xi3Section('账号状态',
+                  padding: const EdgeInsets.fromLTRB(2, 0, 2, 10)),
             ),
             Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: TideCapsuleTag(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Xi3Pill(
                   EngineStatus.I.label(
                       offlineSuffix: _data == null ? '账号还没确认' : '上次账号状态'),
-                  filled: EngineStatus.I.isConnected),
+                  kind: EngineStatus.I.isConnected
+                      ? Xi3PillKind.outline
+                      : Xi3PillKind.neutral),
             ),
           ]),
           if (_data != null && (_stale || EngineStatus.I.isOffline)) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
               child: Row(children: [
                 Expanded(
                   child: Text(
@@ -706,10 +762,8 @@ class _AccountPageState extends State<AccountPage> {
                     style: TextStyle(fontSize: 12, color: xi.muted),
                   ),
                 ),
-                TextButton(
-                  onPressed: _retry,
-                  child: Text(_busy ? '刷新中…' : '重试'),
-                ),
+                Xi3Pill(_busy ? '刷新中…' : '重试',
+                    kind: Xi3PillKind.outline, onTap: _retry),
               ]),
             ),
           ],
@@ -717,69 +771,98 @@ class _AccountPageState extends State<AccountPage> {
             _skeletonCard(context,
                 EngineStatus.I.isOffline ? '引擎还没连上，正在确认账号状态…' : '正在确认账号状态…')
           else if (_data == null)
-            TideCard(
-              padding: const EdgeInsets.all(16),
+            Xi3Card(
+              tier: Xi3Tier.hero,
+              padding: const EdgeInsets.all(18),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('账号这会儿读不到：$_err\n不用等引擎，可以先填自己的模型钥匙。',
-                        style: TextStyle(color: xi.muted)),
-                    const SizedBox(height: 14),
+                        style: TextStyle(height: 1.5, color: xi.muted)),
+                    const SizedBox(height: 16),
                     Row(children: [
-                      FilledButton(
-                          onPressed: _openModelPage, child: const Text('先配模型')),
-                      const SizedBox(width: 8),
-                      TextButton(
-                          onPressed: _retry,
-                          child: Text(_busy ? '重试中…' : '重试连接')),
+                      Expanded(
+                          child: Xi3PrimaryButton(
+                              label: '先配模型', onTap: _openModelPage)),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: Xi3SecondaryButton(
+                              label: _busy ? '重试中…' : '重试连接', onTap: _retry)),
                     ]),
                   ]),
             )
           else
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 4),
+            Xi3Card(
+              tier: Xi3Tier.hero,
+              padding: const EdgeInsets.fromLTRB(18, 18, 16, 18),
               child: Column(
-                children: [
-                  TideListTile(
-                    leading: TideIconCircle(
-                        child: Icon(Icons.account_circle_outlined,
-                            size: 18, color: xi.primary)),
-                    title: 'DeepSeek 账号',
-                    subtitle: _accountSubtitle,
-                  ),
-                  if (_signedIn && _name.isNotEmpty) ...[
-                    Divider(height: 1, color: xi.line),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.person_outline,
-                              size: 18, color: xi.primary)),
-                      title: '名字',
-                      trailingText: _name,
-                    ),
-                  ],
-                  if (_signedIn && _contact.isNotEmpty) ...[
-                    Divider(height: 1, color: xi.line),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: Icon(Icons.phone_android_outlined,
-                              size: 18, color: xi.primary)),
-                      title: '手机',
-                      trailingText: _contact,
-                    ),
-                  ],
-                  if (_signedIn)
-                    for (final row in _balanceRows) ...[
-                      Divider(height: 1, color: xi.line),
-                      TideListTile(
-                        leading: TideIconCircle(
-                            child: Icon(Icons.account_balance_wallet_outlined,
-                                size: 18, color: xi.primary)),
-                        title: row.$1,
-                        trailingText: row.$2,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                              colors: [Color(0xFF0E4A56), Color(0xFF12303F)]),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                              color: XiGlass.selectedBorder, width: 0.8),
+                        ),
+                        child: const Text('D',
+                            style: TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white)),
                       ),
-                    ],
-                ],
-              ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('DeepSeek 账号',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w800,
+                                      color: xi.text)),
+                              const SizedBox(height: 3),
+                              if (_signedIn && _name.isNotEmpty)
+                                Text(_name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 12.5, color: xi.muted)),
+                              if (_signedIn && _contact.isNotEmpty)
+                                Text('手机 $_contact',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 12.5, color: xi.muted)),
+                              if (!_signedIn ||
+                                  (_name.isEmpty && _contact.isEmpty))
+                                Text(
+                                    _signedIn
+                                        ? '费用走你自己的账号'
+                                        : _dataStale
+                                            ? _accountSubtitle
+                                            : '登录后能看余额和用量',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                        fontSize: 12.5, color: xi.muted)),
+                            ]),
+                      ),
+                      const SizedBox(width: 8),
+                      Xi3Pill(_signedIn ? '已登录' : '没登录',
+                          kind: _signedIn
+                              ? Xi3PillKind.filled
+                              : Xi3PillKind.neutral),
+                    ]),
+                    if (_signedIn) _balanceBlock(context),
+                  ]),
             ),
           const SizedBox(height: 14),
           if (_data != null && _signedIn) ...[
@@ -788,33 +871,26 @@ class _AccountPageState extends State<AccountPage> {
                 children: [
                   if (usage.isNotEmpty)
                     Expanded(
-                      child: TidePillButton(
+                      child: Xi3SecondaryButton(
                           label: '查看用量',
-                          primary: false,
+                          icon: Icons.bar_chart_rounded,
                           onTap: () => _open(usage)),
                     ),
                   if (usage.isNotEmpty && topup.isNotEmpty)
                     const SizedBox(width: 10),
                   if (topup.isNotEmpty)
                     Expanded(
-                      child: TidePillButton(
-                          label: '去充值',
-                          primary: false,
-                          onTap: () => _open(topup)),
+                      child: Xi3PrimaryButton(
+                          label: '去充值', onTap: () => _open(topup)),
                     ),
                 ],
               ),
-            const SizedBox(height: 14),
-            Center(
-              child: TidePillButton(
-                  label: '退出登录', primary: false, danger: true, onTap: _logout),
-            ),
             // 账号状态还没回来（骨架）也先给登录按钮：欢迎页点进来
             // 第一眼就能点，不用等状态拉完、更不用退出去再点一次。
             // 已登录的确认在 _startLogin 里做，不会重复开登录尝试。
           ] else if (_data != null || _err.isEmpty) ...[
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 2),
               child: Text(
                 // 状态还没确认时不假报「还没登录」，只说按钮干什么。
                 _data == null
@@ -823,16 +899,14 @@ class _AccountPageState extends State<AccountPage> {
                 style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted),
               ),
             ),
-            const SizedBox(height: 10),
-            Center(
-              child: TidePillButton(
-                label: _startingLogin
-                    ? '正在打开登录页…'
-                    : _waiting
-                        ? '等你在浏览器里登录…'
-                        : '登录 DeepSeek 账号',
-                onTap: (_waiting || _startingLogin) ? null : _startLogin,
-              ),
+            const SizedBox(height: 12),
+            Xi3PrimaryButton(
+              label: _startingLogin
+                  ? '正在打开登录页…'
+                  : _waiting
+                      ? '等你在浏览器里登录…'
+                      : '登录 DeepSeek 账号',
+              onTap: (_waiting || _startingLogin) ? null : _startLogin,
             ),
             if (_waiting)
               Center(
@@ -846,39 +920,96 @@ class _AccountPageState extends State<AccountPage> {
                 ),
               ),
           ],
-          const SizedBox(height: 14),
-          TideSectionTitle('你的钥匙',
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-          TideCard(
+          const Xi3Section('你的钥匙'),
+          Xi3Card(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Column(children: [
-              TideListTile(
-                leading: TideIconCircle(
-                    child:
-                        Icon(Icons.key_outlined, size: 18, color: xi.primary)),
-                title: _keyTitle,
-                subtitle: _keySubtitle,
-                trailingText: !_configKnown
-                    ? '确认中'
-                    : _maskedKey.isEmpty
-                        ? '去填'
-                        : '管理',
+              InkWell(
                 onTap: _openModelPage,
+                borderRadius: BorderRadius.circular(22),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                  child: Row(children: [
+                    Icon(Icons.key_outlined, size: 21, color: xi.muted),
+                    const SizedBox(width: 13),
+                    Expanded(
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(_keyTitle,
+                                style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: xi.text)),
+                            const SizedBox(height: 3),
+                            Text(_keySubtitle,
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    height: 1.4,
+                                    color: xi.muted)),
+                          ]),
+                    ),
+                    const SizedBox(width: 8),
+                    Xi3Pill(
+                        !_configKnown
+                            ? '确认中'
+                            : _maskedKey.isEmpty
+                                ? '去填'
+                                : '管理',
+                        kind: Xi3PillKind.outline,
+                        onTap: _openModelPage),
+                  ]),
+                ),
               ),
               if (_maskedKey.isNotEmpty) ...[
-                Divider(height: 1, color: xi.line),
-                TideListTile(
-                  leading: TideIconCircle(
-                      child: Icon(Icons.key_off_outlined,
-                          size: 18, color: xi.danger)),
-                  title: '删掉这把钥匙',
-                  subtitle: _deletingKey ? '正在删本机和引擎里的钥匙…' : '本机和引擎里的都删，删完要重新填',
+                xi3Divider(context, indent: 50),
+                InkWell(
                   onTap: _deletingKey ? null : _deleteKey,
+                  borderRadius: BorderRadius.circular(22),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+                    child: Row(children: [
+                      Icon(Icons.delete_outline_rounded,
+                          size: 21, color: xi.muted),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('删掉这把钥匙',
+                                  style: TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: xi.text)),
+                              const SizedBox(height: 3),
+                              Text(
+                                  _deletingKey
+                                      ? '正在删本机和引擎里的钥匙…'
+                                      : '本机和引擎里的都删，删完要重新填',
+                                  style: TextStyle(
+                                      fontSize: 12.5, color: xi.muted)),
+                            ]),
+                      ),
+                      Icon(Icons.chevron_right_rounded,
+                          size: 20, color: xi.muted),
+                    ]),
+                  ),
                 ),
               ],
             ]),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
+          const Xi3Note('钥匙只存在本机和你自己的引擎里，我们不提供额度、不垫付。',
+              icon: Icons.lock_outline_rounded),
+          if (_data != null && _signedIn) ...[
+            const SizedBox(height: 18),
+            Xi3SecondaryButton(
+                label: '退出登录',
+                icon: Icons.logout_rounded,
+                danger: true,
+                onTap: _logout),
+          ],
+          const SizedBox(height: 6),
           Center(
             child: TextButton(
               onPressed: _retry,

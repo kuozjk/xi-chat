@@ -641,7 +641,8 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+        gradient: const LinearGradient(
+            colors: [XiBrand.primaryGradA, XiBrand.primaryGradB]),
         borderRadius: BorderRadius.circular(size * 0.32),
       ),
       child: Text(t.isEmpty ? '插' : t.characters.first,
@@ -661,12 +662,17 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
     final visible = _visible;
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(title: const Text('插件市场')),
+      appBar: AppBar(
+          title: Text('插件市场',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
             XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
         children: [
           TideCard(
+            tier: XiGlassTier.hero,
+            radius: XiRadius.hero,
             padding: const EdgeInsets.all(XiSpace.lg),
             child: Row(children: [
               TideIconCircle(
@@ -758,6 +764,19 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
               subtitle: _online ? '填 npm 包名或本机路径' : '引擎还没连上，连上才能安装',
               onTap: _online ? _installByName : null,
             ),
+          ),
+          const SizedBox(height: XiSpace.md),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.shield_outlined, size: 15, color: xi.muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('装前会自动备份，崩了会回滚。只装你信得过的插件。',
+                    style:
+                        TextStyle(fontSize: XiType.caption, color: xi.muted)),
+              ),
+            ],
           ),
         ],
       ),
@@ -895,7 +914,8 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   gradient: _filter == value
-                      ? LinearGradient(colors: [xi.primary, xi.accent])
+                      ? const LinearGradient(
+                          colors: [XiBrand.primaryGradA, XiBrand.primaryGradB])
                       : null,
                   borderRadius: BorderRadius.circular(999),
                 ),
@@ -933,7 +953,8 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 gradient: selected
-                    ? LinearGradient(colors: [xi.primary, xi.accent])
+                    ? const LinearGradient(
+                        colors: [XiBrand.primaryGradA, XiBrand.primaryGradB])
                     : null,
                 color: selected ? null : xi.surface,
                 borderRadius: BorderRadius.circular(999),
@@ -979,7 +1000,10 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       gradient: _sort == value
-                          ? LinearGradient(colors: [xi.primary, xi.accent])
+                          ? const LinearGradient(colors: [
+                              XiBrand.primaryGradA,
+                              XiBrand.primaryGradB
+                            ])
                           : null,
                       borderRadius: BorderRadius.circular(999),
                     ),
@@ -1160,7 +1184,9 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
                 opacity: _online ? 1 : 0.45,
                 child: XiSwitch(
                   value: p['enabled'] == true,
-                  onChanged: !_online ? null : (v) => _toggle(p, v), // 同步中不禁用变灰，连点内部防重入
+                  onChanged: !_online
+                      ? null
+                      : (v) => _toggle(p, v), // 同步中不禁用变灰，连点内部防重入
                 ),
               ),
             ]),

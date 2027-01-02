@@ -15,9 +15,9 @@ import '../api/xi_api.dart';
 import '../backup/import_export_ui.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
-import '../widgets/tide.dart';
 import '../xi_paths.dart';
 import 'voice_page.dart';
+import 'role_model_ui.dart';
 
 /// 角色头像：用户自己的图优先；没有时用模板自带头像
 /// （官方模板「汐」的定版图）；再没有用首字渐变圆。
@@ -68,8 +68,7 @@ class _CharacterAvatarState extends State<CharacterAvatar> {
         height: size,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          border: Border.all(
-              color: Colors.white.withValues(alpha: 0.9), width: 1.5),
+          border: Border.all(color: XiGlass.selectedBorder, width: 1.2),
         ),
         child: ClipOval(child: TemplateAvatar(asset: asset, size: size)),
       );
@@ -92,8 +91,7 @@ class _CharacterAvatarState extends State<CharacterAvatar> {
                   if (mounted && _hasImage) setState(() => _hasImage = false);
                 })
             : null,
-        border:
-            Border.all(color: Colors.white.withValues(alpha: 0.9), width: 1.5),
+        border: Border.all(color: XiGlass.selectedBorder, width: 1.2),
       ),
       child: hasImage
           ? null
@@ -242,40 +240,17 @@ class CharactersPage extends StatelessWidget {
             label: '删除角色',
             danger: true),
       ],
-      child: Container(
-        width: 38,
-        height: 38,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: xi.soft,
-          shape: BoxShape.circle,
-          border: Border.all(color: xi.line, width: 0.7),
-        ),
+      child: SizedBox(
+        width: 36,
+        height: 36,
         child: Icon(Icons.more_horiz_rounded, size: 20, color: xi.muted),
       ),
     );
   }
 
-  Widget _sectionHeader(BuildContext context, String title, String? trailing) {
-    final xi = context.xi;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(title,
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.4,
-                    color: xi.muted)),
-          ),
-          if (trailing != null)
-            Text(trailing, style: TextStyle(fontSize: 12, color: xi.muted)),
-        ],
-      ),
-    );
-  }
+  Widget _sectionHeader(BuildContext context, String title, String? trailing) =>
+      Xi3Section(title,
+          trailing: trailing, padding: const EdgeInsets.fromLTRB(2, 0, 2, 10));
 
   String _metaOf(CharacterProfile ch) {
     // 与记忆页同一口径：本机 + 上次拉到的引擎缓存去重，
@@ -289,92 +264,101 @@ class CharactersPage extends StatelessWidget {
 
   Widget _activeCard(BuildContext context, CharacterProfile ch) {
     final xi = context.xi;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: dark
-              ? const [XiBrand.mineDeep, XiBrand.deepSea2]
-              : const [XiBrand.glassFillLight, Color(0xC7E8F3FA)],
-        ),
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(
-            color: xi.primary.withValues(alpha: dark ? 0.55 : 0.35), width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: xi.primary.withValues(alpha: dark ? 0.22 : 0.12),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
+    final isMain = CharacterStore.I.isMain(ch.id);
+    return Xi3Card(
+      tier: Xi3Tier.hero,
+      padding: const EdgeInsets.fromLTRB(18, 18, 14, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CharacterAvatar(character: ch, size: 64),
+              Stack(clipBehavior: Clip.none, children: [
+                CharacterAvatar(character: ch, size: 64),
+                Positioned(
+                  right: -1,
+                  bottom: -1,
+                  child: Container(
+                    width: 15,
+                    height: 15,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: XiBrand.mint,
+                      border: Border.all(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? XiBrand.deepSea
+                              : Colors.white,
+                          width: 2.5),
+                    ),
+                  ),
+                ),
+              ]),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SizedBox(height: 2),
-                    Text(ch.name,
-                        maxLines: 1,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(ch.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 21,
+                                height: 1.15,
+                                fontWeight: FontWeight.w800,
+                                color: xi.text)),
+                        if (isMain)
+                          const Xi3Pill('主角色', kind: Xi3PillKind.filled),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(_metaOf(ch),
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                            fontSize: 21,
-                            height: 1.15,
-                            fontWeight: FontWeight.w700,
-                            color: xi.text)),
-                    const SizedBox(height: 4),
-                    Text(_metaOf(ch),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                            fontSize: 12.5, height: 1.4, color: xi.muted)),
                   ],
                 ),
               ),
               _menuButton(context, ch, isActive: true),
             ],
           ),
-          const SizedBox(height: 16),
-          // 胶囊行用 Wrap：大字号挤不下就换行，不 RIGHT OVERFLOW
-          // 截断「编辑资料」（以前 Row+Spacer 硬挤溢出 3.2px）。
+          if (isMain) ...[
+            const SizedBox(height: 12),
+            Text('主要就是他：打开应用默认是他，技能和记忆都全；其他角色是辅助。',
+                style: TextStyle(fontSize: 12, height: 1.5, color: xi.muted)),
+          ],
+          const SizedBox(height: 14),
+          // 成品图三胶囊：编辑资料 / 复制一份 / 导出角色包；
+          // 当前角色标记与设为主要同排，大字号挤不下就换行不截断。
           Wrap(
             spacing: 8,
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const TideCapsuleTag('当前角色',
-                  filled: true, icon: Icons.check_rounded),
-              if (CharacterStore.I.isMain(ch.id))
-                const TideCapsuleTag('主角色', icon: Icons.star_rounded)
-              else
-                TidePillButton(
-                  label: '设为主要',
-                  small: true,
-                  primary: false,
-                  onTap: () => _setMain(context, ch),
-                ),
-              TidePillButton(
-                label: '编辑资料',
-                small: true,
-                primary: false,
-                onTap: () => _edit(context, ch),
-              ),
+              const Xi3Pill('当前角色',
+                  kind: Xi3PillKind.outline, icon: Icons.check_rounded),
+              if (!isMain)
+                Xi3Pill('设为主要',
+                    kind: Xi3PillKind.outline,
+                    icon: Icons.star_outline_rounded,
+                    onTap: () => _setMain(context, ch)),
+              Xi3Pill('编辑资料',
+                  icon: Icons.badge_outlined, onTap: () => _edit(context, ch)),
+              Xi3Pill('复制一份',
+                  icon: Icons.copy_outlined,
+                  onTap: () => _onMenu(context, ch, 'duplicate')),
+              Xi3Pill('导出角色包',
+                  icon: Icons.ios_share_rounded,
+                  onTap: () => _onMenu(context, ch, 'export')),
             ],
           ),
-          if (CharacterStore.I.isMain(ch.id)) ...[
-            const SizedBox(height: 10),
-            Text('主要就是他：打开应用默认是他，技能和记忆都全；其他角色是辅助。',
-                style: TextStyle(fontSize: 11, height: 1.5, color: xi.muted)),
-          ],
         ],
       ),
     );
@@ -387,59 +371,50 @@ class CharactersPage extends StatelessWidget {
       children: [
         InkWell(
           onTap: () => _switch(context, ch),
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(22),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            padding: const EdgeInsets.fromLTRB(16, 13, 10, 13),
             child: Row(
               children: [
-                CharacterAvatar(character: ch, size: 46),
-                const SizedBox(width: 12),
+                CharacterAvatar(character: ch, size: 48),
+                const SizedBox(width: 13),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(children: [
-                        Flexible(
-                          child: Text(ch.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: xi.text)),
-                        ),
-                        if (CharacterStore.I.isMain(ch.id)) ...[
-                          const SizedBox(width: 8),
-                          const TideCapsuleTag('主角色',
-                              small: true, icon: Icons.star_rounded),
-                        ],
-                      ]),
-                      const SizedBox(height: 4),
+                      Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(ch.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: xi.text)),
+                            if (CharacterStore.I.isMain(ch.id))
+                              const Xi3Pill('主角色', kind: Xi3PillKind.outline),
+                          ]),
+                      const SizedBox(height: 3),
                       Text(_metaOf(ch),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: xi.muted)),
+                          style: TextStyle(fontSize: 12.5, color: xi.muted)),
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                TidePillButton(
-                  label: '切换',
-                  small: true,
-                  primary: false,
-                  onTap: () => _switch(context, ch),
-                ),
-                const SizedBox(width: 6),
+                Xi3Pill('切换',
+                    kind: Xi3PillKind.outline,
+                    onTap: () => _switch(context, ch)),
                 _menuButton(context, ch, isActive: false),
               ],
             ),
           ),
         ),
-        if (showDivider)
-          Padding(
-            padding: const EdgeInsets.only(left: 72, right: 16),
-            child: Divider(height: 1, color: xi.line),
-          ),
+        if (showDivider) xi3Divider(context, indent: 77),
       ],
     );
   }
@@ -449,7 +424,7 @@ class CharactersPage extends StatelessWidget {
     final xi = context.xi;
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: const Text('全部角色')),
+        appBar: const Xi3Header(title: '全部角色', subtitle: '主角色置顶，切换不弄丢原来的'),
         body: AnimatedBuilder(
           animation: CharacterStore.I,
           builder: (context, _) {
@@ -457,16 +432,15 @@ class CharactersPage extends StatelessWidget {
             final active = CharacterStore.I.profile;
             final others = chars.where((c) => c.id != active.id).toList();
             return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
               children: [
                 _sectionHeader(context, '正在陪伴', '共 ${chars.length} 个'),
                 _activeCard(context, active),
-                const SizedBox(height: 24),
-                _sectionHeader(context, '其他角色',
-                    others.isEmpty ? null : '${others.length} 个'),
+                const SizedBox(height: 22),
+                _sectionHeader(
+                    context, '其他角色', others.isEmpty ? null : '点切换随时换'),
                 if (others.isEmpty)
-                  TideCard(
-                    radius: 30,
+                  Xi3Card(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 18, vertical: 18),
                     child: Row(
@@ -483,8 +457,7 @@ class CharactersPage extends StatelessWidget {
                     ),
                   )
                 else
-                  TideCard(
-                    radius: 30,
+                  Xi3Card(
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Column(
                       children: [
@@ -495,93 +468,17 @@ class CharactersPage extends StatelessWidget {
                     ),
                   ),
                 const SizedBox(height: 14),
-                TideCard(
-                  radius: 30,
-                  padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-                  onTap: () => _create(context),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 46,
-                        height: 46,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          gradient:
-                              LinearGradient(colors: [xi.primary, xi.accent]),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.add_rounded,
-                            size: 24, color: Colors.white),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('＋ 新建角色',
-                                style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: xi.text)),
-                            const SizedBox(height: 4),
-                            Text('选模板打底，或从零创建',
-                                style:
-                                    TextStyle(fontSize: 12, color: xi.muted)),
-                          ],
-                        ),
-                      ),
-                      Icon(Icons.chevron_right_rounded,
-                          size: 22, color: xi.muted),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
                 // 导入只有一个权威入口：设置 → 导入 / 从备份恢复。
                 // 这里只指路，不再重复放一个导入动作。
-                TideCard(
-                  radius: 30,
-                  padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 46,
-                        height: 46,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: xi.soft,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: xi.line, width: 0.7),
-                        ),
-                        child: Icon(Icons.file_download_outlined,
-                            size: 22, color: xi.primary),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('导入角色 / 记忆去设置里',
-                                style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: xi.text)),
-                            const SizedBox(height: 4),
-                            Text('导入只有一处：「设置 → 导入 / 从备份恢复」，选文件先预览',
-                                style:
-                                    TextStyle(fontSize: 12, color: xi.muted)),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                      '主角色置顶、打开应用默认就是他；每个角色的人设、记忆、聊天和动态都分开保存，切换不会弄丢原来的。',
-                      style: TextStyle(
-                          fontSize: 11, height: 1.5, color: xi.muted)),
+                const Xi3Note(
+                    '每个角色的人设、记忆、聊天和动态都分开保存。导入角色 / 记忆在「设置 → 导入 / 从备份恢复」，选文件先预览。'),
+                const SizedBox(height: 22),
+                Xi3PrimaryButton(
+                    label: '＋ 新建角色', onTap: () => _create(context)),
+                const SizedBox(height: 9),
+                Center(
+                  child: Text('选模板打底，或从零创建',
+                      style: TextStyle(fontSize: 12, color: xi.muted)),
                 ),
               ],
             );
@@ -635,104 +532,168 @@ class _CreateCharacterSheetState extends State<_CreateCharacterSheet> {
     }
   }
 
+  Widget _templateCard(CharacterTemplate t, double width) {
+    final xi = context.xi;
+    final selected = t.id == _tpl.id;
+    return SizedBox(
+      width: width,
+      child: Xi3Card(
+        tier: selected ? Xi3Tier.selected : Xi3Tier.group,
+        radius: 20,
+        padding: const EdgeInsets.fromLTRB(14, 13, 12, 13),
+        semanticLabel: t.name,
+        onTap: () => setState(() {
+          _tpl = t;
+          if (!_nameEdited) _nameCtl.text = t.name;
+        }),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            if (t.avatarAsset.isNotEmpty)
+              ClipOval(
+                child: TemplateAvatar(
+                    asset: t.avatarAsset,
+                    size: 30,
+                    semanticLabel: '${t.name}头像'),
+              )
+            else
+              Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: xi.soft,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: xi.line, width: 0.7),
+                ),
+                child: Text(t.name.characters.first,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: xi.text)),
+              ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(t.relation.isEmpty ? t.name : t.relation,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                      color: xi.text)),
+            ),
+            if (selected)
+              Container(
+                width: 22,
+                height: 22,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                      colors: [XiBrand.primaryGradA, XiBrand.primaryGradB]),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.check_rounded,
+                    size: 14, color: XiBrand.onPrimary),
+              ),
+          ]),
+          const SizedBox(height: 8),
+          Text(t.desc,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
+    final blank = kCharacterTemplates.where((t) => t.id == 'blank').firstOrNull;
+    final templates =
+        kCharacterTemplates.where((t) => t.id != 'blank').toList();
     return Padding(
       padding: EdgeInsets.fromLTRB(
-          16, 8, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
+          16, 4, 16, 16 + MediaQuery.of(context).viewInsets.bottom),
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [xi.primary, xi.accent]),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(Icons.person_add_alt_1_outlined,
-                    size: 18, color: xi.onMine),
-              ),
-              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('新建角色',
                         style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
                             color: xi.text)),
-                    const SizedBox(height: 2),
-                    Text('先选一个模板打底，名字可以自己起，之后都能改。',
-                        style: TextStyle(fontSize: 12, color: xi.muted)),
+                    const SizedBox(height: 3),
+                    Text('先选模板打底，名字之后都能改',
+                        style: TextStyle(fontSize: 12.5, color: xi.muted)),
                   ],
                 ),
               ),
+              const Xi3LogoMark(size: 36),
             ]),
-            const SizedBox(height: 14),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final t in kCharacterTemplates)
-                GestureDetector(
-                  onTap: () => setState(() {
-                    _tpl = t;
-                    if (!_nameEdited) _nameCtl.text = t.name;
-                  }),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                    decoration: BoxDecoration(
-                      gradient: t.id == _tpl.id
-                          ? LinearGradient(colors: [xi.primary, xi.accent])
-                          : null,
-                      color: t.id == _tpl.id ? null : xi.soft,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: xi.line, width: 0.7),
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (t.avatarAsset.isNotEmpty) ...[
-                        ClipOval(
-                          child: TemplateAvatar(
-                              asset: t.avatarAsset,
-                              size: 20,
-                              semanticLabel: '${t.name}头像'),
-                        ),
-                        const SizedBox(width: 6),
-                      ],
-                      if (t.id == _tpl.id) ...[
-                        Icon(Icons.check_rounded, size: 15, color: xi.onMine),
-                        const SizedBox(width: 4),
-                      ],
-                      Text(t.id == 'blank' ? '空白创建' : t.name,
-                          style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: t.id == _tpl.id ? xi.onMine : xi.text)),
-                    ]),
+            const Xi3Section('选模板', padding: EdgeInsets.fromLTRB(2, 18, 2, 10)),
+            LayoutBuilder(builder: (context, c) {
+              final w = (c.maxWidth - 10) / 2;
+              return Wrap(spacing: 10, runSpacing: 10, children: [
+                for (final t in templates) _templateCard(t, w),
+              ]);
+            }),
+            if (blank != null) ...[
+              const SizedBox(height: 10),
+              Xi3Card(
+                tier: _tpl.id == 'blank' ? Xi3Tier.selected : Xi3Tier.row,
+                radius: 999,
+                padding: const EdgeInsets.fromLTRB(16, 13, 14, 13),
+                semanticLabel: '空白创建',
+                onTap: () => setState(() {
+                  _tpl = blank;
+                  if (!_nameEdited) _nameCtl.text = blank.name;
+                }),
+                child: Row(children: [
+                  Icon(Icons.add_circle_outline_rounded,
+                      size: 20, color: xi.text),
+                  const SizedBox(width: 10),
+                  Text('空白创建',
+                      style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                          color: xi.text)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text('从零开始，自由设定',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, color: xi.muted)),
                   ),
-                ),
-            ]),
-            const SizedBox(height: 8),
-            Text(_tpl.desc, style: TextStyle(fontSize: 12, color: xi.muted)),
-            const SizedBox(height: 14),
+                  if (_tpl.id == 'blank')
+                    const Icon(Icons.check_circle_rounded,
+                        size: 20, color: XiBrand.primaryGradA)
+                  else
+                    Icon(Icons.chevron_right_rounded,
+                        size: 20, color: xi.muted),
+                ]),
+              ),
+            ],
+            const SizedBox(height: 18),
+            const Xi3FieldLabel('角色名字'),
             TextField(
               controller: _nameCtl,
               onChanged: (_) => _nameEdited = true,
-              decoration:
-                  const InputDecoration(labelText: '角色名字', hintText: '给它起个名字'),
+              decoration: xi3Input(context, hint: '给它起个名字'),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
+            const Xi3FieldLabel('它怎么称呼你'),
             TextField(
               controller: _callCtl,
-              decoration:
-                  const InputDecoration(labelText: '它怎么称呼你', hintText: '你'),
+              decoration: xi3Input(context, hint: '比如：你'),
             ),
-            const SizedBox(height: 16),
-            TidePillButton(
+            const SizedBox(height: 18),
+            Xi3PrimaryButton(
                 label: _busy ? '创建中…' : '创建并切换', onTap: _busy ? null : _submit),
           ],
         ),
@@ -751,14 +712,14 @@ class CharacterEditPage extends StatelessWidget {
     final xi = context.xi;
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: const Text('编辑当前角色')),
+        appBar: const Xi3Header(title: '编辑当前角色', subtitle: '名字、称呼和头像在这里改'),
         body: AnimatedBuilder(
           animation: CharacterStore.I,
           builder: (context, _) {
             final ch = character ?? CharacterStore.I.profile;
             final isActive = CharacterStore.I.profile.id == ch.id;
             return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
               children: [
                 CharacterEditForm(
                   key: ValueKey(ch.id),
@@ -881,7 +842,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
       child: Text(text,
           style: TextStyle(
-              fontSize: 12, fontWeight: FontWeight.w600, color: xi.muted)),
+              fontSize: 13, fontWeight: FontWeight.w600, color: xi.text)),
     );
   }
 
@@ -894,8 +855,8 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
       mainAxisSize: MainAxisSize.min,
       children: [
         // 身份卡：只放头像、名字和换头像，一眼看清在改谁。
-        TideCard(
-          radius: 30,
+        Xi3Card(
+          tier: Xi3Tier.hero,
           padding: const EdgeInsets.fromLTRB(18, 18, 16, 18),
           child: Row(children: [
             CharacterAvatar(character: ch, size: 64),
@@ -913,19 +874,17 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
                             fontWeight: FontWeight.w700,
                             color: xi.text)),
                     const SizedBox(height: 8),
-                    TideCapsuleTag(ch.template.name),
+                    Xi3Pill(ch.template.name, kind: Xi3PillKind.outline),
                   ]),
             ),
             const SizedBox(width: 8),
-            TidePillButton(
-                label: '换头像', small: true, primary: false, onTap: _pickAvatar),
+            Xi3Pill('换头像',
+                icon: Icons.photo_camera_outlined, onTap: _pickAvatar),
           ]),
         ),
         const SizedBox(height: 22),
-        TideSectionTitle('基本资料',
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
-        TideCard(
-          radius: 30,
+        const Xi3Section('基本资料', padding: EdgeInsets.fromLTRB(2, 0, 2, 10)),
+        Xi3Card(
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -933,20 +892,18 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
               _label(context, '角色名字'),
               TextField(
                   controller: _nameCtl,
-                  decoration: const InputDecoration(hintText: '给它起个名字')),
+                  decoration: xi3Input(context, hint: '给它起个名字')),
               const SizedBox(height: 16),
               _label(context, '它怎么称呼你'),
               TextField(
                   controller: _callCtl,
-                  decoration: const InputDecoration(hintText: '你')),
+                  decoration: xi3Input(context, hint: '你')),
             ],
           ),
         ),
         const SizedBox(height: 22),
-        TideSectionTitle('这个角色的声音',
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8)),
-        TideCard(
-          radius: 30,
+        const Xi3Section('这个角色的声音', padding: EdgeInsets.fromLTRB(2, 0, 2, 10)),
+        Xi3Card(
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -956,9 +913,9 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
                       TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
               const SizedBox(height: 12),
               if (CharacterStore.I.profile.id == ch.id)
-                TidePillButton(
+                Xi3SecondaryButton(
                   label: '去声音设置',
-                  primary: false,
+                  icon: Icons.graphic_eq_rounded,
                   onTap: () async {
                     await Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => const VoicePage()));
@@ -973,7 +930,7 @@ class _CharacterEditFormState extends State<CharacterEditForm> {
           ),
         ),
         const SizedBox(height: 18),
-        TidePillButton(
+        Xi3PrimaryButton(
             label: _busy ? '保存中…' : '保存修改', onTap: _busy ? null : _save),
       ],
     );

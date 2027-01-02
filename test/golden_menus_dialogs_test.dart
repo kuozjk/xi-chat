@@ -88,7 +88,7 @@ void main() {
     // 切换行内已有胶囊，菜单留设为主要/编辑/复制/导出/删除五项
     expect(find.byType(XiMenuRow), findsNWidgets(5));
     expect(find.text('设为主要'), findsOneWidget);
-    expect(find.text('导出角色包'), findsOneWidget);
+    expect(find.text('导出角色包'), findsWidgets); // 菜单项 + 页上胶囊
     expect(find.text('切换到这个角色'), findsNothing);
     expect(find.text('删除角色'), findsOneWidget);
     await expectGoldenFile(
@@ -112,7 +112,7 @@ void main() {
     await tester.tap(find.text('＋ 新建角色'));
     await tester.pumpAndSettle();
     expect(find.text('新建角色'), findsOneWidget);
-    expect(find.byIcon(Icons.person_add_alt_1_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.add_circle_outline_rounded), findsOneWidget);
     expect(find.byIcon(Icons.check_rounded), findsWidgets);
     await expectGoldenFile(
         find.byType(MaterialApp), '$_shotDir/03-create-sheet-dark.png');

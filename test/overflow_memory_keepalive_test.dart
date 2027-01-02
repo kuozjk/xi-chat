@@ -203,11 +203,9 @@ void main() {
     // 保存后的落盘/HTTP 是真异步，放真实时钟里跑完再回假时钟断言。
     await tester.tap(find.text('保存'));
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.runAsync(
-        () => Future.delayed(const Duration(seconds: 2)));
+    await tester.runAsync(() => Future.delayed(const Duration(seconds: 2)));
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.text('改这条记忆'), findsNothing,
-        reason: '保存后弹窗应关掉 calls=$calls');
+    expect(find.text('改这条记忆'), findsNothing, reason: '保存后弹窗应关掉 calls=$calls');
     for (var i = 0; i < 12; i++) {
       await tester
           .runAsync(() => Future.delayed(const Duration(milliseconds: 150)));
@@ -250,17 +248,13 @@ void main() {
     expect(find.text('发给角色看'), findsOneWidget);
     await shot(tester, 'browser');
     await pump(tester, const WelcomePage(), scale: 1.0);
-    await tester.tap(find.text('下一步'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('创建角色'), findsOneWidget);
+    expect(find.text('第 1 步 · 选角色'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await shot(tester, 'welcome-step2');
     await pump(tester, const VoicePage());
     expect(find.textContaining('只能朗读'), findsWidgets);
     await shot(tester, 'voice-plain');
-    await pump(
-        tester,
-        CharacterEditPage(character: CharacterStore.I.profile));
+    await pump(tester, CharacterEditPage(character: CharacterStore.I.profile));
     // 声音已收敛到声音设置一处权威：编辑页只显示当前声音并指路，
     // 不再重复放「自定义声音」选项（旧标题「这个角色用什么声音」已改）。
     final voiceTitle = find.text('这个角色的声音');

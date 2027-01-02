@@ -276,10 +276,16 @@ void main() {
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('发错的一条动态'), findsOneWidget);
-    expect(find.byTooltip('改这条动态'), findsOneWidget);
+    expect(find.byTooltip('这条动态的操作'), findsOneWidget);
     expect(find.byTooltip('删掉这条评论'), findsOneWidget);
-    await tester.tap(find.byTooltip('删掉这条动态'));
-    await tester.pump(const Duration(milliseconds: 1000));
+    await tester.tap(find.byTooltip('这条动态的操作'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(find.text('改这条动态'), findsOneWidget);
+    expect(find.text('删掉这条动态'), findsOneWidget);
+    await tester.tap(find.text('删掉这条动态'));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.text('删掉这条动态？'), findsOneWidget);
     await tester.tap(find.text('删掉'));
     for (var i = 0; i < 12; i++) {

@@ -9,10 +9,14 @@ void main() {
         body: TemplateAvatar(asset: 'assets/avatars/gpt.webp.b64', size: 64),
       ),
     ));
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
-    await tester.pump();
+    for (var i = 0;
+        i < 20 && find.byIcon(Icons.person_rounded).evaluate().isNotEmpty;
+        i++) {
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     expect(find.byType(Image), findsOneWidget);
     expect(find.byIcon(Icons.person_rounded), findsNothing);
   });

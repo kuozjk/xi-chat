@@ -299,7 +299,13 @@ void main() {
     await expectGoldenFile(
         find.byType(MaterialApp), 'goldens/next-voice-simple.png');
 
+    await tester.scrollUntilVisible(find.text('自定义声音'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('自定义声音'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('自定义识别'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('自定义识别'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 800));
     await tester.drag(find.byType(ListView), const Offset(0, -900));

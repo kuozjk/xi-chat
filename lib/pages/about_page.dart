@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import '../widgets/tr_text.dart';
+import '../design/xicore_design.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -218,8 +219,7 @@ String cleanReleaseNotes(String raw) {
         .replaceAll('`', '')
         .trim();
     if (line.isEmpty) continue;
-    if (RegExp(r'^(v?\d+\.\d+\.\d+(\+\d+)?|ci-latest)$')
-        .hasMatch(line)) {
+    if (RegExp(r'^(v?\d+\.\d+\.\d+(\+\d+)?|ci-latest)$').hasMatch(line)) {
       continue;
     }
     lines.add(line);
@@ -292,22 +292,24 @@ Future<bool?> showUpdateDialog(BuildContext context,
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          infoRow('当前版本', TideCapsuleTag(kAppVersionFull)),
+          infoRow('当前版本', XiStatusPill(kAppVersionFull)),
           const SizedBox(height: XiSpace.sm),
           // 只有真能下载的新包才填色高亮；旧版本/已最新不填色，
           // 不给「有新版」的错觉。
           infoRow(
-              latestRowLabel, TideCapsuleTag(latestLabel, filled: canDownload)),
+              latestRowLabel,
+              XiStatusPill(latestLabel,
+                  tone: canDownload ? XiTone.ok : XiTone.neutral)),
           if (info != null) ...[
             const SizedBox(height: XiSpace.sm),
             infoRow(
                 '安装包',
-                TideCapsuleTag(
+                XiStatusPill(
                     '${info.packageLabel} · ${info.sourceLabel}'
                     '${info.assetName.isEmpty ? '' : ' · ${info.assetName}'}',
-                    filled: info.isTestPackage)),
+                    tone: info.isTestPackage ? XiTone.warn : XiTone.neutral)),
             const SizedBox(height: XiSpace.sm),
-            infoRow('发布时间', TideCapsuleTag(_fmtDate(info.publishedAt))),
+            infoRow('发布时间', XiStatusPill(_fmtDate(info.publishedAt))),
           ],
           const SizedBox(height: XiSpace.md),
           Text(
@@ -469,8 +471,9 @@ class _AboutPageState extends State<AboutPage> {
             .getUrl(Uri.parse(url))
             .timeout(const Duration(seconds: 30));
         final res = await req.close().timeout(const Duration(seconds: 30));
-        if (res.statusCode != 200)
+        if (res.statusCode != 200) {
           throw HttpException('下载失败（${res.statusCode}）');
+        }
         final total = res.contentLength;
         final sink = tmp.openWrite();
         var got = 0;
@@ -528,9 +531,12 @@ class _AboutPageState extends State<AboutPage> {
     final xi = context.xi;
     final busy = _checking || _downloading;
     final pct = _progress == null ? '' : ' ${(_progress! * 100).round()}%';
-    return GlassRoot(
+    return XiAuroraBackground(
         child: Scaffold(
-      appBar: AppBar(title: const Text('关于')),
+      appBar: AppBar(
+          title: Text('关于',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
             XiSpace.page, XiSpace.lg, XiSpace.page, XiSpace.xxl),
@@ -547,7 +553,7 @@ class _AboutPageState extends State<AboutPage> {
                         letterSpacing: 1.2,
                         color: xi.text)),
                 const SizedBox(height: XiSpace.sm),
-                TideCapsuleTag('版本 $kAppVersionFull'),
+                XiStatusPill('${tr('版本')} $kAppVersionFull'),
                 const SizedBox(height: XiSpace.md),
                 Text(
                   XiBrand.intro,
@@ -561,7 +567,7 @@ class _AboutPageState extends State<AboutPage> {
             ),
           ),
           const SizedBox(height: XiSpace.xxl),
-          TideCard(
+          XiGroupCard(
             padding: const EdgeInsets.symmetric(
                 horizontal: XiSpace.lg, vertical: XiSpace.md),
             child: Row(
@@ -606,12 +612,12 @@ class _AboutPageState extends State<AboutPage> {
                         color: xi.primary),
                   )
                 else
-                  TidePillButton(label: '检查', small: true, onTap: _checkUpdate),
+                  XiPrimaryButton(label: tr('检查'), onTap: _checkUpdate),
               ],
             ),
           ),
           const SizedBox(height: XiSpace.lg),
-          TideCard(
+          XiGroupCard(
             padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -659,12 +665,12 @@ class _AboutPageState extends State<AboutPage> {
                     indent: XiSpace.lg,
                     endIndent: XiSpace.lg,
                     color: xi.line),
-                TideListTile(
+                XiListRow(
                   leading: const TideIconCircle(
                       child: Icon(Icons.description_outlined,
                           size: XiIconSize.sm)),
-                  title: '开源许可',
-                  subtitle: '代码计划以 MIT 协议开源 · 用到的开源组件',
+                  title: tr('开源许可'),
+                  subtitle: tr('代码计划以 MIT 协议开源 · 用到的开源组件'),
                   onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const XiLicensePage())),
                 ),
@@ -704,9 +710,12 @@ class XiLicensePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(
+    return XiAuroraBackground(
         child: Scaffold(
-      appBar: AppBar(title: const Text('开源许可')),
+      appBar: AppBar(
+          title: Text('开源许可',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: FutureBuilder<List<({String title, String body})>>(
         future: _load(),
         builder: (context, snap) {
@@ -728,7 +737,7 @@ class XiLicensePage extends StatelessWidget {
                   style:
                       TextStyle(fontSize: XiType.bodySmall, color: xi.muted)),
               const SizedBox(height: XiSpace.md),
-              TideCard(
+              XiGroupCard(
                 padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
                 child: Column(
                   children: [
@@ -739,7 +748,7 @@ class XiLicensePage extends StatelessWidget {
                             indent: XiSpace.lg,
                             endIndent: XiSpace.lg,
                             color: xi.line),
-                      TideListTile(
+                      XiListRow(
                         leading: const TideIconCircle(
                             child: Icon(Icons.description_outlined,
                                 size: XiIconSize.sm)),

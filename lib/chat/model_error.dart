@@ -145,3 +145,55 @@ ModelErrorInfo classifyModelError(String raw) {
     action: '去检查模型',
   );
 }
+
+/// 全应用错误人话：先点名哪一层，再说下一步点哪修。
+/// 原始异常只用于分类，不直接甩给普通用户。
+String humanErrorText(Object error, {String layer = '引擎'}) {
+  final raw = '$error';
+  final s = raw.toLowerCase();
+  bool has(List<String> words) => words.any(s.contains);
+  if (has(['permission', '权限', 'denied', 'not allowed', '无障碍'])) {
+    return '权限层没通过：先到系统设置或应用的「权限」页放行，再回来重试';
+  }
+  if (has([
+    'api key',
+    '钥匙',
+    'unauthorized',
+    'authentication',
+    '401',
+    '余额',
+    '额度',
+    'quota',
+    'billing',
+  ])) {
+    final info = classifyModelError(raw);
+    return '钥匙层：${info.title}。${info.detail}';
+  }
+  if (has([
+    'socket',
+    'connection',
+    'timeout',
+    'timed out',
+    'network',
+    'dns',
+    'unreachable',
+    '连不上',
+    '超时',
+  ])) {
+    return '网络层连不上：先看手机网络和代理，再点重试；还不行去「本机引擎」看连接状态';
+  }
+  if (has(['file', '文件', 'no such', 'not found', '不存在', '打开失败'])) {
+    return '文件层没打开：文件可能已被移动或删掉，重新选一个再试';
+  }
+  if (has(['save', '保存', 'write', '落盘', 'storage', '空间'])) {
+    return '本机保存层没存上：先看手机剩余空间，再重新保存一次';
+  }
+  return switch (layer) {
+    '钥匙' => '钥匙层没完成：去「模型」页检查钥匙和当前模型，再重试',
+    '网络' => '网络层没完成：先看手机网络，再点重试',
+    '权限' => '权限层没通过：去「权限」页或系统设置放行，再重试',
+    '文件' => '文件层没完成：重新选文件再试，旧文件不会被改动',
+    '保存' => '本机保存层没存上：重新保存一次，还不行看手机剩余空间',
+    _ => '引擎层没完成：去「本机引擎」看状态，必要时重启引擎再重试',
+  };
+}

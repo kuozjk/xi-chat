@@ -52,8 +52,11 @@ function isOrdinary(item) {
   return Boolean(item) && !item.parentSessionId && item.origin !== 'subagent'
 }
 
-function hideMomentSession(plugin, items) {
-  const hidden = new Set(Object.values(plugin.store.state.momentSessionIds || {}).map(String))
+function hideSideSessions(plugin, items) {
+  const hidden = new Set([
+    ...Object.values(plugin.store.state.momentSessionIds || {}),
+    ...Object.values(plugin.store.state.chatSideSessionIds || {}),
+  ].map(String))
   const legacy = String(plugin.store.state.momentSessionId || '')
   if (legacy) hidden.add(legacy)
   if (!hidden.size) return items
@@ -100,7 +103,7 @@ async function boundSessionId(plugin, options = {}) {
     return store.state.sessionId
   }
   const list = await ctx.sessionController.list({}, noSignal())
-  const items = hideDeletedSessions(plugin, hideMomentSession(plugin, (list?.items || []).filter(isOrdinary)))
+  const items = hideDeletedSessions(plugin, hideSideSessions(plugin, (list?.items || []).filter(isOrdinary)))
   const nonBlank = items.filter((item) => item.blank !== true)
   const preferred = config.cwd ? nonBlank.filter((item) => item.cwd === config.cwd) : nonBlank
   const chosen = preferred[0] || nonBlank[0] || items[0]
@@ -2061,7 +2064,7 @@ async function handleSessions(plugin, req, res, url) {
   const list = await plugin.ctx.sessionController.list({}, noSignal())
   const characterId = String(url.searchParams.get('characterId') || '').trim()
   const owners = sessionCharacterMap(plugin)
-  const items = hideDeletedSessions(plugin, hideMomentSession(plugin, (list?.items || []).filter(isOrdinary)))
+  const items = hideDeletedSessions(plugin, hideSideSessions(plugin, (list?.items || []).filter(isOrdinary)))
     .filter((item) => !characterId || !owners[String(item.sessionId)] || owners[String(item.sessionId)] === characterId)
     .map((item) => ({
     sessionId: String(item.sessionId),
@@ -3357,16 +3360,23 @@ async function handlePat(plugin, req, res, url) {
   sendJson(res, 200, { ok: true })
 }
 
-/* ------------------------------------------------------------- moments */
+/* ------------------------------------------------------- parallel chat */
 
-async function ensureMomentSession(plugin, characterId = '') {
-  const cid = String(characterId || '').trim()
-  if (!plugin.store.state.momentSessionIds || typeof plugin.store.state.momentSessionIds !== 'object') {
-    plugin.store.state.momentSessionIds = {}
+/**
+ * 两条线：主会话干活/等审批时，聊天走按角色复用的副会话。
+ * 副会话从普通会话列表和主会话绑定选择中隐藏；主会话的 cancel
+ * 只取消主任务，不碰副聊天。副聊天只负责回话：提示词明确禁止用
+ * 工具，审批层还会直接拒绝副会话的工具审批（见 approvals.js）。
+ * 同一角色的副会话本身仍是单线，连续多条会在副会话内排队。
+ */
+async function ensureSideSession(plugin, mapName, characterId = '', legacyName = '') {
+  const cid = String(characterId || '').trim().slice(0, 80)
+  if (!plugin.store.state[mapName] || typeof plugin.store.state[mapName] !== 'object') {
+    plugin.store.state[mapName] = {}
   }
   const old = cid
-    ? String(plugin.store.state.momentSessionIds[cid] || '')
-    : String(plugin.store.state.momentSessionId || '')
+    ? String(plugin.store.state[mapName][cid] || '')
+    : String((legacyName && plugin.store.state[legacyName]) || '')
   if (old) {
     try {
       const list = await plugin.ctx.sessionController.list({}, noSignal())
@@ -3376,11 +3386,169 @@ async function ensureMomentSession(plugin, characterId = '') {
   const created = await plugin.ctx.sessionController.create({ cwd: plugin.config.cwd || '/root/workspace' })
   const sid = String(created?.sessionId || '')
   if (sid) {
-    if (cid) plugin.store.state.momentSessionIds[cid] = sid
-    else plugin.store.state.momentSessionId = sid
+    if (cid) plugin.store.state[mapName][cid] = sid
+    else if (legacyName) plugin.store.state[legacyName] = sid
+    if (cid) claimSession(plugin, sid, cid)
     plugin.store.save()
   }
   return sid
+}
+
+function parallelJobs(plugin) {
+  if (!Array.isArray(plugin.store.state.parallelChats)) {
+    plugin.store.state.parallelChats = []
+  }
+  return plugin.store.state.parallelChats
+}
+
+function publicParallelJob(job) {
+  return {
+    id: job.id,
+    characterId: job.characterId,
+    mainSessionId: job.mainSessionId,
+    sideSessionId: job.sideSessionId,
+    text: job.text,
+    taskContext: job.taskContext,
+    status: job.status,
+    reply: job.reply || '',
+    error: job.error || '',
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+  }
+}
+
+async function refreshParallelJob(plugin, job) {
+  if (!job || job.status === 'done' || job.status === 'failed') return job
+  const before = JSON.stringify([job.status, job.reply, job.error, job.updatedAt])
+  try {
+    const msgs = await loadAllMessages(plugin, job.sideSessionId, 200, 10)
+    const markerAt = msgs.findIndex((m) => m.role === 'user'
+      && String(m.text || '').includes(job.marker))
+    if (markerAt >= 0) {
+      const reply = msgs.slice(markerAt + 1).find((m) => m.role === 'assistant'
+        && String(m.text || '').trim())
+      if (reply) {
+        job.status = 'done'
+        job.reply = String(reply.text || '').trim()
+        job.error = ''
+        job.updatedAt = Date.now()
+      }
+    }
+    if (job.status !== 'done') {
+      const state = await sessionState(plugin, job.sideSessionId)
+      if (state?.running === true) {
+        job.status = 'running'
+      } else if (Date.now() - Number(job.createdAt || 0) > 120000) {
+        job.status = 'failed'
+        job.error = '副聊天这轮等太久没回话，主任务不受影响；可以再发一次'
+        job.updatedAt = Date.now()
+      } else {
+        job.status = 'pending'
+      }
+    }
+  } catch {
+    // 查状态失败不把任务误报成失败；App 下一轮轮询再确认。
+    if (!job.status) job.status = 'pending'
+  }
+  if (JSON.stringify([job.status, job.reply, job.error, job.updatedAt]) !== before) {
+    try { plugin.store.save() } catch { /* ignore */ }
+  }
+  return job
+}
+
+async function handleChatParallel(plugin, req, res, url) {
+  if (!ensureAuthed(plugin, req, res, url)) return
+  if (req.method === 'GET') {
+    const id = String(url.searchParams.get('id') || '').trim()
+    const characterId = String(url.searchParams.get('characterId') || '').trim()
+    const jobs = parallelJobs(plugin)
+    if (id) {
+      const job = jobs.find((j) => String(j.id) === id)
+      if (!job) throw new HttpError(404, '这条并行聊天不见了，可能已经过期')
+      await refreshParallelJob(plugin, job)
+      sendJson(res, 200, { ok: true, job: publicParallelJob(job) })
+      return
+    }
+    const picked = jobs
+      .filter((j) => !characterId || String(j.characterId || '') === characterId)
+      .slice(-20)
+    for (const job of picked) await refreshParallelJob(plugin, job)
+    sendJson(res, 200, { ok: true, jobs: picked.map(publicParallelJob) })
+    return
+  }
+
+  const body = await readJson(req, 64 * 1024)
+  const text = String(body.text ?? '').trim()
+  if (!text) throw new HttpError(400, '空消息')
+  if (text.length > 4000) throw new HttpError(400, '这条太长了，先拆短一点再发')
+  const characterId = String(body.characterId || '').trim().slice(0, 80)
+  const requestId = makeRequestId(body)
+  const jobs = parallelJobs(plugin)
+  const existing = jobs.find((j) => String(j.id) === requestId)
+  if (existing) {
+    await refreshParallelJob(plugin, existing)
+    sendJson(res, 200, { ok: true, job: publicParallelJob(existing), duplicate: true })
+    return
+  }
+  let mainSessionId = String(body.mainSessionId || '').trim()
+  if (!mainSessionId) {
+    try { mainSessionId = await optionalBoundSessionId(plugin) } catch { mainSessionId = '' }
+  }
+  const sideSessionId = await ensureSideSession(plugin, 'chatSideSessionIds', characterId)
+  if (!sideSessionId) throw new HttpError(503, '引擎这边建不出并行聊天会话，主任务不受影响')
+  const rawContext = body.taskContext
+  const taskContext = (typeof rawContext === 'string'
+    ? rawContext
+    : rawContext && typeof rawContext === 'object'
+      ? JSON.stringify(rawContext)
+      : '').slice(0, 2000)
+  const now = Date.now()
+  const marker = `[[xi-parallel-chat:${requestId}]]`
+  const job = {
+    id: requestId,
+    characterId,
+    mainSessionId,
+    sideSessionId,
+    text,
+    taskContext,
+    marker,
+    status: 'pending',
+    reply: '',
+    error: '',
+    createdAt: now,
+    updatedAt: now,
+  }
+  jobs.push(job)
+  plugin.store.state.parallelChats = jobs.slice(-100)
+  plugin.store.save()
+  const promptText = [
+    marker,
+    '这是干活不挡聊天的并行聊天：主任务正在另一个会话里进行，不要停它，也不要替它干活。',
+    '只用聊天回复用户下面这句话，不要调用任何工具，不要改文件，不要发审批。',
+    taskContext ? `主任务当前进度（只用来对齐状态，不要复述系统说明）：${taskContext}` : '主任务正在进行，具体步骤以用户这句话为准。',
+    `用户说：${text}`,
+  ].join('\n')
+  try {
+    await plugin.ctx.sessionController.prompt({
+      requestId,
+      sessionId: sideSessionId,
+      mode: 'queue',
+      content: [{ type: 'text', text: promptText }],
+    }, noSignal())
+  } catch (error) {
+    job.status = 'failed'
+    job.error = '引擎没接下这条并行聊天，主任务不受影响；稍后再发一次'
+    job.updatedAt = Date.now()
+    plugin.store.save()
+    throw new HttpError(503, job.error)
+  }
+  sendJson(res, 200, { ok: true, job: publicParallelJob(job) })
+}
+
+/* ------------------------------------------------------------- moments */
+
+async function ensureMomentSession(plugin, characterId = '') {
+  return ensureSideSession(plugin, 'momentSessionIds', characterId, 'momentSessionId')
 }
 
 async function handleMoments(plugin, req, res, url) {
@@ -5011,6 +5179,7 @@ export function createRoutes(plugin) {
     route('exact', '/api/events', byMethod({ GET: (req, res, url) => handleEvents(plugin, req, res, url) })),
     route('exact', '/api/send', byMethod({ POST: (req, res) => handleSend(plugin, req, res) })),
     route('exact', '/api/cancel', byMethod({ POST: (req, res, url) => handleCancel(plugin, req, res, url) })),
+    route('exact', '/api/chat-parallel', byMethod({ GET: (req, res, url) => handleChatParallel(plugin, req, res, url), POST: (req, res, url) => handleChatParallel(plugin, req, res, url) })),
     route('exact', '/api/upload', byMethod({ POST: (req, res, url) => handleUpload(plugin, req, res, url) })),
     route('exact', '/api/att', byMethod({ GET: (req, res, url) => handleAtt(plugin, req, res, url), HEAD: (req, res, url) => handleAtt(plugin, req, res, url) })),
     route('exact', '/api/asr', byMethod({ POST: (req, res, url) => handleAsr(plugin, req, res, url) })),

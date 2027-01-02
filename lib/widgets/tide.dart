@@ -1,7 +1,9 @@
 import '../widgets/tr_text.dart';
+import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
+import 'glass.dart';
 
-/// 潮汐卡片：圆角 24、rgba(18,18,22,.55) 假玻璃、细描边、轻阴影。
+/// 分组轻玻璃卡（默认圆角 14、无模糊）；主角大卡传 tier:hero（圆角 20）。
 class TideCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry? padding;
@@ -9,6 +11,7 @@ class TideCard extends StatelessWidget {
   final double radius;
   final Color? color;
   final bool outline;
+  final XiGlassTier tier;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
@@ -17,9 +20,10 @@ class TideCard extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(14),
     this.margin,
-    this.radius = XiRadius.card,
+    this.radius = XiRadius.group,
     this.color,
     this.outline = true,
+    this.tier = XiGlassTier.group,
     this.onTap,
     this.onLongPress,
   });
@@ -31,21 +35,12 @@ class TideCard extends StatelessWidget {
       padding: padding,
       decoration: BoxDecoration(
         color: color,
-        gradient: color == null
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                // 滚动卡假玻璃：rgba(18,18,22,.55) 同色填充，不挂真模糊
-                colors: dark
-                    ? const [XiGlass.fillDarkTop, XiGlass.fillDark]
-                    : const [XiBrand.glassFillLight, Color(0xC4FFFFFF)],
-              )
-            : null,
+        gradient:
+            color == null ? xiGlassGradient(dark: dark, tier: tier) : null,
         borderRadius: BorderRadius.circular(radius),
         border: outline
-            ? Border.all(
-                color: dark ? XiBrand.glassBorder : XiBrand.glassBorderLight,
-                width: 1)
+            ? xiGlassBorder(
+                dark: dark, tier: tier, width: AppPrefs.I.blindMode ? 1.4 : 0.8)
             : null,
         // 阴影模糊是列表滚动最贵的绘制之一（每张卡一次大半径
         // MaskFilter）：blur 16→8、偏移 4→3，深色底上观感几乎不变，
@@ -99,12 +94,14 @@ class TideIconCircle extends StatelessWidget {
       decoration: BoxDecoration(
         color: background ?? xi.soft,
         shape: BoxShape.circle,
+        border: Border.all(color: xi.line, width: 0.8),
       ),
       child: IconTheme(
-        data: IconThemeData(color: foreground ?? xi.primary, size: size * 0.5),
+        // 细线单色图标：默认主字色，不上彩
+        data: IconThemeData(color: foreground ?? xi.text, size: size * 0.5),
         child: DefaultTextStyle(
           style: TextStyle(
-            color: foreground ?? xi.primary,
+            color: foreground ?? xi.text,
             fontSize: size * 0.42,
             fontWeight: FontWeight.w600,
           ),
@@ -135,8 +132,10 @@ class TidePillButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    final h = small ? 32.0 : 44.0;
-    final fg = danger ? xi.danger : (primary ? xi.onMine : xi.text);
+    final mode = XiModeTokens(
+        simple: AppPrefs.I.simpleMode, blind: AppPrefs.I.blindMode);
+    final h = small ? 34.0 : mode.buttonHeight;
+    final fg = danger ? xi.danger : (primary ? XiBrand.onPrimary : xi.text);
     final shape = StadiumBorder(
       side: primary ? BorderSide.none : BorderSide(color: xi.line),
     );
@@ -160,7 +159,10 @@ class TidePillButton extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: ShapeDecoration(
                     shape: shape,
-                    gradient: LinearGradient(colors: [xi.primary, xi.accent]),
+                    gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [XiBrand.primaryGradA, XiBrand.primaryGradB]),
                   ),
                   child: Material(
                     color: Colors.transparent,
@@ -194,7 +196,11 @@ class TidePillButton extends StatelessWidget {
                 onPressed: onTap,
                 style: OutlinedButton.styleFrom(
                   foregroundColor: fg,
-                  side: BorderSide(color: xi.line),
+                  backgroundColor:
+                      danger ? xi.danger.withValues(alpha: 0.12) : xi.soft,
+                  side: BorderSide(
+                      color:
+                          danger ? xi.danger.withValues(alpha: 0.45) : xi.line),
                   shape: const StadiumBorder(),
                   padding: EdgeInsets.symmetric(horizontal: small ? 14 : 20),
                   minimumSize: Size(0, h),
@@ -219,11 +225,8 @@ class TideSectionTitle extends StatelessWidget {
     final xi = context.xi;
     return Padding(
       padding: padding,
-      child: Semantics(
-          header: true,
-          child: Text(text,
-              style: TextStyle(
-                  fontSize: 12, color: xi.muted, fontWeight: FontWeight.w500))),
+      child:
+          Semantics(header: true, child: Text(text, style: XiText.section(xi))),
     );
   }
 }
@@ -261,7 +264,12 @@ class TideListTile extends StatelessWidget {
             child: InkWell(
               onTap: onTap,
               borderRadius: BorderRadius.circular(XiRadius.small),
-              child: Padding(
+              child: Container(
+                constraints: BoxConstraints(
+                    minHeight: XiModeTokens(
+                            simple: AppPrefs.I.simpleMode,
+                            blind: AppPrefs.I.blindMode)
+                        .rowMinHeight),
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                 child: LayoutBuilder(
@@ -273,18 +281,12 @@ class TideListTile extends StatelessWidget {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(title,
-                                      style: TextStyle(
-                                          fontSize: XiType.body,
-                                          fontWeight: FontWeight.w500,
-                                          color: xi.text)),
+                                  Text(title, style: XiText.rowTitle(xi)),
                                   if (subtitle != null && subtitle!.isNotEmpty)
                                     Padding(
                                       padding: const EdgeInsets.only(top: 2),
                                       child: Text(subtitle!,
-                                          style: TextStyle(
-                                              fontSize: XiType.caption,
-                                              color: xi.muted)),
+                                          style: XiText.rowSub(xi)),
                                     ),
                                 ],
                               ),
@@ -296,9 +298,7 @@ class TideListTile extends StatelessWidget {
                                 child: Text(trailingText!,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        fontSize: XiType.label,
-                                        color: xi.muted)),
+                                    style: XiText.rowValue(xi)),
                               )),
                             if (trailing != null)
                               // 右侧胶囊/值最多占四成，标题副标题不被挤成窄条
@@ -308,7 +308,11 @@ class TideListTile extends StatelessWidget {
                                   child: trailing!),
                             if (onTap != null && showChevron)
                               Icon(Icons.chevron_right,
-                                  size: XiIconSize.md, color: xi.muted),
+                                  size: XiIconSize.md,
+                                  color: Theme.of(context).brightness ==
+                                          Brightness.dark
+                                      ? XiBrand.faint
+                                      : xi.muted),
                           ],
                         )),
               ),
@@ -332,17 +336,20 @@ class TideCapsuleTag extends StatelessWidget {
       padding: EdgeInsets.symmetric(
           horizontal: small ? XiSpace.sm : 10, vertical: small ? 2 : 4),
       decoration: BoxDecoration(
-        gradient:
-            filled ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
-        color: filled ? null : xi.soft,
+        color: filled
+            ? (Theme.of(context).brightness == Brightness.dark
+                ? XiGlass.selectedFill
+                : const Color(0xFFD7F0EA))
+            : xi.soft,
         borderRadius: BorderRadius.circular(999),
-        border: filled ? null : Border.all(color: xi.line, width: 0.7),
+        border: Border.all(
+            color: filled ? XiGlass.selectedBorder : xi.line, width: 0.7),
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         if (icon != null) ...[
           Icon(icon,
               size: small ? XiType.tiny : 11,
-              color: filled ? xi.onMine : xi.primary),
+              color: filled ? XiGlass.selectedText : xi.primary),
           const SizedBox(width: 4),
         ],
         Flexible(
@@ -353,7 +360,7 @@ class TideCapsuleTag extends StatelessWidget {
               style: TextStyle(
                   fontSize: small ? XiType.tiny : 11,
                   fontWeight: FontWeight.w600,
-                  color: filled ? xi.onMine : xi.primary)),
+                  color: filled ? XiGlass.selectedText : xi.primary)),
         ),
       ]),
     );

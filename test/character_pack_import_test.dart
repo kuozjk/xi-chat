@@ -598,8 +598,8 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(app(const CharactersPage()));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('导入角色 / 记忆去设置里'), findsOneWidget);
-    expect(find.textContaining('导入只有一处'), findsOneWidget);
+    expect(find.textContaining('导入角色 / 记忆在「设置 → 导入 / 从备份恢复」'),
+        findsOneWidget);
     await expectGoldenFile(
         find.byType(CharactersPage), 'goldens/characters-import-entry.png');
   });

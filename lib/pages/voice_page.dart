@@ -12,6 +12,7 @@ import '../character/character_switch.dart';
 import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../widgets/prefs_save.dart';
+import 'role_model_ui.dart';
 
 /// Breeze 官方 API 地址（官方文档 docs.breezeblue.ai 与官方 SDK
 /// breeze-blue 的默认 base_url 都是它）。选 Breeze 就自动填好，
@@ -271,9 +272,8 @@ class _VoicePageState extends State<VoicePage> {
             '你好呀，我是${CharacterStore.I.profile.name}～');
         if (mounted && gen == _previewGen) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(ok
-                  ? 'DeepSeek 声音用不了，刚才听的是手机自带声音'
-                  : '试听没成：${_human(e)}')));
+              content: Text(
+                  ok ? 'DeepSeek 声音用不了，刚才听的是手机自带声音' : '试听没成：${_human(e)}')));
         }
       } else if (mounted && gen == _previewGen) {
         ScaffoldMessenger.of(context)
@@ -550,7 +550,7 @@ class _VoicePageState extends State<VoicePage> {
               TextField(
                   controller: ctl,
                   obscureText: obscure,
-                  decoration: InputDecoration(hintText: hint)),
+                  decoration: xi3Input(ctx, hint: hint)),
             ],
           );
         }
@@ -626,29 +626,25 @@ class _VoicePageState extends State<VoicePage> {
                                 ? '粘贴 voc_ 开头的编号'
                                 : '粘贴服务商声音列表里的 ID')),
                     const SizedBox(width: XiSpace.sm),
-                    TidePillButton(
-                        label: '粘贴',
-                        primary: false,
-                        small: true,
-                        onTap: () async {
-                          final data =
-                              await Clipboard.getData(Clipboard.kTextPlain);
-                          final t = (data?.text ?? '').trim();
-                          if (t.isEmpty) {
-                            setS(() {
-                              status = svcType == 'breeze'
-                                  ? '剪贴板是空的，先去 Breeze 网站复制音色编号'
-                                  : '剪贴板是空的，先去服务商那复制音色 ID';
-                              statusOk = false;
-                            });
-                            return;
-                          }
-                          setS(() {
-                            voiceCtl.text = t;
-                            status = '填好了，点试听听听这个声音';
-                            statusOk = true;
-                          });
-                        }),
+                    Xi3Pill('粘贴', kind: Xi3PillKind.outline, onTap: () async {
+                      final data =
+                          await Clipboard.getData(Clipboard.kTextPlain);
+                      final t = (data?.text ?? '').trim();
+                      if (t.isEmpty) {
+                        setS(() {
+                          status = svcType == 'breeze'
+                              ? '剪贴板是空的，先去 Breeze 网站复制音色编号'
+                              : '剪贴板是空的，先去服务商那复制音色 ID';
+                          statusOk = false;
+                        });
+                        return;
+                      }
+                      setS(() {
+                        voiceCtl.text = t;
+                        status = '填好了，点试听听听这个声音';
+                        statusOk = true;
+                      });
+                    }),
                   ],
                 ),
                 const SizedBox(height: XiSpace.xs),
@@ -698,12 +694,11 @@ class _VoicePageState extends State<VoicePage> {
                 ],
               ],
               const SizedBox(height: XiSpace.md),
-              TidePillButton(
+              Xi3SecondaryButton(
                   label: busy
                       ? (kind == 'tts' ? '真合成试听中…' : '真发一小段试着…')
                       : (kind == 'tts' ? '试听一句（真合成）' : '真发一小段试试'),
-                  primary: false,
-                  small: true,
+                  icon: Icons.play_arrow_rounded,
                   onTap: busy ? null : test),
               if (status.isNotEmpty)
                 Padding(
@@ -742,65 +737,125 @@ class _VoicePageState extends State<VoicePage> {
     VoidCallback? onTap,
     Widget? trailing,
     bool enabled = true,
+    bool showCheck = true,
   }) {
     final xi = context.xi;
     return Opacity(
       opacity: enabled ? 1 : 0.45,
-      child: TideListTile(
-        showChevron: false,
-        leading: TideIconCircle(
-            child: Icon(icon, size: XiIconSize.sm, color: xi.primary)),
-        title: title,
-        subtitle: subtitle,
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (trailing != null) trailing,
-          if (selected) ...[
-            if (trailing != null) const SizedBox(width: XiSpace.sm),
-            Icon(Icons.check_circle_rounded,
-                color: xi.primary, size: XiIconSize.md),
+      child: Xi3Card(
+        tier: selected ? Xi3Tier.selected : Xi3Tier.group,
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.fromLTRB(16, 11, 14, 11),
+        semanticLabel: title,
+        onTap: enabled ? onTap : null,
+        child: Row(children: [
+          TideIconCircle(
+              child: Icon(icon,
+                  size: XiIconSize.sm,
+                  color: selected ? XiBrand.primaryGradA : xi.muted)),
+          const SizedBox(width: 13),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                  style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: xi.text)),
+              const SizedBox(height: 3),
+              Text(subtitle,
+                  style:
+                      TextStyle(fontSize: 12.5, height: 1.4, color: xi.muted)),
+            ]),
+          ),
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            trailing,
+          ],
+          if (showCheck) ...[
+            const SizedBox(width: 8),
+            if (selected)
+              Container(
+                width: 26,
+                height: 26,
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                      colors: [XiBrand.primaryGradA, XiBrand.primaryGradB]),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(Icons.check_rounded,
+                    size: 16, color: XiBrand.onPrimary),
+              )
+            else
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: xi.line, width: 1.2),
+                ),
+              ),
           ],
         ]),
-        onTap: enabled ? onTap : null,
       ),
     );
   }
 
-  Widget _div() =>
-      Divider(height: 1, color: context.xi.line, indent: 58, endIndent: 14);
+  Widget _div() => xi3Divider(context, indent: 63);
 
   Widget _switchTile(IconData icon, String title, String subtitle, bool value,
       Future<bool> Function(bool) onChanged) {
     // 保存失败明说+可重试，不让开关自己弹回去装没事。
+    // 开关走主题压深档（XiSwitch），整行可点。
     final toggle = prefToggle(context, onChanged, what: title);
-    return TideListTile(
-      showChevron: false,
-      leading: TideIconCircle(
-          child: Icon(icon, size: XiIconSize.sm, color: context.xi.primary)),
-      title: title,
-      subtitle: subtitle,
-      trailing: XiSwitch(value: value, onChanged: toggle),
+    final xi = context.xi;
+    return InkWell(
       onTap: () => toggle(!value),
+      borderRadius: BorderRadius.circular(22),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
+        child: Row(children: [
+          TideIconCircle(
+              child: Icon(icon, size: XiIconSize.sm, color: xi.muted)),
+          const SizedBox(width: 13),
+          Expanded(
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title,
+                  style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: xi.text)),
+              const SizedBox(height: 3),
+              Text(subtitle,
+                  style:
+                      TextStyle(fontSize: 12.5, height: 1.4, color: xi.muted)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          XiSwitch(value: value, onChanged: toggle, label: title),
+        ]),
+      ),
     );
   }
 
   Widget _statusBanner() {
-    return TideCard(
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+    return Xi3Card(
+      tier: Xi3Tier.row,
+      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
       child: Row(children: [
-        TideCapsuleTag(
+        Xi3Pill(
             EngineStatus.I.isChecking
                 ? '连接中…'
                 : (_offline ? '离线 · 本机设置' : '已连接 · 本机设置'),
+            kind: _offline ? Xi3PillKind.neutral : Xi3PillKind.outline,
             icon: EngineStatus.I.isChecking
                 ? Icons.hourglass_empty_rounded
                 : Icons.cloud_off_outlined),
         const Spacer(),
         if ((_offline || _stale) && !_loading)
-          TidePillButton(
-              label: '重试',
-              primary: false,
-              small: true,
-              onTap: () => _load(force: true)),
+          Xi3Pill('重试',
+              kind: Xi3PillKind.outline, onTap: () => _load(force: true)),
       ]),
     );
   }
@@ -810,7 +865,7 @@ class _VoicePageState extends State<VoicePage> {
     final xi = context.xi;
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(title: const Text('语音')),
+      appBar: const Xi3Header(title: '声音', subtitle: '声音只在这里改（当前角色）'),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
         builder: (context, _) {
@@ -829,8 +884,7 @@ class _VoicePageState extends State<VoicePage> {
           final customVoiceOn = p.ttsMode == 'openai';
           final customHearOn = p.asrMode == 'openai';
           return ListView(
-            padding: const EdgeInsets.fromLTRB(
-                XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
             children: [
               if (_loading || _offline || _stale) ...[
                 _statusBanner(),
@@ -838,246 +892,142 @@ class _VoicePageState extends State<VoicePage> {
               ],
               // 日常一步操作：点一下选声音，试听、调语速都在这一张卡里。
               // 自定义地址/钥匙等术语只在底部「高级设置」里出现。
-              TideSectionTitle('角色的声音',
-                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                child: Text(
-                    '声音只在这里改（当前角色）。手机自带不用联网、只能朗读；DeepSeek 和自定义声音还能发语音条。切走自定义声音不会丢音色名，切回来还在。',
-                    style: TextStyle(
-                        fontSize: XiType.caption,
-                        height: 1.45,
-                        color: xi.muted)),
+              const Xi3Section('角色的声音',
+                  padding: EdgeInsets.fromLTRB(2, 2, 2, 10)),
+              _tile(
+                icon: Icons.smartphone_outlined,
+                title: '手机自带声音',
+                subtitle: '不用联网，马上能用；只能朗读，不能发语音条',
+                selected: p.ttsMode == 'system',
+                onTap: () => _selectVoice('system'),
               ),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(children: [
-                  _tile(
-                    icon: Icons.smartphone_outlined,
-                    title: '手机自带声音',
-                    subtitle: '不用联网，马上能用；只能朗读，不能发语音条',
-                    selected: p.ttsMode == 'system',
-                    onTap: () => _selectVoice('system'),
-                  ),
-                  _div(),
-                  _tile(
-                    icon: Icons.auto_awesome_outlined,
-                    title: 'DeepSeek 声音',
-                    subtitle: dsSubtitle,
-                    selected: p.ttsMode == 'deepseek',
-                    onTap: () => _selectVoice('deepseek'),
-                  ),
-                  _div(),
-                  _tile(
-                    icon: Icons.settings_voice_outlined,
-                    title: '自定义声音',
-                    subtitle: (customVoiceOn || p.ttsMode == 'breeze')
-                        ? ((_svc('tts')['voice'] ?? '').toString().isNotEmpty
-                            ? '正在用你添加的声音（音色 ID：${_svc('tts')['voice']}），点这里修改'
-                            : '正在用你自己添加的声音，点这里修改或填音色 ID')
-                        : '用你自己的声音服务，填好钥匙就能发语音条，还能填音色 ID 换声音',
-                    selected: customVoiceOn || p.ttsMode == 'breeze',
-                    onTap: () => _configure('tts'),
-                  ),
-                  _div(),
-                  _tile(
-                    icon: Icons.support_agent_outlined,
-                    title: '让角色帮我调',
-                    subtitle:
-                        '去聊天里让角色一步步带你挑音色；你把音色 ID 发它，确认后它帮你填好保存试听。登录和钥匙要你自己来',
-                    selected: false,
-                    onTap: () {
-                      Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => const ChatPage(
-                              initialDraft:
-                                  '我想换个声音，你帮我调一下：先一步步告诉我去哪挑音色、怎么复制音色 ID，我把 ID 发你后，你先念回去让我确认，确认了再帮我填好保存、发试听让我听。登录账号和拿钥匙我自己来，你别让我把钥匙发聊天里。')));
-                    },
-                  ),
-                  _div(),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-                    child: Row(children: [
-                      Expanded(
-                        child: Text('听听效果',
-                            style: TextStyle(
-                                fontSize: XiType.bodySmall, color: xi.text)),
-                      ),
-                      TidePillButton(
-                          label: _playing ? '停止' : '试听', onTap: _preview),
-                    ]),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                    child: Row(children: [
-                      Text('语速',
-                          style: TextStyle(
-                              fontSize: XiType.label, color: xi.muted)),
-                      Text(' 慢',
-                          style: TextStyle(
-                              fontSize: XiType.caption, color: xi.muted)),
-                      Expanded(
-                        child: Slider(
-                          value: _speedDrag ?? p.ttsSpeed,
-                          min: 0.5,
-                          max: 2.0,
-                          divisions: 15,
-                          label:
-                              '${(_speedDrag ?? p.ttsSpeed).toStringAsFixed(1)}x',
-                          onChanged: (v) => setState(() => _speedDrag = v),
-                          onChangeEnd: (v) async {
-                            await savePrefOrTell(
-                                context, () => p.setTtsSpeed(v),
-                                what: '语速');
-                            if (mounted) setState(() => _speedDrag = null);
-                          },
-                        ),
-                      ),
-                      Text('快 ',
-                          style: TextStyle(
-                              fontSize: XiType.caption, color: xi.muted)),
-                      Text('${(_speedDrag ?? p.ttsSpeed).toStringAsFixed(1)}x',
-                          style: TextStyle(
-                              fontSize: XiType.label, color: xi.text)),
-                    ]),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                    child: Text('语速对手机自带朗读和自定义声音的语音条生效；DeepSeek 和自备服务不吃这个设置',
-                        style: TextStyle(
-                            fontSize: XiType.caption, color: xi.muted)),
-                  ),
-                ]),
+              _tile(
+                icon: Icons.auto_awesome_outlined,
+                title: 'DeepSeek 声音',
+                subtitle: dsSubtitle,
+                selected: p.ttsMode == 'deepseek',
+                onTap: () => _selectVoice('deepseek'),
               ),
-              const SizedBox(height: XiSpace.md),
-              TideSectionTitle('听你说话',
-                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(children: [
-                  _tile(
-                    icon: Icons.auto_mode_outlined,
-                    title: '自动识别',
-                    subtitle: '流式识别，边说边出字；优先用手机离线包',
-                    selected: !customHearOn,
-                    onTap: () => savePrefOrTell(
-                        context, () => p.setAsrMode('auto'),
-                        what: '听你说话'),
-                  ),
-                  _div(),
-                  _tile(
-                    icon: Icons.download_outlined,
-                    title: '下载离线识别包',
-                    subtitle: '下好后不用联网、不用钥匙，识别更稳',
-                    onTap: () async {
-                      final ok = await XiAudio.downloadSpeechModel();
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                            content: Text(ok
-                                ? '已让系统下载离线识别包，下好自动用'
-                                : '这台手机系统不支持直接下载，先用在线流式识别')));
-                      }
-                    },
-                  ),
-                  _div(),
-                  _tile(
-                    icon: Icons.cloud_outlined,
-                    title: '自定义识别',
-                    subtitle: (asr['baseURL'] ?? '').toString().isEmpty
-                        ? (_offline ? '连上引擎后可配自己的识别服务' : '还没配，打开开关选个服务、填钥匙就行')
-                        : (customHearOn ? '开着，正在用你配的识别' : '已配好，关着；打开就用它'),
-                    selected: customHearOn,
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if ((asr['baseURL'] ?? '').toString().isNotEmpty)
-                        TidePillButton(
-                            label: '修改',
-                            small: true,
-                            primary: false,
-                            onTap: () => _configure('asr')),
-                      XiSwitch(
-                        value: customHearOn,
-                        onChanged: (v) {
-                          if (!v) {
-                            savePrefOrTell(context, () => p.setAsrMode('auto'),
-                                what: '自定义识别');
-                          } else if ((asr['baseURL'] ?? '')
-                                  .toString()
-                                  .isNotEmpty &&
-                              asr['keyConfigured'] == true) {
-                            savePrefOrTell(
-                                context, () => p.setAsrMode('openai'),
-                                what: '自定义识别');
-                          } else if (!_offline) {
-                            _configure('asr');
-                          } else {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: Text('引擎还没连上，配不了，先重试连接')));
-                          }
-                        },
-                      ),
-                    ]),
-                    onTap: () {
-                      if ((asr['baseURL'] ?? '').toString().isEmpty) {
-                        if (!_offline) {
-                          _configure('asr');
-                        } else {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text('引擎还没连上，配不了，先重试连接')));
-                        }
-                      } else {
-                        savePrefOrTell(
-                            context,
-                            () =>
-                                p.setAsrMode(customHearOn ? 'auto' : 'openai'),
-                            what: '自定义识别');
-                      }
-                    },
-                  ),
-                  _div(),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('你说话的语言',
-                            style: TextStyle(
-                                fontSize: XiType.bodySmall, color: xi.text)),
-                        const SizedBox(height: XiSpace.sm),
-                        Wrap(
-                          spacing: XiSpace.sm,
-                          runSpacing: XiSpace.sm,
-                          children: [
-                            for (final e in const [
-                              ('', '自动'),
-                              ('zh', '中文'),
-                              ('en', 'English'),
-                              ('ja', '日本語'),
-                            ])
-                              ChoiceChip(
-                                label: Text(e.$2,
-                                    style: const TextStyle(
-                                        fontSize: XiType.label)),
-                                visualDensity: VisualDensity.compact,
-                                materialTapTargetSize:
-                                    MaterialTapTargetSize.shrinkWrap,
-                                showCheckmark: false,
-                                selected: p.asrLang == e.$1,
-                                onSelected: (_) => savePrefOrTell(
-                                    context, () => p.setAsrLang(e.$1),
-                                    what: '你说话的语言'),
+              _tile(
+                icon: Icons.settings_voice_outlined,
+                title: '自定义声音',
+                subtitle: (customVoiceOn || p.ttsMode == 'breeze')
+                    ? ((_svc('tts')['voice'] ?? '').toString().isNotEmpty
+                        ? '正在用你添加的声音（音色 ID：${_svc('tts')['voice']}），点这里修改'
+                        : '正在用你自己添加的声音，点这里修改或填音色 ID')
+                    : '用你自己的声音服务，填好钥匙就能发语音条，还能填音色 ID 换声音',
+                selected: customVoiceOn || p.ttsMode == 'breeze',
+                onTap: () => _configure('tts'),
+              ),
+              _tile(
+                icon: Icons.support_agent_outlined,
+                title: '让角色帮我调',
+                showCheck: false,
+                trailing: Icon(Icons.chevron_right_rounded,
+                    size: 20, color: xi.muted),
+                subtitle: '去聊天里让角色带你挑音色，确认后帮你填好试听；登录和钥匙你自己来',
+                selected: false,
+                onTap: () {
+                  Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const ChatPage(
+                          initialDraft:
+                              '我想换个声音，你帮我调一下：先一步步告诉我去哪挑音色、怎么复制音色 ID，我把 ID 发你后，你先念回去让我确认，确认了再帮我填好保存、发试听让我听。登录账号和拿钥匙我自己来，你别让我把钥匙发聊天里。')));
+                },
+              ),
+              Xi3Card(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(children: [
+                        Semantics(
+                          button: true,
+                          label: _playing ? '停止试听' : '试听',
+                          child: GestureDetector(
+                            onTap: _preview,
+                            child: Container(
+                              width: 52,
+                              height: 52,
+                              decoration: const BoxDecoration(
+                                gradient: LinearGradient(colors: [
+                                  XiBrand.primaryGradA,
+                                  XiBrand.primaryGradB
+                                ]),
+                                shape: BoxShape.circle,
                               ),
-                          ],
+                              child: Icon(
+                                  _playing
+                                      ? Icons.stop_rounded
+                                      : Icons.play_arrow_rounded,
+                                  size: 26,
+                                  color: XiBrand.onPrimary),
+                            ),
+                          ),
                         ),
-                      ],
-                    ),
-                  ),
-                ]),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('听听效果',
+                                    style: TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: xi.text)),
+                                const SizedBox(height: 3),
+                                Text('点播放，真合成一句听听',
+                                    style: TextStyle(
+                                        fontSize: 12.5, color: xi.muted)),
+                              ]),
+                        ),
+                        Icon(Icons.graphic_eq_rounded,
+                            size: 24, color: XiBrand.primaryGradA),
+                        const SizedBox(width: 10),
+                        Xi3Pill(_playing ? '停止' : '试听',
+                            kind: Xi3PillKind.outline, onTap: _preview),
+                      ]),
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        Text('语速',
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: xi.text)),
+                        Text(' 慢',
+                            style: TextStyle(
+                                fontSize: XiType.caption, color: xi.muted)),
+                        Expanded(
+                          child: Slider(
+                            value: _speedDrag ?? p.ttsSpeed,
+                            min: 0.5,
+                            max: 2.0,
+                            divisions: 15,
+                            label:
+                                '${(_speedDrag ?? p.ttsSpeed).toStringAsFixed(1)}x',
+                            onChanged: (v) => setState(() => _speedDrag = v),
+                            onChangeEnd: (v) async {
+                              await savePrefOrTell(
+                                  context, () => p.setTtsSpeed(v),
+                                  what: '语速');
+                              if (mounted) setState(() => _speedDrag = null);
+                            },
+                          ),
+                        ),
+                        Text('快 ',
+                            style: TextStyle(
+                                fontSize: XiType.caption, color: xi.muted)),
+                        Text(
+                            '${(_speedDrag ?? p.ttsSpeed).toStringAsFixed(1)}x',
+                            style: TextStyle(
+                                fontSize: XiType.label, color: xi.text)),
+                      ]),
+                      Text('语速对手机自带朗读和自定义声音的语音条生效；DeepSeek 和自备服务不吃这个设置',
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted)),
+                    ]),
               ),
-              const SizedBox(height: XiSpace.md),
-              TideSectionTitle('语音聊天（按住说话，不是打电话）',
-                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 6)),
-              TideCard(
+              const Xi3Section('语音聊天', trailing: '按住说话，不是打电话'),
+              Xi3Card(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(children: [
                   _switchTile(Icons.record_voice_over_outlined, '自动朗读回复',
@@ -1095,6 +1045,118 @@ class _VoicePageState extends State<VoicePage> {
                   _switchTile(Icons.notifications_none_rounded, '思考提示音',
                       '角色想事情时轻响一下', p.callThinkTone, p.setCallThinkTone),
                 ]),
+              ),
+              const Xi3Section('听你说话'),
+              _tile(
+                icon: Icons.auto_mode_outlined,
+                title: '自动识别',
+                subtitle: '流式识别，边说边出字；优先用手机离线包',
+                selected: !customHearOn,
+                onTap: () => savePrefOrTell(context, () => p.setAsrMode('auto'),
+                    what: '听你说话'),
+              ),
+              _tile(
+                icon: Icons.download_outlined,
+                title: '下载离线识别包',
+                showCheck: false,
+                trailing: Icon(Icons.chevron_right_rounded,
+                    size: 20, color: xi.muted),
+                subtitle: '下好后不用联网、不用钥匙，识别更稳',
+                selected: false,
+                onTap: () async {
+                  final ok = await XiAudio.downloadSpeechModel();
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(ok
+                            ? '已让系统下载离线识别包，下好自动用'
+                            : '这台手机系统不支持直接下载，先用在线流式识别')));
+                  }
+                },
+              ),
+              _tile(
+                icon: Icons.cloud_outlined,
+                title: '自定义识别',
+                subtitle: (asr['baseURL'] ?? '').toString().isEmpty
+                    ? (_offline ? '连上引擎后可配自己的识别服务' : '还没配，打开开关选个服务、填钥匙就行')
+                    : (customHearOn ? '开着，正在用你配的识别' : '已配好，关着；打开就用它'),
+                selected: customHearOn,
+                showCheck: false,
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if ((asr['baseURL'] ?? '').toString().isNotEmpty) ...[
+                    Xi3Pill('修改',
+                        kind: Xi3PillKind.outline,
+                        onTap: () => _configure('asr')),
+                    const SizedBox(width: 8),
+                  ],
+                  XiSwitch(
+                    value: customHearOn,
+                    onChanged: (v) {
+                      if (!v) {
+                        savePrefOrTell(context, () => p.setAsrMode('auto'),
+                            what: '自定义识别');
+                      } else if ((asr['baseURL'] ?? '').toString().isNotEmpty &&
+                          asr['keyConfigured'] == true) {
+                        savePrefOrTell(context, () => p.setAsrMode('openai'),
+                            what: '自定义识别');
+                      } else if (!_offline) {
+                        _configure('asr');
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('引擎还没连上，配不了，先重试连接')));
+                      }
+                    },
+                  ),
+                ]),
+                onTap: () {
+                  if ((asr['baseURL'] ?? '').toString().isEmpty) {
+                    if (!_offline) {
+                      _configure('asr');
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('引擎还没连上，配不了，先重试连接')));
+                    }
+                  } else {
+                    savePrefOrTell(context,
+                        () => p.setAsrMode(customHearOn ? 'auto' : 'openai'),
+                        what: '自定义识别');
+                  }
+                },
+              ),
+              Xi3Card(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('你说话的语言',
+                          style: TextStyle(
+                              fontSize: XiType.bodySmall, color: xi.text)),
+                      const SizedBox(height: XiSpace.sm),
+                      Wrap(
+                        spacing: XiSpace.sm,
+                        runSpacing: XiSpace.sm,
+                        children: [
+                          for (final e in const [
+                            ('', '自动'),
+                            ('zh', '中文'),
+                            ('en', 'English'),
+                            ('ja', '日本語'),
+                          ])
+                            ChoiceChip(
+                              label: Text(e.$2,
+                                  style:
+                                      const TextStyle(fontSize: XiType.label)),
+                              visualDensity: VisualDensity.compact,
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                              showCheckmark: false,
+                              selected: p.asrLang == e.$1,
+                              onSelected: (_) => savePrefOrTell(
+                                  context, () => p.setAsrLang(e.$1),
+                                  what: '你说话的语言'),
+                            ),
+                        ],
+                      ),
+                    ]),
               ),
             ],
           );

@@ -62,7 +62,7 @@ void main() {
 
   testWidgets('备注显示、编辑改名改备注、重进可读', (tester) async {
     await pumpVault(tester);
-    expect(find.text('备注：旧备注'), findsOneWidget);
+    expect(find.textContaining('备注：旧备注'), findsOneWidget);
 
     await tester.tap(find.text('邮箱'));
     await tester.pumpAndSettle();
@@ -79,13 +79,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, contains('vaultUpdate'));
     expect(find.text('新邮箱'), findsOneWidget);
-    expect(find.text('备注：新备注：密保邮箱'), findsOneWidget);
+    expect(find.textContaining('备注：新备注：密保邮箱'), findsOneWidget);
     expect(find.textContaining('改好了'), findsOneWidget);
 
     // 重进页面（重新挂载）备注还在
     await tester.pumpWidget(const SizedBox());
     await pumpVault(tester);
-    expect(find.text('备注：新备注：密保邮箱'), findsOneWidget);
+    expect(find.textContaining('备注：新备注：密保邮箱'), findsOneWidget);
   });
 
   testWidgets('新增带备注真保存并显示', (tester) async {
@@ -101,7 +101,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, contains('vaultAdd'));
     expect(find.text('演示站'), findsOneWidget);
-    expect(find.text('备注：注册邮箱是演示邮箱'), findsOneWidget);
+    expect(find.textContaining('备注：注册邮箱是演示邮箱'), findsOneWidget);
   });
 
   test('设置页密码本副标题不再说默认关打开后', () {

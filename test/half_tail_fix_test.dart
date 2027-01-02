@@ -213,7 +213,7 @@ void main() {
 
   test('重复入口权威 + adultOnly 已删（源码口径）', () {
     String src(String p) => File(p).readAsStringSync();
-    // 导入动作只剩设置一处调用
+    // 导入动作只剩备份页一处调用（设置入口进备份页）
     final lib = Directory('lib')
         .listSync(recursive: true)
         .whereType<File>()
@@ -222,7 +222,7 @@ void main() {
         .where((f) => f.readAsStringSync().contains('importFromFile(context)'))
         .map((f) => f.path)
         .toList();
-    expect(importCallers, ['lib/pages/settings_page.dart']);
+    expect(importCallers, ['lib/pages/backup_page.dart']);
     expect(src('lib/pages/persona_page.dart'), contains('人设只在这一页改'));
     expect(src('lib/pages/persona_page.dart'),
         isNot(contains('保存名字、称呼和声音')));

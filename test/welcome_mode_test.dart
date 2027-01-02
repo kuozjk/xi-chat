@@ -76,9 +76,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('首页引导先选标准简单大字专业盲人模式并立即生效', (tester) async {
+  testWidgets('首次引导三步：选角色页可选模式并立即生效', (tester) async {
     await pump(tester);
-    expect(find.text('先选个用法'), findsOneWidget);
+    expect(find.text('第 1 步 · 选角色'), findsOneWidget);
+    expect(find.textContaining('三步就能聊'), findsOneWidget);
     expect(find.text('标准模式'), findsOneWidget);
     expect(find.text('简单大字'), findsOneWidget);
     expect(find.text('专业模式'), findsOneWidget);
@@ -114,11 +115,12 @@ void main() {
     expect(find.text('朗读这一页'), findsOneWidget);
 
     await tester.runAsync(() async {
-      await tester.tap(find.text('下一步'));
+      await tester.tap(find.text('下一步：填钥匙'));
       await Future.delayed(const Duration(milliseconds: 300));
     });
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('创建角色'), findsOneWidget);
+    expect(find.text('第 2 步 · 填钥匙'), findsOneWidget);
+    expect(find.textContaining('去拿钥匙'), findsOneWidget);
     await tester.runAsync(() async {
       await AppPrefs.I.setBlindMode(false);
       await AppPrefs.I.setSimpleMode(false);

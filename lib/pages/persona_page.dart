@@ -3,11 +3,11 @@ import '../api/engine_status.dart';
 import '../api/xi_api.dart';
 import '../character/character_switch.dart';
 import '../theme/tokens.dart';
-import '../widgets/tide.dart';
 import '../character/character.dart';
 import '../widgets/glass.dart';
 import 'characters_page.dart' show CharacterAvatar, CharacterEditForm;
 import 'voice_page.dart';
+import 'role_model_ui.dart';
 
 class PersonaPage extends StatefulWidget {
   const PersonaPage({super.key});
@@ -124,135 +124,181 @@ class _PersonaPageState extends State<PersonaPage> {
   /// 身份信息只展示：改名字/称呼/头像去编辑资料，改声音去声音设置，
   /// 每样只有一个地方能改，不再几处互相覆盖。
   Widget _identityCard(BuildContext context) {
-    final xi = context.xi;
     final ch = CharacterStore.I.profile;
-    return TideCard(
-      radius: 30,
-      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('名字、称呼和声音',
-            style: TextStyle(
-                fontSize: 16, fontWeight: FontWeight.w700, color: xi.text)),
-        const SizedBox(height: 6),
-        Text(
-            '现在叫「${ch.name}」，称呼你「${ch.callUser}」，声音是${voiceLabelOf(ch.voiceId)}。'
-            '人设只在这一页改；名字、称呼、头像在编辑资料里改，声音在声音设置里改。',
-            style: TextStyle(fontSize: 12, height: 1.45, color: xi.muted)),
-        const SizedBox(height: 14),
-        Row(children: [
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Xi3Card(
+        tier: Xi3Tier.row,
+        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.info_outline_rounded, size: 18, color: context.xi.muted),
+          const SizedBox(width: 10),
           Expanded(
-            child: TidePillButton(
-              label: '编辑资料',
-              primary: false,
-              onTap: () async {
-                await Navigator.of(context).push(MaterialPageRoute(
-                  // 必须带 GlassRoot：主题 scaffoldBackgroundColor 是
-                  // 透明的，裸 Scaffold 推出来就是纯黑底（全仓只有
-                  // 图片/视频全屏查看是故意纯黑，其余页面都带背景层）。
-                  builder: (ctx) => GlassRoot(
-                    child: Scaffold(
-                      appBar: AppBar(title: const Text('编辑资料')),
-                      body: ListView(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-                        children: [
-                          CharacterEditForm(
-                            character: CharacterStore.I.profile,
-                            onSaved: () => Navigator.of(ctx).pop(),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ));
-                _load();
-              },
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TidePillButton(
-              label: '声音设置',
-              primary: false,
-              onTap: () async {
-                await Navigator.of(context)
-                    .push(MaterialPageRoute(builder: (_) => const VoicePage()));
-                _load();
-              },
-            ),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('名字、称呼和声音',
+                  style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: context.xi.text)),
+              const SizedBox(height: 3),
+              Text(
+                  '现在叫「${ch.name}」，称呼你「${ch.callUser}」，声音是${voiceLabelOf(ch.voiceId)}。人设只在这一页改；名字、称呼、头像在编辑资料里改，声音在声音设置里改。',
+                  style: TextStyle(
+                      fontSize: 12.5, height: 1.5, color: context.xi.muted)),
+            ]),
           ),
         ]),
+      ),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(
+          child: Xi3SecondaryButton(
+            label: '编辑资料',
+            icon: Icons.badge_outlined,
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute(
+                // 必须带 GlassRoot：主题 scaffoldBackgroundColor 是
+                // 透明的，裸 Scaffold 推出来就是纯黑底。
+                builder: (ctx) => GlassRoot(
+                  child: Scaffold(
+                    appBar: const Xi3Header(
+                        title: '编辑资料', subtitle: '名字、称呼和头像在这里改'),
+                    body: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
+                      children: [
+                        CharacterEditForm(
+                          character: CharacterStore.I.profile,
+                          onSaved: () => Navigator.of(ctx).pop(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ));
+              _load();
+            },
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Xi3SecondaryButton(
+            label: '声音设置',
+            icon: Icons.graphic_eq_rounded,
+            onTap: () async {
+              await Navigator.of(context)
+                  .push(MaterialPageRoute(builder: (_) => const VoicePage()));
+              _load();
+            },
+          ),
+        ),
       ]),
-    );
+    ]);
   }
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     final sections = _sections(_text);
+    // 成品图四段标题；自定义段名原样显示，不编造内容。
+    const titles = {
+      '定位': '她是什么样的人',
+      '说话': '说话方式',
+      '生活': '生活习惯',
+      '干活': '做事方式',
+    };
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(title: const Text('人设')),
+      appBar: const Xi3Header(title: '人设', subtitle: '改完下一条回复起生效，只影响当前角色'),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
         children: [
-          // 身份卡：一眼看清这是谁的人设
-          TideCard(
-            radius: 30,
-            padding: const EdgeInsets.fromLTRB(18, 18, 16, 18),
+          Xi3Card(
+            tier: Xi3Tier.hero,
+            padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
             child: Row(children: [
-              CharacterAvatar(character: CharacterStore.I.profile, size: 56),
+              Stack(clipBehavior: Clip.none, children: [
+                CharacterAvatar(character: CharacterStore.I.profile, size: 56),
+                Positioned(
+                  right: -1,
+                  bottom: -1,
+                  child: Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: XiBrand.mint,
+                      border: Border.all(
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? XiBrand.deepSea
+                              : Colors.white,
+                          width: 2.5),
+                    ),
+                  ),
+                ),
+              ]),
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(_name.isEmpty ? '（没设置）' : _name,
+                      Text(_name.isEmpty ? '（没设置）的人设' : '$_name 的人设',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 20,
+                              fontSize: 19,
                               height: 1.15,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w800,
                               color: xi.text)),
+                      const SizedBox(height: 5),
+                      Text('名字、称呼和声音不在这里改',
+                          style: TextStyle(fontSize: 12.5, color: xi.muted)),
                       const SizedBox(height: 8),
                       Wrap(spacing: 8, runSpacing: 6, children: [
-                        TideCapsuleTag('模板 · $_mode', filled: true),
-                        if (_callUser.isNotEmpty)
-                          TideCapsuleTag('称呼你 · $_callUser'),
-                        TideCapsuleTag(
-                            '声音 · ${voiceLabelOf(CharacterStore.I.profile.voiceId)}'),
+                        Xi3Pill('模板 · $_mode', kind: Xi3PillKind.outline),
+                        if (_callUser.isNotEmpty) Xi3Pill('称呼你 · $_callUser'),
                       ]),
                     ]),
               ),
+              const SizedBox(width: 8),
+              const Xi3Pill('当前角色', kind: Xi3PillKind.outline),
             ]),
           ),
-          const SizedBox(height: 18),
-          _identityCard(context),
-          const SizedBox(height: 18),
-          // 人设内容：按段分组，每组一张卡 + 胶囊小标题
-          for (final s in sections) ...[
-            TideCard(
-              radius: 30,
-              padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    TideCapsuleTag(s.$1, filled: true),
-                    const SizedBox(height: 10),
-                    SelectableText(s.$2,
-                        style: TextStyle(
-                            fontSize: 14, height: 1.65, color: xi.text)),
-                  ]),
+          const Xi3Section('人设四段', trailing: '点铅笔改'),
+          for (final sec in sections) ...[
+            Xi3Card(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+              onTap: _edit,
+              semanticLabel: '改${sec.$1}',
+              child:
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Xi3Pill(sec.$1, kind: Xi3PillKind.outline),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(titles[sec.$1] ?? sec.$1,
+                            style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: xi.text)),
+                        const SizedBox(height: 4),
+                        SelectableText(sec.$2,
+                            style: TextStyle(
+                                fontSize: 13.5, height: 1.6, color: xi.muted)),
+                      ]),
+                ),
+                const SizedBox(width: 6),
+                Icon(Icons.edit_outlined, size: 18, color: xi.muted),
+              ]),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
           ],
-          const SizedBox(height: 6),
-          TidePillButton(label: '改人设', onTap: _edit),
-          const SizedBox(height: 12),
-          Center(
-            child: Text('改完下一条回复起生效，只影响当前角色',
-                style: TextStyle(fontSize: 12, color: xi.muted)),
-          ),
+          const SizedBox(height: 8),
+          _identityCard(context),
+          const SizedBox(height: 22),
+          Xi3PrimaryButton(
+              label: '改人设', icon: Icons.edit_outlined, onTap: _edit),
         ],
       ),
     ));
@@ -318,32 +364,36 @@ class _PersonaEditPageState extends State<PersonaEditPage> {
     final xi = context.xi;
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: Text('改${widget.name}的人设')),
+        appBar:
+            Xi3Header(title: '改${widget.name}的人设', subtitle: '分四段写，改完保存就生效'),
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
           children: [
             for (final d in _defs) ...[
-              TideCard(
-                radius: 30,
-                padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+              Xi3Card(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(d.$2,
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: xi.text)),
+                      Row(children: [
+                        Xi3Pill(d.$1, kind: Xi3PillKind.outline),
+                        const SizedBox(width: 10),
+                        Text(d.$2,
+                            style: TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700,
+                                color: xi.text)),
+                      ]),
                       const SizedBox(height: 12),
                       TextField(
                         controller: _ctls[d.$1],
                         minLines: 3,
                         maxLines: 6,
-                        decoration: InputDecoration(hintText: d.$3),
+                        decoration: xi3Input(context, hint: d.$3),
                       ),
                     ]),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
             ],
           ],
         ),
@@ -351,14 +401,12 @@ class _PersonaEditPageState extends State<PersonaEditPage> {
           minimum: const EdgeInsets.fromLTRB(16, 8, 16, 16),
           child: Row(children: [
             Expanded(
-                child: TidePillButton(
-                    label: '算了',
-                    primary: false,
-                    onTap: () => Navigator.pop(context))),
+                child: Xi3SecondaryButton(
+                    label: '算了', onTap: () => Navigator.pop(context))),
             const SizedBox(width: 12),
             Expanded(
                 flex: 2,
-                child: TidePillButton(
+                child: Xi3PrimaryButton(
                     label: '保存人设',
                     onTap: () => Navigator.pop(context, _compose()))),
           ]),

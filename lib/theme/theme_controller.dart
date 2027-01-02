@@ -28,12 +28,16 @@ class ThemeController extends ChangeNotifier {
   int _saveGen = 0;
 
   Future<void> load() async {
+    // 图片缓存上限：头像/附件图多时别把内存吃满导致滑动回收重解码。
+    // 64MB / 200 张，配合页面 cacheWidth 解码尺寸一起用。
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
+    PaintingBinding.instance.imageCache.maximumSize = 200;
     // 先等排队中的保存落盘再读，免得读旧值又被队列旧快照盖回。
     await _saveChain;
     try {
       final raw = await _file.readAsString();
       final j = jsonDecode(raw) as Map<String, dynamic>;
-      // B 套深色科技为默认：旧记录迁移一次到深色，
+      // B 套极光夜汐为默认：旧记录迁移一次到深色，
       // 之后用户在外观页明确选的才保留（带 v3 标记）。
       _mode = j['v'] == 3
           ? switch (j['mode']) {

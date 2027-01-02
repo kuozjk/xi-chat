@@ -1,4 +1,5 @@
 import '../widgets/tr_text.dart';
+import '../chat/model_error.dart';
 import '../api/xi_api.dart';
 import '../api/xi_auto_login.dart';
 import '../api/engine_status.dart';
@@ -8,10 +9,10 @@ import '../api/secure_config_error.dart';
 import '../api/key_status.dart';
 import '../audio/xi_audio.dart';
 import '../theme/tokens.dart';
-import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../widgets/foreground_poll.dart';
 import 'account_page.dart';
+import 'role_model_ui.dart';
 
 /// 模型页分工（小白一眼懂）：
 /// - 顶部「现在用的模型」汇总卡：现在用哪个、思考等级（全应用只在这里调）、
@@ -161,7 +162,7 @@ class _ModelPageState extends State<ModelPage> {
       });
     } catch (e) {
       if (!mounted || gen != _loadGen) return;
-      setState(() => _sectionErrors[key] = '$e');
+      setState(() => _sectionErrors[key] = humanErrorText(e, layer: '钥匙'));
     }
   }
 
@@ -440,8 +441,8 @@ class _ModelPageState extends State<ModelPage> {
       await _load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没换成，还是原来的等级：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('没换成，还是原来的等级：${humanErrorText(e, layer: '钥匙')}')));
       }
     } finally {
       if (mounted) setState(() => _effortBusy = false);
@@ -455,8 +456,8 @@ class _ModelPageState extends State<ModelPage> {
       await XiApi.I.setModel(provider, model, reasoningEffort: effort);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没换成，还用原来的：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('没换成，还用原来的：${humanErrorText(e, layer: '钥匙')}')));
       }
       await _load();
       return;
@@ -475,8 +476,8 @@ class _ModelPageState extends State<ModelPage> {
     } catch (e) {
       defaultSaved = false;
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('当前聊天换好了，但默认没存上：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('当前聊天换好了，但默认没存上：${humanErrorText(e, layer: '钥匙')}')));
       }
     }
     if (defaultSaved && mounted) {
@@ -495,8 +496,8 @@ class _ModelPageState extends State<ModelPage> {
     } catch (e) {
       if (mounted) {
         setState(() => _default = {..._default, 'rememberLastSelection': prev});
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没改成，还是原来的：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('没改成，还是原来的：${humanErrorText(e, layer: '钥匙')}')));
       }
     }
   }
@@ -505,30 +506,9 @@ class _ModelPageState extends State<ModelPage> {
 
   Widget _chip(
       BuildContext context, String label, bool selected, VoidCallback? onTap) {
-    final xi = context.xi;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          gradient:
-              selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
-          color: selected ? null : xi.soft,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-              color: selected ? xi.onMine.withValues(alpha: 0.5) : xi.line,
-              width: 1),
-        ),
-        child: Text(label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
-                color: selected ? xi.onMine : xi.text)),
-      ),
-    );
+    return Xi3Pill(label,
+        kind: selected ? Xi3PillKind.filled : Xi3PillKind.neutral,
+        onTap: onTap);
   }
 
   Widget _modelCard(BuildContext context, String provider,
@@ -536,24 +516,12 @@ class _ModelPageState extends State<ModelPage> {
     final xi = context.xi;
     final id = (m['id'] ?? '').toString();
     final hasReasoning = _effortsFor(provider, id).isNotEmpty;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
+    return Xi3Card(
+        tier: selected ? Xi3Tier.selected : Xi3Tier.group,
+        radius: 20,
         padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: selected ? xi.soft : null,
-          gradient: selected
-              ? null
-              : LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [xi.soft, xi.soft.withValues(alpha: 0.35)],
-                ),
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-              color: selected ? xi.primary : xi.line,
-              width: selected ? 1.4 : 1),
-        ),
+        semanticLabel: _modelLabel(provider, id),
+        onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -582,9 +550,7 @@ class _ModelPageState extends State<ModelPage> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 10, color: xi.muted)),
           ],
-        ),
-      ),
-    );
+        ));
   }
 
   /// 换模型弹窗：只选模型，不设思考等级（等级在顶部汇总卡调）。
@@ -734,8 +700,8 @@ class _ModelPageState extends State<ModelPage> {
       await XiApi.I.channelAuthStart(key, method);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('登录没起来：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('登录没起来：${humanErrorText(e, layer: '钥匙')}')));
       }
       return;
     }
@@ -847,9 +813,9 @@ class _ModelPageState extends State<ModelPage> {
                               if ((n['url'] ?? '').toString().isNotEmpty)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 4),
-                                  child: TidePillButton(
-                                      label: '打开登录页',
-                                      small: true,
+                                  child: Xi3Pill('打开登录页',
+                                      kind: Xi3PillKind.outline,
+                                      icon: Icons.open_in_new_rounded,
                                       onTap: () => XiAudio.openUrl(
                                           (n['url']).toString())),
                                 ),
@@ -912,12 +878,11 @@ class _ModelPageState extends State<ModelPage> {
                         TextField(
                           controller: ctl,
                           obscureText: (prompt!['kind'] ?? '') == 'secret',
-                          decoration: const InputDecoration(hintText: '填这里'),
+                          decoration: xi3Input(ctx, hint: '填这里'),
                         ),
                         const SizedBox(height: 6),
-                        TidePillButton(
+                        Xi3PrimaryButton(
                             label: '就这样',
-                            small: true,
                             onTap: () async {
                               try {
                                 await XiApi.I
@@ -1141,26 +1106,28 @@ class _ModelPageState extends State<ModelPage> {
   }
 
   Widget _statusCapsule(bool configured, {String? label}) {
-    return TideCapsuleTag(label ?? (configured ? '已配置' : '未配置'),
-        small: true, filled: configured);
+    return Xi3Pill(label ?? (configured ? '已配置' : '未配置'),
+        kind: configured ? Xi3PillKind.outline : Xi3PillKind.neutral);
   }
 
   Widget _summaryRow(IconData icon, String label, String value, {String? sub}) {
     final xi = context.xi;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TideIconCircle(
-              size: 32, child: Icon(icon, size: 16, color: xi.primary)),
-          const SizedBox(width: 10),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(icon, size: 19, color: xi.muted),
+          ),
+          const SizedBox(width: 11),
           SizedBox(
-            width: 86,
+            width: 82,
             child: Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child:
-                  Text(label, style: TextStyle(fontSize: 12, color: xi.muted)),
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(label,
+                  style: TextStyle(fontSize: 12.5, color: xi.muted)),
             ),
           ),
           Expanded(
@@ -1169,11 +1136,16 @@ class _ModelPageState extends State<ModelPage> {
               children: [
                 Text(value,
                     style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
                         color: xi.text)),
                 if (sub != null && sub.isNotEmpty)
-                  Text(sub, style: TextStyle(fontSize: 11, color: xi.muted)),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(sub,
+                        style: TextStyle(
+                            fontSize: 11.5, height: 1.4, color: xi.muted)),
+                  ),
               ],
             ),
           ),
@@ -1204,70 +1176,127 @@ class _ModelPageState extends State<ModelPage> {
         ),
       for (final e in efforts) (e, effortLabel(e)),
     ];
-    return TideCard(
+    final modelName = hasCurrent && !_anyKeyConfigured && _summaryKnown
+        ? '还没配钥匙'
+        : hasCurrent
+            ? _modelLabel(_curP, _curM)
+            : (_currentKnown
+                ? '还没选模型'
+                : _sectionErrors.containsKey('current')
+                    ? '没确认到现在用的'
+                    : _error.isNotEmpty
+                        ? '引擎还没连上，还不能确认'
+                        : '正在确认…');
+    final modelSub = hasCurrent && !_anyKeyConfigured && !_summaryKnown
+        ? '钥匙状态还没确认到，引擎连上后这里会显示真的'
+        : hasCurrent && !_anyKeyConfigured
+            ? '配好钥匙后会用 ${_modelLabel(_curP, _curM)}'
+            : hasCurrent
+                ? (_currentNoSession
+                    ? '${_providerLabel(_curP)} · 还没建聊天，先按这个'
+                    : '${_providerLabel(_curP)} · 这个聊天在用')
+                : _currentKnown
+                    ? '点下面一家填钥匙就能聊'
+                    : '确认到后这里会显示真的模型';
+    return Xi3Card(
       key: const ValueKey('model-summary-card'),
+      tier: Xi3Tier.hero,
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
+              Icon(Icons.psychology_outlined, size: 20, color: xi.muted),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text('现在用的模型',
                     style: TextStyle(
-                        fontSize: 17,
+                        fontSize: 14,
                         fontWeight: FontWeight.w700,
-                        color: xi.text)),
+                        color: xi.muted)),
               ),
-              if (_effortBusy)
+              if (_effortBusy) ...[
                 const SizedBox(
                     width: 16,
                     height: 16,
                     child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 8),
+              ],
+              Xi3Pill(
+                  hasCurrent && _anyKeyConfigured
+                      ? '已配置'
+                      : hasCurrent && _summaryKnown
+                          ? '还没配钥匙'
+                          : '没确认到',
+                  kind: hasCurrent && _anyKeyConfigured
+                      ? Xi3PillKind.outline
+                      : Xi3PillKind.neutral),
             ],
           ),
-          const SizedBox(height: 6),
-          _summaryRow(
-            Icons.diamond_outlined,
-            _currentNoSession && hasCurrent ? '新对话会用' : '这个聊天在用',
-            hasCurrent && !_anyKeyConfigured && _summaryKnown
-                ? '还没配钥匙'
-                : hasCurrent
-                    ? _modelLabel(_curP, _curM)
-                    : (_currentKnown
-                        ? '还没选模型'
-                        : _sectionErrors.containsKey('current')
-                            ? '没确认到现在用的'
-                            : _error.isNotEmpty
-                                ? '引擎还没连上，还不能确认'
-                                : '正在确认…'),
-            sub: hasCurrent && !_anyKeyConfigured && !_summaryKnown
-                ? '钥匙状态还没确认到，引擎连上后这里会显示真的'
-                : hasCurrent && !_anyKeyConfigured
-                    ? '配好钥匙后会用 ${_modelLabel(_curP, _curM)}'
-                    : hasCurrent
-                        ? (_currentNoSession
-                            ? '${_providerLabel(_curP)} · 还没建聊天，先按这个'
-                            : _providerLabel(_curP))
-                        : _currentKnown
-                            ? '点下面一家填钥匙就能聊'
-                            : '确认到后这里会显示真的模型',
-          ),
-          _summaryRow(
-            Icons.psychology_outlined,
-            '思考等级',
-            effortText,
-            sub: !hasCurrent
-                ? null
-                : efforts.isEmpty
-                    ? '这个模型没说支持调思考等级，这里调不了，不假装生效'
-                    : _effortIsDefaultHigh
-                        ? '还没存过等级，这里先按高显示；点下面一档才真的存住并生效'
-                        : '点下面一档就换，下一条消息生效',
-          ),
-          if (hasCurrent && efforts.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(42, 2, 0, 6),
-              child: Wrap(
+          const SizedBox(height: 10),
+          Text(modelName,
+              style: TextStyle(
+                  fontSize: 24,
+                  height: 1.2,
+                  fontWeight: FontWeight.w800,
+                  color: xi.text)),
+          const SizedBox(height: 4),
+          Row(children: [
+            if (_currentNoSession && hasCurrent) ...[
+              const Xi3Pill('新对话会用', kind: Xi3PillKind.outline),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: Text(modelSub,
+                  style:
+                      TextStyle(fontSize: 12.5, height: 1.4, color: xi.muted)),
+            ),
+          ]),
+          const SizedBox(height: 14),
+          Row(children: [
+            Text('思考等级',
+                style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    color: xi.text)),
+            const Spacer(),
+            Text(effortText,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? XiGlass.selectedText
+                        : const Color(0xFF0B6B5E))),
+          ]),
+          const SizedBox(height: 3),
+          Text(
+              !hasCurrent
+                  ? '先选一个模型，再调思考等级'
+                  : efforts.isEmpty
+                      ? '这个模型没说支持调思考等级，这里调不了，不假装生效'
+                      : _effortIsDefaultHigh
+                          ? '还没存过等级，这里先按高显示；点下面一档才真的存住并生效'
+                          : '点下面一档就换，下一条消息生效',
+              style: TextStyle(fontSize: 11.5, height: 1.4, color: xi.muted)),
+          // 思考等级全应用只在这里调，点选真进请求（_setEffort）。
+          // 档位少时分段胶囊，多时换行胶囊，不挤成一团。
+          if (hasCurrent && efforts.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            if (choices.length <= 3)
+              Xi3Segmented<String>(
+                options: choices,
+                value: choices
+                    .firstWhere(
+                        (e) =>
+                            normalizeEffortId(e.$1) ==
+                            normalizeEffortId(summary),
+                        orElse: () => choices.first)
+                    .$1,
+                onChanged: _effortBusy ? null : _setEffort,
+              )
+            else
+              Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
@@ -1279,7 +1308,8 @@ class _ModelPageState extends State<ModelPage> {
                         _effortBusy ? null : () => _setEffort(e.$1)),
                 ],
               ),
-            ),
+          ],
+          const SizedBox(height: 8),
           _summaryRow(
             Icons.repeat_rounded,
             '新对话',
@@ -1310,22 +1340,22 @@ class _ModelPageState extends State<ModelPage> {
                         ? '钥匙状态还没确认到'
                         : '配好后固定用 ${_modelLabel(_defP, _defM)}',
           ),
-          const SizedBox(height: 8),
-          TidePillButton(
+          const SizedBox(height: 10),
+          Xi3SecondaryButton(
             label: '换现在用的模型',
-            primary: false,
+            icon: Icons.swap_horiz_rounded,
             onTap: _groups.isEmpty ? null : _pickAnyModel,
           ),
           if (_groups.isEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(top: 8),
               child: Text(
                   _sectionErrors.containsKey('models')
                       ? '可用模型没拉到，点上方重试后再换'
                       : _loading
                           ? '正在拉可用模型…'
                           : '配好一家、引擎连上后，这里就能换模型',
-                  style: TextStyle(fontSize: 11, color: xi.muted)),
+                  style: TextStyle(fontSize: 11.5, color: xi.muted)),
             ),
         ],
       ),
@@ -1343,10 +1373,11 @@ class _ModelPageState extends State<ModelPage> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               gradient: selected
-                  ? LinearGradient(colors: [xi.primary, xi.accent])
+                  ? const LinearGradient(
+                      colors: [XiBrand.primaryGradA, XiBrand.primaryGradB])
                   : null,
               color: selected ? null : Colors.transparent,
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(999),
             ),
             child: Column(
               children: [
@@ -1383,14 +1414,11 @@ class _ModelPageState extends State<ModelPage> {
       );
     }
 
-    return Container(
+    return Xi3Card(
       key: const ValueKey('model-remember-fixed'),
+      tier: Xi3Tier.row,
+      radius: 999,
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: xi.soft,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: xi.line),
-      ),
       child: Row(
         children: [
           option(true, '沿用上次', '新对话接着用上次选的'),
@@ -1438,33 +1466,64 @@ class _ModelPageState extends State<ModelPage> {
       required VoidCallback onTap,
       String? avatarText,
     }) {
-      return TideListTile(
-        leading: TideIconCircle(
-            child: Text(avatarText ?? title.characters.first,
-                style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: xi.primary))),
-        title: title,
-        subtitle: subtitle,
-        trailing: _statusCapsule(configured, label: statusLabel),
+      return InkWell(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 13, 12, 13),
+          child: Row(children: [
+            Container(
+              width: 46,
+              height: 46,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: configured ? XiGlass.selectedFill : xi.soft,
+                shape: BoxShape.circle,
+                border: Border.all(
+                    color: configured ? XiGlass.selectedBorder : xi.line,
+                    width: 0.8),
+              ),
+              child: Text(avatarText ?? title.characters.first,
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: xi.text)),
+            ),
+            const SizedBox(width: 13),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w700,
+                            color: xi.text)),
+                    const SizedBox(height: 3),
+                    Text(subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 12.5, height: 1.4, color: xi.muted)),
+                  ]),
+            ),
+            const SizedBox(width: 8),
+            _statusCapsule(configured, label: statusLabel),
+            const SizedBox(width: 2),
+            Icon(Icons.chevron_right_rounded, size: 20, color: xi.muted),
+          ]),
+        ),
       );
     }
 
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: const Text('模型')),
+        appBar: const Xi3Header(title: '模型', subtitle: '上面调思考等级，下面点一家填钥匙'),
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 28),
           children: [
-            Text('模型',
-                style: TextStyle(
-                    fontSize: 26, fontWeight: FontWeight.w700, color: xi.text)),
-            const SizedBox(height: 4),
-            Text('上面看现在用的、调思考等级；下面点一家填钥匙',
-                style: TextStyle(fontSize: 12, color: xi.muted)),
-            const SizedBox(height: 12),
             if (_loading)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -1514,10 +1573,9 @@ class _ModelPageState extends State<ModelPage> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _loading ? null : () => _load(),
-                      child: Text(_loading ? '重试中…' : '重试'),
-                    ),
+                    Xi3Pill(_loading ? '重试中…' : '重试',
+                        kind: Xi3PillKind.outline,
+                        onTap: _loading ? null : () => _load()),
                   ],
                 ),
               ),
@@ -1551,21 +1609,18 @@ class _ModelPageState extends State<ModelPage> {
             _summaryCard(),
             const SizedBox(height: 12),
             _rememberFixedCard(),
-            TideSectionTitle('选一家配置',
-                padding: const EdgeInsets.fromLTRB(8, 16, 8, 6)),
+            Xi3Section('选一家配置', trailing: '只填钥匙就能聊'),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
               child: Text('点进去只填钥匙、测试连接、保存；思考等级在上面卡片调',
                   style: TextStyle(fontSize: 11, color: xi.muted)),
             ),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 2),
+            Xi3Card(
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
                   for (var i = 0; i < kModelProviders.length; i++) ...[
-                    if (i > 0)
-                      Divider(
-                          height: 1, color: xi.line, indent: 58, endIndent: 14),
+                    if (i > 0) xi3Divider(context, indent: 75),
                     serviceRow(
                       title: kModelProviders[i].name,
                       subtitle: _presetSubtitle(kModelProviders[i]),
@@ -1582,16 +1637,13 @@ class _ModelPageState extends State<ModelPage> {
                 ],
               ),
             ),
-            TideSectionTitle('更多服务',
-                padding: const EdgeInsets.fromLTRB(8, 16, 8, 6)),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 2),
+            Xi3Section('更多服务'),
+            Xi3Card(
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
                   for (var i = 0; i < kCommonChannelPresets.length; i++) ...[
-                    if (i > 0)
-                      Divider(
-                          height: 1, color: xi.line, indent: 58, endIndent: 14),
+                    if (i > 0) xi3Divider(context, indent: 75),
                     serviceRow(
                       title: kCommonChannelPresets[i].name,
                       subtitle: _presetConfigured(kCommonChannelPresets[i])
@@ -1617,8 +1669,7 @@ class _ModelPageState extends State<ModelPage> {
                 ],
               ),
             ),
-            TideSectionTitle('我添加的服务',
-                padding: const EdgeInsets.fromLTRB(8, 16, 8, 6)),
+            Xi3Section('我添加的服务'),
             if (myChannels.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
@@ -1627,17 +1678,12 @@ class _ModelPageState extends State<ModelPage> {
                     style: TextStyle(fontSize: 12, color: xi.muted)),
               )
             else
-              TideCard(
-                padding: const EdgeInsets.symmetric(vertical: 2),
+              Xi3Card(
+                padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
                     for (var i = 0; i < myChannels.length; i++) ...[
-                      if (i > 0)
-                        Divider(
-                            height: 1,
-                            color: xi.line,
-                            indent: 58,
-                            endIndent: 14),
+                      if (i > 0) xi3Divider(context, indent: 75),
                       serviceRow(
                         title: channelDisplayName(
                             name: (myChannels[i]['name'] ?? '').toString(),
@@ -1669,32 +1715,22 @@ class _ModelPageState extends State<ModelPage> {
                 ),
               ),
             const SizedBox(height: 8),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: TideListTile(
-                leading: TideIconCircle(
-                    child: Icon(Icons.add, size: 18, color: xi.primary)),
-                title: '添加服务',
-                subtitle: '自己填名字、地址和钥匙',
-                showChevron: false,
-                onTap: () => _openChannel(category: 'custom'),
-              ),
-            ),
-            TideSectionTitle('本地模型',
-                padding: const EdgeInsets.fromLTRB(8, 16, 8, 6)),
+            Xi3SecondaryButton(
+                label: '添加服务',
+                icon: Icons.add_circle_outline_rounded,
+                onTap: () => _openChannel(category: 'custom')),
+            Xi3Section('本地模型'),
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
               child: Text('在自己电脑上跑的模型（Ollama / LM Studio / vLLM）',
                   style: TextStyle(fontSize: 11, color: xi.muted)),
             ),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 2),
+            Xi3Card(
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
                   for (var i = 0; i < kLocalChannelPresets.length; i++) ...[
-                    if (i > 0)
-                      Divider(
-                          height: 1, color: xi.line, indent: 58, endIndent: 14),
+                    if (i > 0) xi3Divider(context, indent: 75),
                     serviceRow(
                       title: kLocalChannelPresets[i].name,
                       subtitle:
@@ -1720,21 +1756,13 @@ class _ModelPageState extends State<ModelPage> {
               ),
             ),
             const SizedBox(height: 8),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: TideListTile(
-                leading: TideIconCircle(
-                    child: Icon(Icons.add, size: 18, color: xi.primary)),
-                title: '添加本地模型',
-                subtitle: '自己填本地地址',
-                showChevron: false,
-                onTap: () => _openChannel(category: 'local'),
-              ),
-            ),
-            TideSectionTitle('用账号登录',
-                padding: const EdgeInsets.fromLTRB(8, 16, 8, 6)),
-            TideCard(
-              padding: const EdgeInsets.symmetric(vertical: 2),
+            Xi3SecondaryButton(
+                label: '添加本地模型',
+                icon: Icons.add_circle_outline_rounded,
+                onTap: () => _openChannel(category: 'local')),
+            Xi3Section('用账号登录'),
+            Xi3Card(
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Column(
                 children: [
                   serviceRow(
@@ -1757,8 +1785,7 @@ class _ModelPageState extends State<ModelPage> {
                         MaterialPageRoute(builder: (_) => const AccountPage())),
                   ),
                   for (final f in subRows) ...[
-                    Divider(
-                        height: 1, color: xi.line, indent: 58, endIndent: 14),
+                    xi3Divider(context, indent: 75),
                     serviceRow(
                       title:
                           (f['key'] ?? '').toString().contains('openai-codex')
@@ -1792,42 +1819,26 @@ class _ModelPageState extends State<ModelPage> {
 /// 设置页共用小胶囊（去拿钥匙 / 选模型）。
 Widget _capsuleButton(
     BuildContext context, String label, bool selected, VoidCallback? onTap) {
-  final xi = context.xi;
-  return GestureDetector(
-    onTap: onTap,
-    child: Container(
-      alignment: Alignment.center,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      decoration: BoxDecoration(
-        gradient:
-            selected ? LinearGradient(colors: [xi.primary, xi.accent]) : null,
-        color: selected ? null : xi.soft,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: selected ? Colors.transparent : xi.line),
-      ),
-      child: Text(label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected ? xi.onMine : xi.text)),
-    ),
-  );
+  return Xi3Pill(label,
+      kind: selected ? Xi3PillKind.filled : Xi3PillKind.neutral, onTap: onTap);
 }
 
 Widget _statusBanner(BuildContext context, bool configured, String text,
     {String? label}) {
   final xi = context.xi;
-  return TideCard(
+  return Xi3Card(
+    tier: Xi3Tier.row,
+    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
     child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        TideCapsuleTag(label ?? (configured ? '已配置' : '未配置'),
-            small: true, filled: configured),
+        Xi3Pill(label ?? (configured ? '已配置' : '未配置'),
+            kind: configured ? Xi3PillKind.outline : Xi3PillKind.neutral),
         const SizedBox(width: 10),
         Expanded(
-            child: Text(text, style: TextStyle(fontSize: 12, color: xi.muted))),
+            child: Text(text,
+                style:
+                    TextStyle(fontSize: 12.5, height: 1.45, color: xi.muted))),
       ],
     ),
   );
@@ -2089,7 +2100,7 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
         if (mounted) {
           setState(() {
             _busy = false;
-            _msg = '没连上：$e';
+            _msg = '没连上：${humanErrorText(e, layer: '钥匙')}';
           });
         }
       }
@@ -2143,7 +2154,7 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
         if (mounted) {
           setState(() {
             _busy = false;
-            _msg = '没换成，还用原来的：$e';
+            _msg = '没换成，还用原来的：${humanErrorText(e, layer: '钥匙')}';
           });
         }
       }
@@ -2189,7 +2200,7 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _msg = '没存成：$e';
+          _msg = '没存成：${humanErrorText(e, layer: '钥匙')}';
         });
       }
     }
@@ -2300,7 +2311,7 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
     final preset = widget.preset;
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: Text(preset.name)),
+        appBar: Xi3Header(title: preset.name, subtitle: '填了才能用这个模型，费用走你自己的账号'),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
@@ -2330,7 +2341,9 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                         ? '没确认到'
                         : null),
             const SizedBox(height: 12),
-            TideCard(
+            Xi3Card(
+              tier: Xi3Tier.hero,
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -2354,8 +2367,8 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                             borderRadius: BorderRadius.circular(20),
                             border: Border.all(color: xi.line)),
                         child: Row(children: [
-                          Icon(Icons.auto_awesome_rounded,
-                              size: 18, color: xi.primary),
+                          Icon(Icons.auto_awesome_outlined,
+                              size: 18, color: xi.muted),
                           const SizedBox(width: 10),
                           Expanded(
                               child: Text(
@@ -2367,8 +2380,10 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w600))),
                           Text('换模型',
-                              style:
-                                  TextStyle(fontSize: 12, color: xi.primary)),
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: XiGlass.selectedText)),
                           Icon(Icons.keyboard_arrow_down_rounded,
                               size: 20, color: xi.muted),
                         ]),
@@ -2388,9 +2403,9 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                           child: TextField(
                               controller: _key,
                               obscureText: true,
-                              decoration: InputDecoration(
-                                  labelText: '你自己的钥匙',
-                                  hintText: _channelConfigured && !_localIsThis
+                              decoration: xi3Input(context,
+                                  label: '你自己的钥匙',
+                                  hint: _channelConfigured && !_localIsThis
                                       ? '已填过，不改就不用重填'
                                       : '粘贴钥匙'))),
                       if (preset.keyUrl.isNotEmpty) ...[
@@ -2412,11 +2427,11 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                     if (_advanced) ...[
                       TextField(
                           controller: _base,
-                          decoration: const InputDecoration(labelText: '服务地址')),
+                          decoration: xi3Input(context, label: '服务地址')),
                       const SizedBox(height: 10),
                       TextField(
                           controller: _model,
-                          decoration: const InputDecoration(labelText: '模型名')),
+                          decoration: xi3Input(context, label: '模型名')),
                     ],
                     if (_msg.isNotEmpty)
                       Padding(
@@ -2425,14 +2440,13 @@ class _PresetSettingsPageState extends State<_PresetSettingsPage> {
                     const SizedBox(height: 14),
                     Row(children: [
                       Expanded(
-                          child: OutlinedButton(
-                              onPressed: _busy ? null : _test,
-                              child: const Text('测试连接'))),
+                          child: Xi3SecondaryButton(
+                              label: '测试连接', onTap: _busy ? null : _test)),
                       const SizedBox(width: 10),
                       Expanded(
-                          child: FilledButton(
-                              onPressed: _busy ? null : _save,
-                              child: Text(_busy ? '保存中…' : '保存'))),
+                          child: Xi3PrimaryButton(
+                              label: _busy ? '保存中…' : '保存',
+                              onTap: _busy ? null : _save)),
                     ]),
                   ]),
             ),
@@ -2560,7 +2574,7 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _msg = '没连上：$e';
+          _msg = '没连上：${humanErrorText(e, layer: '钥匙')}';
         });
       }
     }
@@ -2664,7 +2678,7 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
         if (mounted) {
           setState(() {
             _busy = false;
-            _msg = '服务存好了，但没换过去，还用原来的：$e';
+            _msg = '服务存好了，但没换过去，还用原来的：${humanErrorText(e, layer: '钥匙')}';
           });
         }
         return;
@@ -2674,7 +2688,7 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _msg = '没存成：$e';
+          _msg = '没存成：${humanErrorText(e, layer: '钥匙')}';
         });
       }
     }
@@ -2714,7 +2728,8 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
       }
       if (mounted) Navigator.pop(context, '删掉了');
     } catch (e) {
-      if (mounted) setState(() => _msg = '没删成：$e');
+      if (mounted)
+        setState(() => _msg = '没删成：${humanErrorText(e, layer: '钥匙')}');
     }
   }
 
@@ -2724,7 +2739,7 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
     final ids = _modelIds;
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: Text(_title)),
+        appBar: Xi3Header(title: _title, subtitle: '填地址和钥匙，测试连接后保存'),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
@@ -2746,7 +2761,9 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
                         ? '没确认到'
                         : null),
             const SizedBox(height: 12),
-            TideCard(
+            Xi3Card(
+              tier: Xi3Tier.hero,
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -2756,13 +2773,13 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
                     const SizedBox(height: 12),
                     TextField(
                         controller: _name,
-                        decoration: const InputDecoration(
-                            labelText: '名字', hintText: '给它起个名字')),
+                        decoration:
+                            xi3Input(context, label: '名字', hint: '给它起个名字')),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
                       initialValue: _api,
                       isExpanded: true,
-                      decoration: const InputDecoration(labelText: '类型'),
+                      decoration: xi3Input(context, label: '类型'),
                       items: const [
                         DropdownMenuItem(
                             value: 'openai-completions',
@@ -2786,17 +2803,16 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
                     const SizedBox(height: 10),
                     TextField(
                       controller: _base,
-                      decoration: const InputDecoration(
-                          labelText: '服务地址',
-                          hintText: '如 https://api.openai.com/v1'),
+                      decoration: xi3Input(context,
+                          label: '服务地址', hint: '如 https://api.openai.com/v1'),
                     ),
                     const SizedBox(height: 10),
                     TextField(
                       controller: _key,
                       obscureText: true,
-                      decoration: InputDecoration(
-                          labelText: '你自己的钥匙',
-                          hintText: _isLocal
+                      decoration: xi3Input(context,
+                          label: '你自己的钥匙',
+                          hint: _isLocal
                               ? '本地一般不用填'
                               : (widget.channel?['keyConfigured'] == true
                                   ? '已填过，不改就不用重填'
@@ -2828,8 +2844,8 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
                       minLines: 2,
                       maxLines: 4,
                       onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                          labelText: '模型名（每行一个）', hintText: '点测试连接自动拉，也可以手填'),
+                      decoration: xi3Input(context,
+                          label: '模型名（每行一个）', hint: '点测试连接自动拉，也可以手填'),
                     ),
                     const SizedBox(height: 10),
                     Text(_effortNote,
@@ -2841,14 +2857,13 @@ class _ChannelSettingsPageState extends State<_ChannelSettingsPage> {
                     const SizedBox(height: 14),
                     Row(children: [
                       Expanded(
-                          child: OutlinedButton(
-                              onPressed: _busy ? null : _test,
-                              child: const Text('测试连接'))),
+                          child: Xi3SecondaryButton(
+                              label: '测试连接', onTap: _busy ? null : _test)),
                       const SizedBox(width: 10),
                       Expanded(
-                          child: FilledButton(
-                              onPressed: _busy ? null : _save,
-                              child: Text(_busy ? '保存中…' : '保存'))),
+                          child: Xi3PrimaryButton(
+                              label: _busy ? '保存中…' : '保存',
+                              onTap: _busy ? null : _save)),
                     ]),
                     if (widget.channel != null) ...[
                       const SizedBox(height: 10),

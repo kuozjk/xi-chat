@@ -120,8 +120,7 @@ void main() {
         expect(other.recommendedProviderId, isEmpty, reason: other.id);
       }
     }
-    expect(
-        kCharacterTemplates.where((e) => e.id.startsWith('ai-')).length, 7);
+    expect(kCharacterTemplates.where((e) => e.id.startsWith('ai-')).length, 7);
     expect(templateOf('ai-deepseek').name, 'DeepSeek娘');
     expect(p.voiceId, isEmpty);
     expect(LocalMemoryStore.forCharacter(p.id), isEmpty);
@@ -132,8 +131,8 @@ void main() {
   });
 
   test('旧汐模板人设一字未改自动换新，用户改过的不覆盖', () {
-    final old = CharacterProfile.fromTemplate(kCharacterTemplates.first)
-        .toJson();
+    final old =
+        CharacterProfile.fromTemplate(kCharacterTemplates.first).toJson();
     // 模拟旧版原文：用当前 body 冒充不了，改用含旧装扮的文本验证不误伤
     old['personaText'] = '我自己改的人设';
     expect(CharacterProfile.fromJson(old).personaText, '我自己改的人设');
@@ -163,27 +162,32 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 300));
     });
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('下一步'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('创建角色'), findsOneWidget);
+    expect(find.text('第 1 步 · 选角色'), findsOneWidget);
     expect(find.text('汐 · 官方模板'), findsOneWidget);
     expect(find.text('开朗温柔的鲸鱼娘，陪你聊天也帮你干活'), findsOneWidget);
     // 模板卡上是定版头像图，不是首字圆
-    final avatar = tester.widget<Image>(find.byType(Image).first);
+    final avatar = tester.widgetList<Image>(find.byType(Image)).firstWhere((im) {
+      final p = im.image is ResizeImage
+          ? (im.image as ResizeImage).imageProvider
+          : im.image;
+      return p is AssetImage && p.assetName == 'assets/avatars/xi.webp';
+    });
     final provider = avatar.image is ResizeImage
         ? (avatar.image as ResizeImage).imageProvider
         : avatar.image;
     expect((provider as AssetImage).assetName, 'assets/avatars/xi.webp');
     expect(find.text('先用汐也行'), findsOneWidget);
-    // 汐卡在温柔陪伴之前（更靠上/靠左）
+    // 汐卡在其他模板之前（更靠上/靠左）
     final xiPos = tester.getTopLeft(find.text('汐 · 官方模板'));
-    final gentlePos = tester.getTopLeft(find.text('温柔陪伴'));
-    expect(xiPos.dy < gentlePos.dy ||
-        (xiPos.dy == gentlePos.dy && xiPos.dx < gentlePos.dx), isTrue);
+    final gentlePos = tester.getTopLeft(find.textContaining('GPT').first);
+    expect(
+        xiPos.dy < gentlePos.dy ||
+            (xiPos.dy == gentlePos.dy && xiPos.dx < gentlePos.dx),
+        isTrue);
     // 等定版头像真解码出来再截图，别拍到空圈
     await tester.runAsync(() async {
-      await precacheImage(
-          const AssetImage('assets/avatars/xi.webp'), tester.element(find.byType(Image).first));
+      await precacheImage(const AssetImage('assets/avatars/xi.webp'),
+          tester.element(find.byType(Image).first));
       await Future.delayed(const Duration(milliseconds: 300));
     });
     await tester.pump(const Duration(milliseconds: 300));

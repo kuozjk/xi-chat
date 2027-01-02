@@ -44,7 +44,7 @@ void main() {
   testWidgets('选模式没存上：明说+可重试，选中态退回，不假报已选好',
       (tester) async {
     await pump(tester);
-    expect(find.text('先选个用法'), findsOneWidget);
+    expect(find.text('第 1 步 · 选角色'), findsOneWidget);
 
     // 占住临时文件路径，偏好写盘必失败。
     Directory('${dir.path}/xi_prefs.json.tmp').createSync();
@@ -85,7 +85,7 @@ void main() {
     });
 
     await tester.runAsync(() async {
-      await tester.tap(find.text('下一步'));
+      await tester.tap(find.text('下一步：填钥匙'));
       await Future.delayed(const Duration(milliseconds: 300));
     });
     await tester.pump(const Duration(milliseconds: 300));

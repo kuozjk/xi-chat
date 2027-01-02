@@ -1,4 +1,5 @@
 import '../widgets/tr_text.dart';
+import '../design/xicore_design.dart';
 import '../audio/xi_audio.dart';
 import '../audio/xi_notify.dart';
 import '../theme/app_prefs.dart';
@@ -54,8 +55,8 @@ class _NotificationPageState extends State<NotificationPage>
       builder: (ctx) => XiDialog(
         icon: Icons.notifications_off_outlined,
         title: const Text('通知没允许'),
-        content: const Text(
-            '系统没给通知权限，收不到通知栏提醒。去系统设置里给 XiCore 打开「通知」就行，回来这里会自动刷新。'),
+        content:
+            const Text('系统没给通知权限，收不到通知栏提醒。去系统设置里给 XiCore 打开「通知」就行，回来这里会自动刷新。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -163,10 +164,11 @@ class _NotificationPageState extends State<NotificationPage>
             ),
           ),
           TidePillButton(
-              label: '试听',
+              label: tr('试听'),
               small: true,
               primary: false,
               onTap: () => _try(effect, title)),
+          const SizedBox(width: 8),
           XiSwitch(
               value: value,
               onChanged: prefToggle(context, onChanged, what: title)),
@@ -183,9 +185,12 @@ class _NotificationPageState extends State<NotificationPage>
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(
+    return XiAuroraBackground(
         child: Scaffold(
-      appBar: AppBar(title: const Text('通知')),
+      appBar: AppBar(
+          title: Text('通知',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
         builder: (context, _) {
@@ -194,9 +199,9 @@ class _NotificationPageState extends State<NotificationPage>
             padding: const EdgeInsets.fromLTRB(
                 XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
             children: [
-              TideCard(
+              XiHeroCard(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                 child: Row(
                   children: [
                     TideIconCircle(
@@ -227,11 +232,10 @@ class _NotificationPageState extends State<NotificationPage>
                       ),
                     ),
                     if (_perm == false)
-                      TidePillButton(
-                          label: '去开启', small: true, onTap: _requestPerm)
+                      XiPrimaryButton(label: tr('去开启'), onTap: _requestPerm)
                     else
-                      TideCapsuleTag(_perm == null ? '确认中' : '已允许',
-                          filled: _perm == true),
+                      XiStatusPill(tr(_perm == null ? '确认中' : '已允许'),
+                          tone: _perm == true ? XiTone.ok : XiTone.neutral),
                   ],
                 ),
               ),
@@ -239,15 +243,14 @@ class _NotificationPageState extends State<NotificationPage>
               // 后台真实边界明说，不承诺做不到的：新消息/审批通知靠
               // 应用进程里的连接触发，进程被系统杀掉就收不到；
               // 生活提醒走系统闹钟，不依赖进程。
-              TideCard(
+              XiGroupCard(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     TideIconCircle(
-                        child: Icon(Icons.info_outline,
-                            size: XiIconSize.sm)),
+                        child: Icon(Icons.info_outline, size: XiIconSize.sm)),
                     const SizedBox(width: XiSpace.md),
                     Expanded(
                       child: Column(
@@ -275,9 +278,9 @@ class _NotificationPageState extends State<NotificationPage>
                   ],
                 ),
               ),
-              const TideSectionTitle('提醒',
+              XiSectionTitle(tr('提醒'),
                   padding: EdgeInsets.fromLTRB(8, 14, 8, 6)),
-              TideCard(
+              XiGroupCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
@@ -314,9 +317,9 @@ class _NotificationPageState extends State<NotificationPage>
                   ],
                 ),
               ),
-              const TideSectionTitle('免打扰',
+              XiSectionTitle(tr('免打扰'),
                   padding: EdgeInsets.fromLTRB(8, 14, 8, 6)),
-              TideCard(
+              XiGroupCard(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   children: [
@@ -360,10 +363,8 @@ class _NotificationPageState extends State<NotificationPage>
                         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                         child: Row(
                           children: [
-                            TidePillButton(
-                                label: '从 ${_hh(p.dndStart)}',
-                                small: true,
-                                primary: false,
+                            XiSecondaryButton(
+                                label: '${tr('从')} ${_hh(p.dndStart)}',
                                 onTap: () => _pickHour(
                                     '免打扰从几点开始', p.dndStart, p.setDndStart)),
                             Padding(
@@ -372,10 +373,8 @@ class _NotificationPageState extends State<NotificationPage>
                               child: Icon(Icons.arrow_forward_rounded,
                                   size: XiIconSize.sm, color: xi.muted),
                             ),
-                            TidePillButton(
-                                label: '到 ${_hh(p.dndEnd)}',
-                                small: true,
-                                primary: false,
+                            XiSecondaryButton(
+                                label: '${tr('到')} ${_hh(p.dndEnd)}',
                                 onTap: () => _pickHour(
                                     '免打扰到几点结束', p.dndEnd, p.setDndEnd)),
                           ],

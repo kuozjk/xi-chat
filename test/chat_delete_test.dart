@@ -405,9 +405,9 @@ void main() {
     });
     await tester.tap(find.text('打开聊天'));
     await settleReal(tester);
-    expect(find.byIcon(Icons.more_vert_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.more_horiz), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.more_vert_rounded));
+    await tester.tap(find.byIcon(Icons.more_horiz));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }

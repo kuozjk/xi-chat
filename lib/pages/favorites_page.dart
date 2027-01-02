@@ -29,7 +29,10 @@ class _FavoritesPageState extends State<FavoritesPage> {
     return GlassRoot(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('我的收藏')),
+        appBar: AppBar(
+            title: Text('我的收藏',
+                style: const TextStyle(
+                    fontSize: 26, fontWeight: FontWeight.w700))),
         body: SafeArea(
           bottom: false,
           child: _items.isEmpty
@@ -44,8 +47,15 @@ class _FavoritesPageState extends State<FavoritesPage> {
               : ListView(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                   children: [
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text('共 ${_items.length} 条 · 长按一条消息，点「收藏」就会存到这里',
+                          style: TextStyle(
+                              fontSize: XiType.caption, color: xi.muted)),
+                    ),
                     for (final item in _items)
                       TideCard(
+                        radius: XiRadius.hero,
                         margin: const EdgeInsets.only(bottom: 10),
                         padding: const EdgeInsets.symmetric(
                             horizontal: 14, vertical: 12),

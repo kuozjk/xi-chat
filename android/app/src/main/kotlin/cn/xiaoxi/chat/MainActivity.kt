@@ -98,6 +98,9 @@ class MainActivity : FlutterActivity() {
     }
 
     private var pendingPickResult: MethodChannel.Result? = null
+    // 拍照（系统相机委托）：等结果的回调 + 相机要写的临时文件
+    private var pendingPhotoResult: MethodChannel.Result? = null
+    private var pendingPhotoFile: File? = null
     private var pendingVerifyResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveContent: String? = null
@@ -119,6 +122,83 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7011) {
+            // 拍照回来：照片在临时文件里（EXTRA_OUTPUT），不在 data 里。
+            val r = pendingPhotoResult
+            pendingPhotoResult = null
+            val file = pendingPhotoFile
+            pendingPhotoFile = null
+            // 有些相机拍完也回 RESULT_CANCELED，但文件已经写好——
+            // 文件里真有内容就按拍成算，不误报取消。
+            if (file == null || !file.exists() || file.length() == 0L) {
+                try { file?.delete() } catch (_: Exception) {}
+                if (resultCode == RESULT_CANCELED) {
+                    r?.success(null) // 用户取消：同选图口径，不抛错
+                } else {
+                    r?.error("photo_failed", "没拍成，再试一次，或者去相册选一张", null)
+                }
+                return
+            }
+            // 读文件+转 base64 放后台，和选图同一口径（30MB 上限）
+            Thread {
+                try {
+                    if (file.length() > XI_PICK_MAX_BYTES) {
+                        runOnUiThread {
+                            r?.error("too_large", "文件超过 30MB，选个小一点的", null)
+                        }
+                        return@Thread
+                    }
+                    val bytes = file.inputStream().use { inp ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > XI_PICK_MAX_BYTES) {
+                                runOnUiThread {
+                                    r?.error("too_large", "文件超过 30MB，选个小一点的", null)
+                                }
+                                return@Thread
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                    // mime 按文件头认，不硬写 jpeg（有的相机给 png/webp）
+                    val mime = when {
+                        bytes.size >= 3 &&
+                            bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() ->
+                            "image/jpeg"
+                        bytes.size >= 4 &&
+                            bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() ->
+                            "image/png"
+                        bytes.size >= 12 &&
+                            String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+                            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" ->
+                            "image/webp"
+                        else -> "image/jpeg"
+                    }
+                    val payload = mapOf(
+                        "name" to file.name,
+                        "mime" to mime,
+                        "size" to bytes.size,
+                        "base64" to android.util.Base64.encodeToString(
+                            bytes, android.util.Base64.NO_WRAP)
+                    )
+                    runOnUiThread { r?.success(payload) }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        r?.error("photo_failed", "照片读不出来，再拍一次，或者去相册选一张", null)
+                    }
+                } finally {
+                    // base64 已回 Dart，临时文件删掉，不在缓存里堆照片
+                    try { file.delete() } catch (_: Exception) {}
+                }
+            }.start()
+            return
+        }
         if (requestCode == 7008) {
             val r = pendingBytesResult
             pendingBytesResult = null
@@ -615,6 +695,63 @@ class MainActivity : FlutterActivity() {
                         try { tts?.stop() } catch (_: Exception) {}
                         finishTts(true)
                         result.success(true)
+                    }
+                    "takePhoto" -> {
+                        // 调系统相机拍一张（契约见 lib/chat/camera_capture.dart）。
+                        // 委托系统相机不需要 CAMERA 权限，也不申请：
+                        // 清单里一旦声明 CAMERA 又没授权，系统反而会拦
+                        // 这个 intent。被系统/权限拦下时回 camera_denied，
+                        // Dart 侧给「去相册选一张」的退路。
+                        if (pendingPhotoResult != null) {
+                            result.error("busy", "正在拍照，等一下", null)
+                            return@setMethodCallHandler
+                        }
+                        val intent = android.content.Intent(
+                            android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                        // 清单 queries 已声明 IMAGE_CAPTURE，Android 11+
+                        // 才看得见相机应用；看不见就如实报没相机，
+                        // 不硬发 intent 让系统弹个空选择框。
+                        if (intent.resolveActivity(packageManager) == null) {
+                            result.error(
+                                "no_camera", "这台手机没找到相机应用。可以去相册选一张", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val dir = File(cacheDir, "camera")
+                            if (!dir.exists()) dir.mkdirs()
+                            val file = File(
+                                dir, "photo_${System.currentTimeMillis()}.jpg")
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                this, "$packageName.fileprovider", file)
+                            intent.putExtra(
+                                android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                            // 给相机应用临时写这个文件的权限；ClipData
+                            // 是给部分机型选择器转发的授权兜底。
+                            intent.addFlags(
+                                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            intent.clipData = android.content.ClipData.newUri(
+                                contentResolver, "photo", uri)
+                            pendingPhotoResult = result
+                            pendingPhotoFile = file
+                            startActivityForResult(intent, 7011)
+                        } catch (e: android.content.ActivityNotFoundException) {
+                            pendingPhotoResult = null
+                            pendingPhotoFile = null
+                            result.error(
+                                "no_camera", "这台手机没找到相机应用。可以去相册选一张", null)
+                        } catch (e: SecurityException) {
+                            pendingPhotoResult = null
+                            pendingPhotoFile = null
+                            result.error(
+                                "camera_denied",
+                                "相机没打开，可能是被系统拦了。可以去相册选一张", null)
+                        } catch (e: Exception) {
+                            pendingPhotoResult = null
+                            pendingPhotoFile = null
+                            result.error(
+                                "photo_failed", "没拍成，再试一次，或者去相册选一张", null)
+                        }
                     }
                     "pickFile" -> {
                         if (pendingPickResult != null) {

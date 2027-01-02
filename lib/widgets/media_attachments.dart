@@ -1,4 +1,5 @@
 import 'dart:convert';
+import '../chat/model_error.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -625,8 +626,8 @@ class _FileTileState extends State<_FileTile> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没打开：$e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('没打开：${humanErrorText(e, layer: '文件')}')));
       }
     } finally {
       if (mounted) setState(() => _busy = false);

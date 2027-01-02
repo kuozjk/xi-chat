@@ -146,6 +146,9 @@ void main() {
       expect(find.textContaining('哥喜欢喝热美式'), findsOneWidget);
     }
     if (name == '13-voice') {
+      await tester.scrollUntilVisible(find.text('自动'), 300,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump(const Duration(milliseconds: 300));
       for (final t in ['自动', '中文', 'English', '日本語']) {
         expect(find.text(t), findsWidgets, reason: '听写语言 $t 应正常显示');
       }

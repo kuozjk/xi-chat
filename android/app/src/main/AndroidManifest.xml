@@ -30,6 +30,12 @@
         <intent>
             <action android:name="android.speech.RecognitionService"/>
         </intent>
+        <!-- 拍照走系统相机委托（ACTION_IMAGE_CAPTURE）：不声明就看不见
+             相机应用。注意不要加 CAMERA 权限——委托系统相机不需要，
+             声明了又没授权系统反而会拦拍照 intent -->
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE"/>
+        </intent>
     </queries>
     <application
         android:name="${applicationName}"

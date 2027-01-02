@@ -1,4 +1,6 @@
 import '../widgets/tr_text.dart';
+import '../chat/model_error.dart';
+import '../design/xicore_design.dart';
 import 'package:flutter/services.dart';
 import '../theme/tokens.dart';
 import '../widgets/tide.dart';
@@ -60,8 +62,7 @@ class _EnginePageState extends State<EnginePage> {
     _refreshEngineStatus();
     // 状态实时：前台每秒拉一次；切后台暂停，回前台立刻补一拍。
     _enginePoll = ForegroundPoller(
-        interval: const Duration(seconds: 1),
-        onTick: _refreshEngineStatus)
+        interval: const Duration(seconds: 1), onTick: _refreshEngineStatus)
       ..start();
   }
 
@@ -115,7 +116,7 @@ class _EnginePageState extends State<EnginePage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没选上：$e')));
+            .showSnackBar(SnackBar(content: Text('没选上：${humanErrorText(e)}')));
       }
     }
   }
@@ -150,7 +151,7 @@ class _EnginePageState extends State<EnginePage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('重启没成：$e')));
+            .showSnackBar(SnackBar(content: Text('重启没成：${humanErrorText(e)}')));
       }
     }
   }
@@ -171,7 +172,7 @@ class _EnginePageState extends State<EnginePage> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('启动没成：$e')));
+            .showSnackBar(SnackBar(content: Text('启动没成：${humanErrorText(e)}')));
       }
     }
   }
@@ -188,9 +189,10 @@ class _EnginePageState extends State<EnginePage> {
       await Future<void>.delayed(const Duration(milliseconds: 800));
       await _refreshEngineStatus();
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('停止没成：$e')));
+            .showSnackBar(SnackBar(content: Text('停止没成：${humanErrorText(e)}')));
+      }
     }
   }
 
@@ -204,7 +206,7 @@ class _EnginePageState extends State<EnginePage> {
     final (icon, title, subtitle) = ready
         ? switch (EngineStatus.I.connection) {
             EngineConnection.connected => (
-                Icons.check_circle,
+                Icons.check_circle_outline_rounded,
                 '已就绪 · 已连接',
                 '本机引擎正常，聊天可以直接用'
               ),
@@ -222,7 +224,7 @@ class _EnginePageState extends State<EnginePage> {
         : failed
             ? (Icons.error_outline, '启动没成功', _engineState)
             : stopped
-                ? (Icons.pause_circle_outline, '已停止', '点重试就能重新启动')
+                ? (Icons.pause_circle_outline, '已停止', '点下面的启动就能重新拉起')
                 : (
                     Icons.hourglass_top,
                     '正在启动…',
@@ -239,14 +241,17 @@ class _EnginePageState extends State<EnginePage> {
             : age != null && age.inMinutes >= 2 && !ready && !stopped
                 ? '状态停在 ${hhmm(_statusAt!)}，${age.inMinutes} 分钟没变，可能卡住了'
                 : '状态更新于 ${hhmm(_statusAt!)}';
-    return GlassRoot(
+    return XiAuroraBackground(
         child: Scaffold(
-      appBar: AppBar(title: const Text('本机引擎')),
+      appBar: AppBar(
+          title: Text('本机引擎',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           // 第一块：状态 + 启动/停止在一块
-          TideCard(
+          XiHeroCard(
             padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -265,7 +270,7 @@ class _EnginePageState extends State<EnginePage> {
                           style: TextStyle(
                               fontSize: 13, color: xi.muted, height: 1.4)),
                     ])),
-                const TideCapsuleTag('本机运行'),
+                XiStatusPill(tr('本机运行')),
               ]),
               const SizedBox(height: 10),
               Row(children: [
@@ -278,21 +283,27 @@ class _EnginePageState extends State<EnginePage> {
                             ? xi.accent
                             : (failed ? xi.danger : xi.primary))),
                 const SizedBox(width: 8),
-                Text(timeText, style: TextStyle(fontSize: 12, color: xi.muted)),
+                Expanded(
+                    child: Text(timeText,
+                        style: TextStyle(fontSize: 12, color: xi.muted))),
+                Text(tr('状态实时更新'),
+                    style: TextStyle(fontSize: 12, color: xi.muted)),
               ]),
               const SizedBox(height: 18),
               Row(children: [
                 Expanded(
-                    child: TidePillButton(
-                        label: '启动',
-                        onTap:
-                            (ready || _engineBusy) ? null : _startOwnEngine)),
+                    child: (ready || _engineBusy)
+                        ? XiSecondaryButton(
+                            label: tr('启动'), expand: true, onTap: null)
+                        : XiPrimaryButton(
+                            label: tr('启动'),
+                            expand: true,
+                            onTap: _startOwnEngine)),
                 const SizedBox(width: 12),
                 Expanded(
-                    child: TidePillButton(
-                        label: '停止',
-                        primary: false,
-                        danger: true,
+                    child: XiDangerButton(
+                        label: tr('停止'),
+                        expand: true,
                         // 失败态也给停：进程可能挂死活着，不能成死局
                         onTap: xiEngineCanStop(_engineState)
                             ? _stopEngine
@@ -305,7 +316,7 @@ class _EnginePageState extends State<EnginePage> {
           ),
           const SizedBox(height: 16),
           // 第二块：重启单独一块
-          TideCard(
+          XiGroupCard(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: Row(children: [
               TideIconCircle(
@@ -329,16 +340,16 @@ class _EnginePageState extends State<EnginePage> {
                                     : '启动中也能重启，会重新拉起',
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ])),
-              _RestartPill(
-                  enabled: xiEngineCanRestart(_engineState),
-                  onTap: xiEngineCanRestart(_engineState)
-                      ? _restartEngine
-                      : null),
+              XiSecondaryButton(
+                  label: tr('重启'),
+                  icon: Icons.restart_alt_rounded,
+                  onTap:
+                      xiEngineCanRestart(_engineState) ? _restartEngine : null),
             ]),
           ),
           const SizedBox(height: 16),
           // 运行环境包单独入口：缺包/坏包时从这里选，不用重装
-          TideCard(
+          XiGroupCard(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
             child: Row(children: [
               TideIconCircle(
@@ -356,70 +367,16 @@ class _EnginePageState extends State<EnginePage> {
                     Text(failed ? '引擎没起来多半是缺这个包，选一个就能装' : '一般不用管；引擎起不来时从这里重新选',
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ])),
-              TidePillButton(
-                  label: '选择', small: true, primary: false, onTap: _pickRootfs),
+              XiSecondaryButton(label: tr('选择'), onTap: _pickRootfs),
             ]),
+          ),
+          const SizedBox(height: 28),
+          Center(
+            child: Text(tr('引擎就在这台手机上运行'),
+                style: TextStyle(fontSize: 12.5, color: xi.muted)),
           ),
         ],
       ),
     ));
-  }
-}
-
-/// 精致重启胶囊：青蓝薄荷渐变描边 + 玻璃底 + 辉光 + 刷新图标。
-class _RestartPill extends StatelessWidget {
-  final bool enabled;
-  final VoidCallback? onTap;
-  const _RestartPill({required this.enabled, this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    final xi = context.xi;
-    return Opacity(
-      opacity: enabled ? 1 : 0.45,
-      child: Container(
-        height: 34,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          gradient: LinearGradient(colors: [xi.primary, xi.accent]),
-          boxShadow: [
-            BoxShadow(
-                color: xi.primary.withValues(alpha: 0.35),
-                blurRadius: 8,
-                offset: const Offset(0, 4))
-          ],
-        ),
-        padding: const EdgeInsets.all(1.2),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(999),
-            onTap: onTap,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 13),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      xi.primary.withValues(alpha: 0.28),
-                      xi.accent.withValues(alpha: 0.14)
-                    ]),
-              ),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.restart_alt, size: 14, color: xi.primary),
-                const SizedBox(width: 6),
-                Text('重启',
-                    style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: xi.text,
-                        letterSpacing: 1)),
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 }

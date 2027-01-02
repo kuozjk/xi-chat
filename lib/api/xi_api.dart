@@ -490,6 +490,39 @@ class XiApi {
     return j;
   }
 
+  /// 两条线并行聊天：主会话干活/等审批时走副会话立即回话。
+  /// 这会另起一轮模型请求，和主任务各算一份额度；主任务不停。
+  Future<Map<String, dynamic>> sendParallel(String text,
+      {required String characterId,
+      required String mainSessionId,
+      required String taskContext,
+      required String requestId}) async {
+    final j = await _post(
+        '/api/chat-parallel',
+        {
+          'text': text,
+          'characterId': characterId,
+          'mainSessionId': mainSessionId,
+          'taskContext': taskContext,
+          'requestId': requestId,
+        },
+        timeout: const Duration(seconds: 45));
+    if (j['ok'] == false) {
+      throw XiApiException(
+          XiErrorKind.server, (j['error'] ?? '并行聊天没发出去').toString());
+    }
+    return j;
+  }
+
+  Future<Map<String, dynamic>> parallelStatus(String id) =>
+      _get('/api/chat-parallel?id=${Uri.encodeQueryComponent(id)}',
+          timeout: fastTimeout, force: true);
+
+  Future<Map<String, dynamic>> parallelJobs(String characterId) => _get(
+      '/api/chat-parallel?characterId=${Uri.encodeQueryComponent(characterId)}',
+      timeout: fastTimeout,
+      force: true);
+
   Future<Map<String, dynamic>> upload(
       {required String name,
       required String mime,
@@ -687,8 +720,7 @@ class XiApi {
           timeout: const Duration(seconds: 45));
 
   Future<Map<String, dynamic>> taskRun(String id) =>
-      _post('/api/task/run', {'id': id},
-          timeout: const Duration(seconds: 45));
+      _post('/api/task/run', {'id': id}, timeout: const Duration(seconds: 45));
 
   /// 暂停 / 恢复 / 删除定时任务（引擎 POST /api/task，action 三选一）。
   Future<Map<String, dynamic>> taskEdit(String id, String action) =>

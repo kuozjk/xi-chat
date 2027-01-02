@@ -252,13 +252,18 @@ class _PluginsPageState extends State<PluginsPage> {
     final offline = _checked && !_online;
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(title: const Text('插件与技能')),
+      appBar: AppBar(
+          title: Text('插件与技能',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
             XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
         children: [
           // 头部只留：开着几个 + 技能几个 + 状态；离线才出现重试
           TideCard(
+            tier: XiGlassTier.hero,
+            radius: XiRadius.hero,
             padding: const EdgeInsets.all(XiSpace.lg),
             child: Row(children: [
               Expanded(
@@ -414,8 +419,7 @@ class _PluginsPageState extends State<PluginsPage> {
                   value: p['enabled'] == true,
                   // 同步中不禁用：禁用变灰看着像没反应；连点由
                   // _toggle 内部防重入，开关已乐观翻转给反馈。
-                  onChanged:
-                      core || !_online ? null : (v) => _toggle(p, v),
+                  onChanged: core || !_online ? null : (v) => _toggle(p, v),
                 ),
               ),
             ]),

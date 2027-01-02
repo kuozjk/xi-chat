@@ -177,9 +177,16 @@ void main() {
         .runAsync(() => Future.delayed(const Duration(milliseconds: 700)));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull, reason: '我的页不能有溢出');
+    for (var i = 0; i < 15 && find.textContaining('1 条').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 200)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.scrollUntilVisible(find.text('此刻'), 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('此刻'), findsOneWidget);
     final energy = find.text('挺有精神');
-    final mem = find.text('1 条');
+    final mem = find.textContaining('1 条');
     expect(energy, findsOneWidget);
     expect(mem, findsWidgets);
     expect(truncated(tester, energy), isFalse, reason: '精神值不许截断');

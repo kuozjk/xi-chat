@@ -6,13 +6,17 @@ import 'package:xi_chat/widgets/glass.dart';
 import 'package:xi_chat/widgets/tide.dart';
 
 void main() {
-  test('深色玻璃参考值：rgba(18,18,22,.55) blur24 圆角24 红停止', () {
-    expect(XiGlass.fillDark, const Color(0x8C121216));
-    expect(XiGlass.blur, 24);
-    expect(XiGlass.radius, 24);
-    expect(XiRadius.card, 24);
+  test('极光玻璃分级：hero20/group14 blur18 红停止', () {
+    expect(XiGlass.fillDark, XiGlass.fillGroup);
+    expect(XiGlass.blur, 18);
+    expect(XiGlass.radius, 20);
+    expect(XiRadius.card, 20);
+    expect(XiRadius.hero, 20);
+    expect(XiRadius.group, 14);
     expect(XiRadius.sheet, 24);
-    expect(XiGlass.stop, const Color(0xFFFF453A));
+    expect(XiBrand.primaryGradA, const Color(0xFF12A594));
+    expect(XiBrand.primaryGradB, const Color(0xFF0E7C86));
+    expect(XiGlass.stop, const Color(0xFFFF4D4F));
     expect(XiPalette.dark.surface, XiGlass.fillDark);
     expect(XiPalette.dark.danger, XiGlass.stop);
     // 浅色保留
@@ -20,7 +24,7 @@ void main() {
     expect(xiTheme(true).brightness, Brightness.dark);
   });
 
-  testWidgets('滚动卡假玻璃不挂真模糊，固定层 blur24', (tester) async {
+  testWidgets('滚动卡假玻璃不挂真模糊，固定层 blur18', (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: xiTheme(true),
       home: const Scaffold(
@@ -35,7 +39,7 @@ void main() {
     final filters =
         tester.widgetList<BackdropFilter>(find.byType(BackdropFilter)).toList();
     expect(filters, hasLength(1)); // 只有固定层 GlassBlur
-    expect(filters.single.filter, ImageFilter.blur(sigmaX: 24, sigmaY: 24));
+    expect(filters.single.filter, ImageFilter.blur(sigmaX: 18, sigmaY: 18));
     expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
   });
 }

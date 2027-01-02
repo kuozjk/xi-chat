@@ -226,9 +226,7 @@ void main() {
     });
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('下一步'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('创建角色'), findsOneWidget);
+    expect(find.text('第 1 步 · 选角色'), findsOneWidget);
     expect(find.textContaining('官方模板'), findsWidgets);
     expect(tester.takeException(), isNull, reason: '欢迎页模板卡不能有黄黑溢出条');
     await _shot(tester, 'welcome-step2');

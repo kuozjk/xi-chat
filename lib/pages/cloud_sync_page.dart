@@ -1,4 +1,5 @@
 import '../widgets/tr_text.dart';
+import '../design/xicore_design.dart';
 import '../api/secure_config_error.dart';
 import '../sync/cloud_sync.dart';
 import '../theme/tokens.dart';
@@ -256,37 +257,46 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
         _say(await cloudDownloadRestore(c, backup));
       });
 
+  /// 成品图行式字段：左标签、右值、底细线；密码仍隐藏显示。
   Widget _field(String label, TextEditingController ctl,
       {String? hint, bool obscure = false}) {
     final xi = context.xi;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: ctl,
-        onChanged: (_) {
-          if (!_dirty) setState(() => _dirty = true);
-        },
-        obscureText: obscure,
-        autocorrect: false,
-        enableSuggestions: false,
-        style: TextStyle(fontSize: XiType.body, color: xi.text),
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          labelStyle: TextStyle(color: xi.muted, fontSize: XiType.label),
-          hintStyle: TextStyle(color: xi.muted, fontSize: XiType.label),
-          filled: true,
-          fillColor: xi.soft,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(XiRadius.small),
-            borderSide: BorderSide(color: xi.line),
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(XiRadius.small),
-            borderSide: BorderSide(color: xi.line),
+    return Container(
+      constraints: BoxConstraints(minHeight: context.xiMode.rowMinHeight),
+      decoration: BoxDecoration(
+        border: Border(
+            bottom:
+                BorderSide(color: xi.line.withValues(alpha: 0.7), width: 0.7)),
+      ),
+      child: Row(children: [
+        SizedBox(
+          width: 108,
+          child: Text(tr(label),
+              style: TextStyle(fontSize: XiType.bodySmall, color: xi.muted)),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: TextField(
+            controller: ctl,
+            onChanged: (_) {
+              if (!_dirty) setState(() => _dirty = true);
+            },
+            obscureText: obscure,
+            autocorrect: false,
+            enableSuggestions: false,
+            style: TextStyle(fontSize: XiType.body, color: xi.text),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: TextStyle(color: xi.muted, fontSize: XiType.label),
+              filled: false,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+            ),
           ),
         ),
-      ),
+      ]),
     );
   }
 
@@ -301,15 +311,19 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(
+    return XiAuroraBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('云同步（可选）')),
+        appBar: AppBar(
+            title: Text('云同步（可选）',
+                style: const TextStyle(
+                    fontSize: 26, fontWeight: FontWeight.w700))),
         body: SafeArea(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
             children: [
-              TideCard(
+              XiHeroCard(
+                padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -352,14 +366,28 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                       ),
                     ]),
                     const SizedBox(height: 10),
-                    Text(_lastLabel,
-                        style: TextStyle(
-                            fontSize: XiType.caption, color: xi.muted)),
+                    Row(children: [
+                      Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color:
+                                  _lastSyncAt == null ? xi.muted : XiC.mint)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(_lastLabel,
+                            style: TextStyle(
+                                fontSize: XiType.caption, color: xi.muted)),
+                      ),
+                      if (_dirty) XiStatusPill(tr('改了还没保存'), tone: XiTone.warn),
+                    ]),
                   ],
                 ),
               ),
               const SizedBox(height: 14),
-              TideCard(
+              XiGroupCard(
+                padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -390,17 +418,17 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                       ),
                     Row(children: [
                       Expanded(
-                        child: TidePillButton(
-                          label: '保存设置',
-                          primary: false,
+                        child: XiSecondaryButton(
+                          label: tr('保存设置'),
+                          expand: true,
                           onTap: (_busy || !_loaded) ? null : _saveSettings,
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: TidePillButton(
-                          label: _busy ? '连着呢…' : '测试连接',
-                          primary: false,
+                        child: XiSecondaryButton(
+                          label: tr(_busy ? '连着呢…' : '测试连接'),
+                          expand: true,
                           onTap: (_busy || !_enabled) ? null : _test,
                         ),
                       ),
@@ -417,7 +445,8 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                 ),
               ),
               const SizedBox(height: 14),
-              TideCard(
+              XiGroupCard(
+                padding: const EdgeInsets.all(18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -438,16 +467,17 @@ class _CloudSyncPageState extends State<CloudSyncPage> {
                     const SizedBox(height: 14),
                     Row(children: [
                       Expanded(
-                        child: TidePillButton(
-                          label: _busy ? '同步中…' : '上传到网盘',
+                        child: XiPrimaryButton(
+                          label: tr(_busy ? '同步中…' : '上传到网盘'),
+                          expand: true,
                           onTap: (_busy || !_enabled) ? null : () => _upload(),
                         ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: TidePillButton(
-                          label: '从网盘恢复',
-                          primary: false,
+                        child: XiSecondaryButton(
+                          label: tr('从网盘恢复'),
+                          expand: true,
                           onTap: (_busy || !_enabled) ? null : _download,
                         ),
                       ),

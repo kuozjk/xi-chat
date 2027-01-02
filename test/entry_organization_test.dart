@@ -63,8 +63,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  testWidgets('设置：生图生视频归常用，文件插件任务不在数据区重复',
-      (tester) async {
+  testWidgets('设置：生图生视频归常用，文件插件任务不在数据区重复', (tester) async {
     await pump(tester, const SettingsPage());
     expect(find.text('模型'), findsOneWidget);
     expect(find.text('账号'), findsOneWidget);
@@ -74,7 +73,7 @@ void main() {
     await tester.scrollUntilVisible(find.text('数据与工具'), 300);
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('浏览器'), findsOneWidget);
-    expect(find.text('导出备份'), findsOneWidget);
+    expect(find.text('备份与恢复'), findsOneWidget);
     expect(find.text('文件、插件与任务'), findsNothing);
     expect(find.text('插件与技能'), findsNothing);
     await expectGoldenFile(find.byType(MaterialApp),

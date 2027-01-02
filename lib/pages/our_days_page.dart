@@ -369,8 +369,12 @@ class _OurDaysPageState extends State<OurDaysPage> {
                         textAlign: TextAlign.center,
                         style: TextStyle(
                             fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: primary ? xi.onMine : xi.text)),
+                            fontWeight: FontWeight.w700,
+                            // 主按钮是亮青渐变，必须深字；近白字在亮底上
+                            // 看不见（大字号弹窗「删掉」空胶囊根源）
+                            color: primary
+                                ? const Color(0xFF04211D)
+                                : xi.text)),
                   ),
                 ),
               ),
@@ -429,13 +433,18 @@ class _OurDaysPageState extends State<OurDaysPage> {
     }
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(title: const Text('我们的日子')),
+      appBar: AppBar(
+          title: Text('我们的日子',
+              style: const TextStyle(
+                  fontSize: 26, fontWeight: FontWeight.w700))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
             XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
         children: [
           // 头部只留：在一起几天 + 几条回忆 + 状态；不再放假箭头和重复副标题
           TideCard(
+            tier: XiGlassTier.hero,
+            radius: XiRadius.hero,
             padding: const EdgeInsets.all(XiSpace.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -459,7 +468,7 @@ class _OurDaysPageState extends State<OurDaysPage> {
                             children: [
                               Text(days == null ? '—' : '$days',
                                   style: TextStyle(
-                                      fontSize: XiType.pageTitle,
+                                      fontSize: 44,
                                       fontWeight: FontWeight.w700,
                                       color: xi.text)),
                               const SizedBox(width: XiSpace.xs),

@@ -83,6 +83,37 @@ class OutboxStore {
   }
 }
 
+/// 并行聊天本机记录：副会话回复不在主会话历史里，靠这里在重进/
+/// 刷新/后台被杀后把气泡找回来。只存本机，不进角色包。
+class ParallelChatStore {
+  static const _file = 'chat_parallel.json';
+
+  static List<Map<String, dynamic>> all() => _readJsonList(_file);
+
+  static List<Map<String, dynamic>> forSession(String sessionId) => all()
+      .where((e) => (e['mainSessionId'] ?? '').toString() == sessionId)
+      .toList()
+    ..sort((a, b) => ((a['createdAt'] as num?) ?? 0)
+        .compareTo((b['createdAt'] as num?) ?? 0));
+
+  static bool upsert(Map<String, dynamic> item) {
+    final id = (item['id'] ?? '').toString();
+    if (id.isEmpty) return false;
+    final items = all();
+    final i = items.indexWhere((e) => (e['id'] ?? '').toString() == id);
+    if (i >= 0) {
+      items[i] = {...items[i], ...item};
+    } else {
+      items.add(item);
+    }
+    items.sort((a, b) => ((a['createdAt'] as num?) ?? 0)
+        .compareTo((b['createdAt'] as num?) ?? 0));
+    final kept =
+        items.length <= 100 ? items : items.sublist(items.length - 100);
+    return _writeJson(_file, jsonEncode(kept));
+  }
+}
+
 /// 置顶聊天（本机）：置顶的排在聊天列表最前。
 class PinnedChats {
   static const _file = 'chat_pinned.json';

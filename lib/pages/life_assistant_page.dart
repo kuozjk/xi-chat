@@ -566,7 +566,10 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   Widget build(BuildContext context) {
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: const Text('关心我的日常')),
+        appBar: AppBar(
+            title: Text('关心我的日常',
+                style: const TextStyle(
+                    fontSize: 26, fontWeight: FontWeight.w700))),
         body: AnimatedBuilder(
           animation: AppPrefs.I,
           builder: (context, _) {
@@ -602,6 +605,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
   Widget _header(BuildContext context, int enabled) {
     final xi = context.xi;
     return TideCard(
+      tier: XiGlassTier.hero,
+      radius: XiRadius.hero,
       padding: const EdgeInsets.all(XiSpace.lg),
       child: Row(
         children: [
@@ -1015,7 +1020,8 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
               horizontal: XiSpace.sm, vertical: XiSpace.sm),
           decoration: BoxDecoration(
             gradient: selected
-                ? LinearGradient(colors: [xi.primary, xi.accent])
+                ? const LinearGradient(
+                    colors: [XiBrand.primaryGradA, XiBrand.primaryGradB])
                 : null,
             color: selected ? null : xi.soft,
             borderRadius: BorderRadius.circular(XiRadius.capsule),

@@ -84,7 +84,7 @@ void main() {
     expect(find.text('减少动画'), findsOneWidget);
     // 旧六行同图标列表没了：每项只出现一次
     expect(find.text('简体中文'), findsOneWidget);
-    expect(find.text('深色科技'), findsNWidgets(2)); // 预览标签 + 胶囊
+    expect(find.text('极光夜汐'), findsNWidgets(2)); // 预览标签 + 胶囊
     // 点特大：字号生效，预览标签跟着变
     await tester.tap(find.text('特大'));
     await tester.pump(const Duration(milliseconds: 300));

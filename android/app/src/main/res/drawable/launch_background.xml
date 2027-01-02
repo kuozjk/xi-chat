@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 不放启动图：纯深海底色，打开直接是准备界面 -->
+<!-- 启动画面与桌面图标同源：深海底 + A-玻璃潮汐优化版 logo 居中。 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/launch_bg" />
+    <item>
+        <bitmap
+            android:src="@drawable/ic_tide_x_launch_logo"
+            android:gravity="center"
+            android:width="160dp"
+            android:height="160dp" />
+    </item>
 </layer-list>

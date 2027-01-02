@@ -29,34 +29,35 @@ class XiPalette extends ThemeExtension<XiPalette> {
     required this.soft,
   });
 
+  // 浅色保留入口：同蓝绿系、保证字看得清（本轮不逐页打磨）。
   static const light = XiPalette(
-    bg: Color(0xFFF4F7F9),
-    surface: Color(0xD9FFFFFF),
-    primary: Color(0xFF17365D),
-    accent: Color(0xFF5B8DB8),
-    text: Color(0xFF14243A),
-    muted: Color(0xFF718096),
-    line: Color(0xFFDCE5EC),
-    danger: Color(0xFFD35B52),
-    mine: Color(0xFF6E97B8),
-    onMine: Colors.white,
-    soft: Color(0xFFEAF1F7),
+    bg: Color(0xFFEEF4F6),
+    surface: Color(0xC7FFFFFF),
+    primary: Color(0xFF0B7A6E),
+    accent: Color(0xFF0284C7),
+    text: Color(0xFF0B1B2E),
+    muted: Color(0xFF52657A),
+    line: Color(0xFFD3E0E8),
+    danger: Color(0xFFD92D20),
+    mine: Color(0xFF0E7C86),
+    onMine: Color(0xFFF2FFFB),
+    soft: Color(0xFFE0EDF1),
   );
 
-  // 深色高级毛玻璃（默认）：中性近黑底 + rgba(18,18,22,.55) 玻璃面，
-  // 只留一抹冰蓝作主色、红色只给停止/危险。旧深海蓝底已退役：
-  // 蓝底+青辉光在真机上显廉价，中性黑灰才压得住高级感。
+  // 深色默认主打（成品图标准）：极光夜色近黑底，蓝绿只作点缀，
+  // 图标单色细线、红只给未读/停止/危险。primary 是点缀青，
+  // 不是大面积填充色；主按钮走 XiBrand.primaryGrad 深青蓝绿渐变。
   static const dark = XiPalette(
-    bg: Color(0xFF0A0A0C),
-    surface: XiGlass.fillDark, // rgba(18,18,22,.55)
-    primary: Color(0xFF64D2FF),
-    accent: Color(0xFF30D158),
-    text: Color(0xFFF5F5F7),
-    muted: Color(0xFF98989F),
+    bg: Color(0xFF05070D),
+    surface: XiGlass.fillGroup,
+    primary: Color(0xFF3ED6C5),
+    accent: Color(0xFF7DD3FC),
+    text: Color(0xFFF6F8FC),
+    muted: Color(0xFFA4ADBE),
     line: Color(0x1AFFFFFF),
-    danger: XiGlass.stop, // 红停止
-    mine: Color(0xFF1F5C73),
-    onMine: Color(0xFF06202E),
+    danger: XiGlass.stop,
+    mine: Color(0xFF0E7C86),
+    onMine: Color(0xFFF2FFFB),
     soft: Color(0x14FFFFFF),
   );
 
@@ -119,14 +120,17 @@ class XiMotion {
   static const curve = Curves.easeOutCubic;
 }
 
-/// 全应用唯一圆角阶梯：卡片 24 / 弹层 24 / 内嵌面 18 / 气泡与菜单 20 /
-/// 小块 14 / 胶囊 999。页面里不许再写阶梯外的值。
+/// 全应用唯一圆角阶梯（成品图）：主角大卡 20 / 普通分组 14 /
+/// 弹层抽屉 24 / 气泡与菜单 18 / 小块 12 / 胶囊与底栏 999。
+/// 页面里不许再写阶梯外的值。
 class XiRadius {
-  static const card = 24.0;
+  static const hero = 20.0; // 主角大卡（实玻璃）
+  static const group = 14.0; // 普通分组（轻玻璃）
+  static const card = hero;
   static const sheet = 24.0;
-  static const inner = 18.0;
-  static const bubble = 20.0;
-  static const small = 14.0;
+  static const inner = 14.0;
+  static const bubble = 18.0;
+  static const small = 12.0;
   static const control = 999.0;
   static const capsule = 999.0;
 }
@@ -142,17 +146,85 @@ class XiSpace {
   static const page = 20.0; // 页面左右边距
 }
 
-/// 字号阶梯：10/11/12/13/14/15/16/17/18/20/22/24/26。
-/// 11 辅助小字，12 标签，13 正文小，14 正文，15 强调，17 弹窗标题，26 页标题。
+/// 字号阶梯（成品图）：大标题 30 / 分组小标题 12.5 / 行标题 15.5 /
+/// 小字说明 12 / 正文 14。字重层级见 [XiText]。
 class XiType {
   static const tiny = 10.0;
   static const caption = 11.0;
   static const label = 12.0;
+  static const section = 12.5; // 分组小标题
   static const bodySmall = 13.0;
   static const body = 14.0;
+  static const rowTitle = 15.5; // 列表行标题
   static const emphasis = 15.0;
   static const title = 17.0;
-  static const pageTitle = 26.0;
+  static const pageTitle = 30.0;
+}
+
+/// 字号+字重层级唯一出处，页面套用时从这里取，别再手写。
+class XiText {
+  static TextStyle pageTitle(XiPalette p) => TextStyle(
+      fontSize: XiType.pageTitle,
+      fontWeight: FontWeight.w700,
+      height: 1.1,
+      letterSpacing: -0.5,
+      color: p.text,
+      fontFamilyFallback: XiFont.fallback);
+  static TextStyle section(XiPalette p) => TextStyle(
+      fontSize: XiType.section,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0.4,
+      color: p.muted,
+      fontFamilyFallback: XiFont.fallback);
+  static TextStyle rowTitle(XiPalette p) => TextStyle(
+      fontSize: XiType.rowTitle,
+      fontWeight: FontWeight.w500,
+      height: 1.25,
+      color: p.text,
+      fontFamilyFallback: XiFont.fallback);
+  static TextStyle rowSub(XiPalette p) => TextStyle(
+      fontSize: XiType.label,
+      height: 1.35,
+      color: p.muted,
+      fontFamilyFallback: XiFont.fallback);
+  static TextStyle rowValue(XiPalette p) => TextStyle(
+      fontSize: XiType.bodySmall,
+      fontWeight: FontWeight.w500,
+      color: p.muted,
+      fontFamilyFallback: XiFont.fallback);
+  static TextStyle body(XiPalette p) => TextStyle(
+      fontSize: XiType.body,
+      height: 1.5,
+      color: p.text,
+      fontFamilyFallback: XiFont.fallback);
+  static TextStyle caption(XiPalette p) => TextStyle(
+      fontSize: XiType.caption,
+      height: 1.4,
+      color: p.muted,
+      fontFamilyFallback: XiFont.fallback);
+  static TextStyle kicker(XiPalette p) => TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 2,
+      color: p.primary,
+      fontFamilyFallback: XiFont.fallback);
+}
+
+/// 简单/盲人模式基础 token：大字靠 main 的字号保底（1.25），
+/// 这里管大按钮/大行高/高对比，页面批套用、共用组件已自动接。
+class XiModeTokens {
+  final bool simple;
+  final bool blind;
+  const XiModeTokens({this.simple = false, this.blind = false});
+  bool get big => simple || blind;
+  double get minTap => blind ? 64 : (simple ? 56 : 44);
+  double get buttonHeight => blind ? 60 : (simple ? 54 : 46);
+  double get rowMinHeight => blind ? 72 : (simple ? 64 : 52);
+  double get navHeight => big ? 72 : 62;
+  double get iconSize => blind ? 26 : (simple ? 24 : 21);
+
+  /// 盲人高对比：描边加粗、玻璃更实（组件据此切填充）。
+  double get borderWidth => blind ? 1.4 : 0.8;
 }
 
 /// 图标尺寸阶梯：14/16/18/20/22/26。
@@ -179,52 +251,81 @@ class XiControl {
   static const iconCircle = 34.0;
 }
 
-/// 毛玻璃唯一出处（深色高级版参考值）：填充 rgba(18,18,22,.55)、
-/// 固定层真模糊 sigma 24、圆角 24、停止红。
-/// 流畅铁律：真模糊（BackdropFilter）只许固定层（底栏/输入栏/顶栏/
-/// 弹层/弹窗）用；滚动列表里的卡一律假玻璃——同色半透明填充 +
-/// 1px 高光描边，不挂 BackdropFilter，滚动不逐帧糊背景。
+/// 玻璃分级唯一出处（成品图数值）：
+/// - 主角大卡 hero：实玻璃，圆角 20，可挂真 BackdropFilter（固定层）；
+/// - 普通分组 group：轻玻璃，圆角 14，无模糊；
+/// - 列表行 row：半透明深色 + 细描边，无模糊（滚动不逐帧糊）；
+/// - 胶囊/底栏 capsule：圆角 999，底栏属固定层可真模糊。
+/// 斜向反光压到若有若无（白 3~5% 斜渐变，见 xiSheenGradient）。
+/// 流畅铁律：真模糊只许固定层（底栏/顶栏/主角大卡/弹层/弹窗）。
+enum XiGlassTier { hero, group, row, capsule }
+
 class XiGlass {
-  static const fillDark = Color(0x8C121216); // rgba(18,18,22,.55)
-  static const fillDarkTop = Color(0x991A1A20); // 渐变上沿，微亮
-  static const fillDarkStrong = Color(0xE6121216); // 弹层/弹窗/菜单 .90
-  static const fillDarkStrongTop = Color(0xF21C1C22);
+  // 深色填充（蓝黑玻璃基 #0A0E18 的透明度阶梯）
+  static const fillHero = Color(0x9E0A0E18); // .62 实玻璃
+  static const fillHeroTop = Color(0xB3121828);
+  static const fillGroup = Color(0x730A0E18); // .45 轻玻璃
+  static const fillGroupTop = Color(0x80121828);
+  static const fillRow = Color(0x61080A12); // .38 列表行
+  static const fillDark = fillGroup; // 旧名兼容
+  static const fillDarkTop = fillGroupTop;
+  static const fillDarkStrong = Color(0xEB0A0E18); // 弹层/弹窗/菜单 .92
+  static const fillDarkStrongTop = Color(0xF2121828);
   static const borderDark = Color(0x24FFFFFF); // 白 14% 描边
-  static const highlightDark = Color(0x38FFFFFF); // 顶部高光线
-  static const blur = 24.0; // 固定层真模糊 sigma
-  static const radius = 24.0;
-  static const stop = Color(0xFFFF453A); // 红停止/危险
-  static const stopSoft = Color(0xFFFF6B61);
+  static const borderGroup = Color(0x1FFFFFFF); // 白 12%
+  static const highlightDark = Color(0x2EFFFFFF); // 顶部高光线
+  static const blur = 18.0; // 固定层真模糊 sigma（样板 14~22）
+  static const radius = XiRadius.hero;
+  static const stop = Color(0xFFFF4D4F); // 红停止/危险/未读
+  static const stopSoft = Color(0xFFFF6B6B);
+  // 选中态：蓝绿染色玻璃，不用纯白
+  static const selectedFill = Color(0x2E12A594); // 青绿 18%
+  static const selectedBorder = Color(0x6612A594);
+  static const selectedText = Color(0xFF8FF0E2);
 }
 
-/// 品牌色唯一出处。深色高级：中性近黑 + 冰蓝主色 + 停止红。
-/// 页面/组件不许再写裸 hex，一律引用这里或 context.xi。
+/// 斜向反光：左上微亮 → 中段透 → 右下极淡，若有若无。
+/// 叠在玻璃填充之上（同一 BoxDecoration 的 gradient 位置由
+/// 组件拼三段色实现，见 glass.dart / xicore_design.dart）。
+const xiSheenStops = [0.0, 0.55, 1.0];
+
+/// 品牌色唯一出处。极光夜色 + 蓝绿点缀；页面/组件不许写裸 hex。
 class XiBrand {
   static const name = 'XiCore';
   static const tagline = '陪你说说话，也帮你把事办了';
   static const intro = '陪你说说话，也帮你把事办了。\n回复由你配置的模型生成，不代表真实人物。';
-  static const cyan = Color(0xFF64D2FF); // 主色（深色）
-  static const mint = Color(0xFF30D158); // 点缀/在线/成功
-  static const deepSea = Color(0xFF0A0A0C); // 深色底（近黑）
-  static const deepSea2 = Color(0xFF121216); // 深色弹层底
-  static const deepSea3 = Color(0xFF050506); // 深色最深/遮罩
-  static const onCyan = Color(0xFF06202E); // 青蓝面上的字
-  static const mist = Color(0xFFF5F5F7); // 深色主字
-  static const mist2 = Color(0xFFE4E4EA); // 深色卡上次字
-  static const mist3 = Color(0xFF98989F); // 深色弱字
-  static const cyanSoft = Color(0xFFA8E2FF); // 冰蓝浅光
-  static const mineDeep = Color(0xFF1F5C73); // 我的气泡深青
-  static const mineGradA = Color(0xFF1D6A85);
-  static const mineGradB = Color(0xFF2E8FB0);
-  static const warning = Color(0xFFFFB020); // 警告/待处理
+  static const cyan = Color(0xFF3ED6C5); // 点缀青（深色）
+  static const teal = Color(0xFF5EEAD4); // 亮青绿（状态/小标签字）
+  static const sky = Color(0xFF7DD3FC); // 次点缀蓝
+  static const mint = Color(0xFF4ADE80); // 在线/成功
+  // 主按钮深青蓝绿渐变 + 近白字（成品图定版）
+  static const primaryGradA = Color(0xFF12A594);
+  static const primaryGradB = Color(0xFF0E7C86);
+  static const onPrimary = Color(0xFFF2FFFB);
+  static const deepSea = Color(0xFF05070D); // 极光夜色底（近黑）
+  static const deepSea2 = Color(0xFF0A0E18); // 玻璃基色
+  static const deepSea3 = Color(0xFF03040A); // 最深/遮罩
+  static const onCyan = Color(0xFF04211D); // 亮青面上的字
+  static const mist = Color(0xFFF6F8FC); // 深色主字
+  static const mist2 = Color(0xFFC7CEDD); // 深色卡上次字/图标
+  static const mist3 = Color(0xFFA4ADBE); // 深色弱字
+  static const faint = Color(0xFF748090); // 更弱（分组标题/未选）
+  static const cyanSoft = Color(0xFF8FF0E2); // 青绿浅光
+  static const mineDeep = Color(0xFF0E7C86); // 我的气泡深青
+  static const mineGradA = primaryGradA;
+  static const mineGradB = primaryGradB;
+  static const warning = Color(0xFFFFB020);
   static const warningSoft = Color(0xFFFFC48F);
-  static const dangerDeep = Color(0xFFFF453A); // 红停止
-  // 玻璃面（白的透明度阶梯，只许这几档）
-  static const glassBorder = XiGlass.borderDark; // 深色描边
-  static const glassBorderLight = Color(0xF2FFFFFF); // 浅色描边
-  static const glassFill = XiGlass.fillDark; // 深色填充 rgba(18,18,22,.55)
-  static const glassFillLight = Color(0xE6FFFFFF); // 浅色填充
-  static const scrim = Color(0x73000000); // 弹窗遮罩
+  static const dangerDeep = XiGlass.stop;
+  // 极光光晕（背景预渲染用）
+  static const auroraTeal = Color(0xFF0E5460);
+  static const auroraIndigo = Color(0xFF222466);
+  static const auroraPurple = Color(0xFF3E2060);
+  static const glassBorder = XiGlass.borderDark;
+  static const glassBorderLight = Color(0xF2FFFFFF);
+  static const glassFill = XiGlass.fillGroup;
+  static const glassFillLight = Color(0xC7FFFFFF);
+  static const scrim = Color(0x73000000);
 }
 
 /// 浮在页面内容之上的提示面（SnackBar / 顶部新消息横幅 / 拍一拍
@@ -232,9 +333,18 @@ class XiBrand {
 /// 压在标题和正文上两边字叠一起、根本看不清。接近不透明 +
 /// 描边，提示和底下内容一眼分开。
 Color xiOverlaySurface(bool dark) =>
-    dark ? const Color(0xF2121216) : const Color(0xF7FFFFFF);
+    dark ? const Color(0xF20A0E18) : const Color(0xF7FFFFFF);
 
-ThemeData xiTheme(bool dark) {
+ThemeData? _xiThemeLight;
+ThemeData? _xiThemeDark;
+
+/// 主题对象缓存：偏好一变 MaterialApp 会重建，但深/浅主题本身不变，
+/// 不必每次重新生成 ColorScheme 和整套 ThemeData。
+ThemeData xiTheme(bool dark) => dark
+    ? (_xiThemeDark ??= _buildXiTheme(true))
+    : (_xiThemeLight ??= _buildXiTheme(false));
+
+ThemeData _buildXiTheme(bool dark) {
   final p = dark ? XiPalette.dark : XiPalette.light;
   final scheme = ColorScheme.fromSeed(
     seedColor: p.primary,
@@ -254,6 +364,25 @@ ThemeData xiTheme(bool dark) {
     canvasColor: Colors.transparent,
     extensions: [p],
     fontFamilyFallback: XiFont.fallback,
+    // 细线单色图标规矩：默认图标只用主字/弱字单色，
+    // 蓝绿只留给选中态与状态点缀，不给图标上彩色底。
+    iconTheme: IconThemeData(color: p.muted, size: 21),
+    textTheme: TextTheme(
+      headlineLarge: XiText.pageTitle(p),
+      titleLarge: TextStyle(
+          fontSize: XiType.title,
+          fontWeight: FontWeight.w700,
+          color: p.text,
+          fontFamilyFallback: XiFont.fallback),
+      titleMedium: XiText.rowTitle(p),
+      bodyMedium: XiText.body(p),
+      bodySmall: TextStyle(
+          fontSize: XiType.bodySmall,
+          height: 1.45,
+          color: p.text,
+          fontFamilyFallback: XiFont.fallback),
+      labelSmall: XiText.caption(p),
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       foregroundColor: p.text,
@@ -297,18 +426,18 @@ ThemeData xiTheme(bool dark) {
     chipTheme: ChipThemeData(
       shape: const StadiumBorder(),
       backgroundColor: p.surface,
-      selectedColor: p.primary,
+      selectedColor: dark ? XiGlass.selectedFill : const Color(0xFFD7F0EA),
       labelStyle: TextStyle(
           fontSize: 12, color: p.text, fontFamilyFallback: XiFont.fallback),
       secondaryLabelStyle: TextStyle(
           fontSize: 12,
-          color: p.onMine,
+          color: dark ? XiGlass.selectedText : const Color(0xFF0B6B5E),
           fontWeight: FontWeight.w600,
           fontFamilyFallback: XiFont.fallback),
       side: BorderSide(
           color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF)),
       showCheckmark: false,
-      checkmarkColor: p.onMine,
+      checkmarkColor: dark ? XiGlass.selectedText : const Color(0xFF0B6B5E),
       labelPadding: const EdgeInsets.symmetric(horizontal: 6),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       elevation: 0,
@@ -357,7 +486,8 @@ ThemeData xiTheme(bool dark) {
     // 不许再自带 behavior/margin 改位置，全应用一个口径。
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: dark ? XiGlass.fillDarkStrong : const Color(0xFF183A44),
+      // 顶部/底部提示必须实色：深色也用不透明底，压在气泡上不透字。
+      backgroundColor: dark ? const Color(0xFF0A0E18) : const Color(0xFF183A44),
       contentTextStyle: const TextStyle(
           fontSize: 13,
           height: 1.4,
@@ -386,18 +516,19 @@ ThemeData xiTheme(bool dark) {
       errorStyle: TextStyle(color: p.danger, fontSize: 11),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(XiRadius.inner),
+          borderRadius: BorderRadius.circular(XiRadius.group),
           borderSide: BorderSide(
               color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF),
               width: 1)),
       enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(XiRadius.inner),
+          borderRadius: BorderRadius.circular(XiRadius.group),
           borderSide: BorderSide(
               color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF),
               width: 1)),
       focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(XiRadius.inner),
-          borderSide: BorderSide(color: p.primary, width: 1.4)),
+          borderRadius: BorderRadius.circular(XiRadius.group),
+          borderSide:
+              const BorderSide(color: XiBrand.primaryGradA, width: 1.4)),
     ),
     popupMenuTheme: PopupMenuThemeData(
       color: dark ? XiGlass.fillDarkStrongTop : const Color(0xF7FFFFFF),
@@ -457,10 +588,14 @@ ThemeData xiTheme(bool dark) {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: p.primary,
-        foregroundColor: p.onMine,
+        backgroundColor: XiBrand.primaryGradB,
+        foregroundColor: XiBrand.onPrimary,
         shape: const StadiumBorder(),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        textStyle: const TextStyle(
+            fontSize: 14.5,
+            fontWeight: FontWeight.w600,
+            fontFamilyFallback: XiFont.fallback),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -469,10 +604,14 @@ ThemeData xiTheme(bool dark) {
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
         shape: WidgetStatePropertyAll(const StadiumBorder()),
-        backgroundColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? p.primary : p.surface),
-        foregroundColor: WidgetStateProperty.resolveWith(
-            (s) => s.contains(WidgetState.selected) ? p.onMine : p.text),
+        backgroundColor: WidgetStateProperty.resolveWith((s) =>
+            s.contains(WidgetState.selected)
+                ? (dark ? XiGlass.selectedFill : const Color(0xFFD7F0EA))
+                : p.surface),
+        foregroundColor: WidgetStateProperty.resolveWith((s) =>
+            s.contains(WidgetState.selected)
+                ? (dark ? XiGlass.selectedText : const Color(0xFF0B6B5E))
+                : p.text),
         side: WidgetStatePropertyAll(BorderSide(
             color: dark ? XiGlass.borderDark : const Color(0xF0FFFFFF))),
         textStyle: const WidgetStatePropertyAll(
@@ -588,27 +727,24 @@ ThemeData xiTheme(bool dark) {
       thumbColor: WidgetStateProperty.resolveWith((s) =>
           s.contains(WidgetState.selected)
               ? Colors.white
-              : (dark ? const Color(0xFFC7D6E4) : Colors.white)),
-      trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? p.accent : p.soft),
+              : (dark ? const Color(0xFFD8DEE9) : Colors.white)),
+      trackColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.selected)
+              ? const Color(0xFF0C4A44)
+              : (dark ? const Color(0x33FFFFFF) : const Color(0xFFCBD8E2))),
       trackOutlineColor: WidgetStateProperty.resolveWith((s) =>
           s.contains(WidgetState.selected)
               ? Colors.transparent
               : (dark ? const Color(0x40FFFFFF) : p.line)),
       trackOutlineWidth: const WidgetStatePropertyAll(1),
-      thumbIcon: WidgetStateProperty.resolveWith((s) => Icon(
-          s.contains(WidgetState.selected)
-              ? Icons.check_rounded
-              : Icons.close_rounded,
-          size: 14,
-          color: s.contains(WidgetState.selected) ? p.accent : p.muted)),
+      thumbIcon: const WidgetStatePropertyAll(null),
       overlayColor: WidgetStatePropertyAll(p.primary.withValues(alpha: 0.12)),
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: p.primary,
+      activeTrackColor: XiBrand.primaryGradA,
       inactiveTrackColor: p.soft,
-      thumbColor: p.primary,
+      thumbColor: XiBrand.primaryGradA,
       overlayColor: p.primary.withValues(alpha: 0.14),
       trackHeight: 4,
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
@@ -620,8 +756,10 @@ ThemeData xiTheme(bool dark) {
     ),
     checkboxTheme: CheckboxThemeData(
       fillColor: WidgetStateProperty.resolveWith((s) =>
-          s.contains(WidgetState.selected) ? p.primary : Colors.transparent),
-      checkColor: WidgetStatePropertyAll(p.onMine),
+          s.contains(WidgetState.selected)
+              ? XiBrand.primaryGradA
+              : Colors.transparent),
+      checkColor: const WidgetStatePropertyAll(XiBrand.onPrimary),
       side: BorderSide(
           color: dark ? const Color(0x59FFFFFF) : p.line, width: 1.4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
@@ -629,8 +767,8 @@ ThemeData xiTheme(bool dark) {
       visualDensity: VisualDensity.compact,
     ),
     radioTheme: RadioThemeData(
-      fillColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? p.primary : p.muted),
+      fillColor: WidgetStateProperty.resolveWith((s) =>
+          s.contains(WidgetState.selected) ? XiBrand.primaryGradA : p.muted),
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.compact,
     ),

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xi_chat/pages/about_page.dart';
 import 'package:xi_chat/pages/home_page.dart';
 import 'package:xi_chat/pages/persona_page.dart';
+import 'package:xi_chat/pages/role_model_ui.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/widgets/glass.dart';
 import 'package:xi_chat/widgets/tide.dart';
@@ -27,7 +28,9 @@ void main() {
     ));
     await tester.pump(const Duration(milliseconds: 300));
     Size sizeOf(String label) => tester.getSize(find.ancestor(
-        of: find.text(label), matching: find.byType(TidePillButton)));
+        of: find.text(label),
+        matching: find.byType(
+            label == '保存人设' ? Xi3PrimaryButton : Xi3SecondaryButton)));
     final save = sizeOf('保存人设');
     final cancel = sizeOf('算了');
     expect(save.height, lessThanOrEqualTo(48),

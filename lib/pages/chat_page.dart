@@ -34,6 +34,8 @@ import '../theme/tokens.dart';
 import '../widgets/tide.dart';
 import '../widgets/tide_markdown.dart';
 import '../widgets/glass.dart';
+import '../design/xicore_design.dart';
+import '../chat/camera_capture.dart';
 import '../widgets/prefs_save.dart';
 import '../widgets/foreground_poll.dart';
 import '../widgets/media_attachments.dart';
@@ -260,6 +262,15 @@ class ToolStepsCard extends StatefulWidget {
   final bool turnFailed;
   final String failedHint;
 
+  /// 两条线：停主任务只留进度卡里的小停止，不挡聊天发送。
+  final VoidCallback? onStop;
+  final bool stopping;
+
+  /// 干活线排队：同时只跑一个，新任务按顺序排队，干完自动下一个。
+  final List<Map<String, dynamic>> queuedTasks;
+  final VoidCallback? onQueueTask;
+  final ValueChanged<Map<String, dynamic>>? onCancelQueued;
+
   const ToolStepsCard({
     super.key,
     required this.steps,
@@ -271,6 +282,11 @@ class ToolStepsCard extends StatefulWidget {
     this.approvalChild,
     this.turnFailed = false,
     this.failedHint = '',
+    this.onStop,
+    this.stopping = false,
+    this.queuedTasks = const [],
+    this.onQueueTask,
+    this.onCancelQueued,
   });
 
   @override
@@ -496,11 +512,47 @@ class _ToolStepsCardState extends State<ToolStepsCard> {
                           ],
                         ),
                       ),
-                      if (steps.isNotEmpty) ...[
+                      if (steps.isNotEmpty)
                         TideCapsuleTag('${s.done}/${steps.length}'),
+                      if ((active || waitingApproval) &&
+                          widget.onStop != null) ...[
+                        const SizedBox(width: 6),
+                        Semantics(
+                          button: true,
+                          enabled: !widget.stopping,
+                          label: widget.stopping ? '正在停下主任务' : '停止主任务',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.stopping ? null : widget.onStop,
+                            child: Container(
+                              constraints: const BoxConstraints(minHeight: 32),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: xi.danger.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                    color: xi.danger.withValues(alpha: 0.45)),
+                              ),
+                              child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.stop_rounded,
+                                        size: 14, color: xi.danger),
+                                    const SizedBox(width: 3),
+                                    Text(widget.stopping ? '停下中' : '停止',
+                                        style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: xi.danger)),
+                                  ]),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (steps.isNotEmpty)
                         Icon(Icons.chevron_right_rounded,
                             size: 20, color: xi.muted),
-                      ],
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -572,6 +624,108 @@ class _ToolStepsCardState extends State<ToolStepsCard> {
                   ),
                 ),
               ),
+            if (widget.queuedTasks.isNotEmpty ||
+                widget.onQueueTask != null) ...[
+              const SizedBox(height: 12),
+              Divider(height: 1, color: xi.line),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Icon(Icons.schedule_rounded, size: 15, color: xi.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                        widget.queuedTasks.isEmpty
+                            ? '干活线同时只跑一个任务'
+                            : '排队中 ${widget.queuedTasks.length} 个任务，干完自动下一个',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: xi.text)),
+                  ),
+                  if (widget.onQueueTask != null)
+                    Semantics(
+                      button: true,
+                      label: '排一个新任务',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onQueueTask,
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 32),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: xi.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                                color: xi.primary.withValues(alpha: 0.4)),
+                          ),
+                          child: Text('排新任务',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: xi.primary)),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              for (var i = 0; i < widget.queuedTasks.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.hourglass_top_rounded,
+                          size: 14, color: xi.muted),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                stripHiddenTimeMarkers((widget.queuedTasks[i]
+                                                    ['text'] ??
+                                                '')
+                                            .toString())
+                                        .trim()
+                                        .isEmpty
+                                    ? '（图片/文件任务）'
+                                    : stripHiddenTimeMarkers(widget
+                                            .queuedTasks[i]['text']
+                                            .toString())
+                                        .trim(),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: xi.text)),
+                            Text(
+                                '排队中第 ${i + 1} 个 · 前面 ${i + 1} 个（1 个正在做${i == 0 ? '' : ' + $i 个排队'}）',
+                                style:
+                                    TextStyle(fontSize: 10, color: xi.muted)),
+                          ],
+                        ),
+                      ),
+                      if (widget.onCancelQueued != null)
+                        Semantics(
+                          button: true,
+                          label: '取消排队任务 ${i + 1}',
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () =>
+                                widget.onCancelQueued!(widget.queuedTasks[i]),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 4),
+                              child: Text('取消排队',
+                                  style: TextStyle(
+                                      fontSize: 11, color: xi.danger)),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
             if (approvalChild != null) ...[
               const SizedBox(height: 12),
               Divider(height: 1, color: xi.line),
@@ -980,6 +1134,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _draftReady = false;
   bool _recording = false;
   String _speechPartial = '';
+  // 输入栏语音模式（按住说话）/ 录音秒数 / 上滑取消
+  bool _voiceMode = false;
+  int _recordSec = 0;
+  Timer? _recordTimer;
+  double? _recordStartY;
+  bool _recordCancelArmed = false;
+  final _inputFocus = FocusNode();
   Timer? _speechTimer;
   bool _resumed = true;
   bool _autoAllow = false;
@@ -1039,6 +1200,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   // 正在上传的附件名：上传期间输入框上方明说，不让用户以为没反应。
   String? _uploadingName;
   bool _stopping = false;
+  // 两条线并行聊天：副会话任务表 + 轮询。主任务停不停都不碰它。
+  final Map<String, Map<String, dynamic>> _parallelJobs = {};
+  Timer? _parallelTimer;
+  bool _parallelPolling = false;
+  bool _parallelRestoring = false;
+  String _parallelRestoredFor = '';
+  // 纯思考阶段本来不占屏出进度卡；一旦并行聊天发出，就把带小停止
+  // 的进度卡钉住，直到主任务结束，避免停任务入口消失。
+  bool _taskCardLatched = false;
   // 聊天内搜索定位：命中的气泡描边高亮几秒，key 只挂在每条消息最后一行。
   String? _highlightId;
   Timer? _highlightTimer;
@@ -1232,6 +1402,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _highlightTimer?.cancel();
     _liveTimer?.cancel();
     _approvalTimer?.cancel();
+    _parallelTimer?.cancel();
     _draftTimer?.cancel();
     _engineRetry?.dispose();
     if (_draftReady) {
@@ -1239,6 +1410,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         XiPaths.writeVerified(_draftName, _controller.text);
       } catch (_) {}
     }
+    _recordTimer?.cancel();
+    _inputFocus.dispose();
     _controller.removeListener(_onDraftChanged);
     XiAudio.stop();
     _sub?.cancel();
@@ -1266,6 +1439,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _onDraftChanged() {
+    // 发送键可用态由输入栏自己的 ValueListenableBuilder 跟，
+    // 这里不整页 setState（打字不重建消息列表）。
     if (!_draftReady) return;
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 400), () {
@@ -1331,7 +1506,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Widget _queueBar() {
     final xi = context.xi;
     return Container(
-      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: xi.soft,
@@ -1344,7 +1519,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final q in _queue)
+          Text('干活线排队中 ${_queue.length} 个，干完自动下一个；聊天不受影响',
+              style: TextStyle(
+                  fontSize: 11, fontWeight: FontWeight.w600, color: xi.muted)),
+          for (var i = 0; i < _queue.length; i++)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 3),
               child: Row(
@@ -1353,35 +1531,25 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                        stripHiddenTimeMarkers((q['text'] ?? '').toString())
+                        stripHiddenTimeMarkers(
+                                    (_queue[i]['text'] ?? '').toString())
                                 .trim()
                                 .isEmpty
                             ? '（图片/文件）'
-                            : stripHiddenTimeMarkers(q['text'].toString())
+                            : stripHiddenTimeMarkers(
+                                    _queue[i]['text'].toString())
                                 .trim(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: xi.text)),
                   ),
-                  // 直接发送常驻：不看 steerable/running 状态抖动，
-                  // 排队中的下一轮消息随时能直接发。
-                  if (q['steerable'] == true || q['target'] == 'next-turn')
-                    GestureDetector(
-                      onTap: () => _queueAction(q, 'steer'),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Text('直接发送',
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: xi.primary)),
-                      ),
-                    ),
+                  Text('第 ${i + 1} 个 · 前面 ${i + 1} 个',
+                      style: TextStyle(fontSize: 10, color: xi.muted)),
                   GestureDetector(
-                    onTap: () => _queueAction(q, 'remove'),
+                    onTap: () => _queueAction(_queue[i], 'remove'),
                     child: Padding(
                       padding: const EdgeInsets.only(left: 6),
-                      child: Text('撤回',
+                      child: Text('取消排队',
                           style: TextStyle(fontSize: 11, color: xi.danger)),
                     ),
                   ),
@@ -1391,6 +1559,73 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+
+  /// 干活线排新任务：当前任务不停，聊天线照常；新任务进引擎
+  /// 主会话队列按顺序等，当前干完自动接续。
+  Future<void> _queueNewTaskDialog() async {
+    final ctl = TextEditingController();
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        title: const Text('排一个新任务'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('干活线同时只跑一个。当前任务干完会自动做这个；排队期间聊天照常，排错了也能取消。',
+                style:
+                    TextStyle(fontSize: 12, height: 1.45, color: ctx.xi.muted)),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctl,
+              autofocus: true,
+              maxLines: 3,
+              decoration:
+                  const InputDecoration(hintText: '接下来要做什么？比如：把讲义再整理成一页速查卡'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('算了')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('排队')),
+        ],
+      ),
+    );
+    final text = ctl.text.trim();
+    // 弹窗退出动画还会 rebuild 输入框，延迟释放避免 controller 已销毁。
+    Future.delayed(const Duration(milliseconds: 600), ctl.dispose);
+    if (ok != true || text.isEmpty || !mounted) return;
+    if (_sessionBlocked || !_sessionReady) {
+      _sessionBlockedHint();
+      return;
+    }
+    try {
+      await CharacterStore.I.applyToEngine(query: text, skipIfUnchanged: true);
+      await XiApi.I.send(text,
+          steer: false,
+          tokenMode: AppPrefs.I.tokenMode,
+          requestId:
+              'task-${DateTime.now().microsecondsSinceEpoch}-${_queue.length}');
+      await _loadQueue();
+      _syncApprovalPolling();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(_queue.isEmpty
+                ? '已排上，当前任务干完自动做'
+                : '已排队：排队中第 ${_queue.length} 个，前面 ${_queue.length} 个')));
+      }
+    } catch (e) {
+      if (mounted) {
+        final fe = classifyModelError('$e');
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('没排上：${fe.title}。当前任务和聊天都不受影响')));
+      }
+    }
   }
 
   Future<void> _loadGoal() async {
@@ -1683,8 +1918,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final objective = (g['objective'] ?? '').toString();
     final rounds = '${g['roundsStarted'] ?? 0}/${g['maxGoalRounds'] ?? 0} 轮';
     return Container(
-      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-      padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+      margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+      padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
       decoration: BoxDecoration(
         color: xi.soft,
         borderRadius: BorderRadius.circular(24),
@@ -1805,6 +2040,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _liveIds.clear();
       _steps.clear();
       _approvals.clear();
+      _parallelJobs.clear();
+      _parallelTimer?.cancel();
+      _parallelTimer = null;
+      _taskCardLatched = false;
+      _parallelRestoredFor = '';
       _hadApproval = false;
       _queue = [];
       _goal = null;
@@ -1880,6 +2120,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _liveIds.clear();
       _steps.clear();
       _approvals.clear();
+      _parallelJobs.clear();
+      _parallelTimer?.cancel();
+      _parallelTimer = null;
+      _taskCardLatched = false;
+      _parallelRestoredFor = '';
       _hadApproval = false;
       _queue = [];
       _goal = null;
@@ -2093,6 +2338,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _liveIds.clear();
       _steps.clear();
       _approvals.clear();
+      _parallelJobs.clear();
+      _parallelTimer?.cancel();
+      _parallelTimer = null;
+      _taskCardLatched = false;
+      _parallelRestoredFor = '';
       _hadApproval = false;
       _queue = [];
       _goal = null;
@@ -2202,16 +2452,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _syncApprovalPolling() {
-    final want = _status == 'thinking' || _approvals.isNotEmpty;
+    final want =
+        _status == 'thinking' || _approvals.isNotEmpty || _queue.isNotEmpty;
     if (want && _approvalTimer == null) {
       _approvalTimer = Timer.periodic(const Duration(seconds: 2), (_) {
         if (!mounted) return;
-        if (_status != 'thinking' && _approvals.isEmpty) {
+        if (_status != 'thinking' && _approvals.isEmpty && _queue.isEmpty) {
           _approvalTimer?.cancel();
           _approvalTimer = null;
           return;
         }
         _loadApprovals();
+        _loadQueue();
       });
     } else if (!want) {
       _approvalTimer?.cancel();
@@ -2434,6 +2686,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _firstUnreadId = theirs[idx < 0 ? 0 : idx].id;
         }
       }
+      // 并行聊天不在主历史里：本机记录直接并回画面，刷新不消失。
+      for (final job in ParallelChatStore.forSession(sessionId)) {
+        _parallelJobs[(job['id'] ?? '').toString()] = job;
+        for (final msg in _parallelMsgs(job)) {
+          _insertMsgSorted(merged, msg);
+        }
+      }
       // 对账：历史里的 id 和流式/落盘事件的 id 可能不一样，
       // 同角色、同文案、时间接近的算同一条，显示进度接着走，
       // 不整段消失、也不从头一段段重发。
@@ -2530,6 +2789,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _maybeStartReveal(id);
       }
       _maybeFollow();
+      unawaited(_restoreParallelJobs(gen, characterId, sessionId));
     } catch (e) {
       // 拉历史失败要明说，不能吞掉后装成空聊天；已有消息时保留画面，
       // 顶部横幅提示+重试（见 build）。切角色后的旧失败不污染新角色。
@@ -2679,24 +2939,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: TextField(
+                    child: XiSearchField(
                       controller: ctl,
                       autofocus: true,
-                      textInputAction: TextInputAction.search,
+                      hint: '搜说过的话，比如：考试、咖啡',
                       onChanged: (v) => setLocal(() => query = v),
-                      decoration: InputDecoration(
-                        hintText: '搜说过的话，比如：考试、咖啡',
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        suffixIcon: query.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: '清掉搜索',
-                                onPressed: () {
-                                  ctl.clear();
-                                  setLocal(() => query = '');
-                                },
-                                icon: const Icon(Icons.close_rounded)),
-                      ),
+                      onClear: query.isEmpty
+                          ? null
+                          : () {
+                              ctl.clear();
+                              setLocal(() => query = '');
+                            },
                     ),
                   ),
                   Padding(
@@ -2704,7 +2957,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     child: Text(
                         query.trim().isEmpty
                             ? scope
-                            : '搜到 ${results.length} 条 · $scope',
+                            : '共 ${results.length} 处命中 · $scope',
                         style: TextStyle(fontSize: 12, color: xi.muted)),
                   ),
                   Expanded(
@@ -2730,23 +2983,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 itemCount: results.length,
                                 itemBuilder: (_, i) {
                                   final m = results[i];
-                                  return TideCard(
-                                    margin: const EdgeInsets.only(bottom: 8),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 14, vertical: 10),
-                                    onTap: () => Navigator.pop(ctx, m),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                            '${m.role == 'user' ? '我' : CharacterStore.I.profile.name}${m.time > 0 ? ' · ${_fmtTime(m.time)}' : ''}',
-                                            style: TextStyle(
-                                                fontSize: 11, color: xi.muted)),
-                                        const SizedBox(height: 4),
-                                        _searchSnippet(
-                                            displayChatText(m.text), query),
-                                      ],
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: XiGroupCard(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16, vertical: 12),
+                                      onTap: () => Navigator.pop(ctx, m),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                              '${m.role == 'user' ? '我' : CharacterStore.I.profile.name}${m.time > 0 ? ' · ${_fmtTime(m.time)}' : ''}',
+                                              style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: xi.muted)),
+                                          const SizedBox(height: 4),
+                                          _searchSnippet(
+                                              displayChatText(m.text), query),
+                                        ],
+                                      ),
                                     ),
                                   );
                                 },
@@ -2755,9 +3011,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   if (_hasMore)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                      child: TidePillButton(
+                      child: XiSecondaryButton(
                         label: loadingOlder ? '正在加载更早的…' : '再往前加载一批再搜',
-                        primary: false,
+                        expand: true,
                         onTap: loadingOlder
                             ? null
                             : () async {
@@ -2810,8 +3066,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .map(_toMsg)
-          .where((m) =>
-              !existingIds.contains(m.id) && !hiddenOlder.contains(m.id))
+          .where(
+              (m) => !existingIds.contains(m.id) && !hiddenOlder.contains(m.id))
           .toList();
       final keepExtent =
           _scroll.hasClients ? _scroll.position.maxScrollExtent : null;
@@ -2899,8 +3155,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final callId = (ev['callId'] ?? '').toString();
       // 重连重放的同一步不重复加（callId 对得上就是同一步）
       if (name.isNotEmpty &&
-          !(callId.isNotEmpty &&
-              _steps.any((s) => s['callId'] == callId))) {
+          !(callId.isNotEmpty && _steps.any((s) => s['callId'] == callId))) {
         setState(() => _steps.add({
               'name': name,
               'arg': arg,
@@ -2974,6 +3229,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         final friendly = classifyModelError(msg);
         setState(() {
           _status = 'idle';
+          _taskCardLatched = false;
           _turnFailed = true;
           _failedUserText = lastUser;
           _failedTitle = friendly.title;
@@ -3000,6 +3256,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
       setState(() {
         _status = s;
+        if (s == 'idle') _taskCardLatched = false;
         if (s == 'thinking' && prev != 'thinking') {
           _steps.clear();
           _hadApproval = false;
@@ -3318,10 +3575,267 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  /// 失败气泡点重试：附件和文字装回输入框走正常发送，
-  /// 忙时排队、空闲直发，和手打发送同一条路。
+  bool get _parallelActive => _parallelJobs.values
+      .any((j) => j['status'] == 'pending' || j['status'] == 'running');
+
+  String _taskContextForParallel() {
+    final done = _steps.where((e) => e['done'] == true).length;
+    final latest =
+        _steps.length <= 3 ? _steps : _steps.sublist(_steps.length - 3);
+    final parts = <String>[
+      if (_approvals.isNotEmpty)
+        '主任务停在等用户点头：${_approvals.map((a) => (a['displayReason'] ?? a['reason'] ?? a['toolName'] ?? '确认').toString()).join('；')}'
+      else if (_status == 'thinking')
+        '主任务正在进行',
+      if (_steps.isNotEmpty) '进度 $done/${_steps.length} 步',
+      for (final step in latest)
+        '${localizedWorkStepLabel(step)}：${step['done'] == true ? (step['ok'] == false ? '没成' : '完成') : '还没做完'}',
+      if (_planActive) '已开启先出方案',
+      if (_goal != null) '有自动目标在进行',
+    ];
+    return parts.join('；');
+  }
+
+  List<_Msg> _parallelMsgs(Map<String, dynamic> job) {
+    final id = (job['id'] ?? '').toString();
+    if (id.isEmpty) return const [];
+    final created = (job['createdAt'] as num?)?.toInt() ?? 0;
+    final updated = (job['updatedAt'] as num?)?.toInt() ?? created;
+    final status = (job['status'] ?? '').toString();
+    final out = <_Msg>[
+      _Msg(
+        id: 'parallel-user-$id',
+        role: 'user',
+        text: (job['text'] ?? '').toString(),
+        time: created,
+        pending: status == 'pending' || status == 'running',
+        failed: status == 'failed',
+      ),
+    ];
+    final reply = (job['reply'] ?? '').toString().trim();
+    if (status == 'done' && reply.isNotEmpty) {
+      out.add(_Msg(
+        id: 'parallel-reply-$id',
+        role: 'assistant',
+        text: reply,
+        time: updated > created ? updated : created + 1,
+      ));
+    }
+    return out;
+  }
+
+  void _insertMsgSorted(List<_Msg> list, _Msg msg) {
+    list.removeWhere((m) => m.id == msg.id);
+    var at = list.length;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].time > msg.time) {
+        at = i;
+        break;
+      }
+    }
+    list.insert(at, msg);
+  }
+
+  void _mergeParallelRecord(Map<String, dynamic> job, {bool follow = false}) {
+    final id = (job['id'] ?? '').toString();
+    if (id.isEmpty) return;
+    final mainSessionId = (job['mainSessionId'] ?? '').toString();
+    if (mainSessionId.isNotEmpty && mainSessionId != _sessionId) return;
+    final record = Map<String, dynamic>.from(job);
+    _parallelJobs[id] = record;
+    ParallelChatStore.upsert(record);
+    if (!mounted) return;
+    setState(() {
+      for (final msg in _parallelMsgs(record)) {
+        _insertMsgSorted(_msgs, msg);
+        final parts =
+            msg.role == 'assistant' ? _split(msg.text) : <String>[msg.text];
+        _parts[msg.id] = parts;
+        _shown[msg.id] = parts.length;
+      }
+    });
+    if (follow) _maybeFollow();
+  }
+
+  void _syncParallelPolling() {
+    if (_parallelActive && _parallelTimer == null) {
+      _parallelTimer = Timer.periodic(
+          const Duration(milliseconds: 900), (_) => _pollParallelJobs());
+    } else if (!_parallelActive) {
+      _parallelTimer?.cancel();
+      _parallelTimer = null;
+    }
+  }
+
+  Future<void> _pollParallelJobs() async {
+    if (_parallelPolling || !mounted) return;
+    final active = _parallelJobs.values
+        .where((j) => j['status'] == 'pending' || j['status'] == 'running')
+        .map((j) => Map<String, dynamic>.from(j))
+        .toList();
+    if (active.isEmpty) {
+      _syncParallelPolling();
+      return;
+    }
+    _parallelPolling = true;
+    try {
+      for (final job in active) {
+        final id = (job['id'] ?? '').toString();
+        try {
+          final j = await XiApi.I.parallelStatus(id);
+          final next = j['job'];
+          if (next is Map) {
+            final record = Map<String, dynamic>.from(next);
+            final wasActive =
+                job['status'] == 'pending' || job['status'] == 'running';
+            _mergeParallelRecord(record, follow: record['status'] == 'done');
+            if (wasActive && record['status'] == 'failed' && mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content:
+                      Text((record['error'] ?? '并行聊天没回话，主任务不受影响').toString())));
+            }
+          }
+        } catch (_) {
+          final created = (job['createdAt'] as num?)?.toInt() ?? 0;
+          if (DateTime.now().millisecondsSinceEpoch - created > 150000) {
+            _mergeParallelRecord({
+              ...job,
+              'status': 'failed',
+              'error': '连不上引擎确认这条并行聊天，主任务不受影响；重进聊天会再对一次',
+              'updatedAt': DateTime.now().millisecondsSinceEpoch,
+            });
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('并行聊天暂时确认不了，主任务不受影响')));
+            }
+          }
+        }
+      }
+    } finally {
+      _parallelPolling = false;
+      _syncParallelPolling();
+    }
+  }
+
+  Future<void> _restoreParallelJobs(
+      int gen, String characterId, String sessionId) async {
+    final key = '$gen|$sessionId';
+    if (_parallelRestoring || _parallelRestoredFor == key) return;
+    _parallelRestoring = true;
+    try {
+      for (final job in ParallelChatStore.forSession(sessionId)) {
+        if (!_isCurrentSession(gen, characterId)) return;
+        _mergeParallelRecord(job);
+      }
+      try {
+        final j = await XiApi.I.parallelJobs(characterId);
+        if (!_isCurrentSession(gen, characterId)) return;
+        final jobs = (j['jobs'] as List? ?? const [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .where(
+                (job) => (job['mainSessionId'] ?? '').toString() == sessionId)
+            .toList();
+        for (final job in jobs) {
+          _mergeParallelRecord(job);
+        }
+      } catch (_) {
+        // 本机记录已经先显示；引擎暂时连不上不把气泡撤掉。
+      }
+      _parallelRestoredFor = key;
+    } finally {
+      _parallelRestoring = false;
+      _syncParallelPolling();
+      if (_parallelActive) unawaited(_pollParallelJobs());
+    }
+  }
+
+  /// 两条线发送：主任务/审批不挡聊天，纯文字走副会话立即回复。
+  /// 带附件/引用时不偷偷丢，也不假装并行：留在输入区明说。
+  Future<void> _sendParallel() async {
+    if (_sessionBlocked || !_sessionReady) {
+      _sessionBlockedHint();
+      return;
+    }
+    final text = _controller.text.trim();
+    if (text.isEmpty) return;
+    if (_pendingAtts.isNotEmpty || _quote != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('干活时并行聊天先支持纯文字；附件/引用还留着，等这轮结束再发')));
+      return;
+    }
+    final gen = _sessionGen;
+    final characterId = _boundCharacterId;
+    final sessionId = _sessionId;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final requestId =
+        'parallel-${DateTime.now().microsecondsSinceEpoch}-${_parallelJobs.length}';
+    final job = <String, dynamic>{
+      'id': requestId,
+      'characterId': characterId,
+      'mainSessionId': sessionId,
+      'text': text,
+      'taskContext': _taskContextForParallel(),
+      'status': 'pending',
+      'reply': '',
+      'error': '',
+      'createdAt': now,
+      'updatedAt': now,
+    };
+    _controller.clear();
+    try {
+      XiPaths.writeVerified(_draftName, '');
+    } catch (_) {}
+    setState(() => _taskCardLatched = true);
+    _mergeParallelRecord(job, follow: true);
+    try {
+      await CharacterStore.I.applyToEngine(query: text, skipIfUnchanged: true);
+      if (!_isCurrentSession(gen, characterId) || !_sessionReady) {
+        _mergeParallelRecord({
+          ...job,
+          'status': 'failed',
+          'error': '切角色时这条没发出去，原文已还回原聊天草稿',
+          'updatedAt': DateTime.now().millisecondsSinceEpoch,
+        });
+        _restoreDraftText(gen, sessionId, text);
+        return;
+      }
+      final j = await XiApi.I.sendParallel(text,
+          characterId: characterId,
+          mainSessionId: sessionId,
+          taskContext: (job['taskContext'] ?? '').toString(),
+          requestId: requestId);
+      final next = j['job'];
+      if (next is Map) {
+        _mergeParallelRecord(Map<String, dynamic>.from(next));
+      }
+      _syncParallelPolling();
+      unawaited(_pollParallelJobs());
+    } catch (e) {
+      final fe = classifyModelError('$e');
+      _mergeParallelRecord({
+        ...job,
+        'status': 'failed',
+        'error': '并行聊天没发出去：${fe.title}。主任务不受影响',
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
+      });
+      if (mounted && gen == _sessionGen) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('并行聊天没发出去：${fe.title}。主任务不受影响，气泡留着可重试')));
+      }
+    }
+  }
+
+  /// 失败气泡点重试：忙时纯文字走并行聊天，空闲走主会话；
+  /// 带附件忙时不偷偷排队丢上下文，明说等主任务结束。
   Future<void> _retryFailedMsg(_Msg m) async {
     if (_busy) return;
+    if ((_status == 'thinking' || _approvals.isNotEmpty) &&
+        m.attachments.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('带附件的重试等主任务结束再发；纯文字现在就能并行聊')));
+      return;
+    }
     setState(() {
       _msgs.removeWhere((x) => x.id == m.id);
       _parts.remove(m.id);
@@ -3335,8 +3849,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _controller.text = msgText.isEmpty || cur == msgText
         ? (msgText.isEmpty ? cur : msgText)
         : (cur.isEmpty ? msgText : '$msgText\n$cur');
-    await _send(
-        steer: (_status == 'thinking' || _approvals.isNotEmpty) ? false : null);
+    if (_status == 'thinking' || _approvals.isNotEmpty) {
+      await _sendParallel();
+    } else {
+      await _send();
+    }
   }
 
   Future<void> _send({bool? steer}) async {
@@ -3525,7 +4042,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _stop() async {
-    if (_stopping || _status != 'thinking') return;
+    if (_stopping || (_status != 'thinking' && _approvals.isEmpty)) return;
     setState(() => _stopping = true);
     try {
       await XiApi.I.cancel();
@@ -3534,8 +4051,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       setState(() {
         _status = 'idle';
       });
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('已停下')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_parallelActive ? '主任务已停下，聊天不受影响' : '已停下')));
     } catch (e) {
       if (mounted) {
         final fe = classifyModelError('$e');
@@ -3746,12 +4263,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                         : XiBrand.warning)),
           ),
         const SizedBox(height: 10),
+        // 审批三钮（成品图进度与审批）：允许=主按钮、同类=次按钮、
+        // 不许=红色文字，与常用区拉开，不误点。
         Row(
           children: [
             Expanded(
-              child: TidePillButton(
+              flex: 2,
+              child: XiPrimaryButton(
                 label: _approvalAnswering.contains(id) ? '处理中…' : '允许这一次',
-                small: true,
+                expand: true,
+                compact: true,
                 onTap: id.isEmpty || _approvalAnswering.contains(id)
                     ? null
                     : () => _answerApproval(id, 'once'),
@@ -3759,10 +4280,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: TidePillButton(
+              flex: 3,
+              child: XiSecondaryButton(
                 label: '同类事30分钟内都行',
-                small: true,
-                primary: false,
+                expand: true,
+                compact: true,
                 onTap: id.isEmpty || _approvalAnswering.contains(id)
                     ? null
                     : () => _answerApproval(id, 'session'),
@@ -3773,8 +4295,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               onPressed: id.isEmpty || _approvalAnswering.contains(id)
                   ? null
                   : () => _answerApproval(id, 'reject'),
-              child:
-                  Text('不许', style: TextStyle(fontSize: 12, color: xi.danger)),
+              child: Text('不许',
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: xi.danger)),
             ),
           ],
         ),
@@ -3829,9 +4354,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// 纯聊天想回复时不占屏（还是打字气泡）；一开始动手（有步骤）、
   /// 等点头、或开了先出方案/自动目标，就换成这张卡看全进度。
   bool get _showWorkCard =>
+      _queue.isNotEmpty ||
       _steps.isNotEmpty ||
       _approvals.isNotEmpty ||
-      (_status == 'thinking' && (_planActive || _goal != null));
+      (_status == 'thinking' &&
+          (_planActive || _goal != null || _taskCardLatched));
 
   Widget _stepsCard() {
     // 干活卡缓存：流式 token/审批轮询整页重建时，步骤和审批没变
@@ -3840,6 +4367,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final xi = context.xi;
     final key = [
       _status,
+      _stopping,
+      _taskCardLatched,
       _hadApproval,
       _turnFailed,
       _failedHint,
@@ -3861,6 +4390,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       for (final s in _steps)
         '${s['callId']}:${s['name']}:${(s['arg'] ?? '').toString().length}:${s['done']}:${s['ok']}:${s['summary']}',
       jsonEncode(_approvals),
+      jsonEncode(_queue),
     ].join('|');
     if (_cachedStepsCard != null && key == _cachedStepsCardKey) {
       return _cachedStepsCard!;
@@ -3880,6 +4410,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       hadApproval: _hadApproval || _approvals.isNotEmpty,
       turnFailed: _turnFailed,
       failedHint: _failedHint,
+      onStop: (_status == 'thinking' || _approvals.isNotEmpty)
+          ? (_stopping ? null : _stop)
+          : null,
+      stopping: _stopping,
+      queuedTasks: _queue,
+      onQueueTask: (_status == 'thinking' || _approvals.isNotEmpty)
+          ? _queueNewTaskDialog
+          : null,
+      onCancelQueued: (q) => _queueAction(q, 'remove'),
       onTap: _steps.isEmpty ? null : _showSteps,
       approvalChild: _approvals.isEmpty
           ? null
@@ -3971,38 +4510,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _moodPill() {
-    if (AppPrefs.I.simpleMode) return const SizedBox.shrink();
-    final xi = context.xi;
-    final m = _mood;
-    if (m == null) return const SizedBox.shrink();
-    final parts = [m['mood'] ?? '', m['energy'] ?? '']
-        .where((e) => e.isNotEmpty)
-        .toList();
-    if (parts.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
-      child: Center(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-          decoration: BoxDecoration(
-            color: xi.soft,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? XiBrand.glassBorder
-                    : XiBrand.glassFillLight,
-                width: 1),
-          ),
-          child: Text('此刻 · ${parts.join(' · ')}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: xi.primary)),
         ),
       ),
     );
@@ -4104,9 +4611,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     return GestureDetector(
       onTap: _togglePlan,
       child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        color: context.xi.soft,
+        margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+            color: context.xi.soft,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: context.xi.line, width: 0.8)),
         child: Row(
           children: [
             Icon(Icons.lightbulb_outline, size: 14, color: context.xi.primary),
@@ -4128,9 +4638,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Widget _autoAllowBar() {
     return Container(
-      width: double.infinity,
-      color: context.xi.soft,
-      padding: const EdgeInsets.only(left: 14, right: 6),
+      margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+      decoration: BoxDecoration(
+          color: context.xi.soft,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: context.xi.line, width: 0.8)),
+      padding: const EdgeInsets.only(left: 16, right: 6),
       child: Row(
         children: [
           Icon(Icons.lock_open_outlined, size: 16, color: context.xi.muted),
@@ -4150,9 +4663,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Widget _offlineBar() {
     return Container(
-      width: double.infinity,
-      color: context.xi.soft,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      margin: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+      decoration: BoxDecoration(
+          color: context.xi.soft,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: context.xi.line, width: 0.8)),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: Row(
         children: [
           Icon(Icons.wifi_off_outlined, size: 16, color: context.xi.muted),
@@ -4173,8 +4689,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// 一条摘要，点一下展开。没有状态条时什么都不占。
   List<Widget> _topBars() {
     final bars = <Widget>[
-      if (_perm != null && _perm!.isNotEmpty) _permBar(),
-      if (_mood != null && !AppPrefs.I.simpleMode) _moodPill(),
+      if ((_perm != null && _perm!.isNotEmpty) || _mood != null) _permMoodBar(),
       if (_autoAllow) _autoAllowBar(),
       if (_goal != null && ((_goal!['phase'] ?? '').toString()) != 'cleared')
         _goalBar(),
@@ -4221,85 +4736,185 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     ];
   }
 
-  Widget _permBar() {
+  /// 顶部状态胶囊（成品图 A4）：权限 + 此刻心情合成一条整宽胶囊，
+  /// 点开去权限页。心情是真实数据，没拉到就不写，不编。
+  Widget _permMoodBar() {
+    final xi = context.xi;
     final p = _perm ?? '';
-    final text = switch (p) {
-      'read-only' => '只看看：只看不改',
-      'workspace-write' => '先问我再动：改东西之前会问你',
-      'danger-full-access' => '放手干：这个聊天不用逐条确认，点这里收回',
-      _ => '权限状态还没确认，点这里看看',
+    final permText = switch (p) {
+      'read-only' => '只看看',
+      'workspace-write' => '先问我再动',
+      'danger-full-access' => '放手干',
+      _ => '权限状态还没确认',
     };
-    return GestureDetector(
-      onTap: () async {
-        await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const PermissionPage()),
-        );
-        _loadPerm();
-      },
-      child: Container(
-        width: double.infinity,
-        color: context.xi.soft,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Row(
-          children: [
-            Icon(Icons.shield_outlined, size: 16, color: context.xi.primary),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(text,
-                  style: TextStyle(fontSize: 12, color: context.xi.primary)),
+    final moodParts = [
+      if ((_mood?['mood'] ?? '').isNotEmpty) _mood!['mood']!,
+      if ((_mood?['energy'] ?? '').isNotEmpty) _mood!['energy']!,
+    ];
+    final text = [
+      permText,
+      if (moodParts.isNotEmpty && !AppPrefs.I.simpleMode)
+        '此刻 ${moodParts.join(' · ')}',
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+      child: Semantics(
+        button: true,
+        label: '$text，点开看权限',
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () async {
+            await Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const PermissionPage()),
+            );
+            _loadPerm();
+          },
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              gradient: xiGlassGradient(
+                  dark: Theme.of(context).brightness == Brightness.dark,
+                  tier: XiGlassTier.capsule),
+              borderRadius: BorderRadius.circular(999),
+              border: xiGlassBorder(
+                  dark: Theme.of(context).brightness == Brightness.dark,
+                  tier: XiGlassTier.capsule),
             ),
-          ],
+            child: Row(children: [
+              Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                      color: p == 'danger-full-access'
+                          ? XiBrand.warning
+                          : XiBrand.teal,
+                      shape: BoxShape.circle)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13.5, color: xi.muted)),
+              ),
+              Icon(Icons.chevron_right, size: 17, color: xi.muted),
+            ]),
+          ),
         ),
       ),
     );
   }
 
+  /// 表情面板（成品图）：常用表情 20 个真 emoji，点一个插进输入框
+  /// 光标处、面板不关可以连点；底部退格删字、发送直接发。
   void _showEmojiPanel() {
     const emojis = [
       '😀',
       '😂',
-      '🥺',
-      '😳',
-      '😏',
-      '😤',
-      '🙄',
-      '😴',
+      '🥰',
+      '😍',
+      '😎',
       '🤔',
+      '😴',
       '😭',
-      '❤️',
-      '🐋',
-      '🦐',
-      '🌊',
-      '✨',
-      '👀',
+      '😡',
       '👍',
-      '🎉',
+      '👏',
       '🙏',
-      '😘'
+      '❤️',
+      '🔥',
+      '🎉',
+      '🐳',
+      '🌙',
+      '⭐',
+      '🍀',
+      '💡',
     ];
+    void insert(String e) {
+      final sel = _controller.selection;
+      final text = _controller.text;
+      final at = sel.isValid ? sel.start : text.length;
+      final end = sel.isValid ? sel.end : text.length;
+      _controller.value = TextEditingValue(
+        text: text.replaceRange(at, end, e),
+        selection: TextSelection.collapsed(offset: at + e.length),
+      );
+    }
+
     showGlassSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-          child: Wrap(
-            spacing: 4,
-            runSpacing: 4,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final e in emojis)
-                InkWell(
-                  borderRadius: BorderRadius.circular(24),
-                  onTap: () {
-                    _controller.text = _controller.text + e;
-                    _controller.selection = TextSelection.collapsed(
-                        offset: _controller.text.length);
-                    Navigator.pop(ctx);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text(e, style: const TextStyle(fontSize: 26)),
-                  ),
+              Row(children: [
+                Text('常用表情',
+                    style: TextStyle(fontSize: 13, color: ctx.xi.muted)),
+                const Spacer(),
+                IconButton(
+                  tooltip: '收起表情',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.pop(ctx),
+                  icon: Icon(Icons.keyboard_arrow_down,
+                      size: 20, color: ctx.xi.muted),
                 ),
+              ]),
+              GridView.count(
+                crossAxisCount: 5,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 4,
+                crossAxisSpacing: 4,
+                children: [
+                  for (final e in emojis)
+                    Semantics(
+                      button: true,
+                      label: '表情 $e',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => insert(e),
+                        child: Center(
+                            child:
+                                Text(e, style: const TextStyle(fontSize: 30))),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                XiSecondaryButton(
+                  label: '退格',
+                  icon: Icons.backspace_outlined,
+                  onTap: () {
+                    final text = _controller.text;
+                    if (text.isEmpty) return;
+                    // 按码点删并带走变体选择符，emoji 不删半个
+                    final runes = text.runes.toList();
+                    runes.removeLast();
+                    while (runes.isNotEmpty &&
+                        (runes.last == 0xFE0F || runes.last == 0x200D)) {
+                      runes.removeLast();
+                      if (runes.isNotEmpty) runes.removeLast();
+                    }
+                    final next = String.fromCharCodes(runes);
+                    _controller.value = TextEditingValue(
+                      text: next,
+                      selection: TextSelection.collapsed(offset: next.length),
+                    );
+                  },
+                ),
+                const Spacer(),
+                XiPrimaryButton(
+                  label: '发送',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _sendFromBar();
+                  },
+                ),
+              ]),
             ],
           ),
         ),
@@ -4316,7 +4931,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   Widget _pendingBar() {
     final xi = context.xi;
     return Container(
-      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: xi.soft,
@@ -4426,96 +5041,132 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  /// 引用条（贴输入栏上方）：谁说的 + 原文摘要，点 × 取消引用。
   Widget _quoteBar() {
     final q = _quote!;
+    final xi = context.xi;
     return Container(
-      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
       decoration: BoxDecoration(
-          color: context.xi.soft, borderRadius: BorderRadius.circular(24)),
+          color:
+              xiOverlaySurface(Theme.of(context).brightness == Brightness.dark),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: xi.line, width: 0.8)),
       child: Row(
         children: [
+          Container(
+              width: 3,
+              height: 32,
+              decoration: BoxDecoration(
+                  color: XiBrand.teal, borderRadius: BorderRadius.circular(2))),
+          const SizedBox(width: 10),
           Expanded(
-            child: Text('引用：${displayChatText(q.text)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: context.xi.muted)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                    q.role == 'user'
+                        ? '引用我说的'
+                        : '引用${CharacterStore.I.profile.name}说的',
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: xi.primary)),
+                const SizedBox(height: 2),
+                Text(displayChatText(q.text),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: xi.muted)),
+              ],
+            ),
           ),
-          GestureDetector(
-            onTap: () => setState(() => _quote = null),
-            child: Icon(Icons.close, size: 16, color: context.xi.muted),
+          IconButton(
+            tooltip: '取消引用',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() => _quote = null),
+            icon: Icon(Icons.close, size: 17, color: xi.muted),
           ),
         ],
       ),
     );
   }
 
-  /// 高级功能：先出方案/自动目标/上下文收在这里，带人话说明，
-  /// 日常菜单只留权限/导出/刷新。开着的状态在行内标明。
-  Future<void> _advancedMenu() async {
-    final xi = context.xi;
-    Widget row(IconData icon, String title, String sub, String action,
-        {String? state, bool enabled = true}) {
-      return Opacity(
-        opacity: enabled ? 1 : 0.45,
-        child: TideListTile(
-          leading: TideIconCircle(
-              size: 36,
-              child: Icon(icon,
-                  size: XiIconSize.md, color: enabled ? xi.primary : xi.muted)),
-          title: title,
-          subtitle: sub,
-          trailing: state == null
-              ? null
-              : TideCapsuleTag(state, small: true, filled: enabled),
-          // 不可用也点得开说明弹窗，不装死；只是置灰标明
-          onTap: () => Navigator.pop(context, action),
-        ),
-      );
-    }
-
-    final action = await showGlassSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('高级功能',
-                  style: TextStyle(
-                      fontSize: XiType.title,
-                      fontWeight: FontWeight.w700,
-                      color: xi.text)),
-              const SizedBox(height: 2),
-              Text('平时用不上，需要时再开',
-                  style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
-              const SizedBox(height: XiSpace.md),
-              row(
-                  Icons.fact_check_outlined,
-                  '先出方案',
-                  _planActive && !_planNative ? '靠提醒先给方案，不是硬拦截' : '先给方案，你批了才动手',
-                  'plan',
-                  state: _planPending ? '下一轮生效' : (_planActive ? '开着' : null)),
-              row(
-                  Icons.flag_outlined,
-                  '自动目标',
-                  _goalAvailable ? '设个目标，让它自己接着做' : '当前引擎还不支持，升级运行环境后可用',
-                  'goal',
-                  state:
-                      _goal != null ? '进行中' : (_goalAvailable ? null : '暂不可用'),
-                  enabled: _goalAvailable || _goal != null),
-              row(Icons.compress_rounded, '上下文与压缩', '聊天太长时整理记忆，省额度', 'compact'),
-            ],
-          ),
-        ),
+  /// 顶栏更多菜单（成品图）：常用在前（权限/导出/收藏/刷新），
+  /// 高级功能（先出方案/自动目标/上下文）折叠收纳、开着标状态，
+  /// 删除聊天最后红色隔离。规矩由 showXiMenuSheet 保证。
+  void _showMoreMenu() {
+    showXiMenuSheet(context, actions: [
+      XiMenuAction(
+        icon: Icons.verified_user_outlined,
+        label: '权限',
+        subtitle: '它能动什么、什么要先问你',
+        onTap: () => Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const PermissionPage()))
+            .then((_) => _loadPerm()),
       ),
-    );
-    if (!mounted || action == null) return;
-    if (action == 'plan') _togglePlan();
-    if (action == 'goal') _goalDialog();
-    if (action == 'compact') _compactDialog();
+      XiMenuAction(
+        icon: Icons.save_alt_rounded,
+        label: '导出聊天记录',
+        onTap: _exportChat,
+      ),
+      XiMenuAction(
+        icon: Icons.star_border_rounded,
+        label: '我的收藏',
+        onTap: () => Navigator.of(context)
+            .push(MaterialPageRoute(builder: (_) => const FavoritesPage())),
+      ),
+      XiMenuAction(
+        icon: Icons.refresh_rounded,
+        label: '刷新',
+        onTap: _refreshSession,
+      ),
+      XiMenuAction(
+        icon: Icons.fact_check_outlined,
+        label: '先出方案',
+        subtitle: _planActive && !_planNative ? '靠提醒先给方案，不是硬拦截' : '先给方案，你批了才动手',
+        state: _planPending ? '下一轮生效' : (_planActive ? '开着' : null),
+        stateOn: _planActive || _planPending,
+        advanced: true,
+        onTap: _togglePlan,
+      ),
+      XiMenuAction(
+        icon: Icons.flag_outlined,
+        label: '自动目标',
+        subtitle: _goalAvailable ? '设个目标，让它自己接着做' : '当前引擎还不支持，升级运行环境后可用',
+        state: _goal != null ? '进行中' : (_goalAvailable ? null : '暂不可用'),
+        stateOn: _goal != null,
+        advanced: true,
+        // 不可用也点得开说明弹窗，不装死
+        onTap: _goalDialog,
+      ),
+      XiMenuAction(
+        icon: Icons.compress_rounded,
+        label: '上下文与压缩',
+        subtitle: '聊天太长时整理记忆，省额度',
+        advanced: true,
+        onTap: _compactDialog,
+      ),
+      XiMenuAction(
+        icon: Icons.delete_outline_rounded,
+        label: '删除聊天',
+        subtitle: '只删这个聊天的记录，角色和记忆不删',
+        danger: true,
+        onTap: _deleteCurrentChat,
+      ),
+    ]);
+  }
+
+  /// 输入栏发送：正在干活/等点头时走并行聊天立即回复，主任务不停；
+  /// 空闲时走主会话，保留完整上下文。
+  void _sendFromBar() {
+    if (_busy) return;
+    if (_status == 'thinking' || _approvals.isNotEmpty) {
+      _sendParallel();
+    } else {
+      _send();
+    }
   }
 
   void _showAttachMenu() {
@@ -4527,6 +5178,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           case 'video':
           case 'file':
             _pickAttachment(action);
+          case 'camera':
+            _takePhoto();
           case 'browser':
             _openBrowser();
           case 'gen-image':
@@ -4605,6 +5258,62 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       return;
     }
     if (f == null || !mounted) return;
+    await _attachPicked(f, kind);
+  }
+
+  /// 拍照（成品图附件面板）：先讲清会打开系统相机、照片只放进
+  /// 输入框确认后才发、不需要给 XiCore 相机权限；被拒/没相机
+  /// 给去相册的退路。拍完走和相册选图同一条压缩上传流程。
+  Future<void> _takePhoto() async {
+    final go = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => XiDialog(
+        icon: Icons.photo_camera_outlined,
+        title: const Text('拍照'),
+        content: Text(
+            '会打开手机相机拍一张，照片先放进输入框，你确认后才发出去。'
+            '用的是系统相机，不用给 XiCore 开相机权限。',
+            style: TextStyle(fontSize: 13, height: 1.5, color: ctx.xi.text)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('先不')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('去拍照')),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+    Map<String, dynamic>? f;
+    try {
+      f = await XiCamera.takePhoto();
+    } on XiCameraException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.message),
+        action: e.denied
+            ? SnackBarAction(
+                label: '去相册', onPressed: () => _pickAttachment('image'))
+            : null,
+      ));
+      return;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('没拍成：${_humanErr(e)}'),
+          action: SnackBarAction(
+              label: '去相册', onPressed: () => _pickAttachment('image')),
+        ));
+      }
+      return;
+    }
+    if (f == null || !mounted) return; // 取消拍照，什么都不做
+    await _attachPicked(f, 'image');
+  }
+
+  /// 选好/拍好的附件统一处理：大小检查、图片压缩确认、上传待发。
+  Future<void> _attachPicked(Map<String, dynamic> f, String kind) async {
     var name = (f['name'] ?? 'file').toString();
     var mime = (f['mime'] ?? 'application/octet-stream').toString();
     var b64 = (f['base64'] ?? '').toString();
@@ -4722,67 +5431,26 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// 顶栏状态胶囊：连接状态只认 EngineStatus，有 cookie 不等于已连接。
   (String, Color, IconData) _statusCapsule(bool typing) {
     final xi = context.xi;
-    if (_recording) return (_speechPartial.isEmpty ? '正在听…' : _speechPartial, xi.danger, Icons.mic_rounded);
+    if (_recording)
+      return (
+        _speechPartial.isEmpty ? '正在听…' : _speechPartial,
+        xi.danger,
+        Icons.mic_rounded
+      );
     if (_sessionBlocked)
       return ('离线 · 会话还没连上', xi.danger, Icons.wifi_off_rounded);
     if (_offline || EngineStatus.I.isOffline)
       return ('离线 · 重连中', xi.danger, Icons.wifi_off_rounded);
     if (_engineWaiting) return ('引擎启动中', xi.muted, Icons.hourglass_top_rounded);
     if (_stopping) return ('正在停下…', xi.muted, Icons.stop_circle_outlined);
+    // 等点头时不是在输入：顶栏照成品图显示已连接，进度卡里写等你点头
+    if (_approvals.isNotEmpty && EngineStatus.I.isConnected)
+      return ('已连接', XiBrand.mint, Icons.circle);
     if (typing) return ('正在输入…', xi.primary, Icons.more_horiz_rounded);
     if (EngineStatus.I.isConnected) return ('已连接', XiBrand.mint, Icons.circle);
     if (EngineStatus.I.isChecking)
       return ('连接中', xi.muted, Icons.hourglass_top_rounded);
     return ('还没连上', xi.muted, Icons.circle_outlined);
-  }
-
-  /// 右上菜单项：圆底图标 + 统一字号/间距，状态用胶囊标在右侧。
-  PopupMenuItem<String> _topMenuItem(
-    String value,
-    IconData icon,
-    String label, {
-    String? state,
-    bool stateOn = false,
-    bool danger = false,
-  }) {
-    final xi = context.xi;
-    return PopupMenuItem<String>(
-      value: value,
-      height: 52,
-      padding: const EdgeInsets.symmetric(horizontal: XiSpace.md),
-      child: Row(
-        children: [
-          TideIconCircle(
-            size: 32,
-            child: Icon(icon,
-                size: XiIconSize.sm, color: danger ? xi.danger : xi.primary),
-          ),
-          const SizedBox(width: XiSpace.md),
-          Expanded(
-            child: Text(label,
-                style: TextStyle(
-                    fontSize: XiType.body,
-                    fontWeight: FontWeight.w500,
-                    color: danger ? xi.danger : xi.text)),
-          ),
-          if (state != null)
-            Container(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: XiSpace.sm, vertical: 2),
-              decoration: BoxDecoration(
-                color: stateOn ? xi.primary : xi.soft,
-                borderRadius: BorderRadius.circular(XiRadius.capsule),
-                border: Border.all(color: xi.line, width: 0.7),
-              ),
-              child: Text(state,
-                  style: TextStyle(
-                      fontSize: XiType.caption,
-                      fontWeight: FontWeight.w600,
-                      color: stateOn ? xi.onMine : xi.muted)),
-            ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -4867,11 +5535,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         : const <String>{};
     return GlassRoot(
         child: Scaffold(
+      // 输入栏贴键盘：关 resize，XiChatComposer 跟 viewInsets 走，
+      // 键盘弹起不跳、不闪白边（成品图聊天-键盘弹起）。
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
-        toolbarHeight: 66,
-        // 有返回键时贴着返回键；作为根页面时留左边距，头像不贴边裁切。
+        toolbarHeight: 64,
         titleSpacing: Navigator.of(context).canPop() ? 0 : 16,
         title: GestureDetector(
           onDoubleTap: _patPat,
@@ -4881,7 +5551,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 clipBehavior: Clip.none,
                 children: [
                   CharacterAvatar(
-                      character: CharacterStore.I.profile, size: 40),
+                      character: CharacterStore.I.profile, size: 42),
                   Positioned(
                     right: 0,
                     bottom: 0,
@@ -4891,13 +5561,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       decoration: BoxDecoration(
                         color: _statusCapsule(typing).$2,
                         shape: BoxShape.circle,
-                        border: Border.all(color: context.xi.bg, width: 2),
+                        border: Border.all(color: XiBrand.deepSea, width: 2),
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 11),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -4906,15 +5576,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     Text(CharacterStore.I.profile.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 16,
-                            height: 1.1)),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TideCapsuleTag(_statusCapsule(typing).$1,
-                          small: true, icon: _statusCapsule(typing).$3),
-                    ),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 17,
+                            height: 1.15,
+                            color: context.xi.text)),
+                    Text(_statusCapsule(typing).$1,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            TextStyle(fontSize: 12, color: context.xi.muted)),
                   ],
                 ),
               ),
@@ -4922,88 +5593,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ),
         ),
         actions: [
-          if (thinking)
-            IconButton(
-              tooltip: '停下',
-              onPressed: _stopping ? null : _stop,
-              icon: Icon(Icons.stop_circle_outlined, color: context.xi.danger),
-            ),
-          IconButton(
-            tooltip: '搜聊天记录',
-            onPressed: _searchChat,
-            icon: const Icon(Icons.search_rounded),
-          ),
-          IconButton(
-            tooltip: '语音聊天',
-            onPressed: () => VoiceCallSession.open(context),
-            icon: const Icon(Icons.call_outlined),
-          ),
-          PopupMenuButton<String>(
-            tooltip: '更多',
-            // 深色玻璃：深海半透明底 + 玻璃描边 + 统一圆角/间距，
-            // 与弹窗、卡片同一套 tokens，不再是默认素菜单。
-            color: Theme.of(context).brightness == Brightness.dark
-                ? XiBrand.deepSea2.withValues(alpha: 0.94)
-                : XiBrand.glassFillLight,
-            surfaceTintColor: Colors.transparent,
-            shadowColor: XiBrand.deepSea3.withValues(alpha: 0.45),
-            elevation: 14,
-            offset: const Offset(0, XiSpace.sm),
-            menuPadding: const EdgeInsets.symmetric(vertical: XiSpace.sm),
-            constraints: const BoxConstraints(minWidth: 236, maxWidth: 280),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(XiRadius.bubble),
-              side: BorderSide(
-                color: Theme.of(context).brightness == Brightness.dark
-                    ? XiBrand.glassBorder
-                    : XiBrand.glassBorderLight,
-                width: 1,
-              ),
-            ),
-            icon: Container(
-              width: 38,
-              height: 38,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: context.xi.soft,
-                shape: BoxShape.circle,
-                border: Border.all(color: context.xi.line, width: 0.7),
-              ),
-              child: Icon(Icons.more_vert_rounded,
-                  size: XiIconSize.lg, color: context.xi.text),
-            ),
-            onSelected: (v) {
-              if (v == 'advanced') _advancedMenu();
-              if (v == 'perm') {
-                Navigator.of(context)
-                    .push(MaterialPageRoute(
-                        builder: (_) => const PermissionPage()))
-                    .then((_) => _loadPerm());
-              }
-              if (v == 'export') _exportChat();
-              if (v == 'favorites') {
-                Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => const FavoritesPage()));
-              }
-              if (v == 'refresh') _refreshSession();
-              if (v == 'delete-chat') _deleteCurrentChat();
-            },
-            // 日常只留权限/导出/刷新/删除聊天；先出方案、自动目标、上下文
-            // 普通人看不懂，收进「高级功能」，开着时胶囊标出来不藏状态。
-            itemBuilder: (_) => [
-              _topMenuItem('perm', Icons.verified_user_outlined, '权限'),
-              _topMenuItem('export', Icons.save_alt_rounded, '导出聊天记录'),
-              _topMenuItem('favorites', Icons.star_border_rounded, '我的收藏'),
-              _topMenuItem('refresh', Icons.refresh_rounded, '刷新'),
-              const PopupMenuDivider(height: XiSpace.sm),
-              _topMenuItem('advanced', Icons.tune_rounded, '高级功能…',
-                  state: (_planActive || _goal != null) ? '有开着的' : null,
-                  stateOn: _planActive || _goal != null),
-              const PopupMenuDivider(height: XiSpace.sm),
-              _topMenuItem('delete-chat', Icons.delete_outline_rounded, '删除聊天',
-                  danger: true),
-            ],
-          ),
+          Tooltip(
+              message: '搜聊天记录',
+              child: XiIconButton(Icons.search_rounded,
+                  label: '搜聊天记录', onTap: _searchChat)),
+          Tooltip(
+              message: '语音聊天',
+              child: XiIconButton(Icons.call_outlined,
+                  label: '语音聊天', onTap: () => VoiceCallSession.open(context))),
+          Tooltip(
+              message: '更多',
+              child: XiIconButton(Icons.more_horiz,
+                  label: '更多', onTap: _showMoreMenu)),
+          const SizedBox(width: 12),
         ],
       ),
       body: Stack(
@@ -5173,8 +5775,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               if (idx == null) return null;
                               return idx + (_loadingOlder ? 1 : 0);
                             },
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 12),
+                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 110),
                             itemCount: rows.length +
                                 extras.length +
                                 (_loadingOlder ? 1 : 0),
@@ -5225,162 +5826,72 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             },
                           ),
               ),
-              SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_queue.isNotEmpty) _queueBar(),
-                    if (_uploadingName != null)
-                      Container(
-                        margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: context.xi.soft,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Row(children: [
-                          SizedBox(
-                              width: 13,
-                              height: 13,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: context.xi.primary)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text('正在上传 $_uploadingName…',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 12, color: context.xi.text)),
-                          ),
-                        ]),
-                      ),
-                    if (_pendingAtts.isNotEmpty) _pendingBar(),
-                    if (_quote != null) _quoteBar(),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
-                      child: GlassBlur(
-                        borderRadius: BorderRadius.circular(24),
-                        blur: 14,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 2, vertical: 2),
-                        child: Row(
-                          children: [
-                            GestureDetector(
-                              onLongPressStart: (_) => _startRecord(),
-                              onLongPressEnd: (_) => _stopRecordSend(),
-                              child: IconButton(
-                                tooltip: _recording ? '松开发送' : '按住说话',
-                                onPressed: () {
-                                  if (_recording) {
-                                    _stopRecordSend();
-                                  } else {
-                                    _startRecord();
-                                  }
-                                },
-                                icon: Icon(
-                                    _recording ? Icons.mic : Icons.mic_none,
-                                    color:
-                                        _recording ? context.xi.danger : null),
-                              ),
-                            ),
-                            Expanded(
-                              child: TextField(
-                                controller: _controller,
-                                minLines: 1,
-                                maxLines: 4,
-                                textInputAction: TextInputAction.send,
-                                onSubmitted: (_) => _send(
-                                    steer: (_status == 'thinking' ||
-                                            _approvals.isNotEmpty)
-                                        ? false
-                                        : null),
-                                decoration: InputDecoration(
-                                  hintText: '说点什么…',
-                                  filled: true,
-                                  fillColor: context.xi.surface,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                      horizontal: 14, vertical: 10),
-                                  border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                      borderSide: BorderSide(
-                                          color: context.xi.line, width: 0.6)),
-                                  enabledBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(24),
-                                      borderSide: BorderSide(
-                                          color: context.xi.line, width: 0.6)),
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                                tooltip: '表情',
-                                onPressed: _showEmojiPanel,
-                                icon:
-                                    const Icon(Icons.emoji_emotions_outlined)),
-                            IconButton(
-                                tooltip: '更多：图片、文件、生成图片和视频',
-                                onPressed: _showAttachMenu,
-                                icon: const Icon(Icons.add_circle_outline)),
-                            Tooltip(
-                              message: '发送',
-                              child: GestureDetector(
-                                onTap: _busy
-                                    ? null
-                                    : () => _send(
-                                        steer: (_status == 'thinking' ||
-                                                _approvals.isNotEmpty)
-                                            ? false
-                                            : null),
-                                child: Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    gradient: LinearGradient(colors: [
-                                      context.xi.primary,
-                                      context.xi.accent
-                                    ]),
-                                  ),
-                                  child: const Icon(Icons.arrow_forward_rounded,
-                                      size: 20, color: Colors.white),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
+          if (_recording) _recordingOverlay(),
+          // 未读定位胶囊（成品图）：居中玻璃 + 红点数字，点跳第一条
           if (_firstUnreadId != null && _firstUnreadCount > 0)
             Positioned(
-              left: 12,
-              bottom: 92,
-              child: Material(
-                color: context.xi.primary,
-                elevation: 3,
-                shape: const StadiumBorder(),
-                child: InkWell(
-                  customBorder: const StadiumBorder(),
-                  onTap: () {
-                    final target =
-                        _msgs.where((m) => m.id == _firstUnreadId).firstOrNull;
-                    setState(() {
-                      _firstUnreadId = null;
-                      _firstUnreadCount = 0;
-                    });
-                    if (target != null) _jumpToMessage(target);
-                  },
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: Text('$_firstUnreadCount 条未读 · 看第一条',
-                        style:
-                            const TextStyle(fontSize: 12, color: Colors.white)),
+              left: 0,
+              right: 0,
+              bottom: MediaQuery.of(context).padding.bottom + 96,
+              child: Center(
+                child: Semantics(
+                  button: true,
+                  label: '$_firstUnreadCount 条未读，点这里定位',
+                  child: GestureDetector(
+                    onTap: () {
+                      final target = _msgs
+                          .where((m) => m.id == _firstUnreadId)
+                          .firstOrNull;
+                      setState(() {
+                        _firstUnreadId = null;
+                        _firstUnreadCount = 0;
+                      });
+                      if (target != null) _jumpToMessage(target);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: xiOverlaySurface(
+                            Theme.of(context).brightness == Brightness.dark),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: context.xi.line, width: 0.8),
+                        boxShadow: [
+                          BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.3),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4))
+                        ],
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.arrow_upward,
+                            size: 15, color: context.xi.primary),
+                        const SizedBox(width: 6),
+                        Text('$_firstUnreadCount 条未读 · 点这里定位',
+                            style: TextStyle(
+                                fontSize: 13, color: context.xi.text)),
+                        const SizedBox(width: 8),
+                        Container(
+                          constraints:
+                              const BoxConstraints(minWidth: 18, minHeight: 18),
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                              color: XiGlass.stop,
+                              borderRadius: BorderRadius.circular(999)),
+                          child: Text(
+                              _firstUnreadCount > 99
+                                  ? '99+'
+                                  : '$_firstUnreadCount',
+                              style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white)),
+                        ),
+                      ]),
+                    ),
                   ),
                 ),
               ),
@@ -5388,7 +5899,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           if (_showJump)
             Positioned(
               right: 12,
-              bottom: 92,
+              bottom: MediaQuery.of(context).padding.bottom + 96,
               child: Material(
                 color: context.xi.surface,
                 elevation: 3,
@@ -5417,7 +5928,163 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
         ],
       ),
+      // 输入区（成品图）：整宽胶囊，语音/表情/附件/发送键全在栏内；
+      // 引用/待发附件/排队/上传进度贴在栏上方。
+      bottomNavigationBar: XiChatComposer(
+        above: (_queue.isEmpty &&
+                _uploadingName == null &&
+                _pendingAtts.isEmpty &&
+                _quote == null)
+            ? null
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_queue.isNotEmpty) _queueBar(),
+                  if (_uploadingName != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: xiOverlaySurface(
+                            Theme.of(context).brightness == Brightness.dark),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: context.xi.line, width: 0.8),
+                      ),
+                      child: Row(children: [
+                        SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: context.xi.primary)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text('正在上传 $_uploadingName…',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 12.5, color: context.xi.text)),
+                        ),
+                      ]),
+                    ),
+                  if (_pendingAtts.isNotEmpty) _pendingBar(),
+                  if (_quote != null) _quoteBar(),
+                ],
+              ),
+        bar: Listener(
+          // 上滑取消：按住说话时手指上滑超过 60 就武装取消，
+          // 松手时 _stopRecordSend 先看这个标记丢弃录音。
+          onPointerDown: (e) => _recordStartY = e.position.dy,
+          onPointerMove: (e) {
+            if (!_recording || _recordStartY == null) return;
+            final armed = _recordStartY! - e.position.dy > 60;
+            if (armed != _recordCancelArmed) {
+              setState(() => _recordCancelArmed = armed);
+            }
+          },
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _controller,
+            builder: (_, value, __) => XiChatInputBar(
+              controller: _controller,
+              focusNode: _inputFocus,
+              hint: '说点什么…',
+              canSend: value.text.trim().isNotEmpty || _pendingAtts.isNotEmpty,
+              voiceMode: _voiceMode,
+              voiceHoldLabel: _recording
+                  ? (_recordCancelArmed ? '松开取消' : '松开发送，上滑取消')
+                  : '按住说话',
+              onSend: _sendFromBar,
+              onVoiceToggle: () {
+                setState(() => _voiceMode = !_voiceMode);
+                if (!_voiceMode) _inputFocus.requestFocus();
+              },
+              onEmoji: _showEmojiPanel,
+              onAttach: _showAttachMenu,
+              onVoiceHoldStart: (_) => _startRecord(),
+              onVoiceHoldEnd: (_) => _stopRecordSend(),
+            ),
+          ),
+        ),
+      ),
     ));
+  }
+
+  /// 录音浮层（成品图聊天-按住说话）：红麦克风 + 秒数 + 松开发送，
+  /// 上滑武装取消时变「松开取消」。秒数是真实计时。
+  Widget _recordingOverlay() {
+    final xi = context.xi;
+    final mm = _recordSec ~/ 60;
+    final ss = (_recordSec % 60).toString().padLeft(2, '0');
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: Center(
+          child: Container(
+            width: 190,
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 18),
+            decoration: BoxDecoration(
+              color: xiOverlaySurface(
+                  Theme.of(context).brightness == Brightness.dark),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: xi.line, width: 0.8),
+              boxShadow: [
+                BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.4),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8))
+              ],
+            ),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _recordCancelArmed ? xi.muted : XiGlass.stop,
+                ),
+                child: const Icon(Icons.mic, size: 32, color: Colors.white),
+              ),
+              const SizedBox(height: 14),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                          color: XiGlass.stop, shape: BoxShape.circle)),
+                  const SizedBox(width: 7),
+                  Text('正在录音  $mm:$ss',
+                      maxLines: 1,
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: xi.text)),
+                ]),
+              ),
+              const SizedBox(height: 6),
+              Text(_recordCancelArmed ? '松开取消，不发了' : '松开发送',
+                  style: TextStyle(fontSize: 13, color: xi.muted)),
+              const SizedBox(height: 10),
+              Divider(height: 1, color: xi.line),
+              const SizedBox(height: 10),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.keyboard_arrow_up, size: 16, color: xi.muted),
+                const SizedBox(width: 4),
+                Text('上滑取消', style: TextStyle(fontSize: 12.5, color: xi.muted)),
+              ]),
+              if (_speechPartial.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(_speechPartial,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: xi.primary)),
+              ],
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 
   String _fmtTime(int ms, {DateTime? now}) {
@@ -5628,6 +6295,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       AppPrefs.I.blindMode,
       AppPrefs.I.professionalMode,
       AppPrefs.I.language,
+      // 最新回复操作胶囊/收藏态变了要重建这条
+      _msgs
+          .lastWhere((x) => x.role == 'assistant',
+              orElse: () => _Msg(id: '', role: '', text: '', time: 0))
+          .id,
+      FavoriteMessages.isFavorite(m.id),
+      _status,
     ].join('|');
     final hit = _bubbleCache[rowKey];
     if (hit != null &&
@@ -5660,15 +6334,15 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
     final radius = mine
         ? const BorderRadius.only(
-            topLeft: Radius.circular(20),
-            topRight: Radius.circular(20),
-            bottomLeft: Radius.circular(20),
-            bottomRight: Radius.circular(8))
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomLeft: Radius.circular(18),
+            bottomRight: Radius.circular(6))
         : const BorderRadius.only(
-            topLeft: Radius.circular(20),
-            topRight: Radius.circular(20),
-            bottomRight: Radius.circular(20),
-            bottomLeft: Radius.circular(8));
+            topLeft: Radius.circular(18),
+            topRight: Radius.circular(18),
+            bottomRight: Radius.circular(18),
+            bottomLeft: Radius.circular(6));
     return Row(
       mainAxisAlignment: mine ? MainAxisAlignment.end : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -5679,7 +6353,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             child: GestureDetector(
               onDoubleTap: _patPat,
               child: CharacterAvatar(
-                  character: CharacterStore.I.profile, size: 28),
+                  character: CharacterStore.I.profile, size: 32),
             ),
           ),
         Flexible(
@@ -5693,23 +6367,24 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 child: Container(
                   margin: const EdgeInsets.symmetric(vertical: 4),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
                   constraints: BoxConstraints(
-                      maxWidth: MediaQuery.of(context).size.width * 0.74),
+                      maxWidth: MediaQuery.of(context).size.width * 0.78),
                   decoration: BoxDecoration(
+                    // 我的气泡深青蓝绿渐变（成品图），对方轻玻璃；
+                    // 列表行无实时模糊，滚动不卡。
                     gradient: mine
-                        ? LinearGradient(colors: [xi.primary, xi.accent])
-                        : LinearGradient(
+                        ? const LinearGradient(
                             begin: Alignment.topLeft,
                             end: Alignment.bottomRight,
-                            colors: Theme.of(context).brightness ==
-                                    Brightness.dark
-                                ? const [Color(0x40FFFFFF), Color(0x1EFFFFFF)]
-                                : const [
-                                    XiBrand.glassFillLight,
-                                    Color(0xC4FFFFFF)
-                                  ],
-                          ),
+                            colors: [
+                                XiBrand.primaryGradA,
+                                XiBrand.primaryGradB
+                              ])
+                        : xiGlassGradient(
+                            dark:
+                                Theme.of(context).brightness == Brightness.dark,
+                            tier: XiGlassTier.group),
                     borderRadius: radius,
                     border: Border.all(
                         color: _highlightId == m.id
@@ -5757,6 +6432,49 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ),
               ),
               if (!mine && m.voiceProposal != null) _voiceProposalCard(m),
+              // 最新一条回复的操作胶囊（成品图引用与操作）：
+              // 重新生成/收藏都是真功能；置顶消息没有真功能不放假钮。
+              if (!mine &&
+                  showAttachments &&
+                  _status != 'thinking' &&
+                  shown.trim().isNotEmpty &&
+                  _msgs
+                          .lastWhere((x) => x.role == 'assistant',
+                              orElse: () =>
+                                  _Msg(id: '', role: '', text: '', time: 0))
+                          .id ==
+                      m.id)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 2),
+                  child: Wrap(spacing: 8, runSpacing: 6, children: [
+                    XiPill('重新生成',
+                        icon: Icons.refresh_rounded,
+                        onTap: () => _regenerate(m)),
+                    XiPill(FavoriteMessages.isFavorite(m.id) ? '已收藏' : '收藏',
+                        icon: FavoriteMessages.isFavorite(m.id)
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
+                        active: FavoriteMessages.isFavorite(m.id), onTap: () {
+                      try {
+                        final nowFav = FavoriteMessages.toggle({
+                          'id': m.id,
+                          'sessionId': _sessionId,
+                          'role': m.role,
+                          'text': m.text,
+                          'time': m.time,
+                          'savedAt': DateTime.now().millisecondsSinceEpoch,
+                        });
+                        setState(() {});
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content:
+                                Text(nowFav ? '收藏好了，在「我的收藏」里看' : '已取消收藏')));
+                      } catch (_) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('收藏没存上，再试一次')));
+                      }
+                    }),
+                  ]),
+                ),
               if (mine && m.failed)
                 Padding(
                   padding: const EdgeInsets.only(right: 4, bottom: 2),
@@ -5776,8 +6494,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               if (mine && m.pending && !m.failed)
                 Padding(
                   padding: const EdgeInsets.only(right: 4, bottom: 2),
-                  child: Text(
-                      queued ? '已排队，连上自动发' : '发送中…',
+                  child: Text(queued ? '已排队，连上自动发' : '发送中…',
                       style: TextStyle(fontSize: 10, color: xi.muted)),
                 ),
               // 链接防钓鱼：只显示真域名和风险提示，点开先看清再决定，
@@ -5808,9 +6525,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 ? Icons.link_rounded
                                 : Icons.warning_amber_rounded,
                             size: 13,
-                            color: warnings.isEmpty
-                                ? xi.muted
-                                : xi.danger),
+                            color: warnings.isEmpty ? xi.muted : xi.danger),
                         const SizedBox(width: 4),
                         Flexible(
                           child: Text(
@@ -5821,9 +6536,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                   fontSize: 11,
-                                  color: warnings.isEmpty
-                                      ? xi.muted
-                                      : xi.danger)),
+                                  color:
+                                      warnings.isEmpty ? xi.muted : xi.danger)),
                         ),
                       ]),
                     ),
@@ -5857,6 +6571,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     await _send();
   }
 
+  /// 长按消息菜单：常用在前（复制/引用/收藏…），保存类收进
+  /// 高级折叠，删除最后红色隔离——与顶栏更多/长按列表同规矩。
   void _showMsgMenu(_Msg m) {
     HapticFeedback.selectionClick();
     // 复制/引用用界面上看到的文本，不带内部标记
@@ -5880,210 +6596,144 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             !(a['mime'] ?? '').toString().startsWith('image/') &&
             !(a['mime'] ?? '').toString().startsWith('audio/'))
         .toList();
-    showGlassSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (hasVoice && hasText && displayChatText(m.text) != '语音')
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.text_snippet_outlined,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: _transcriptOpen.contains(m.id) ? '收起文字' : '转文字',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    setState(() {
-                      if (!_transcriptOpen.remove(m.id)) {
-                        _transcriptOpen.add(m.id);
-                      }
-                    });
-                  },
-                ),
-              if (hasText)
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.copy_rounded,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: '复制',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    Clipboard.setData(ClipboardData(text: shownText));
-                    ScaffoldMessenger.of(context)
-                        .showSnackBar(const SnackBar(content: Text('已复制')));
-                  },
-                ),
-              if (hasText)
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.format_quote_rounded,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: '引用',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    setState(() => _quote = m);
-                  },
-                ),
-              if (hasText && m.role == 'user')
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.edit_note_rounded,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: '填回输入框（改一改再发）',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    setState(() {
-                      _controller.text = shownText;
-                      _controller.selection =
-                          TextSelection.collapsed(offset: shownText.length);
-                    });
-                  },
-                ),
-              if (voices.isNotEmpty && hasText)
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.text_snippet_outlined,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: '复制转文字',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    Clipboard.setData(ClipboardData(text: shownText));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('转文字已复制')));
-                  },
-                ),
-              if (voices.isNotEmpty)
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.download_rounded,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: voices.length > 1 ? '保存语音（${voices.length} 条）' : '保存语音',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    for (final a in voices) {
-                      _saveAttachment(a);
-                    }
-                  },
-                ),
-              if (imgs.isNotEmpty)
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.download_rounded,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: imgs.length > 1 ? '保存图片（${imgs.length} 张）' : '保存图片',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    for (final a in imgs) {
-                      _saveAttachment(a);
-                    }
-                  },
-                ),
-              if (files.isNotEmpty)
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.download_rounded,
-                      size: XiIconSize.md, color: context.xi.primary)),
-                  title:
-                      files.length > 1 ? '保存文件（${files.length} 个）' : '保存文件',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    for (final a in files) {
-                      _saveAttachment(a);
-                    }
-                  },
-                ),
-              if (hasText && m.role != 'user')
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.volume_up_outlined,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: '朗读',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _readAloud(m);
-                  },
-                ),
-              if (hasText && m.role == 'assistant')
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(Icons.refresh_rounded,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: '重新生成',
-                  subtitle: '把你上一句再发一遍，旧回复不删',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _regenerate(m);
-                  },
-                ),
-              if (hasText)
-                TideListTile(
-                  leading: TideIconCircle(
-                      size: 36,
-                      child: Icon(
-                          FavoriteMessages.isFavorite(m.id)
-                              ? Icons.star_rounded
-                              : Icons.star_border_rounded,
-                          size: XiIconSize.md,
-                          color: context.xi.primary)),
-                  title: FavoriteMessages.isFavorite(m.id) ? '取消收藏' : '收藏',
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    try {
-                      final nowFav = FavoriteMessages.toggle({
-                        'id': m.id,
-                        'sessionId': _sessionId,
-                        'role': m.role,
-                        'text': m.text,
-                        'time': m.time,
-                        'savedAt': DateTime.now().millisecondsSinceEpoch,
-                      });
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text(nowFav ? '收藏好了，在「我的收藏」里看' : '已取消收藏')));
-                    } catch (_) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('收藏没存上，再试一次')));
-                    }
-                  },
-                ),
-              TideListTile(
-                leading: TideIconCircle(
-                    size: 36,
-                    child: Icon(Icons.delete_outline_rounded,
-                        size: XiIconSize.md, color: context.xi.danger)),
-                title: '删除这条',
-                subtitle: '只在本机隐藏；引擎记录只追加，真删不掉，不骗你',
-                onTap: () {
-                  Navigator.pop(ctx);
-                  final ok = HiddenMessages.hide(_sessionId, m.id);
-                  if (ok) {
-                    setState(() {
-                      _msgs.removeWhere((x) => x.id == m.id);
-                      _parts.remove(m.id);
-                      _shown.remove(m.id);
-                    });
-                  }
-                  ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(ok ? '已在本机隐藏这条' : '没隐藏成，再试一次')));
-                },
-              ),
-            ],
-          ),
+    void snack(String msg) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
+      }
+    }
+
+    showXiMenuSheet(context, actions: [
+      if (hasVoice && hasText && displayChatText(m.text) != '语音')
+        XiMenuAction(
+          icon: Icons.text_snippet_outlined,
+          label: _transcriptOpen.contains(m.id) ? '收起文字' : '转文字',
+          onTap: () => setState(() {
+            if (!_transcriptOpen.remove(m.id)) _transcriptOpen.add(m.id);
+          }),
         ),
+      if (hasText)
+        XiMenuAction(
+          icon: Icons.copy_rounded,
+          label: '复制',
+          onTap: () {
+            Clipboard.setData(ClipboardData(text: shownText));
+            snack('已复制');
+          },
+        ),
+      if (hasText)
+        XiMenuAction(
+          icon: Icons.format_quote_rounded,
+          label: '引用',
+          onTap: () => setState(() => _quote = m),
+        ),
+      if (hasText)
+        XiMenuAction(
+          icon: FavoriteMessages.isFavorite(m.id)
+              ? Icons.star_rounded
+              : Icons.star_border_rounded,
+          label: FavoriteMessages.isFavorite(m.id) ? '取消收藏' : '收藏',
+          onTap: () {
+            try {
+              final nowFav = FavoriteMessages.toggle({
+                'id': m.id,
+                'sessionId': _sessionId,
+                'role': m.role,
+                'text': m.text,
+                'time': m.time,
+                'savedAt': DateTime.now().millisecondsSinceEpoch,
+              });
+              snack(nowFav ? '收藏好了，在「我的收藏」里看' : '已取消收藏');
+            } catch (_) {
+              snack('收藏没存上，再试一次');
+            }
+          },
+        ),
+      if (hasText && m.role == 'assistant')
+        XiMenuAction(
+          icon: Icons.refresh_rounded,
+          label: '重新生成',
+          subtitle: '把你上一句再发一遍，旧回复不删',
+          onTap: () => _regenerate(m),
+        ),
+      if (hasText && m.role != 'user')
+        XiMenuAction(
+          icon: Icons.volume_up_outlined,
+          label: '朗读',
+          onTap: () => _readAloud(m),
+        ),
+      if (hasText && m.role == 'user')
+        XiMenuAction(
+          icon: Icons.edit_note_rounded,
+          label: '填回输入框（改一改再发）',
+          advanced: true,
+          onTap: () => setState(() {
+            _controller.text = shownText;
+            _controller.selection =
+                TextSelection.collapsed(offset: shownText.length);
+          }),
+        ),
+      if (voices.isNotEmpty && hasText)
+        XiMenuAction(
+          icon: Icons.text_snippet_outlined,
+          label: '复制转文字',
+          advanced: true,
+          onTap: () {
+            Clipboard.setData(ClipboardData(text: shownText));
+            snack('转文字已复制');
+          },
+        ),
+      if (voices.isNotEmpty)
+        XiMenuAction(
+          icon: Icons.download_rounded,
+          label: voices.length > 1 ? '保存语音（${voices.length} 条）' : '保存语音',
+          advanced: true,
+          onTap: () {
+            for (final a in voices) {
+              _saveAttachment(a);
+            }
+          },
+        ),
+      if (imgs.isNotEmpty)
+        XiMenuAction(
+          icon: Icons.download_rounded,
+          label: imgs.length > 1 ? '保存图片（${imgs.length} 张）' : '保存图片',
+          advanced: true,
+          onTap: () {
+            for (final a in imgs) {
+              _saveAttachment(a);
+            }
+          },
+        ),
+      if (files.isNotEmpty)
+        XiMenuAction(
+          icon: Icons.download_rounded,
+          label: files.length > 1 ? '保存文件（${files.length} 个）' : '保存文件',
+          advanced: true,
+          onTap: () {
+            for (final a in files) {
+              _saveAttachment(a);
+            }
+          },
+        ),
+      XiMenuAction(
+        icon: Icons.delete_outline_rounded,
+        label: '删除这条',
+        subtitle: '只在本机隐藏；引擎记录只追加，真删不掉，不骗你',
+        danger: true,
+        onTap: () {
+          final ok = HiddenMessages.hide(_sessionId, m.id);
+          if (ok) {
+            setState(() {
+              _msgs.removeWhere((x) => x.id == m.id);
+              _parts.remove(m.id);
+              _shown.remove(m.id);
+            });
+          }
+          snack(ok ? '已在本机隐藏这条' : '没隐藏成，再试一次');
+        },
       ),
-    );
+    ]);
   }
 
   Future<void> _saveAttachment(Map<String, dynamic> a) async {
@@ -6144,9 +6794,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final ok = await XiAudio.speakSystem(m.text);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(ok
-                ? '刚才那种声音用不了，先用手机自带声音读了'
-                : '朗读没成：${_humanErr(e)}')));
+            content:
+                Text(ok ? '刚才那种声音用不了，先用手机自带声音读了' : '朗读没成：${_humanErr(e)}')));
       }
     }
   }
@@ -6155,7 +6804,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (!mounted || _recording) return;
     // 插话先停掉正在播的朗读/语音条，别让它盖着录音说话
     XiAudio.stop();
-    setState(() { _recording = true; _speechPartial = ''; });
+    setState(() {
+      _recording = true;
+      _speechPartial = '';
+      _recordSec = 0;
+      _recordCancelArmed = false;
+    });
+    _recordTimer?.cancel();
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _recording) setState(() => _recordSec++);
+    });
     _speechTimer?.cancel();
     _speechTimer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
       final t = await XiAudio.speechPartial();
@@ -6170,6 +6828,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final ok = await XiAudio.startRecord();
     if (!ok && mounted) {
       XiAudio.cancelSpeech();
+      _recordTimer?.cancel();
       setState(() => _recording = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: const Text('麦克风没允许，说不了话'),
@@ -6181,7 +6840,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _stopRecordSend() async {
     _speechTimer?.cancel();
+    _recordTimer?.cancel();
     if (!_recording) return;
+    // 上滑取消：丢弃这段录音，不发送、不转文字，草稿原样留着
+    if (_recordCancelArmed) {
+      _recordCancelArmed = false;
+      setState(() => _recording = false);
+      XiAudio.cancelSpeech();
+      try {
+        await XiAudio.stopRecord();
+      } catch (_) {}
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('取消了，没发')));
+      }
+      return;
+    }
     if (_sessionBlocked || !_sessionReady) {
       setState(() => _recording = false);
       try {
@@ -6190,7 +6864,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _sessionBlockedHint();
       return;
     }
-    setState(() => _recording = false);
+    setState(() {
+      _recording = false;
+      // 有草稿或转文字模式：松手就回打字栏，草稿/识别结果看得见、
+      // 能改能发，不藏在按住说话后面像丢了。
+      if (_controller.text.trim().isNotEmpty || !AppPrefs.I.voiceAsMessage) {
+        _voiceMode = false;
+      }
+    });
     // 语音归属在松手这一刻定死：识别/上传期间切角色，结果不能串过去，
     // 草稿和识别文字要还回这个角色（见 _restoreDraftText）。
     final gen = _sessionGen;
@@ -6434,6 +7115,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Widget _pinView() {
+    final xi = context.xi;
     return GlassRoot(
         child: Scaffold(
       backgroundColor: Colors.transparent,
@@ -6443,53 +7125,70 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         title: Text(CharacterStore.I.profile.name),
       ),
       body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                  _engineWaiting
-                      ? '本机引擎正在准备'
-                      : '连接${CharacterStore.I.profile.name}',
-                  style: TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      color: context.xi.primary)),
-              const SizedBox(height: 8),
-              Text(
-                  _engineWaiting
-                      ? '不用输暗号。第一次解包可能要几分钟，好了会自动连上；也可以先去配模型。'
-                      : '输入连接暗号',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: context.xi.muted)),
-              const SizedBox(height: 16),
-              if (_engineWaiting) ...[
-                const CircularProgressIndicator(),
-                const SizedBox(height: 16),
-                Wrap(spacing: 10, children: [
-                  FilledButton(onPressed: _boot, child: const Text('再试连接')),
-                  OutlinedButton(
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const ModelPage())),
-                      child: const Text('先配模型')),
-                  OutlinedButton(
-                      onPressed: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                              builder: (_) => const EnginePage())),
-                      child: const Text('看引擎')),
-                ]),
-              ] else ...[
-                TextField(
-                    controller: _pinController,
-                    obscureText: true,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(hintText: '暗号'),
-                    onSubmitted: (_) => _login()),
-                const SizedBox(height: 12),
-                FilledButton(onPressed: _login, child: const Text('连接')),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: XiHeroCard(
+            padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                    child: CharacterAvatar(
+                        character: CharacterStore.I.profile, size: 72)),
+                const SizedBox(height: 18),
+                Text(
+                    _engineWaiting
+                        ? '本机引擎正在准备'
+                        : '连接${CharacterStore.I.profile.name}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                        color: xi.text)),
+                const SizedBox(height: 8),
+                Text(
+                    _engineWaiting
+                        ? '不用输暗号。第一次解包可能要几分钟，好了会自动连上；也可以先去配模型。'
+                        : '输入连接暗号',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(height: 1.5, color: xi.muted)),
+                const SizedBox(height: 20),
+                if (_engineWaiting) ...[
+                  const Center(child: CircularProgressIndicator()),
+                  const SizedBox(height: 20),
+                  XiPrimaryButton(label: '再试连接', expand: true, onTap: _boot),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(
+                        child: XiSecondaryButton(
+                            label: '先配模型',
+                            expand: true,
+                            onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                    builder: (_) => const ModelPage())))),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: XiSecondaryButton(
+                            label: '看引擎',
+                            expand: true,
+                            onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                    builder: (_) => const EnginePage())))),
+                  ]),
+                ] else ...[
+                  TextField(
+                      controller: _pinController,
+                      obscureText: true,
+                      keyboardType: TextInputType.number,
+                      textAlign: TextAlign.center,
+                      decoration: const InputDecoration(hintText: '暗号'),
+                      onSubmitted: (_) => _login()),
+                  const SizedBox(height: 14),
+                  XiPrimaryButton(label: '连接', expand: true, onTap: _login),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -6611,8 +7310,9 @@ class _MiniWave extends CustomPainter {
       oldDelegate.color != color;
 }
 
-/// 聊天附件菜单（单独组件，方便大字号溢出测试与截图）：
-/// 内容可滚动，矮屏/大字号下六项都够得着，不底部溢出。
+/// 聊天附件面板（成品图）：圆钮网格，相册/视频/拍照/文件在前，
+/// 浏览器查资料/生成图片/生成视频在后。矮屏大字号可滚动，
+/// 每项都够得着；简单/盲人模式圆钮和字自动加大。
 class ChatAttachMenuSheet extends StatelessWidget {
   final void Function(String action) onAction;
   const ChatAttachMenuSheet({super.key, required this.onAction});
@@ -6620,34 +7320,77 @@ class ChatAttachMenuSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    Widget tile(IconData icon, String title, String sub, String action) {
-      return TideListTile(
-        leading: TideIconCircle(
-            size: 36,
-            child: Icon(icon, size: XiIconSize.md, color: xi.primary)),
-        title: title,
-        subtitle: sub,
-        onTap: () {
-          Navigator.pop(context);
-          onAction(action);
-        },
-      );
-    }
-
+    final big = AppPrefs.I.simpleMode || AppPrefs.I.blindMode;
+    const items = <(IconData, String, String, String)>[
+      (Icons.photo_outlined, '相册', '发图片', 'image'),
+      (Icons.videocam_outlined, '视频', '发视频', 'video'),
+      (Icons.photo_camera_outlined, '拍照', '现拍一张', 'camera'),
+      (Icons.folder_outlined, '文件', '文档资料', 'file'),
+      (Icons.travel_explore_rounded, '浏览器查资料', '联网搜索', 'browser'),
+      (Icons.auto_awesome_outlined, '生成图片', 'AI 绘图', 'gen-image'),
+      (Icons.movie_outlined, '生成视频', 'AI 短片', 'gen-video'),
+    ];
     return SafeArea(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 20),
+        child: GridView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 4,
+            mainAxisSpacing: 18,
+            crossAxisSpacing: 8,
+            // 行高随系统字号长，大字号下文字不溢出格子
+            mainAxisExtent: (big ? 132 : 118) *
+                MediaQuery.textScalerOf(context).scale(1).clamp(1, 1.6),
+          ),
           children: [
-            tile(Icons.photo_outlined, '相册', '发一张图片', 'image'),
-            tile(Icons.videocam_outlined, '视频', '发视频，它会抽画面和声音一起看', 'video'),
-            tile(Icons.insert_drive_file_outlined, '文件', '发一个文件', 'file'),
-            tile(Icons.travel_explore_rounded, '浏览器查资料', '搜一搜、看网页，发给角色一起看',
-                'browser'),
-            tile(Icons.auto_awesome_outlined, '生成图片', '写一句话，生成一张图发出去',
-                'gen-image'),
-            tile(Icons.movie_outlined, '生成视频', '写一句话，生成一段视频发出去', 'gen-video'),
+            for (final (icon, title, sub, action) in items)
+              Semantics(
+                button: true,
+                label: '$title，$sub',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () {
+                    Navigator.pop(context);
+                    onAction(action);
+                  },
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: big ? 68 : 60,
+                        height: big ? 68 : 60,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: xiGlassGradient(
+                              dark: Theme.of(context).brightness ==
+                                  Brightness.dark,
+                              tier: XiGlassTier.capsule),
+                          border: xiGlassBorder(
+                              dark: Theme.of(context).brightness ==
+                                  Brightness.dark,
+                              tier: XiGlassTier.capsule),
+                        ),
+                        child: Icon(icon, size: big ? 30 : 26, color: xi.text),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: big ? 15 : 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: xi.text)),
+                      const SizedBox(height: 2),
+                      Text(sub,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: xi.muted)),
+                    ],
+                  ),
+                ),
+              ),
           ],
         ),
       ),

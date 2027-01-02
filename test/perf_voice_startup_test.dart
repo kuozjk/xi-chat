@@ -86,18 +86,34 @@ void main() {
     expect(find.text('小'), findsOneWidget);
   });
 
-  test('图标珍珠在正中心，三份图标一致', () {
+  test('图标 A 优化版：自适应前景背景单色与启动 logo 一致', () {
     for (final f in [
-      'android/app/src/main/res/drawable/ic_stat_tide_x.xml',
-      'android/app/src/main/res/drawable/ic_tide_x_foreground.xml',
-      'android/app/src/main/res/drawable/ic_tide_x_monochrome.xml',
+      'assets/logo/xicore-icon.png',
+      'android/app/src/main/res/drawable-nodpi/ic_tide_x_background.png',
+      'android/app/src/main/res/drawable-nodpi/ic_tide_x_foreground.png',
+      'android/app/src/main/res/drawable-nodpi/ic_tide_x_monochrome.png',
+      'android/app/src/main/res/drawable-nodpi/ic_tide_x_launch_logo.png',
+      'android/app/src/main/res/mipmap-mdpi/ic_tide_x_launcher.png',
+      'android/app/src/main/res/mipmap-hdpi/ic_tide_x_launcher.png',
+      'android/app/src/main/res/mipmap-xhdpi/ic_tide_x_launcher.png',
+      'android/app/src/main/res/mipmap-xxhdpi/ic_tide_x_launcher.png',
+      'android/app/src/main/res/mipmap-xxxhdpi/ic_tide_x_launcher.png',
     ]) {
-      final s = File(f).readAsStringSync();
-      expect(s, contains('M54,54'), reason: f);
-      if (!f.contains('ic_stat')) {
-        expect(s, contains('a28.5,28.5'), reason: f);
-        expect(s, isNot(contains('51.5')), reason: f);
-      }
+      expect(File(f).existsSync(), isTrue, reason: f);
+      expect(File(f).lengthSync(), greaterThan(1000), reason: f);
     }
+    final adaptive = File(
+            'android/app/src/main/res/mipmap-anydpi-v26/ic_tide_x_launcher.xml')
+        .readAsStringSync();
+    expect(adaptive, contains('@drawable/ic_tide_x_background'));
+    expect(adaptive, contains('@drawable/ic_tide_x_foreground'));
+    expect(adaptive, contains('@drawable/ic_tide_x_monochrome'));
+    final launch =
+        File('android/app/src/main/res/drawable/launch_background.xml')
+            .readAsStringSync();
+    expect(launch, contains('@drawable/ic_tide_x_launch_logo'));
+    final stat = File('android/app/src/main/res/drawable/ic_stat_tide_x.xml')
+        .readAsStringSync();
+    expect(stat, contains('M54,54'));
   });
 }

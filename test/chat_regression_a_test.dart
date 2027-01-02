@@ -187,15 +187,26 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  /// 直接调麦克风按钮的 onPressed（避开 SnackBar 遮挡），真走录音流程。
+  /// 新输入栏：点麦克风切到语音模式，再长按「按住说话」录音、松手发送。
+  /// 直接调手势回调（避开 SnackBar 遮挡），真走录音流程；两次调用一开一停。
   Future<void> tapMic(WidgetTester tester) async {
-    final icon = find.byIcon(Icons.mic_none).evaluate().isNotEmpty
-        ? Icons.mic_none
-        : Icons.mic;
-    final btn = tester.widget<IconButton>(find.ancestor(
-        of: find.byIcon(icon), matching: find.byType(IconButton)));
+    if (find.text('按住说话').evaluate().isEmpty &&
+        find.textContaining('松开发送').evaluate().isEmpty) {
+      await tester.tap(find.byIcon(Icons.mic_none_outlined));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    final recording = find.textContaining('正在录音').evaluate().isNotEmpty;
+    final label = recording ? '松开发送，上滑取消' : '按住说话';
+    final gesture = tester.widget<GestureDetector>(find.ancestor(
+        of: find.text(label), matching: find.byType(GestureDetector)));
     await tester.runAsync(() async {
-      btn.onPressed!();
+      if (recording) {
+        gesture.onLongPressEnd!(LongPressEndDetails(
+            globalPosition: Offset.zero, localPosition: Offset.zero));
+      } else {
+        gesture.onLongPressStart!(LongPressStartDetails(
+            globalPosition: Offset.zero, localPosition: Offset.zero));
+      }
       await Future.delayed(const Duration(milliseconds: 700));
     });
     await tester.pump(const Duration(milliseconds: 300));

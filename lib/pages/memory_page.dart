@@ -3,13 +3,13 @@ import '../api/xi_auto_login.dart';
 import '../api/xi_api.dart';
 import '../api/engine_status.dart';
 import '../theme/tokens.dart';
-import '../widgets/tide.dart';
 import '../widgets/glass.dart';
 import '../character/character.dart';
 import '../memory/local_memory.dart';
 import '../memory/memory_merge.dart';
 import '../our_days/memory_sync.dart';
 import '../our_days/our_days_cache.dart';
+import 'role_model_ui.dart';
 
 class MemoryPage extends StatefulWidget {
   const MemoryPage({super.key});
@@ -200,7 +200,6 @@ class _MemoryPageState extends State<MemoryPage> {
     if (mounted) setState(() => _retrying = false);
   }
 
-
   Future<void> _delete(Map<String, dynamic> m) async {
     final ok = await showGlassDialog<bool>(
       context: context,
@@ -227,9 +226,7 @@ class _MemoryPageState extends State<MemoryPage> {
     final cid = CharacterStore.I.profile.id;
     try {
       final (localOk, synced) = await MemorySync.delete(
-          cid: cid,
-          item: m,
-          includeLegacy: CharacterStore.I.isMainCharacter);
+          cid: cid, item: m, includeLegacy: CharacterStore.I.isMainCharacter);
       await CharacterStore.I.applyToEngine(force: true);
       await _load();
       if (mounted) {
@@ -384,6 +381,24 @@ class _MemoryPageState extends State<MemoryPage> {
     return '${d.year}-${two(d.month)}-${two(d.day)}';
   }
 
+  IconData _iconFor(Map<String, dynamic> m) {
+    // 细线单色小图标只按真实分类/来源挑，不给记忆编类别。
+    final cat = _categoryLabel(m['category']);
+    if (cat.contains('吃') || cat.contains('喝') || cat.contains('口味')) {
+      return Icons.restaurant_outlined;
+    }
+    if (cat.contains('学') || cat.contains('考')) return Icons.menu_book_outlined;
+    if (cat.contains('睡') || cat.contains('作息')) {
+      return Icons.nightlight_outlined;
+    }
+    if (cat.contains('照') || cat.contains('玩')) {
+      return Icons.photo_camera_outlined;
+    }
+    return _isManual(m)
+        ? Icons.push_pin_outlined
+        : Icons.bookmark_border_rounded;
+  }
+
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
@@ -404,31 +419,25 @@ class _MemoryPageState extends State<MemoryPage> {
     }).toList();
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(
-        title: const Text('记忆'),
+      appBar: Xi3Header(
+        title: '记忆',
+        subtitle: '聊天时会想起，随时能改和删',
         actions: [
-          IconButton(
-              tooltip: '刷新记忆',
-              onPressed: _retrying ? null : _retry,
-              icon: const Icon(Icons.refresh_rounded)),
-          // 导入只有一个权威入口：设置 → 导入 / 从备份恢复，这里不重复放。
-          IconButton(
-              tooltip: '让角色记住一件事',
-              onPressed: () => _edit(),
-              icon: const Icon(Icons.add)),
+          Xi3CircleButton(
+              icon: Icons.add, label: '让角色记住一件事', onTap: () => _edit()),
         ],
       ),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
             child: Row(
               children: [
-                TideCapsuleTag(
+                Xi3Pill(
                   EngineStatus.I.isChecking
                       ? '确认中 · 本机记忆'
                       : EngineStatus.I.label(offlineSuffix: '本机记忆'),
-                  filled: _online,
+                  kind: _online ? Xi3PillKind.outline : Xi3PillKind.neutral,
                   icon: _online
                       ? Icons.cloud_done_outlined
                       : Icons.cloud_off_outlined,
@@ -440,142 +449,160 @@ class _MemoryPageState extends State<MemoryPage> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 12, color: xi.muted)),
                 ),
+                Text('共 ${_items.length} 条',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: xi.muted)),
               ],
             ),
           ),
           if (EngineStatus.I.isOffline || (_online && _stale))
-            TideCard(
-              margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                        _online
-                            ? '已连接，但记忆没拉到${_loadError == null ? '' : '：$_loadError'}先看本机记忆，点重试再拉一次。'
-                            : '引擎还没连上，先看本机记忆，记的也存在本机。',
-                        style: TextStyle(
-                            fontSize: 13, height: 1.4, color: xi.text)),
-                  ),
-                  const SizedBox(width: 10),
-                  TidePillButton(
-                    label: _retrying ? '重试中…' : '重试',
-                    small: true,
-                    onTap: _retrying ? null : _retry,
-                  ),
-                ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              child: Xi3Card(
+                tier: Xi3Tier.row,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                          _online
+                              ? '已连接，但记忆没拉到${_loadError == null ? '' : '：$_loadError'}先看本机记忆，点重试再拉一次。'
+                              : '引擎还没连上，先看本机记忆，记的也存在本机。',
+                          style: TextStyle(
+                              fontSize: 13, height: 1.4, color: xi.text)),
+                    ),
+                    const SizedBox(width: 10),
+                    Xi3Pill(_retrying ? '重试中…' : '重试',
+                        kind: Xi3PillKind.outline,
+                        onTap: _retrying ? null : _retry),
+                  ],
+                ),
               ),
             ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: TextField(
               controller: _searchCtl,
               onChanged: (v) => setState(() => _query = v),
-              decoration: InputDecoration(
-                hintText: '搜记忆，比如：咖啡、考试',
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: '清掉搜索',
-                        onPressed: () {
-                          _searchCtl.clear();
-                          setState(() => _query = '');
-                        },
-                        icon: const Icon(Icons.close_rounded)),
-              ),
+              decoration: xi3Input(context,
+                  hint: '搜记忆，比如：咖啡、考试',
+                  prefixIcon:
+                      Icon(Icons.search_rounded, size: 20, color: xi.muted),
+                  suffixIcon: _query.isEmpty
+                      ? IconButton(
+                          tooltip: '刷新记忆',
+                          onPressed: _retrying ? null : _retry,
+                          icon: Icon(Icons.refresh_rounded,
+                              size: 19, color: xi.muted))
+                      : IconButton(
+                          tooltip: '清掉搜索',
+                          onPressed: () {
+                            _searchCtl.clear();
+                            setState(() => _query = '');
+                          },
+                          icon: Icon(Icons.close_rounded,
+                              size: 19, color: xi.muted))),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                  '共 ${_items.length} 条 · 自己记的 $autoCount · 我让记的 $manualCount${q.isEmpty ? '' : ' · 搜到 ${shown.length} 条'}',
-                  style: TextStyle(fontSize: 12, color: xi.muted)),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final f in [
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+            child: Row(children: [
+              Expanded(
+                child: Xi3Segmented<String>(
+                  options: const [
                     ('all', '全部'),
                     ('auto', '自己记的'),
                     ('manual', '我让记的'),
-                  ])
-                    ChoiceChip(
-                      label: Text(f.$2, style: const TextStyle(fontSize: 12)),
-                      selected: _filter == f.$1,
-                      onSelected: (_) => setState(() => _filter = f.$1),
-                    ),
-                ],
+                  ],
+                  value: _filter,
+                  onChanged: (v) => setState(() => _filter = v),
+                ),
               ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 7, 18, 2),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                  '自己记的 $autoCount · 我让记的 $manualCount${q.isEmpty ? '' : ' · 搜到 ${shown.length} 条'}',
+                  style: TextStyle(fontSize: 12, color: xi.muted)),
             ),
           ),
           Expanded(
             child: shown.isEmpty
                 ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                            _items.isEmpty
-                                // 没拉到时不许断言「还没有记忆」：引擎那份还不知道。
-                                ? (_stale
-                                    ? '本机还没有记忆，引擎那份还没拉到'
-                                    : '还没有记忆')
-                                : (q.isNotEmpty ? '没搜到这条记忆' : '这一类还没有'),
-                            style: TextStyle(color: xi.muted)),
-                        const SizedBox(height: 12),
-                        TidePillButton(
-                          label: '让角色记住一件事',
-                          small: true,
-                          onTap: () => _edit(),
-                        ),
-                      ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.bookmark_border_rounded,
+                              size: 34, color: xi.muted),
+                          const SizedBox(height: 12),
+                          Text(
+                              _items.isEmpty
+                                  // 没拉到时不许断言「还没有记忆」：引擎那份还不知道。
+                                  ? (_stale ? '本机还没有记忆，引擎那份还没拉到' : '还没有记忆')
+                                  : (q.isNotEmpty ? '没搜到这条记忆' : '这一类还没有'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: xi.muted)),
+                        ],
+                      ),
                     ),
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                     itemCount: shown.length,
                     itemBuilder: (_, i) {
                       final m = shown[i];
                       final date = _date(m['at']);
-                      return TideCard(
+                      final manual = _isManual(m);
+                      return Xi3Card(
                         margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                        padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child:
+                                  Icon(_iconFor(m), size: 21, color: xi.muted),
+                            ),
+                            const SizedBox(width: 13),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text((m['text'] ?? '').toString(),
                                       style: TextStyle(
-                                          fontSize: 14,
+                                          fontSize: 14.5,
                                           height: 1.45,
                                           color: xi.text)),
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Text(
-                                        [
-                                          m['local'] == true ? '本机' : '引擎',
-                                          _isManual(m) ? '我让记的' : '自己记的',
-                                          if (_categoryLabel(m['category'])
-                                              .isNotEmpty)
-                                            _categoryLabel(m['category']),
-                                          if (date.isNotEmpty) date,
-                                        ].join(' · '),
-                                        style: TextStyle(
-                                            fontSize: 11, color: xi.muted)),
-                                  ),
+                                  const SizedBox(height: 9),
+                                  Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Xi3Pill(
+                                            '${manual ? '我让记的' : '自己记的'} · ${m['local'] == true ? '本机' : '引擎'}',
+                                            kind: Xi3PillKind.outline),
+                                        Text(
+                                            [
+                                              if (_categoryLabel(m['category'])
+                                                  .isNotEmpty)
+                                                _categoryLabel(m['category']),
+                                              if (date.isNotEmpty) date,
+                                            ].join(' · '),
+                                            style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: xi.muted)),
+                                      ]),
                                 ],
                               ),
                             ),
@@ -583,19 +610,29 @@ class _MemoryPageState extends State<MemoryPage> {
                               tooltip: '改这条记忆',
                               onPressed: () => _edit(editing: m),
                               icon: Icon(Icons.edit_outlined,
-                                  size: 20, color: xi.muted),
+                                  size: 19, color: xi.muted),
                             ),
                             IconButton(
                               tooltip: '忘了这条',
                               onPressed: () => _delete(m),
                               icon: Icon(Icons.delete_outline,
-                                  size: 20, color: xi.muted),
+                                  size: 19, color: xi.muted),
                             ),
                           ],
                         ),
                       );
                     },
                   ),
+          ),
+          SafeArea(
+            top: false,
+            minimum: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Xi3PrimaryButton(label: '＋ 让角色记住一件事', onTap: () => _edit()),
+              const SizedBox(height: 8),
+              Text('记下来以后，聊天时会想起这件事',
+                  style: TextStyle(fontSize: 12, color: xi.muted)),
+            ]),
           ),
         ],
       ),

@@ -395,7 +395,9 @@ class _MediaGenPageState extends State<MediaGenPage> {
   }) {
     final xi = context.xi;
     return TideCard(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      tier: XiGlassTier.hero,
+      radius: XiRadius.hero,
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           TideIconCircle(
@@ -457,10 +459,18 @@ class _MediaGenPageState extends State<MediaGenPage> {
                     padding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
-                      color: f.provider == p.id ? xi.primary : xi.soft,
+                      gradient: f.provider == p.id
+                          ? const LinearGradient(colors: [
+                              XiBrand.primaryGradA,
+                              XiBrand.primaryGradB
+                            ])
+                          : null,
+                      color: f.provider == p.id ? null : xi.soft,
                       borderRadius: BorderRadius.circular(XiRadius.capsule),
                       border: Border.all(
-                          color: f.provider == p.id ? xi.primary : xi.line),
+                          color: f.provider == p.id
+                              ? Colors.transparent
+                              : xi.line),
                     ),
                     child: Text(p.name,
                         style: TextStyle(
@@ -564,7 +574,9 @@ class _MediaGenPageState extends State<MediaGenPage> {
     final xi = context.xi;
     return GlassRoot(
       child: Scaffold(
-        appBar: AppBar(title: const Text('生图生视频')),
+        appBar: AppBar(
+          title: Text('生图生视频',
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(
               XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
@@ -762,9 +774,14 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? xi.primary : xi.soft,
+            gradient: selected
+                ? const LinearGradient(
+                    colors: [XiBrand.primaryGradA, XiBrand.primaryGradB])
+                : null,
+            color: selected ? null : xi.soft,
             borderRadius: BorderRadius.circular(XiRadius.capsule),
-            border: Border.all(color: selected ? xi.primary : xi.line),
+            border: Border.all(
+                color: selected ? Colors.transparent : xi.line),
           ),
           child: Text(label,
               style: TextStyle(
@@ -783,7 +800,25 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
     // 统一 XiDialog：内容区可滚动，大字号/矮屏不溢出（原裸 AlertDialog 没滚动）
     return XiDialog(
       title: Text(_isVideo ? '生成视频' : '生成图片'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
+      content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+        Row(children: [
+          Text('画面描述',
+              style: TextStyle(
+                  fontSize: XiType.caption,
+                  fontWeight: FontWeight.w600,
+                  color: xi.muted)),
+          const Spacer(),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _prompt,
+            builder: (_, v, __) => Text('${v.text.trim().length} 字',
+                style:
+                    TextStyle(fontSize: XiType.caption, color: xi.muted)),
+          ),
+        ]),
+        const SizedBox(height: XiSpace.sm),
         TextField(
           controller: _prompt,
           enabled: !_running,
@@ -850,6 +885,14 @@ class _MediaGenerateDialogState extends State<_MediaGenerateDialog> {
           const SizedBox(height: XiSpace.md),
           Text('生成已经交出去了，关掉这个框不会取消：引擎会继续生成，可能继续扣你服务商的额度，生成好的也不会回到这里。',
               style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+                minHeight: 6,
+                color: XiBrand.primaryGradA,
+                backgroundColor: xi.soft),
+          ),
+          const SizedBox(height: XiSpace.sm),
           Row(children: [
             const SizedBox(
                 width: 18,

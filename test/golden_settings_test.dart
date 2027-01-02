@@ -94,12 +94,11 @@ void main() {
     ]) {
       expect(find.text(t), findsNothing, reason: '$t 应只在聊天设置');
     }
-    expect(find.text('深色科技'), findsOneWidget);
+    expect(find.text('极光夜汐'), findsOneWidget);
     expect(find.byType(SwitchListTile), findsNothing);
     expect(find.byType(Checkbox), findsNothing);
-    // 图标圆底与其它页一档
-    expect(tester.getSize(find.byType(TideIconCircle).first),
-        const Size(XiControl.iconCircle, XiControl.iconCircle));
+    // 成品图 A5：设置行细线平图标，不套圆底
+    expect(find.byType(TideIconCircle), findsNothing);
     await expectGoldenFile(find.byType(MaterialApp),
         '../../goals/xi-chat/files/screenshots-settings-organized/settings.png');
     // 滚到权限区：权限归权限，关心日常不在这里重复
@@ -114,11 +113,12 @@ void main() {
 
   testWidgets('settings folds and restore confirm dialog', (tester) async {
     await pump(tester);
-    await tester.scrollUntilVisible(find.text('导出备份'), 300);
-    await tester.ensureVisible(find.text('导出备份'));
+    await tester.scrollUntilVisible(find.text('备份与恢复'), 300);
+    await tester.ensureVisible(find.text('备份与恢复'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('导出备份'));
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('备份与恢复'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('完整备份（不含钥匙）'), findsOneWidget);
     // 文件/插件/任务归专业模式，设置数据区不再重复摆
     expect(find.text('文件、插件与任务'), findsNothing);

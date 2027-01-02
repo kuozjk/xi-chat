@@ -1,4 +1,5 @@
 import '../widgets/tr_text.dart';
+import '../design/xicore_design.dart';
 import '../api/engine_status.dart';
 import '../api/key_status.dart';
 import '../api/xi_api.dart';
@@ -10,7 +11,6 @@ import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/prefs_save.dart';
-import '../widgets/tide.dart';
 import 'life_assistant_page.dart';
 import 'model_page.dart';
 import 'notification_page.dart';
@@ -257,19 +257,17 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     }
   }
 
-  Widget _ic(BuildContext c, IconData i) =>
-      TideIconCircle(child: Icon(i, size: XiIconSize.sm, color: c.xi.primary));
   Widget _line(BuildContext c) =>
-      Divider(height: 1, color: c.xi.line, indent: 58, endIndent: 14);
+      Divider(height: 1, color: c.xi.line, indent: 52, endIndent: 14);
 
   Widget _sw(BuildContext c, IconData i, String t, String s, bool v,
       Future<bool> Function(bool) f) {
     // 保存失败明说+可重试，不让开关自己弹回去装没事。
     final toggle = prefToggle(c, f, what: t);
-    return TideListTile(
-      leading: _ic(c, i),
-      title: t,
-      subtitle: s,
+    return XiListRow(
+      icon: i,
+      title: tr(t),
+      subtitle: tr(s),
       showChevron: false,
       trailing: XiSwitch(value: v, onChanged: toggle),
       onTap: () => toggle(!v),
@@ -277,10 +275,10 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   }
 
   Widget _nav(BuildContext c, IconData i, String t, String s, Widget page) =>
-      TideListTile(
-        leading: _ic(c, i),
-        title: t,
-        subtitle: s,
+      XiListRow(
+        icon: i,
+        title: tr(t),
+        subtitle: tr(s),
         onTap: () => Navigator.of(c)
             .push(MaterialPageRoute(builder: (_) => page))
             .then((_) => _load()),
@@ -289,10 +287,13 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(
+    return XiAuroraBackground(
         child: Scaffold(
       backgroundColor: Colors.transparent,
-      appBar: AppBar(title: const Text('聊天设置')),
+      appBar: AppBar(
+          title: Text('聊天设置',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: SafeArea(
         bottom: false,
         child: AnimatedBuilder(
@@ -302,25 +303,25 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
               children: [
-                TideSectionTitle('主动找你',
+                XiSectionTitle(tr('主动找你'),
                     padding: const EdgeInsets.fromLTRB(8, 8, 8, 6)),
-                TideCard(
+                XiGroupCard(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Column(children: [
-                    TideListTile(
-                      leading: _ic(context, Icons.waving_hand_outlined),
-                      title: '主动找你',
+                    XiListRow(
+                      icon: Icons.favorite_border_rounded,
+                      title: tr('主动找你'),
                       subtitle: _busy
                           ? '正在和引擎确认，马上就好'
                           : _proactive != null && _proactiveStale
                               ? '这是本机上次的状态，正在和引擎对齐'
-                          : _proactive == null
-                              ? _blockedReason
-                              : KeyStatus.I.isMissing
-                                  ? '引擎已连上，但还没填钥匙——填了才能主动找你'
-                                  : _proactive!
-                                      ? _proactiveSchedule
-                                      : '关着，不打扰；打开后按「关心我的日常」里的程度和条数来',
+                              : _proactive == null
+                                  ? _blockedReason
+                                  : KeyStatus.I.isMissing
+                                      ? '引擎已连上，但还没填钥匙——填了才能主动找你'
+                                      : _proactive!
+                                          ? _proactiveSchedule
+                                          : '关着，不打扰；打开后按「关心我的日常」里的程度和条数来',
                       showChevron: false,
                       trailing: XiSwitch(
                           value: _proactive == true,
@@ -328,13 +329,13 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                       onTap: _tapProactive,
                     ),
                     _line(context),
-                    _nav(context, Icons.favorite_border_rounded, '关心我的日常',
+                    _nav(context, Icons.auto_awesome_outlined, '关心我的日常',
                         '关心程度、生活提醒、感知与手机操控（默认关）', const LifeAssistantPage()),
                   ]),
                 ),
-                TideSectionTitle('怎么发消息',
+                XiSectionTitle(tr('怎么发消息'),
                     padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-                TideCard(
+                XiGroupCard(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Column(children: [
                     _sw(
@@ -349,14 +350,14 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                         '双击聊天里对方的头像拍一拍', p.patEnabled, p.setPatEnabled),
                   ]),
                 ),
-                TideSectionTitle('回复的样子',
+                XiSectionTitle(tr('回复的样子'),
                     padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-                TideCard(
+                XiGroupCard(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Column(children: [
                     _sw(
                         context,
-                        Icons.view_agenda_outlined,
+                        Icons.chat_bubble_outline_rounded,
                         '分条显示',
                         '长回复拆成几条慢慢发；关掉就整段显示',
                         p.splitReplies,
@@ -373,56 +374,37 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                         p.setReplyVoice),
                     _line(context),
                     Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 11),
-                      child: Row(children: [
-                        _ic(context, Icons.speed_rounded),
-                        const SizedBox(width: XiSpace.md),
-                        Expanded(
-                            child: Text('回复节奏',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: XiType.body,
-                                    fontWeight: FontWeight.w500,
-                                    color: xi.text))),
-                        Flexible(
-                          child: Wrap(
-                            alignment: WrapAlignment.end,
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final (label, v) in [
-                                ('快', 0.6),
-                                ('标准', 1.0),
-                                ('慢', 1.4)
-                              ])
-                                ChoiceChip(
-                                  label: Text(label,
-                                      style: const TextStyle(
-                                          fontSize: XiType.label)),
-                                  visualDensity: VisualDensity.compact,
-                                  materialTapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  showCheckmark: false,
-                                  selected: (p.replyPace - v).abs() < 0.01,
-                                  onSelected: (_) => savePrefOrTell(
-                                      context, () => p.setReplyPace(v),
-                                      what: '回复节奏'),
-                                ),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            Icon(Icons.speed_rounded, size: 22, color: xi.text),
+                            const SizedBox(width: 14),
+                            Text(tr('回复节奏'), style: XiText.rowTitle(xi)),
+                          ]),
+                          const SizedBox(height: 10),
+                          XiSegmented<double>(
+                            options: [
+                              (0.6, tr('快')),
+                              (1.0, tr('标准')),
+                              (1.4, tr('慢')),
                             ],
+                            value: [0.6, 1.0, 1.4].firstWhere(
+                                (v) => (p.replyPace - v).abs() < 0.01,
+                                orElse: () => 1.0),
+                            onChanged: (v) => savePrefOrTell(
+                                context, () => p.setReplyPace(v),
+                                what: '回复节奏'),
                           ),
-                        ),
-                      ]),
+                        ],
+                      ),
                     ),
-                    _line(context),
-                    _nav(context, Icons.record_voice_over_outlined, '声音',
-                        '声音只在这里改：选声音、试听、自定义声音', const VoicePage()),
                   ]),
                 ),
-                TideSectionTitle('上下文与用量',
+                XiSectionTitle(tr('上下文与用量'),
                     padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-                TideCard(
+                XiGroupCard(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   child: Column(
@@ -447,9 +429,9 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                       ),
                       const SizedBox(height: 10),
                       Row(children: [
-                        FilledButton(
-                          onPressed: _ctxBusy ||
-                                  _ctxStatus?['available'] != true
+                        XiPrimaryButton(
+                          label: _ctxBusy ? tr('压缩中…') : tr('立即压缩'),
+                          onTap: _ctxBusy || _ctxStatus?['available'] != true
                               ? null
                               : () async {
                                   setState(() => _ctxBusy = true);
@@ -474,29 +456,33 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                                     }
                                   }
                                 },
-                          child: Text(_ctxBusy ? '压缩中…' : '立即压缩'),
                         ),
                         const SizedBox(width: 8),
-                        TextButton(
-                            onPressed: _loadContext, child: const Text('刷新用量')),
+                        XiSecondaryButton(
+                            label: tr('刷新用量'), onTap: _loadContext),
                       ]),
                     ],
                   ),
                 ),
-                TideSectionTitle('提醒与勿扰',
+                XiSectionTitle(tr('声音与提醒'),
                     padding: const EdgeInsets.fromLTRB(8, 14, 8, 6)),
-                TideCard(
+                XiGroupCard(
                   padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: _nav(
-                      context,
-                      Icons.notifications_none_rounded,
-                      '提醒与勿扰',
-                      p.dndOn
-                          ? '免打扰中；新消息、需要你点头、生活提醒都在里面调'
-                          : p.notifyNew
-                              ? '新消息提醒开着；三类提醒和免打扰时段都在里面调'
-                              : '新消息提醒关着；三类提醒和免打扰时段都在里面调',
-                      const NotificationPage()),
+                  child: Column(children: [
+                    _nav(context, Icons.mic_none_rounded, '角色声音',
+                        '声音只在这里改：选声音、试听、自定义声音', const VoicePage()),
+                    _line(context),
+                    _nav(
+                        context,
+                        Icons.notifications_none_rounded,
+                        '提醒与勿扰',
+                        p.dndOn
+                            ? '免打扰中；新消息、需要你点头、生活提醒都在里面调'
+                            : p.notifyNew
+                                ? '新消息提醒开着；三类提醒和免打扰时段都在里面调'
+                                : '新消息提醒关着；三类提醒和免打扰时段都在里面调',
+                        const NotificationPage()),
+                  ]),
                 ),
               ],
             );

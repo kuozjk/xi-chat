@@ -8,6 +8,7 @@ import '../theme/tokens.dart';
 import '../widgets/glass.dart';
 import '../widgets/tide.dart';
 import '../widgets/tr_text.dart';
+import '../design/xicore_design.dart';
 
 /// 密码本：列表 / 搜索 / 新增 / 加密导出导入。验证通过前什么都不能动。
 /// 密码存本机 Keystore 加密保险箱，默认隐藏，点开一条才看；
@@ -55,6 +56,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
     }
   }
 
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
@@ -625,14 +627,17 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
   Widget build(BuildContext context) {
     final xi = context.xi;
     final shown = _shown;
-    return GlassRoot(
+    return XiAuroraBackground(
       child: Scaffold(
-        appBar: AppBar(title: const Text('密码本')),
+        appBar: AppBar(
+            title: Text('密码本',
+                style: const TextStyle(
+                    fontSize: 26, fontWeight: FontWeight.w700))),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(
               XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
           children: [
-            TideCard(
+            XiHeroCard(
               padding: const EdgeInsets.all(XiSpace.lg),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -652,7 +657,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
                               color: xi.text),
                         ),
                       ),
-                      const TideCapsuleTag('本机加密', small: true),
+                      XiStatusPill(tr('本机加密')),
                     ],
                   ),
                   const SizedBox(height: XiSpace.xs),
@@ -663,51 +668,43 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
                   Row(
                     children: [
                       Expanded(
-                        child: TextField(
-                          controller: _search,
-                          enabled: _verified,
-                          onChanged: (v) => setState(() => _query = v),
-                          decoration: InputDecoration(
-                            hintText: '搜网站或账号',
-                            prefixIcon: Icon(Icons.search_rounded,
-                                size: XiIconSize.md, color: xi.muted),
-                            suffixIcon: _query.isEmpty
-                                ? null
-                                : IconButton(
-                                    tooltip: '清空搜索',
-                                    icon: Icon(Icons.close_rounded,
-                                        size: XiIconSize.sm, color: xi.muted),
-                                    onPressed: () {
+                        child: Opacity(
+                          opacity: _verified ? 1 : 0.5,
+                          child: IgnorePointer(
+                            ignoring: !_verified,
+                            child: XiSearchField(
+                              controller: _search,
+                              hint: tr('搜网站或账号'),
+                              onChanged: (v) => setState(() => _query = v),
+                              onClear: _query.isEmpty
+                                  ? null
+                                  : () {
                                       _search.clear();
                                       setState(() => _query = '');
                                     },
-                                  ),
+                            ),
                           ),
                         ),
                       ),
                       const SizedBox(width: XiSpace.sm),
-                      TidePillButton(
-                          label: '新增',
-                          primary: _verified,
-                          onTap: _verified ? _add : null),
+                      XiPrimaryButton(
+                          label: tr('新增'), onTap: _verified ? _add : null),
                     ],
                   ),
                   const SizedBox(height: XiSpace.sm),
                   Row(
                     children: [
                       Expanded(
-                        child: TidePillButton(
-                            label: '加密导出',
-                            small: true,
-                            primary: false,
+                        child: XiSecondaryButton(
+                            label: tr('加密导出'),
+                            expand: true,
                             onTap: _verified ? _export : null),
                       ),
                       const SizedBox(width: XiSpace.sm),
                       Expanded(
-                        child: TidePillButton(
-                            label: '导入',
-                            small: true,
-                            primary: false,
+                        child: XiSecondaryButton(
+                            label: tr('导入'),
+                            expand: true,
                             onTap: _verified ? _import : null),
                       ),
                     ],
@@ -722,7 +719,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
                 child: Center(child: CircularProgressIndicator()),
               )
             else if (!_verified)
-              TideCard(
+              XiGroupCard(
                 padding: const EdgeInsets.all(XiSpace.lg),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -743,24 +740,23 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
                             fontSize: XiType.bodySmall, color: xi.muted)),
                     const SizedBox(height: XiSpace.md),
                     if (_noLock) ...[
-                      TidePillButton(
-                          label: '去设锁屏',
-                          small: true,
+                      XiPrimaryButton(
+                          label: tr('去设锁屏'),
+                          expand: true,
                           onTap: () => _ch
                               .invokeMethod('openSecuritySettings')
                               .catchError((_) => null)),
                       const SizedBox(height: XiSpace.sm),
                     ],
-                    TidePillButton(
-                        label: _noLock ? '设好了，重试' : '重新验证',
-                        small: true,
-                        primary: false,
+                    XiSecondaryButton(
+                        label: tr(_noLock ? '设好了，重试' : '重新验证'),
+                        expand: true,
                         onTap: _verifyThenLoad),
                   ],
                 ),
               )
             else if (_loadFailed)
-              TideCard(
+              XiGroupCard(
                 padding: const EdgeInsets.all(XiSpace.lg),
                 child: Column(
                   children: [
@@ -768,9 +764,8 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
                         style:
                             TextStyle(fontSize: XiType.body, color: xi.text)),
                     const SizedBox(height: XiSpace.md),
-                    TidePillButton(
-                        label: '重试',
-                        small: true,
+                    XiPrimaryButton(
+                        label: tr('重试'),
                         onTap: () {
                           setState(() => _loading = true);
                           _load();
@@ -779,7 +774,7 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
                 ),
               )
             else if (shown.isEmpty)
-              TideCard(
+              XiGroupCard(
                 padding: const EdgeInsets.all(XiSpace.xxl),
                 child: Column(
                   children: [
@@ -791,13 +786,13 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
                             TextStyle(fontSize: XiType.body, color: xi.muted)),
                     if (_items.isEmpty) ...[
                       const SizedBox(height: XiSpace.md),
-                      TidePillButton(label: '记第一条', small: true, onTap: _add),
+                      XiPrimaryButton(label: tr('记第一条'), onTap: _add),
                     ],
                   ],
                 ),
               )
             else
-              TideCard(
+              XiGroupCard(
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
@@ -820,53 +815,19 @@ class _PasswordVaultPageState extends State<PasswordVaultPage>
   }
 
   Widget _row(Map<String, dynamic> m) {
-    final xi = context.xi;
     final site = (m['site'] ?? '').toString();
     final username = (m['username'] ?? '').toString();
     final note = (m['note'] ?? '').toString();
-    return InkWell(
-      onTap: () => _detail(m),
-      borderRadius: BorderRadius.circular(XiRadius.card),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-            horizontal: XiSpace.lg, vertical: XiSpace.md),
-        child: Row(
-          children: [
-            const TideIconCircle(
-              child: Icon(Icons.lock_outline_rounded),
-            ),
-            const SizedBox(width: XiSpace.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(site,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: XiType.body,
-                          fontWeight: FontWeight.w600,
-                          color: xi.text)),
-                  const SizedBox(height: 2),
-                  Text(username.isEmpty ? '••••••••' : '$username · ••••••••',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          TextStyle(fontSize: XiType.caption, color: xi.muted)),
-                  if (note.isNotEmpty)
-                    Text('备注：$note',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: XiType.caption, color: xi.muted)),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right_rounded,
-                size: XiIconSize.md, color: xi.muted),
-          ],
-        ),
+    return XiListRow(
+      leading: const TideIconCircle(
+        child: Icon(Icons.lock_outline_rounded),
       ),
+      title: site,
+      subtitle: [
+        username.isEmpty ? '••••••••' : '$username · ••••••••',
+        if (note.isNotEmpty) '${tr('备注')}：$note',
+      ].join('\n'),
+      onTap: () => _detail(m),
     );
   }
 }

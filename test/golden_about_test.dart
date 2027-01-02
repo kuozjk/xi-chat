@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'golden_helper.dart';
-import 'package:xi_chat/app_version.dart';
 import 'package:xi_chat/theme/tokens.dart';
 import 'package:xi_chat/pages/about_page.dart';
 import 'package:xi_chat/widgets/tide_x_badge.dart';

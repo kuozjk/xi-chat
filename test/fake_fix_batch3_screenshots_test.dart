@@ -192,8 +192,11 @@ void main() {
     await tester.tap(find.text('动态').last);
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 500)));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byTooltip('删掉这条动态'), findsWidgets);
-    await tester.tap(find.byTooltip('删掉这条动态').first);
+    expect(find.byTooltip('这条动态的操作'), findsWidgets);
+    await tester.tap(find.byTooltip('这条动态的操作').first);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    expect(find.text('删掉这条动态'), findsOneWidget);
+    await tester.tap(find.text('删掉这条动态'));
     await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
     expect(find.text('删掉这条动态？'), findsOneWidget);
     await _shot(tester, 'moments-delete');
@@ -212,7 +215,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await tester.enterText(find.byType(TextField).last, '咖啡');
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.textContaining('搜到 2 条'), findsOneWidget);
+    expect(find.textContaining('共 2 处命中'), findsOneWidget);
     await _shot(tester, 'chat-search');
     await tester.pumpWidget(const SizedBox());
     tester.takeException();

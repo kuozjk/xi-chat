@@ -202,7 +202,10 @@ void main() {
 
     // 离线空态发送被拦：不发请求、原文留在输入框
     await tester.enterText(find.byType(TextField).first, '你好');
-    await tester.tap(find.byIcon(Icons.arrow_forward_rounded));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.byIcon(Icons.arrow_upward));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byIcon(Icons.arrow_upward));
     await tester.pump(const Duration(milliseconds: 400));
     expect(engine.count('/api/send'), 0);
     expect(find.text('你好'), findsOneWidget);

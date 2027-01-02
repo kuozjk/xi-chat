@@ -254,7 +254,7 @@ void main() {
     // 高级菜单：自动目标暂不可用置灰、先出方案标注
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('高级功能…'));
+    await tester.tap(find.text('高级功能'));
     await tester.pumpAndSettle();
     expect(find.text('暂不可用'), findsOneWidget);
     expect(find.textContaining('当前引擎还不支持'), findsOneWidget);
@@ -274,7 +274,7 @@ void main() {
     // 不乱写百分比（旧文案「不乱写数字」已随改版换掉）。
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('高级功能…'));
+    await tester.tap(find.text('高级功能'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('上下文与压缩'));
     await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 500)));

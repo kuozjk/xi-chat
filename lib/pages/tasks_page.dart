@@ -154,9 +154,8 @@ class _TasksPageState extends State<TasksPage> {
     if (!_online) {
       // 没连上点了也要有回话，并顺手重试连接，不装没反应
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(_checked
-              ? '引擎还没连上，连上就能建任务，正在重试连接'
-              : '正在确认引擎状态，稍等一下再点')));
+          content:
+              Text(_checked ? '引擎还没连上，连上就能建任务，正在重试连接' : '正在确认引擎状态，稍等一下再点')));
       _load();
       return;
     }
@@ -372,13 +371,18 @@ class _TasksPageState extends State<TasksPage> {
     final next = _nextText();
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(title: const Text('定时任务')),
+      appBar: AppBar(
+          title: Text('定时任务',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
             XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
         children: [
           // 头部只留：几个任务 + 下一次 + 状态；新建和重试各一份，不再顶栏再放一个加号
           TideCard(
+            tier: XiGlassTier.hero,
+            radius: XiRadius.hero,
             padding: const EdgeInsets.all(XiSpace.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -494,7 +498,7 @@ class _TasksPageState extends State<TasksPage> {
           children: [
             Row(children: [
               TideIconCircle(
-                child: Icon(Icons.schedule_rounded,
+                child: Icon(Icons.schedule_outlined,
                     size: XiIconSize.sm, color: xi.primary),
               ),
               const SizedBox(width: XiSpace.md),

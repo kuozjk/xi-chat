@@ -1,4 +1,5 @@
 import '../widgets/tr_text.dart';
+import '../chat/model_error.dart';
 import 'package:flutter/services.dart';
 
 import '../api/engine_status.dart';
@@ -153,8 +154,8 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('导出没成：$e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('导出没成：${humanErrorText(e, layer: '文件')}')));
     }
   }
 
@@ -180,11 +181,16 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
     return GlassRoot(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('专业模式')),
+        appBar: AppBar(
+            title: Text('专业模式',
+                style: const TextStyle(
+                    fontSize: 26, fontWeight: FontWeight.w700))),
         body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
             TideCard(
+              tier: XiGlassTier.hero,
+              radius: XiRadius.hero,
               padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
               child: Row(children: [
                 const TideIconCircle(
@@ -206,7 +212,9 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
                       ]),
                 ),
                 const SizedBox(width: 8),
-                Flexible(child: TideCapsuleTag(EngineStatus.I.label())),
+                Flexible(
+                    child: TideCapsuleTag(EngineStatus.I.label(),
+                        filled: EngineStatus.I.isConnected)),
               ]),
             ),
             TideSectionTitle('工作区',

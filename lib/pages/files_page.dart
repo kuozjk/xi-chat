@@ -474,13 +474,18 @@ class _FilesPageState extends State<FilesPage> {
     final hasActions = inFolder || offline || _online;
     return GlassRoot(
         child: Scaffold(
-      appBar: AppBar(title: const Text('文件')),
+      appBar: AppBar(
+          title: Text('文件',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(
             XiSpace.page, XiSpace.sm, XiSpace.page, XiSpace.xxl),
         children: [
           // 头部只留：当前位置 + 项数 + 状态；动作有才出现，不再大卡堆说明
           TideCard(
+            tier: XiGlassTier.hero,
+            radius: XiRadius.hero,
             padding: const EdgeInsets.all(XiSpace.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -525,10 +530,7 @@ class _FilesPageState extends State<FilesPage> {
                 if (hasActions) ...[
                   const SizedBox(height: XiSpace.md),
                   // 窄屏/大字号下按钮自动换行，不横向溢出
-                  Wrap(
-                      spacing: XiSpace.sm,
-                      runSpacing: XiSpace.sm,
-                      children: [
+                  Wrap(spacing: XiSpace.sm, runSpacing: XiSpace.sm, children: [
                     if (inFolder) ...[
                       TidePillButton(
                           label: '上一级',
@@ -556,7 +558,7 @@ class _FilesPageState extends State<FilesPage> {
                           primary: false,
                           onTap: _busy ? null : _load),
                     ],
-                      ]),
+                  ]),
                 ],
               ],
             ),
@@ -600,19 +602,42 @@ class _FilesPageState extends State<FilesPage> {
                 ],
               ),
             ),
+          const SizedBox(height: XiSpace.md),
+          Center(
+            child: Text('点文件可以查看 / 编辑，点「…」能下载到手机、改名或删除。',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: XiType.caption, color: xi.muted)),
+          ),
         ],
       ),
     ));
+  }
+
+  IconData _fileIcon(Map<String, dynamic> it) {
+    if ((it['type'] ?? '') == 'dir') return Icons.folder_outlined;
+    final name = (it['name'] ?? '').toString().toLowerCase();
+    if (RegExp(r'\.(png|jpe?g|gif|webp|bmp)$').hasMatch(name)) {
+      return Icons.image_outlined;
+    }
+    if (RegExp(r'\.(mp3|wav|m4a|ogg|flac)$').hasMatch(name)) {
+      return Icons.music_note_outlined;
+    }
+    if (RegExp(r'\.(mp4|mov|mkv|webm)$').hasMatch(name)) {
+      return Icons.movie_outlined;
+    }
+    if (RegExp(r'\.(zip|rar|7z|tar|gz)$').hasMatch(name)) {
+      return Icons.folder_zip_outlined;
+    }
+    if (name.endsWith('.apk')) return Icons.install_mobile_outlined;
+    return Icons.description_outlined;
   }
 
   Widget _row(XiPalette xi, Map<String, dynamic> it) {
     final isDir = (it['type'] ?? '') == 'dir';
     return TideListTile(
       leading: TideIconCircle(
-        child: Icon(
-            isDir ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
-            size: XiIconSize.sm,
-            color: isDir ? xi.accent : xi.primary),
+        child: Icon(_fileIcon(it),
+            size: XiIconSize.sm, color: isDir ? xi.accent : xi.primary),
       ),
       title: (it['name'] ?? '').toString(),
       subtitle: isDir ? null : _size(it['size']),

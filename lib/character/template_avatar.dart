@@ -13,9 +13,8 @@ class TemplateAvatar extends StatelessWidget {
 
   static final Map<String, Future<Uint8List>> _cache = {};
 
-  static Future<Uint8List> _decode(String asset) => _cache.putIfAbsent(
-      asset,
-      () async => base64Decode(
+  static Future<Uint8List> _decode(String asset) =>
+      _cache.putIfAbsent(asset, () async => base64Decode(
           // 仓库里的 .b64 是按行折过的（每行约 76 字），Dart 的
           // base64Decode 不接受换行/空白，不去掉会直接抛错，
           // FutureBuilder 拿到 error 就一直显示空位（真机头像全空白）。
@@ -36,19 +35,23 @@ class TemplateAvatar extends StatelessWidget {
           fit: BoxFit.cover,
           cacheWidth: (size * 3).round(),
           semanticLabel: semanticLabel,
+          frameBuilder: (_, child, frame, __) =>
+              frame == null ? _fallback() : child,
           errorBuilder: (_, __, ___) => _fallback());
     }
     return FutureBuilder<Uint8List>(
       future: _decode(asset),
       builder: (context, snap) {
         if (snap.hasError) return _fallback();
-        if (!snap.hasData) return SizedBox(width: size, height: size);
+        if (!snap.hasData) return _fallback();
         return Image.memory(snap.data!,
             width: size,
             height: size,
             fit: BoxFit.cover,
             cacheWidth: (size * 3).round(),
             semanticLabel: semanticLabel,
+            frameBuilder: (_, child, frame, __) =>
+                frame == null ? _fallback() : child,
             errorBuilder: (_, __, ___) => _fallback());
       },
     );

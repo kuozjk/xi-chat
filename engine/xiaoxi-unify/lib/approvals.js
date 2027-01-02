@@ -38,6 +38,14 @@ export async function handleApprovalRequest(plugin, req, next) {
     // 绑定值经常是上一个聊天的，审批被 next() 交给不存在的其它应答者，
     // 卡永远不出现、工具一直挂着（真机审批卡没用）。所有聊天的审批
     // 都进 pending，App 按 sessionId 过滤显示，点了按 id 定案。
+    // 并行副聊天只许回话：它若试图用工具，直接拒绝，不把审批卡
+    // 挂到主聊天里，也不能让副聊天偷偷干活。
+    const sideIds = Object.values(plugin.store?.state?.chatSideSessionIds || {}).map(String)
+    if (sideIds.includes(sessionId)) {
+      plugin.approvals.log.push({ id: null, sessionId, toolName: String(req?.toolName || ''), decision: 'rejected', at: Date.now(), auto: true, reason: 'parallel-chat-no-tools', displayReason: '并行聊天只回话，不用工具' })
+      if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
+      return 'rejected'
+    }
     const grant = plugin.approvals.autoAllow.get(sessionId)
     if (grant && grant.expiresAt > Date.now() && grant.toolName === String(req?.toolName || '')) {
       const toolName = String(req?.toolName || '')

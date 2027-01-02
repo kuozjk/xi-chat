@@ -63,6 +63,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('离线 · 本机数据'), findsOneWidget);
     expect(find.text('刷新'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('本机 2 条'), 300,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('本机 2 条'), findsOneWidget);
     expect(find.text('2 条（本机）'), findsOneWidget);
     expect(find.text('正在'), findsNothing);

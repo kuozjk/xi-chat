@@ -1,5 +1,6 @@
 import 'package:flutter/semantics.dart';
 import '../widgets/tr_text.dart';
+import '../design/xicore_design.dart';
 import '../audio/xi_audio.dart';
 import '../theme/app_prefs.dart';
 import '../theme/tokens.dart';
@@ -28,10 +29,9 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
       _speakOk = null;
     });
     final view = View.of(context);
-    SemanticsService.sendAnnouncement(view,
-        '盲人模式已打开，新回复和需要你点头的事会自动读出来', TextDirection.ltr);
-    final ok = await XiAudio.speakSystem(
-        '盲人模式已打开。回聊天后，新回复和需要你点头的事，我会自动读出来。');
+    SemanticsService.sendAnnouncement(
+        view, '盲人模式已打开，新回复和需要你点头的事会自动读出来', TextDirection.ltr);
+    final ok = await XiAudio.speakSystem('盲人模式已打开。回聊天后，新回复和需要你点头的事，我会自动读出来。');
     if (!mounted) return;
     setState(() {
       _speaking = false;
@@ -41,8 +41,7 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
 
   Future<void> _setBlind(bool v) async {
     // 没存上就明说+可重试，也不播报「已打开/已关闭」假报成功。
-    final ok = await savePrefOrTell(
-        context, () => AppPrefs.I.setBlindMode(v),
+    final ok = await savePrefOrTell(context, () => AppPrefs.I.setBlindMode(v),
         what: '盲人模式');
     if (!mounted || !ok) return;
     if (v) {
@@ -58,9 +57,12 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
-    return GlassRoot(
+    return XiAuroraBackground(
         child: Scaffold(
-      appBar: AppBar(title: const Text('无障碍')),
+      appBar: AppBar(
+          title: Text('无障碍',
+              style:
+                  const TextStyle(fontSize: 26, fontWeight: FontWeight.w700))),
       body: AnimatedBuilder(
         animation: AppPrefs.I,
         builder: (context, _) {
@@ -69,16 +71,16 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
             padding: const EdgeInsets.fromLTRB(
                 XiSpace.lg, XiSpace.sm, XiSpace.lg, XiSpace.xxl),
             children: [
-              TideCard(
+              XiHeroCard(
                 padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
                 child: Column(
                   children: [
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: const Icon(Icons.record_voice_over_outlined,
+                    XiListRow(
+                      leading: const TideIconCircle(
+                          child: Icon(Icons.record_voice_over_outlined,
                               size: XiIconSize.sm)),
-                      title: '盲人模式',
-                      subtitle: '每页底部大按钮朗读，新回复自动读出来',
+                      title: tr('盲人模式'),
+                      subtitle: tr('每页底部大按钮朗读，新回复自动读出来'),
                       showChevron: false,
                       trailing: XiSwitch(
                         value: prefs.blindMode,
@@ -101,48 +103,54 @@ class _AccessibilityPageState extends State<AccessibilityPage> {
                               style: TextStyle(
                                   fontSize: XiType.caption,
                                   height: 1.5,
-                                  color: _speakOk == false
-                                      ? xi.danger
-                                      : xi.muted),
+                                  color:
+                                      _speakOk == false ? xi.danger : xi.muted),
                             ),
                             const SizedBox(height: XiSpace.sm),
-                            TidePillButton(
-                              label: _speaking ? '正在试听…' : '试听一下',
-                              small: true,
-                              primary: false,
+                            XiSecondaryButton(
+                              label: tr(_speaking ? '正在试听…' : '试听一下'),
+                              icon: Icons.volume_up_outlined,
                               onTap: _speaking ? null : _confirmAloud,
                             ),
                           ],
                         ),
                       ),
-                    Padding(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: XiSpace.lg),
-                      child: Divider(height: 1, color: xi.line),
-                    ),
-                    TideListTile(
-                      leading: TideIconCircle(
-                          child: const Icon(Icons.text_fields_rounded,
-                              size: XiIconSize.sm)),
-                      title: '简单模式',
-                      subtitle: '字放大一档，界面更简洁',
-                      showChevron: false,
-                      trailing: XiSwitch(
-                        value: prefs.simpleMode,
-                        onChanged: prefToggle(context, prefs.setSimpleMode, what: '简单模式'),
-                      ),
-                    ),
                   ],
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                    XiSpace.sm, XiSpace.md, XiSpace.sm, 0),
-                child: Text('开着读屏软件（TalkBack）时，建议打开盲人模式。',
-                    style: TextStyle(
-                        fontSize: XiType.caption,
-                        height: 1.5,
-                        color: xi.muted)),
+              const SizedBox(height: XiSpace.md),
+              XiGroupCard(
+                padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
+                child: XiListRow(
+                  leading: const TideIconCircle(
+                      child: Icon(Icons.text_fields_rounded,
+                          size: XiIconSize.sm)),
+                  title: tr('简单模式'),
+                  subtitle: tr('字放大一档，界面更简洁'),
+                  showChevron: false,
+                  trailing: XiSwitch(
+                    value: prefs.simpleMode,
+                    onChanged: prefToggle(context, prefs.setSimpleMode,
+                        what: '简单模式'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: XiSpace.md),
+              XiGroupCard(
+                padding: const EdgeInsets.all(XiSpace.lg),
+                child: Row(children: [
+                  const TideIconCircle(
+                      child: Icon(Icons.accessibility_new_rounded,
+                          size: XiIconSize.sm)),
+                  const SizedBox(width: XiSpace.md),
+                  Expanded(
+                    child: Text('开着读屏软件（TalkBack）时，建议打开盲人模式。',
+                        style: TextStyle(
+                            fontSize: XiType.bodySmall,
+                            height: 1.5,
+                            color: xi.muted)),
+                  ),
+                ]),
               ),
             ],
           );
