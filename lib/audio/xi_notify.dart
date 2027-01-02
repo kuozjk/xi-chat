@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -51,7 +52,8 @@ class XiNotify {
   static final Set<String> _seen = <String>{};
 
   /// 落盘串行链：并发认领时写文件排队，不互相踩临时文件。
-  static Future<void> _writeChain = Future<void>.value();
+  static Future<void> _writeChain =
+      Zone.root.run(() => Future<void>.value());
 
   static int unreadFor(String chatId) => unreadByChat.value[chatId] ?? 0;
 
@@ -124,6 +126,10 @@ class XiNotify {
   }
 
   static Future<void> _enqueueWrite(Future<bool> Function() write) {
+    return Zone.root.run(() => _enqueueWriteRoot(write));
+  }
+
+  static Future<void> _enqueueWriteRoot(Future<bool> Function() write) {
     final run = _writeChain.then((_) async {
       try {
         await write();
@@ -222,7 +228,7 @@ class XiNotify {
     _seen.clear();
     _seenOrder.clear();
     _seenWriteQueued = false;
-    _writeChain = Future<void>.value();
+    _writeChain = Zone.root.run(() => Future<void>.value());
     _publish(const {});
   }
 

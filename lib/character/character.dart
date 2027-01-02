@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -550,13 +551,18 @@ class CharacterStore extends ChangeNotifier {
 
   // 落盘串行排队：切换/保存/登记会话并发时共用一个 .tmp 会交错
   // 截断、改名落空。排队后每份快照在轮到它时才取，落的是最新状态。
-  Future<bool> _persistChain = Future<bool>.value(true);
+  Future<bool> _persistChain =
+      Zone.root.run(() => Future<bool>.value(true));
 
   /// 落盘并验读回：写不进去就回 false，上层不许假报已保存。
   Future<bool> _persist() {
-    final next = _persistChain.then((_) => _persistOnce());
-    _persistChain = next.then((v) => v, onError: (_) => false);
-    return next;
+    // 保存链固定 root zone：调用方 zone 不泵送时落盘也能完成，
+    // 后续切角色/保存不会等一个永远不完成的链（构建#358 超时真因）。
+    return Zone.root.run(() {
+      final next = _persistChain.then((_) => _persistOnce());
+      _persistChain = next.then((v) => v, onError: (_) => false);
+      return next;
+    });
   }
 
   Future<bool> _persistOnce() async {
@@ -899,6 +905,7 @@ class CharacterStore extends ChangeNotifier {
     _activeId = activeId;
     _mainId = mainId;
     _applied = false;
+    _persistChain = Zone.root.run(() => Future<bool>.value(true));
     _normalize();
   }
 

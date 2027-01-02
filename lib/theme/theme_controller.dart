@@ -24,7 +24,7 @@ class ThemeController extends ChangeNotifier {
   // 保存失败时内存退回它，保证界面看到的和重启读到的一致。
   String? _persistedData;
 
-  Future<bool> _saveChain = Future.value(true);
+  Future<bool> _saveChain = Zone.root.run(() => Future.value(true));
   int _saveGen = 0;
 
   Future<void> load() async {

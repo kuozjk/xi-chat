@@ -265,7 +265,7 @@ class AppPrefs extends ChangeNotifier {
     return ok;
   }
 
-  Future<bool> _saveChain = Future.value(true);
+  Future<bool> _saveChain = Zone.root.run(() => Future.value(true));
 
   /// 最近一次保存是否真落盘（写完回读对上才算）。界面报「存好了」前看它，
   /// 或直接用各 setter 的返回值；没存上不许假报。

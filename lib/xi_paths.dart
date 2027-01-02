@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -31,7 +32,12 @@ class XiPaths {
   /// 原子写 + 回读验落盘：先写临时文件再改名，读回来逐字对上才回 true。
   /// 保存类代码统一走这里，没存上回 false，不许上层假报「存好了」。
   static Future<bool> writeVerified(String name, String data) {
-    final prev = _writeChains[name] ?? Future<bool>.value(true);
+    return Zone.root.run(() => _writeVerified(name, data));
+  }
+
+  static Future<bool> _writeVerified(String name, String data) {
+    final Future<bool> prev = _writeChains[name] ??
+        Zone.root.run<Future<bool>>(() => Future<bool>.value(true));
     final next = prev.then((_) async {
       try {
         final f = file(name);
@@ -55,7 +61,9 @@ class XiPaths {
     try {
       final f = file(name);
       f.parent.createSync(recursive: true);
-      final tmp = file('$name.${_tmpSeq++}.tmp');
+      // 同步写在同一 isolate 内不会交错，固定临时名即可；
+      // 异步写用带序号的临时名，两者不共用。
+      final tmp = file('$name.tmp');
       tmp.writeAsStringSync(data, flush: true);
       tmp.renameSync(f.path);
       return f.readAsStringSync() == data;
