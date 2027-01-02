@@ -16,8 +16,12 @@ import 'package:xi_chat/xi_paths.dart';
 
 /// 改后实际截图（2027-01-02 批1+批2）：真页面渲染存 goals/改后对照。
 /// 只在 UPDATE_GOLDENS=1 时生成；种子数据为示例，不用真实钥匙。
+/// golden 图在仓库外（goals/files/改后对照），CI 里没有该目录，
+/// 故非本地出图时整组跳过，避免构建因缺图失败。
 void main() {
+  final skipShots = Platform.environment['UPDATE_GOLDENS'] != '1';
   setUpAll(() async {
+    if (skipShots) return;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('xi/audio'), (call) async => null);
@@ -118,13 +122,18 @@ void main() {
     tester.takeException();
   }
 
-  testWidgets('消息', (t) => shot(t, '消息', const HomePage()));
-  testWidgets('动态', (t) => shot(t, '动态', const HomePage(), tapText: '动态'));
-  testWidgets('我的', (t) => shot(t, '我的', const HomePage(), tapText: '我的'));
-  testWidgets('聊天', (t) => shot(t, '聊天', const ChatPage()));
-  testWidgets('设置', (t) => shot(t, '设置', const SettingsPage()));
-  testWidgets('备份与恢复', (t) => shot(t, '备份与恢复', const BackupPage()));
-  testWidgets('权限', (t) => shot(t, '权限', const PermissionPage()));
+  testWidgets('消息', (t) => shot(t, '消息', const HomePage()), skip: skipShots);
+  testWidgets('动态', (t) => shot(t, '动态', const HomePage(), tapText: '动态'),
+      skip: skipShots);
+  testWidgets('我的', (t) => shot(t, '我的', const HomePage(), tapText: '我的'),
+      skip: skipShots);
+  testWidgets('聊天', (t) => shot(t, '聊天', const ChatPage()), skip: skipShots);
+  testWidgets('设置', (t) => shot(t, '设置', const SettingsPage()),
+      skip: skipShots);
+  testWidgets('备份与恢复', (t) => shot(t, '备份与恢复', const BackupPage()),
+      skip: skipShots);
+  testWidgets('权限', (t) => shot(t, '权限', const PermissionPage()),
+      skip: skipShots);
   testWidgets(
       '敏感应用点选',
       (t) => shot(
@@ -138,5 +147,6 @@ void main() {
               InstalledAppInfo(name: '微信', packageName: 'com.tencent.mm'),
             ],
             saver: (_) async => true,
-          )));
+          )),
+      skip: skipShots);
 }
