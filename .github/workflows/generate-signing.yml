@@ -1,0 +1,77 @@
+name: 生成 XiCore 签名（只运行一次）
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: '输入 GENERATE 确认只生成一次'
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: generate-signing
+  cancel-in-progress: false
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    env:
+      STORE_PASS: ${{ secrets.XIAOXI_KEYSTORE_PASSWORD }}
+      KEY_PASS: ${{ secrets.XIAOXI_KEY_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.XIAOXI_KEY_ALIAS }}
+      EXISTING_B64: ${{ secrets.XIAOXI_KEYSTORE_B64 }}
+      TEMP_TOKEN: ${{ secrets.XIAOXI_TEMP_SECRETS_TOKEN }}
+    steps:
+      - name: 校验
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          set -euo pipefail
+          [ "$CONFIRM" = "GENERATE" ] || { echo "::error::确认词不对"; exit 1; }
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::只能 main"; exit 1; }
+          [ "$GITHUB_REPOSITORY" = "kuozjk/xi-chat" ] || { echo "::error::仓库不对"; exit 1; }
+          [ -z "$EXISTING_B64" ] || { echo "::error::签名已生成过，拒绝重复"; exit 1; }
+          [ -n "$STORE_PASS" ] && [ -n "$KEY_PASS" ] && [ -n "$TEMP_TOKEN" ] || { echo "::error::Secrets 没填齐"; exit 1; }
+          [ "${#STORE_PASS}" -ge 6 ] || { echo "::error::密码至少6位"; exit 1; }
+      - name: 验证临时令牌
+        env:
+          GH_TOKEN: ${{ secrets.XIAOXI_TEMP_SECRETS_TOKEN }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/secrets/public-key" --jq '.key_id' >/dev/null
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: 生成并加密备份
+        run: |
+          set -euo pipefail
+          umask 077
+          alias="${KEY_ALIAS:-xicore}"
+          work="$RUNNER_TEMP/xicore-signing"
+          mkdir -p "$work/backup"
+          keytool -genkeypair -storetype PKCS12 -keystore "$work/backup/xiaoxi.keystore" -alias "$alias" -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=XiCore, O=XiCore, C=CN" -storepass:env STORE_PASS -keypass:env KEY_PASS
+          fingerprint="$(keytool -list -v -keystore "$work/backup/xiaoxi.keystore" -alias "$alias" -storepass:env STORE_PASS | awk -F': ' '/SHA256:/ {print $2; exit}')"
+          [ -n "$fingerprint" ] || { echo "::error::没读到指纹"; exit 1; }
+          echo "$fingerprint" > "$work/fingerprint.txt"
+          base64 -w0 "$work/backup/xiaoxi.keystore" > "$work/backup/xiaoxi.keystore.b64.txt"
+          printf 'alias: %s\n证书: CN=XiCore, O=XiCore, C=CN\nSHA256: %s\n' "$alias" "$fingerprint" > "$work/backup/README.txt"
+          tar -czf "$work/backup.tar.gz" -C "$work" backup
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 -in "$work/backup.tar.gz" -out "$work/xicore-signing-backup.tar.gz.enc" -pass env:STORE_PASS
+          echo "SHA256 指纹: $fingerprint"
+      - name: 上传加密备份
+        uses: actions/upload-artifact@v4
+        with:
+          name: xicore-signing-backup-encrypted
+          path: ${{ runner.temp }}/xicore-signing/xicore-signing-backup.tar.gz.enc
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+      - name: 写入签名 Secret
+        env:
+          GH_TOKEN: ${{ secrets.XIAOXI_TEMP_SECRETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/xicore-signing"
+          gh secret set XIAOXI_KEYSTORE_B64 --repo "$GITHUB_REPOSITORY" < "$work/backup/xiaoxi.keystore.b64.txt"
+          gh secret list --repo "$GITHUB_REPOSITORY" | awk '{print $1}' | grep -qx 'XIAOXI_KEYSTORE_B64'
+      - name: 清理
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/xicore-signing"
