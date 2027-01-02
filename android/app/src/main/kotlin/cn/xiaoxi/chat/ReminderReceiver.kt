@@ -126,10 +126,31 @@ private fun xiRemPendingIntent(ctx: Context, id: String, title: String, hour: In
 fun xiRemScheduleAt(ctx: Context, id: String, title: String, hour: Int, minute: Int, repeat: Boolean, triggerAt: Long) {
     val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val pi = xiRemPendingIntent(ctx, id, title, hour, minute, repeat)
+    // 精确闹钟：以前 setAndAllowWhileIdle 是非精确的，系统会攒批
+    // 推迟（息屏时能晚十几分钟），提醒看着就是「慢」。
+    // setAlarmClock 是闹钟类应用的精确通道、不需要额外权限，
+    // 还会在状态栏显示下一个闹钟；失败再退精确/非精确兜底。
     try {
-        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        val show = PendingIntent.getActivity(
+            ctx, id.hashCode(),
+            Intent(ctx, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAt, show), pi)
+        return
+    } catch (_: Exception) { /* 退下面的兜底 */ }
+    try {
+        if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) {
+            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        } else {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        }
     } catch (_: Exception) {
-        am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        try {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        } catch (_: Exception) {
+            am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        }
     }
 }
 
@@ -219,10 +240,12 @@ fun xiRemSyncAll(ctx: Context) {
 fun xiRemNotify(ctx: Context, title: String, id: String) {
     val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (Build.VERSION.SDK_INT >= 26) {
-        for (old in listOf("xi-remind", "xi-remind-v2")) {
+        // 渠道建好后改不了声音/震动：升一版渠道让新设置真生效，
+        // 旧版删掉免得系统设置里堆一排同名渠道。
+        for (old in listOf("xi-remind", "xi-remind-v2", "xi-remind-v3")) {
             try { nm.deleteNotificationChannel(old) } catch (_: Exception) {}
         }
-        val ch = NotificationChannel("xi-remind-v3", "生活提醒", NotificationManager.IMPORTANCE_HIGH)
+        val ch = NotificationChannel("xi-remind-v4", "生活提醒", NotificationManager.IMPORTANCE_HIGH)
         val uri = Uri.parse("android.resource://${ctx.packageName}/raw/xi_remind")
         val attrs = android.media.AudioAttributes.Builder()
             .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
@@ -230,6 +253,11 @@ fun xiRemNotify(ctx: Context, title: String, id: String) {
             .build()
         ch.setSound(uri, attrs)
         ch.enableVibration(true)
+        // 震动节奏拉长拉明显：默认一下太轻，口袋里根本感觉不到
+        ch.vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 600)
+        ch.enableLights(true)
+        ch.lightColor = 0xFF2F9BE8.toInt()
+        ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         nm.createNotificationChannel(ch)
     }
     // 每条提醒一个稳定 id（同一条重复响只更新自己），且落在独立号段不撞新消息
@@ -238,11 +266,16 @@ fun xiRemNotify(ctx: Context, title: String, id: String) {
         ctx, notifyId, Intent(ctx, MainActivity::class.java),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
-    val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, "xi-remind-v3")
+    val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(ctx, "xi-remind-v4")
     else Notification.Builder(ctx)
     val n = b.setContentTitle(title).setContentText("到点了").setSmallIcon(R.drawable.ic_stat_tide_x)
         .setLargeIcon(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_tide_x_foreground))
         .setColor(0xFF2F9BE8.toInt())
+        // 闹钟类别+高优先级+锁屏可见：横幅弹出、不被当普通通知压下去
+        .setCategory(Notification.CATEGORY_ALARM)
+        .setVisibility(Notification.VISIBILITY_PUBLIC)
+        .setPriority(Notification.PRIORITY_HIGH)
+        .setVibrate(longArrayOf(0, 400, 200, 400, 200, 600))
         .setContentIntent(pi).setAutoCancel(true).build()
     try { nm.notify(notifyId, n) } catch (_: Exception) {}
 }

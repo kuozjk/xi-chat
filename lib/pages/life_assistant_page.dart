@@ -157,6 +157,21 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
       builder: (_) => const _AddReminderDialog(),
     );
     if (draft == null || !mounted) return;
+    // 先上列表给反馈，原生保存回来再对齐；以前等保存+重读
+    // 两段走完才出现，点完像没加上。失败把这一条撤掉并明说。
+    final tempId = 'temp-${DateTime.now().microsecondsSinceEpoch}';
+    setState(() {
+      _items = _sortedReminders([
+        ..._items,
+        {
+          'id': tempId,
+          'title': draft.title,
+          'hour': draft.time.hour,
+          'minute': draft.time.minute,
+          'repeat': draft.repeat,
+        },
+      ]);
+    });
     try {
       await _ch.invokeMethod('reminderAdd', {
         'title': draft.title,
@@ -165,8 +180,21 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
         'repeat': draft.repeat,
       });
       await _loadReminders();
-      _snack('加上了，到点会提醒你');
+      // 如实说：总开关/通知开关关着时到点不会响，不假报。
+      final hh = draft.time.hour.toString().padLeft(2, '0');
+      final mm = draft.time.minute.toString().padLeft(2, '0');
+      if (!AppPrefs.I.lifeReminders) {
+        _snack('加上了，但上面的总开关关着，打开后每天 $hh:$mm 才会响');
+      } else if (!AppPrefs.I.notifyRemind) {
+        _snack('加上了，但通知页「生活提醒」关着，打开后每天 $hh:$mm 才会响');
+      } else {
+        _snack('加上了，每天 $hh:$mm 提醒你');
+      }
     } catch (_) {
+      if (mounted) {
+        setState(() =>
+            _items = _items.where((e) => e['id'] != tempId).toList());
+      }
       _snack('没加上，稍等一下再试');
     }
   }
@@ -614,7 +642,12 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     required Future<bool> Function(bool)? onChanged,
   }) {
     final xi = context.xi;
-    return Padding(
+    // 整行可点：只戳小开关容易点空、像没反应
+    return InkWell(
+      onTap: onChanged == null
+          ? null
+          : () => prefToggle(context, onChanged, what: title)(!value),
+      child: Padding(
       padding: const EdgeInsets.symmetric(
           horizontal: XiSpace.lg, vertical: XiSpace.md),
       child: Row(
@@ -647,6 +680,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
                   ? null
                   : prefToggle(context, onChanged, what: title)),
         ],
+      ),
       ),
     );
   }
@@ -1007,7 +1041,9 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
     required ValueChanged<bool>? onChanged,
   }) {
     final xi = context.xi;
-    return Padding(
+    return InkWell(
+      onTap: onChanged == null ? null : () => onChanged(!value),
+      child: Padding(
       padding: const EdgeInsets.symmetric(vertical: XiSpace.xs),
       child: Row(
         children: [
@@ -1026,6 +1062,7 @@ class _LifeAssistantPageState extends State<LifeAssistantPage>
           ),
           XiSwitch(value: value, onChanged: onChanged),
         ],
+      ),
       ),
     );
   }

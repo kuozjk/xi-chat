@@ -36,7 +36,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(_app(const BrowserPage(webViewEnabled: false)));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.byTooltip('更多'));
+    await tester.tap(find.byTooltip('浏览器菜单'));
     await tester.pumpAndSettle();
     final desktop = tester.widget<CheckedPopupMenuItem<String>>(
         find.byWidgetPredicate(

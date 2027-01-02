@@ -16,7 +16,7 @@ import {
 } from './http.js'
 import {
   mapEvent, mapHistoryRecords, mapToolRecords, textFromStreamRecords, streamDeltaText, streamMessageId, usageFromEvent,
-  guessMimeFromName, kindFromMime,
+  guessMimeFromName, kindFromMime, stripTimeMarkers,
 } from './map.js'
 import { updateMood, ensureMood } from './mood.js'
 import { createSnapshot, updatePending, clearPending, readPending, restoreSnapshot, latestSnapshot } from './plugin-recovery.js'
@@ -199,15 +199,31 @@ function recordUsage(plugin, sessionId, usage, seq) {
   if (!sessionId || !usage) return
   const c = ctxState(plugin)
   const prev = c.usage[sessionId] || {}
-  if (Number.isFinite(seq) && Number(prev.lastSeq) === Number(seq)) return
+  const hasSeq = Number.isFinite(seq)
+  // SSE 重连会重放历史、状态页每次打开都会重扫最近历史：seq 不比
+  // 已记的更新就是同一轮（或更旧的一轮），绝不能再累计一遍，
+  // 更不能把「当前上下文」倒回旧轮的数字。以前只挡 seq 相等，
+  // 重放一串旧事件累计就虚涨、当前值还来回跳。
+  if (hasSeq && Number.isFinite(Number(prev.lastSeq))
+      && prev.lastSeq !== null && Number(seq) <= Number(prev.lastSeq)) return
+  // 没有 seq 就认不出是不是同一轮：只更新当前值，累计不加，
+  // 宁可累计少算也不许重复扫一次涨一次。
+  const sameAsLast = !hasSeq
+    && Number(prev.lastInput) === (usage.input || 0)
+    && Number(prev.lastOutput) === (usage.output || 0)
+  if (sameAsLast) return
   c.usage[sessionId] = {
     lastInput: usage.input || 0,
     lastOutput: usage.output || 0,
+    lastTotal: Math.max(Number(usage.total) || 0,
+      (usage.input || 0) + (usage.output || 0)),
     ...(usage.cacheRead !== undefined ? { lastCacheRead: usage.cacheRead } : {}),
-    cumulativeInput: (Number(prev.cumulativeInput) || 0) + (usage.input || 0),
-    cumulativeOutput: (Number(prev.cumulativeOutput) || 0) + (usage.output || 0),
-    turns: (Number(prev.turns) || 0) + 1,
-    lastSeq: Number.isFinite(seq) ? Number(seq) : (prev.lastSeq ?? null),
+    cumulativeInput: (Number(prev.cumulativeInput) || 0)
+      + (hasSeq ? (usage.input || 0) : 0),
+    cumulativeOutput: (Number(prev.cumulativeOutput) || 0)
+      + (hasSeq ? (usage.output || 0) : 0),
+    turns: (Number(prev.turns) || 0) + (hasSeq ? 1 : 0),
+    lastSeq: hasSeq ? Number(seq) : (prev.lastSeq ?? null),
     updatedAt: Date.now(),
   }
   try { plugin.store.save() } catch { /* ignore */ }
@@ -221,14 +237,19 @@ async function scanLatestUsage(plugin, sessionId) {
       maxMessages: 100,
     }, noSignal())
     const records = page?.records || []
-    for (let i = records.length - 1; i >= 0; i--) {
-      const ev = records[i]?.event
+    // 按 seq 从旧到新整页补记：离线期间错过的轮次累计也能补上，
+    // 已记过的被 recordUsage 的 seq 闸门挡掉，不会重复累计。
+    let latest = null
+    const evs = records.map((r) => r?.event).filter(Boolean)
+      .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0))
+    for (const ev of evs) {
       const usage = usageFromEvent(ev)
       if (usage) {
         recordUsage(plugin, sessionId, usage, Number(ev.seq))
-        return usage
+        latest = usage
       }
     }
+    return latest
   } catch { /* fail-open: estimate path will say so */ }
   return null
 }
@@ -243,7 +264,8 @@ async function estimateContext(plugin, sessionId) {
   const lastCompactAt = Number(c.lastCompact?.at) || 0
   if (u && Number(u.lastInput) > 0 && Number(u.updatedAt) >= lastCompactAt) {
     return {
-      tokens: Number(u.lastInput) + (Number(u.lastOutput) || 0),
+      tokens: Math.max(Number(u.lastTotal) || 0,
+        Number(u.lastInput) + (Number(u.lastOutput) || 0)),
       source: 'real',
       input: Number(u.lastInput) || 0,
       output: Number(u.lastOutput) || 0,
@@ -356,7 +378,7 @@ async function runCompact(plugin, sessionId, { auto = false } = {}) {
     if (result.compacted) {
       plugin._ctxEstimate = null
       const u = c.usage[sessionId]
-      if (u) { u.lastInput = 0; u.lastOutput = 0 }
+      if (u) { u.lastInput = 0; u.lastOutput = 0; u.lastTotal = 0 }
     }
     try { plugin.store.save() } catch { /* ignore */ }
     return result
@@ -751,15 +773,40 @@ async function understandVideo(plugin, meta, bytes) {
 }
 
 async function transcribeVoice(plugin, meta, bytes) {
-  const speech = plugin.ctx.get?.('speechController')
-  if (!speech || typeof speech.transcribe !== 'function') return null
   // DSH's speechController validates a WAV header; the browser records webm/mp4.
   const converted = await toWav(plugin, bytes, meta.mime, meta.name)
   if (!converted.wav) return null
   const wav = converted.wav
+  const speech = plugin.ctx.get?.('speechController')
+  if (speech && typeof speech.transcribe === 'function') {
+    try {
+      const transcript = await speech.transcribe({ audioBase64: wav.toString('base64') }, noSignal())
+      const text = String(transcript?.text ?? '').trim()
+      if (text) return text
+    } catch { /* 落到自定义识别兜底 */ }
+  }
+  // 自定义识别（语音页配的 OpenAI 兼容服务）兜底：以前语音消息
+  // 只走 speechController，用户配了自定义识别、引擎没装内置
+  // 识别时转写必失败，角色只能回「没听清」。
   try {
-    const transcript = await speech.transcribe({ audioBase64: wav.toString('base64') }, noSignal())
-    const text = String(transcript?.text ?? '').trim()
+    const vcfg = plugin.store.state.voice?.asr || {}
+    if (vcfg.provider !== 'openai' || !vcfg.baseURL) return null
+    const key = await voiceKey(plugin, vcfg.keyRef)
+    const base = String(vcfg.baseURL).replace(/\/+$/, '')
+    const fm = new FormData()
+    fm.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav')
+    fm.append('model', resolveVoicePreset('asr', vcfg.baseURL, vcfg.model).model)
+    const lang = String(vcfg.lang || '').trim()
+    if (lang) fm.append('language', lang)
+    const r = await fetch(base + '/audio/transcriptions', {
+      method: 'POST',
+      headers: key ? { Authorization: 'Bearer ' + key } : {},
+      body: fm,
+      signal: AbortSignal.timeout(60000),
+    })
+    if (!r.ok) return null
+    const j = await r.json().catch(() => null)
+    const text = String(j?.text || '').trim()
     return text || null
   } catch {
     return null
@@ -1038,7 +1085,7 @@ async function handleHistory(plugin, req, res, url) {
   })
   const tools = mapToolRecords(page?.records || [])
   for (const m of messages) {
-    if (m && typeof m.text === 'string') m.text = m.text.replace(/^\[\[time:[^\]]*\]\]\s*/, '')
+    if (m && typeof m.text === 'string') m.text = stripTimeMarkers(m.text)
   }
   attachVoiceToHistory(plugin, messages)
   attachRoleFilesToHistory(plugin, messages)
@@ -1279,7 +1326,14 @@ async function handleAsr(plugin, req, res, url) {
   const body = await readJson(req, plugin.config.maxBodyBytes)
   const parsed = parseDataUrl(body.data)
   const vcfg = plugin.store.state.voice?.asr || {}
-  const mode = String(body.mode || '').trim() || (vcfg.provider === 'openai' && vcfg.baseURL ? 'openai' : 'auto')
+  let mode = String(body.mode || '').trim() || (vcfg.provider === 'openai' && vcfg.baseURL ? 'openai' : 'auto')
+  // DeepSeek/自动识别靠引擎插件，插件不在时以前直接 503，
+  // 明明配好了自定义识别也用不上。配了就自动落到自定义，
+  // 没配才如实报缺插件（不假装 DeepSeek 在识别）。
+  if (mode !== 'openai' && vcfg.baseURL) {
+    const speech0 = plugin.ctx.get?.('speechController')
+    if (!speech0 || typeof speech0.transcribe !== 'function') mode = 'openai'
+  }
   if (mode === 'openai') {
     if (!vcfg.baseURL) throw new HttpError(400, '还没配置自定义识别服务地址，去「语音」填好再试，或先打字发')
     const key = await voiceKey(plugin, vcfg.keyRef)
@@ -1581,6 +1635,15 @@ async function synthesizeVoice(plugin, { text, mode: rawMode, voice, speed }) {
   }
   const tts = plugin.ctx.get?.('textToSpeech')
   if (!tts || typeof tts.resolve !== 'function' || typeof tts.synthesize !== 'function') {
+    // 同识别：DeepSeek 朗读插件不在，但用户配了自定义/Breeze 声音时
+    // 自动落到配好的那个，别让语音条/朗读整条死掉。没配才报缺插件，
+    // App 侧再落手机自带朗读。落到哪个由已保存配置决定，不偷换。
+    if (vcfg.provider === 'openai' && vcfg.baseURL) {
+      return synthesizeVoice(plugin, { text, mode: 'openai', voice, speed })
+    }
+    if (ttsUrl) {
+      return synthesizeVoice(plugin, { text, mode: 'breeze', voice, speed })
+    }
     throw new HttpError(503, deepseekVoiceMissingMessage('tts', await deepseekVoiceState(plugin, 'tts')))
   }
   let spec
@@ -2004,7 +2067,7 @@ async function handleSessions(plugin, req, res, url) {
     updatedAt: item.updatedAt,
     running: item.running === true,
     blank: item.blank === true,
-    preview: String(item.projections?.values?.preview || item.projections?.values?.lastText || item.preview || '').slice(0, 80),
+    preview: stripTimeMarkers(String(item.projections?.values?.preview || item.projections?.values?.lastText || item.preview || '')).slice(0, 80),
     cwd: item.cwd,
   }))
   let bound = ''
@@ -2228,15 +2291,54 @@ async function handleTaskNew(plugin, req, res) {
   if (!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time)) throw new HttpError(400, '时间要写成 HH:MM')
   const dailyTime = time.length === 5 ? `${time}:00` : time
   const schedule = plugin.ctx.get?.('schedule')
-  if (!schedule || typeof schedule.create !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
-  const sessionId = await boundSessionId(plugin)
-  const task = await schedule.create({
-    title,
-    prompt,
-    timing: { kind: 'daily', daily: { time: dailyTime, time_zone: deviceTimeZone(plugin) } },
-    target: { kind: 'session', sessionId },
-  }, sessionId)
-  sendJson(res, 200, { ok: true, task: { id: String(task.id || ''), title: String(task.title || title) } })
+  if (!schedule || typeof schedule.create !== 'function') throw new HttpError(503, '定时任务服务还没准备好，稍等一下再建')
+  const sessionId = await optionalBoundSessionId(plugin)
+  if (!sessionId) {
+    throw new HttpError(409, '还没有聊天，任务没地方挂。先去聊天里发一条消息，再回来建任务')
+  }
+  // 重试不重复建：上次可能已建好只是回话慢、客户端先超时了，
+  // 用户再点一次以前会建出两个一模一样的。先按名字+内容+时间
+  // 查已有任务，有就直接回它（查不到/查失败不挡新建）。
+  const findSame = async () => {
+    if (typeof schedule.list !== 'function') return null
+    const page = await withOpTimeout(
+      schedule.list({ limit: 500, offset: 0 }), 8000, '定时任务服务没回话')
+    return (page?.items || []).find((t) =>
+      String(t.title || '') === title
+      && String(t.prompt || '') === prompt
+      && String(t.time || '').startsWith(time)) || null
+  }
+  try {
+    const same = await findSame()
+    if (same) {
+      sendJson(res, 200, { ok: true, existed: true, task: { id: String(same.id || ''), title } })
+      return
+    }
+  } catch { /* 查已有失败不挡新建，下面 create 自己有超时 */ }
+  let task
+  try {
+    // 真机定时服务慢：给上限并在超时后回查一次——可能已经建好了，
+    // 查到就报建好，查不到才如实报错且重试不会重复（上面先查）。
+    task = await withOpTimeout(schedule.create({
+      title,
+      prompt,
+      timing: { kind: 'daily', daily: { time: dailyTime, time_zone: deviceTimeZone(plugin) } },
+      target: { kind: 'session', sessionId },
+    }, sessionId), 12000, '定时任务服务没回话')
+  } catch (e) {
+    try {
+      const same = await findSame()
+      if (same) {
+        sendJson(res, 200, { ok: true, existed: true, task: { id: String(same.id || ''), title } })
+        return
+      }
+    } catch { /* 回查也失败就报原错 */ }
+    if (e instanceof HttpError) {
+      throw new HttpError(503, '任务还没建上：定时服务回话太慢。再点一次建任务就行，不会重复建')
+    }
+    throw new HttpError(503, `任务没建上：${String(e?.message || '定时服务出错').slice(0, 120)}`)
+  }
+  sendJson(res, 200, { ok: true, task: { id: String(task?.id || ''), title: String(task?.title || title) } })
 }
 
 async function handleTaskEdit(plugin, req, res) {
@@ -2841,6 +2943,10 @@ async function handleEvents(plugin, req, res, url) {
   }
 
   const onApproval = (payload) => {
+    if (payload?.type === 'approval/resolved') {
+      if (payload.sessionId === sessionId) write(payload)
+      return
+    }
     const a = payload?.approval
     if (!a || a.sessionId !== sessionId) return
     write(payload)
@@ -2898,7 +3004,7 @@ async function handleEvents(plugin, req, res, url) {
       write({
         type: 'update',
         // 发文件标记流式时先藏起来，落盘消息会带真附件卡
-        message: { id, role: 'assistant', text: text.replace(/\[\[xi-file:[^\]]*\]\]/g, '').replace(/\[\[xi-voice:[^\]]*\]\]/g, ''), time: Number(frame.time) || Date.now(), live: true },
+        message: { id, role: 'assistant', text: stripTimeMarkers(text.replace(/\[\[xi-file:[^\]]*\]\]/g, '').replace(/\[\[xi-voice:[^\]]*\]\]/g, '')), time: Number(frame.time) || Date.now(), live: true },
       })
       return
     }
@@ -4416,7 +4522,6 @@ async function handleQueue(plugin, req, res, url) {
   const items = []
   try {
     const inbox = agent?.inbox
-    const running = agent?.status === 'running'
     for (const [target, list] of [['next-step', inbox?.nextStep || []], ['next-turn', inbox?.nextTurn || []]]) {
       for (const m of list) {
         if (!m || !m.id) continue
@@ -4425,9 +4530,11 @@ async function handleQueue(plugin, req, res, url) {
         if (src.kind !== 'user' && src.kind !== 'retry') continue
         items.push({
           itemId: String(m.id),
-          text: text.slice(0, 500),
+          text: stripTimeMarkers(text).slice(0, 500),
           target,
-          steerable: target === 'next-turn' && running,
+          // 「直接发送」不跟 running 绑死：状态一抖按钮就消失，
+          // 排队的消息只剩撤回。next-turn 的都能直接发。
+          steerable: target === 'next-turn',
         })
       }
     }

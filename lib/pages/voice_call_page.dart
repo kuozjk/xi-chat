@@ -14,42 +14,95 @@ import '../widgets/foreground_poll.dart';
 import '../widgets/tide.dart';
 import 'characters_page.dart' show CharacterAvatar;
 
-/// 语音聊天（不是电话通话）：按住说话 → 识别发送 → 角色回复后朗读。
-class VoiceCallPage extends StatefulWidget {
-  const VoiceCallPage({super.key});
+/// 一次语音聊天的会话状态，独立于页面活着：
+/// 点「收起」只是把页面最小化成悬浮小条，订阅/计时/朗读都继续，
+/// 点小条回来还是同一通；只有点「结束」才真挂断释放。
+/// 以前收起和结束都是 pop，收起等于挂断，回来要重连、计时清零。
+class VoiceCallSession extends ChangeNotifier {
+  VoiceCallSession._() {
+    _speaker = AppPrefs.I.callHandsFree;
+    if (_speaker) XiAudio.setSpeaker(true);
+    boot();
+  }
 
-  @override
-  State<VoiceCallPage> createState() => _VoiceCallPageState();
-}
+  static VoiceCallSession? _current;
+  static OverlayEntry? _miniEntry;
 
-class _VoiceCallPageState extends State<VoiceCallPage> {
+  /// 打开语音聊天：已有进行中的会话就回到那一通，不新开一通。
+  static void open(BuildContext context) {
+    final session = _current ??= VoiceCallSession._();
+    // 先拿 Navigator：小条一撤，它的 context 就失效了
+    final nav = Navigator.of(context);
+    _removeMini();
+    nav.push(
+      MaterialPageRoute(builder: (_) => VoiceCallPage(session: session)),
+    );
+  }
+
+  /// 最小化：页面退出，悬浮小条留着（头像+计时+展开+结束）。
+  static void minimize(BuildContext context) {
+    final session = _current;
+    if (session == null) return;
+    final overlay = Overlay.of(context, rootOverlay: true);
+    Navigator.of(context).pop();
+    _removeMini();
+    _miniEntry = OverlayEntry(
+      builder: (ctx) => _VoiceCallMiniBar(
+        session: session,
+        onExpand: () => open(ctx),
+        onEnd: end,
+      ),
+    );
+    overlay.insert(_miniEntry!);
+  }
+
+  /// 真挂断：释放会话并撤掉小条。
+  static void end() {
+    _removeMini();
+    _current?.dispose();
+    _current = null;
+  }
+
+  static void _removeMini() {
+    _miniEntry?.remove();
+    _miniEntry = null;
+  }
+
   StreamSubscription<Map<String, dynamic>>? _sub;
   final Set<String> _known = {};
-  bool _recording = false;
-  bool _thinking = false;
-  bool _speaker = AppPrefs.I.callHandsFree;
-  bool _muted = false;
+  bool recording = false;
+  bool thinking = false;
+  late bool _speaker;
+  bool get speaker => _speaker;
+  bool muted = false;
   int _speakGen = 0; // 静音/挂断后作废在途合成，回来也不许再播
-  int _seconds = 0;
+  int seconds = 0;
   DateTime? _callStartedAt;
   ForegroundPoller? _timer;
-  bool _ready = false;
-  bool _bootFailed = false;
-  String _lastText = '';
+  bool ready = false;
+  bool bootFailed = false;
+  String lastText = '';
   // 已识别但没发出去的文字：发送失败不丢，留着可重发
-  String _pendingHeard = '';
-  bool _heardSending = false;
+  String pendingHeard = '';
+  bool heardSending = false;
+  bool _disposed = false;
 
-  @override
-  void initState() {
-    super.initState();
-    // 默认免提要真生效：进来就按设置切外放，不只是图标变样
-    if (_speaker) XiAudio.setSpeaker(true);
-    _boot();
+  /// 提示通道：页面在时页面弹，小条在时小条弹；都没在就丢弃，
+  /// 不拿已卸载的 context 弹。
+  void Function(String msg, {bool openSettings})? onNotice;
+
+  void _notice(String msg, {bool openSettings = false}) =>
+      onNotice?.call(msg, openSettings: openSettings);
+
+  void _set(void Function() fn) {
+    if (_disposed) return;
+    fn();
+    notifyListeners();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _speakGen++;
     _timer?.dispose();
     _sub?.cancel();
@@ -58,17 +111,15 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     super.dispose();
   }
 
-  Future<void> _boot() async {
-    if (mounted) {
-      setState(() {
-        _ready = false;
-        _bootFailed = false;
-      });
-    }
+  Future<void> boot() async {
+    _set(() {
+      ready = false;
+      bootFailed = false;
+    });
     await XiAutoLogin.ensure();
-    if (!mounted) return;
+    if (_disposed) return;
     if (!XiApi.I.loggedIn) {
-      setState(() => _bootFailed = true);
+      _set(() => bootFailed = true);
       return;
     }
     try {
@@ -78,37 +129,36 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
         if (id.isNotEmpty) _known.add(id);
       }
     } catch (_) {
-      if (mounted) setState(() => _bootFailed = true);
+      _set(() => bootFailed = true);
       return;
     }
-    if (!mounted) return;
+    if (_disposed) return;
     _sub?.cancel();
     _sub = XiApi.I.events().listen(_onEvent);
-    setState(() => _ready = true);
+    _set(() => ready = true);
     _timer?.dispose();
-    // 计时按真实时间算：切后台暂停刷新，回前台立刻补上，
-    // 通话秒数不因为后台停表而少算。
-    _callStartedAt =
-        DateTime.now().subtract(Duration(seconds: _seconds));
+    // 计时按真实时间算：最小化/切后台暂停刷新，回来立刻补上，
+    // 通话秒数不因为收起而清零或少算。
+    _callStartedAt = DateTime.now().subtract(Duration(seconds: seconds));
     _timer = ForegroundPoller(
         interval: const Duration(seconds: 1),
         onTick: () {
-          if (mounted && _ready && _callStartedAt != null) {
-            setState(() =>
-                _seconds = DateTime.now().difference(_callStartedAt!).inSeconds);
+          if (!_disposed && ready && _callStartedAt != null) {
+            _set(() =>
+                seconds = DateTime.now().difference(_callStartedAt!).inSeconds);
           }
         })
       ..start();
   }
 
   void _onEvent(Map<String, dynamic> ev) {
-    if (!mounted) return;
+    if (_disposed) return;
     final type = ev['type'];
     if (type == 'status') {
       final s = (ev['status'] ?? 'idle').toString();
-      final was = _thinking;
-      setState(() => _thinking = s == 'thinking');
-      if (!was && _thinking && AppPrefs.I.callThinkTone) {
+      final was = thinking;
+      _set(() => thinking = s == 'thinking');
+      if (!was && thinking && AppPrefs.I.callThinkTone) {
         XiAudio.playEffect('call');
       }
       return;
@@ -122,15 +172,15 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     if (id.isEmpty || _known.contains(id)) return;
     _known.add(id);
     if (role != 'assistant' || text.trim().isEmpty) return;
-    setState(() => _lastText = text);
+    _set(() => lastText = text);
     _speak(id);
   }
 
   Future<void> _speak(String id) async {
-    if (_muted) return;
+    if (muted) return;
     final gen = ++_speakGen;
     if (!AppPrefs.I.callAutoRead) return;
-    String speakText = _lastText;
+    String speakText = lastText;
     if (AppPrefs.I.callSpeakShort) {
       // 口语回答：只读开头两句，别把长回复整段念完
       final m = RegExp(r'[。！？!?\n]').allMatches(speakText).toList();
@@ -138,7 +188,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
     }
     if (AppPrefs.I.systemTts) {
       // 语速用保存的设置；静音/插话走 XiAudio.stop()，系统 TTS 一并停
-      if (speakText.trim().isNotEmpty && !_muted && gen == _speakGen) {
+      if (speakText.trim().isNotEmpty && !muted && gen == _speakGen) {
         await XiAudio.speakSystem(speakText);
       }
       return;
@@ -150,51 +200,60 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
       final att = j['attachment'];
       final attId = att is Map ? (att['id'] ?? '').toString() : '';
       if (attId.isEmpty) return;
-      // 合成期间按了静音/已离开：这段不许再播出来
-      if (_muted || gen != _speakGen || !mounted) return;
+      // 合成期间按了静音/已挂断：这段不许再播出来
+      if (muted || gen != _speakGen || _disposed) return;
       await XiAudio.play(
         '${XiApi.base}/api/att?id=$attId',
         cookie: XiApi.I.cookie,
       );
-    } catch (_) {}
+    } catch (_) {
+      // 合成没成（DeepSeek 插件不在等）落手机自带声音，
+      // 以前静默吞掉，通话里就是她突然不说话了。
+      if (!muted && gen == _speakGen && speakText.trim().isNotEmpty) {
+        await XiAudio.speakSystem(speakText);
+      }
+    }
   }
 
-  Future<void> _startRec() async {
-    if (_recording || !_ready) return;
+  void toggleMuted() {
+    _set(() => muted = !muted);
+    if (muted) {
+      _speakGen++; // 在途合成作废
+      XiAudio.stop(); // 正在念的立刻停（音频+系统TTS）
+    }
+  }
+
+  void toggleSpeaker() {
+    _set(() => _speaker = !_speaker);
+    XiAudio.setSpeaker(_speaker);
+  }
+
+  Future<void> startRec() async {
+    if (recording || !ready) return;
     if (AppPrefs.I.callBargeIn) {
       _speakGen++; // 插话作废在途朗读，合成回来也不播
       XiAudio.stop();
     }
-    setState(() => _recording = true);
+    _set(() => recording = true);
     final ok = await XiAudio.startRecord();
-    if (!ok && mounted) {
-      setState(() => _recording = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: const Text('麦克风没允许，说不了话'),
-        action:
-            SnackBarAction(label: '去设置', onPressed: XiAudio.openAppSettings),
-      ));
+    if (!ok && !_disposed) {
+      _set(() => recording = false);
+      _notice('麦克风没允许，说不了话', openSettings: true);
     }
   }
 
-  Future<void> _stopRec() async {
-    if (!_recording) return;
-    setState(() => _recording = false);
+  Future<void> stopRec() async {
+    if (!recording) return;
+    _set(() => recording = false);
     try {
       final path = await XiAudio.stopRecord();
       if (path == null) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('没录上，按住多说一会儿')));
-        }
+        _notice('没录上，按住多说一会儿');
         return;
       }
       final bytes = await File(path).readAsBytes();
       if (bytes.length < 2000) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('太短了，按住多说一会儿')));
-        }
+        _notice('太短了，按住多说一会儿');
         return;
       }
       final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
@@ -209,54 +268,220 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
             .trim();
       } catch (e) {
         // 识别失败和发送失败分开说；之前没发出去的文字还留着
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text(
-                  '没听清，识别没成${_pendingHeard.isEmpty ? '' : '。之前那句还在下面，可以重发'}')));
-        }
+        _notice('没听清，识别没成${pendingHeard.isEmpty ? '' : '。之前那句还在下面，可以重发'}');
         return;
       }
-      if (!mounted) return;
+      if (_disposed) return;
       if (text.isEmpty) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('没听清，再说一次')));
+        _notice('没听清，再说一次');
         return;
       }
       // 先把识别文字留住再发：发送失败不丢稿，下面可一键重发
-      setState(() => _pendingHeard = text);
-      await _sendHeard();
+      _set(() => pendingHeard = text);
+      await sendHeard();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('没录上，再说一次')));
-      }
+      _notice('没录上，再说一次');
     }
   }
 
-  Future<void> _sendHeard() async {
-    final text = _pendingHeard.trim();
-    if (text.isEmpty || _heardSending) return;
-    setState(() => _heardSending = true);
+  Future<void> sendHeard() async {
+    final text = pendingHeard.trim();
+    if (text.isEmpty || heardSending) return;
+    _set(() => heardSending = true);
     try {
       await XiApi.I.send(text);
-      if (mounted) setState(() => _pendingHeard = '');
+      _set(() => pendingHeard = '');
     } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('听清了但没发出去，文字留着了，点重发')));
-      }
+      _notice('听清了但没发出去，文字留着了，点重发');
     } finally {
-      if (mounted) setState(() => _heardSending = false);
+      _set(() => heardSending = false);
     }
   }
 
-  String _mmss(int s) =>
-      '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
+  String get mmss =>
+      '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
+
+  String get statusLabel => bootFailed
+      ? '还没连上'
+      : (!ready
+          ? '正在连接…'
+          : (recording
+              ? '正在听…'
+              : (thinking ? '对方正在回你…' : '语音聊天中 $mmss')));
+}
+
+/// 最小化后的悬浮小条：盖在聊天上面，点条身回通话页，
+/// 右边红钮真挂断。计时/状态跟会话实时走。
+class _VoiceCallMiniBar extends StatefulWidget {
+  final VoiceCallSession session;
+  final VoidCallback onExpand;
+  final VoidCallback onEnd;
+  const _VoiceCallMiniBar(
+      {required this.session, required this.onExpand, required this.onEnd});
+
+  @override
+  State<_VoiceCallMiniBar> createState() => _VoiceCallMiniBarState();
+}
+
+class _VoiceCallMiniBarState extends State<_VoiceCallMiniBar> {
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_refresh);
+    widget.session.onNotice = _notice;
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_refresh);
+    if (widget.session.onNotice == _notice) widget.session.onNotice = null;
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _notice(String msg, {bool openSettings = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      action: openSettings
+          ? SnackBarAction(label: '去设置', onPressed: XiAudio.openAppSettings)
+          : null,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final xi = context.xi;
+    final s = widget.session;
+    final ch = CharacterStore.I.profile;
+    return Positioned(
+      left: 12,
+      right: 12,
+      bottom: MediaQuery.of(context).padding.bottom + 12,
+      child: Material(
+        color: Colors.transparent,
+        child: GestureDetector(
+          onTap: widget.onExpand,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+            decoration: BoxDecoration(
+              color: xiOverlaySurface(
+                  Theme.of(context).brightness == Brightness.dark),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                  color: XiBrand.cyan.withValues(alpha: 0.55), width: 1.2),
+              boxShadow: [
+                BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    blurRadius: 14,
+                    offset: const Offset(0, 6)),
+              ],
+            ),
+            child: Row(children: [
+              CharacterAvatar(character: ch, size: 36),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(ch.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: xi.text)),
+                      Text(s.statusLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: xi.muted)),
+                    ]),
+              ),
+              IconButton(
+                tooltip: tr('回到语音聊天'),
+                visualDensity: VisualDensity.compact,
+                onPressed: widget.onExpand,
+                icon: Icon(Icons.keyboard_arrow_up_rounded,
+                    color: xi.primary, size: 22),
+              ),
+              IconButton(
+                tooltip: tr('结束语音聊天'),
+                visualDensity: VisualDensity.compact,
+                onPressed: widget.onEnd,
+                icon: Icon(Icons.call_end_rounded, color: xi.danger, size: 20),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 语音聊天（不是电话通话）：按住说话 → 识别发送 → 角色回复后朗读。
+class VoiceCallPage extends StatefulWidget {
+  /// 会话由 [VoiceCallSession.open] 传入并跨最小化存活；
+  /// 直接构造（测试/旧入口）时自建一通，页面卸载即挂断。
+  final VoiceCallSession? session;
+  const VoiceCallPage({super.key, this.session});
+
+  @override
+  State<VoiceCallPage> createState() => _VoiceCallPageState();
+}
+
+class _VoiceCallPageState extends State<VoiceCallPage> {
+  late final VoiceCallSession _s;
+  late final bool _ownSession;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownSession = widget.session == null;
+    _s = widget.session ?? VoiceCallSession._();
+    _s.addListener(_refresh);
+    _s.onNotice = _notice;
+  }
+
+  @override
+  void dispose() {
+    _s.removeListener(_refresh);
+    if (_s.onNotice == _notice) _s.onNotice = null;
+    if (_ownSession) _s.dispose();
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  void _notice(String msg, {bool openSettings = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      action: openSettings
+          ? SnackBarAction(label: '去设置', onPressed: XiAudio.openAppSettings)
+          : null,
+    ));
+  }
+
+  void _end() {
+    if (_ownSession) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).pop();
+      VoiceCallSession.end();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final xi = context.xi;
     final ch = CharacterStore.I.profile;
+    final s = _s;
     return GlassRoot(
         child: Scaffold(
       backgroundColor: Colors.transparent,
@@ -268,23 +493,18 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
               Row(
                 children: [
                   IconButton(
-                    tooltip: '收起',
-                    onPressed: () => Navigator.of(context).pop(),
+                    tooltip: tr('收起，通话继续'),
+                    onPressed: _ownSession
+                        ? () => Navigator.of(context).pop()
+                        : () => VoiceCallSession.minimize(context),
                     icon: Icon(Icons.keyboard_arrow_down_rounded,
                         color: xi.muted, size: 26),
                   ),
                   const Spacer(),
                   GestureDetector(
-                    onTap: () {
-                      final next = !_muted;
-                      setState(() => _muted = next);
-                      if (next) {
-                        _speakGen++; // 在途合成作废
-                        XiAudio.stop(); // 正在念的立刻停（音频+系统TTS）
-                      }
-                    },
-                    child: TideCapsuleTag(_muted ? '已静音' : '朗读开',
-                        icon: _muted
+                    onTap: s.toggleMuted,
+                    child: TideCapsuleTag(s.muted ? '已静音' : '朗读开',
+                        icon: s.muted
                             ? Icons.voice_over_off_rounded
                             : Icons.record_voice_over_rounded),
                   ),
@@ -311,28 +531,20 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                       color: xi.text)),
               const SizedBox(height: 8),
               TideCapsuleTag(
-                _bootFailed
-                    ? '还没连上'
-                    : (!_ready
-                        ? '正在连接…'
-                        : (_recording
-                            ? '正在听…'
-                            : (_thinking
-                                ? '对方正在回你…'
-                                : '语音聊天中 ${_mmss(_seconds)}'))),
-                icon: _bootFailed
+                s.statusLabel,
+                icon: s.bootFailed
                     ? Icons.cloud_off_outlined
-                    : (_ready
+                    : (s.ready
                         ? Icons.check_circle_outline_rounded
                         : Icons.hourglass_empty_rounded),
               ),
-              if (_bootFailed) ...[
+              if (s.bootFailed) ...[
                 const SizedBox(height: XiSpace.md),
                 TidePillButton(
-                    label: '重试连接', primary: false, small: true, onTap: _boot),
+                    label: '重试连接', primary: false, small: true, onTap: s.boot),
               ],
               const SizedBox(height: 20),
-              if (_lastText.isNotEmpty)
+              if (s.lastText.isNotEmpty)
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -340,14 +552,14 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                       color: xi.surface,
                       borderRadius: BorderRadius.circular(XiRadius.card),
                       border: Border.all(color: xi.line, width: 1)),
-                  child: Text(_lastText,
+                  child: Text(s.lastText,
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                       style: TextStyle(
                           fontSize: XiType.bodySmall, color: xi.text)),
                 ),
-              if (_pendingHeard.isNotEmpty) ...[
+              if (s.pendingHeard.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Container(
                   padding:
@@ -359,7 +571,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('你刚说的：$_pendingHeard',
+                      Text('你刚说的：${s.pendingHeard}',
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           textAlign: TextAlign.center,
@@ -371,10 +583,10 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                               fontSize: XiType.caption, color: xi.muted)),
                       const SizedBox(height: 8),
                       TidePillButton(
-                          label: _heardSending ? '重发中…' : '重发这句',
+                          label: s.heardSending ? '重发中…' : '重发这句',
                           primary: false,
                           small: true,
-                          onTap: _heardSending ? null : _sendHeard),
+                          onTap: s.heardSending ? null : s.sendHeard),
                     ],
                   ),
                 ),
@@ -386,38 +598,34 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                 children: [
                   _labeled(
                     context,
-                    _speaker ? '免提开' : '免提',
+                    s.speaker ? '免提开' : '免提',
                     _roundBtn(
                       context,
-                      icon: _speaker
+                      icon: s.speaker
                           ? Icons.volume_up_rounded
                           : Icons.volume_down_rounded,
-                      color: _speaker ? xi.primary : xi.muted,
-                      onTap: () {
-                        final next = !_speaker;
-                        setState(() => _speaker = next);
-                        XiAudio.setSpeaker(next);
-                      },
+                      color: s.speaker ? xi.primary : xi.muted,
+                      onTap: s.toggleSpeaker,
                     ),
                   ),
                   const SizedBox(width: 28),
                   _labeled(
                     context,
-                    _recording ? '松开发送' : (_ready ? '按住说话' : '连上后说话'),
+                    s.recording ? '松开发送' : (s.ready ? '按住说话' : '连上后说话'),
                     Opacity(
-                      opacity: _ready ? 1 : 0.45,
+                      opacity: s.ready ? 1 : 0.45,
                       child: GestureDetector(
-                        onLongPressStart: (_) => _startRec(),
-                        onLongPressEnd: (_) => _stopRec(),
+                        onLongPressStart: (_) => s.startRec(),
+                        onLongPressEnd: (_) => s.stopRec(),
                         child: AnimatedContainer(
                           duration: AppPrefs.I.reduceMotion
                               ? Duration.zero
                               : XiMotion.base,
-                          width: _recording ? 84 : 76,
-                          height: _recording ? 84 : 76,
+                          width: s.recording ? 84 : 76,
+                          height: s.recording ? 84 : 76,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            gradient: _recording
+                            gradient: s.recording
                                 ? LinearGradient(
                                     colors: [xi.accent, xi.primary])
                                 : LinearGradient(
@@ -425,8 +633,8 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                             boxShadow: [
                               BoxShadow(
                                   color: xi.primary.withValues(
-                                      alpha: _recording ? 0.55 : 0.3),
-                                  blurRadius: _recording ? 36 : 24,
+                                      alpha: s.recording ? 0.55 : 0.3),
+                                  blurRadius: s.recording ? 36 : 24,
                                   offset: const Offset(0, 8)),
                             ],
                           ),
@@ -444,7 +652,7 @@ class _VoiceCallPageState extends State<VoiceCallPage> {
                       context,
                       icon: Icons.call_end_rounded,
                       color: xi.danger,
-                      onTap: () => Navigator.of(context).pop(),
+                      onTap: _end,
                     ),
                   ),
                 ],

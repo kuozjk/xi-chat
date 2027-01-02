@@ -292,7 +292,7 @@ void main() {
     expect(find.text('标签甲'), findsOneWidget);
     expect(find.text('标签乙'), findsWidgets);
     await _shot(tester, '02-browser-tabs-restored');
-    await tester.tap(find.byTooltip('更多'));
+    await tester.tap(find.byTooltip('浏览器菜单'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('历史记录'));
     await tester.pumpAndSettle();

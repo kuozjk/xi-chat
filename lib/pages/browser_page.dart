@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 
 import '../browser/web_reader.dart';
@@ -612,67 +612,119 @@ class _BrowserPageState extends State<BrowserPage> {
               maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
             IconButton(
-              tooltip: _isBookmarked ? '取消收藏' : '收藏这一页',
+              tooltip: tr(_isBookmarked ? '取消收藏' : '收藏这一页'),
               onPressed: tab.url.isEmpty ? null : _toggleBookmark,
               icon: Icon(_isBookmarked
                   ? Icons.bookmark_rounded
                   : Icons.bookmark_border_rounded),
             ),
             PopupMenuButton<String>(
-              tooltip: '更多',
+              tooltip: tr('浏览器菜单'),
+              icon: const Icon(Icons.more_vert_rounded),
               onSelected: (v) {
-                if (v == 'desktop') _toggleDesktop();
-                if (v == 'find') {
-                  setState(() => _findOpen = true);
-                }
-                if (v == 'zoomIn') _setZoom(tab.zoom + 10);
-                if (v == 'zoomOut') _setZoom(tab.zoom - 10);
-                if (v == 'zoomReset') _setZoom(100);
-                if (v == 'history')
-                  _showList('历史记录', _history, deletable: true);
-                if (v == 'bookmarks') _showList('收藏', _bookmarks);
-                if (v == 'copy') {
-                  if (tab.url.isEmpty) {
-                    _snack('还没打开网页，没有链接可复制');
-                  } else {
+                switch (v) {
+                  case 'reload':
+                    if (_useWebView) {
+                      _webAction('reload');
+                    } else if (tab.url.isNotEmpty) {
+                      _readCurrent(url: tab.url);
+                    }
+                  case 'bookmark':
+                    _toggleBookmark();
+                  case 'desktop':
+                    _toggleDesktop();
+                  case 'find':
+                    setState(() => _findOpen = true);
+                  case 'zoomIn':
+                    _setZoom(tab.zoom + 10);
+                  case 'zoomOut':
+                    _setZoom(tab.zoom - 10);
+                  case 'zoomReset':
+                    _setZoom(100);
+                  case 'history':
+                    _showList('历史记录', _history, deletable: true);
+                  case 'bookmarks':
+                    _showList('收藏', _bookmarks);
+                  case 'copy':
                     Clipboard.setData(ClipboardData(text: tab.url));
                     _snack('链接已复制');
-                  }
                 }
               },
-              itemBuilder: (_) => [
-                CheckedPopupMenuItem(
-                  value: 'desktop',
-                  checked: tab.desktop,
-                  enabled: tab.url.isNotEmpty,
-                  child: const Text('电脑版网页', style: _menuText),
-                ),
-                PopupMenuItem(
-                    value: 'find',
-                    enabled: tab.url.isNotEmpty,
-                    child: const Text('页内查找', style: _menuText)),
-                PopupMenuItem(
-                    value: 'zoomIn',
-                    enabled: tab.url.isNotEmpty,
-                    child: Text('放大（现在 ${tab.zoom}%）', style: _menuText)),
-                PopupMenuItem(
-                    value: 'zoomOut',
-                    enabled: tab.url.isNotEmpty,
-                    child: const Text('缩小', style: _menuText)),
-                PopupMenuItem(
-                    value: 'zoomReset',
-                    enabled: tab.url.isNotEmpty,
-                    child: const Text('缩放恢复 100%', style: _menuText)),
-                const PopupMenuDivider(),
-                const PopupMenuItem(
-                    value: 'history', child: Text('历史记录', style: _menuText)),
-                const PopupMenuItem(
-                    value: 'bookmarks', child: Text('收藏', style: _menuText)),
-                PopupMenuItem(
-                    value: 'copy',
-                    enabled: tab.url.isNotEmpty,
-                    child: const Text('复制链接', style: _menuText)),
-              ],
+              // 每项带图标和当前状态；没打开网页时禁用并写明原因，
+              // 不再一排光秃秃的灰字让人猜为什么点不了。
+              itemBuilder: (_) {
+                final hasPage = tab.url.isNotEmpty;
+                PopupMenuItem<String> item(String value, IconData icon,
+                        String title,
+                        {String? subtitle, bool enabled = true}) =>
+                    PopupMenuItem<String>(
+                      value: value,
+                      enabled: enabled,
+                      child: Row(children: [
+                        Icon(icon,
+                            size: 19,
+                            color: enabled ? xi.primary : xi.muted),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(title, style: _menuText),
+                                if (subtitle != null)
+                                  Text(subtitle,
+                                      style: TextStyle(
+                                          fontSize: 11,
+                                          color: xi.muted,
+                                          fontFamilyFallback: const [
+                                            'NotoSansCJK',
+                                            'DejaVuSans'
+                                          ])),
+                              ]),
+                        ),
+                      ]),
+                    );
+                const needPage = '先打开一个网页';
+                return [
+                  item('reload', Icons.refresh_rounded, '刷新',
+                      subtitle: hasPage ? null : needPage, enabled: hasPage),
+                  item(
+                      'bookmark',
+                      _isBookmarked
+                          ? Icons.bookmark_rounded
+                          : Icons.bookmark_border_rounded,
+                      _isBookmarked ? '取消收藏' : '收藏这一页',
+                      subtitle: hasPage ? null : needPage,
+                      enabled: hasPage),
+                  CheckedPopupMenuItem<String>(
+                    value: 'desktop',
+                    checked: tab.desktop,
+                    enabled: hasPage,
+                    child: Text('电脑版网页', style: _menuText),
+                  ),
+                  item('find', Icons.find_in_page_outlined, '页内查找',
+                      subtitle: hasPage ? null : needPage, enabled: hasPage),
+                  item('zoomIn', Icons.zoom_in_rounded, '放大',
+                      subtitle: hasPage ? '现在 ${tab.zoom}%' : needPage,
+                      enabled: hasPage && tab.zoom < 200),
+                  item('zoomOut', Icons.zoom_out_rounded, '缩小',
+                      subtitle: hasPage ? '现在 ${tab.zoom}%' : needPage,
+                      enabled: hasPage && tab.zoom > 50),
+                  item('zoomReset', Icons.fit_screen_outlined, '缩放恢复 100%',
+                      enabled: hasPage && tab.zoom != 100),
+                  const PopupMenuDivider(),
+                  item('history', Icons.history_rounded, '历史记录',
+                      subtitle: _history.isEmpty
+                          ? '还没有'
+                          : '${_history.length} 条'),
+                  item('bookmarks', Icons.bookmarks_outlined, '收藏',
+                      subtitle: _bookmarks.isEmpty
+                          ? '还没有'
+                          : '${_bookmarks.length} 条'),
+                  item('copy', Icons.link_rounded, '复制链接',
+                      subtitle: hasPage ? null : needPage, enabled: hasPage),
+                ];
+              },
             ),
           ],
         ),
@@ -689,7 +741,7 @@ class _BrowserPageState extends State<BrowserPage> {
                     textInputAction: TextInputAction.go,
                     keyboardType: TextInputType.url,
                     decoration: InputDecoration(
-                      hintText: '搜点什么，或输入网址',
+                      hintText: tr('搜点什么，或输入网址'),
                       prefixIcon: Icon(
                           tab.url.startsWith('https://')
                               ? Icons.lock_rounded
@@ -847,7 +899,7 @@ class _BrowserPageState extends State<BrowserPage> {
             autofocus: true,
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
-              hintText: '在这一页里找',
+              hintText: tr('在这一页里找'),
               isDense: true,
               filled: true,
               fillColor: xi.soft,

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'tr_text.dart';
 import '../api/engine_status.dart';
 import '../api/key_status.dart';
 import '../pages/model_page.dart';
@@ -15,6 +15,10 @@ class KeyReminderBanner extends StatefulWidget {
 }
 
 class _KeyReminderBannerState extends State<KeyReminderBanner> {
+  // 顶部横幅可以收起：收成一条小胶囊不占地方，点胶囊再展开；
+  // 钥匙状态变了（填好/新失败）自动展开，不藏新情况。
+  bool _collapsed = false;
+  String _collapsedFor = '';
   @override
   void initState() {
     super.initState();
@@ -41,6 +45,33 @@ class _KeyReminderBannerState extends State<KeyReminderBanner> {
       animation: Listenable.merge([KeyStatus.I, EngineStatus.I]),
       builder: (_, __) {
         if (!KeyStatus.I.needsReminder) return const SizedBox.shrink();
+        final reminder = KeyStatus.I.reminderText;
+        if (_collapsed && _collapsedFor == reminder) {
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _collapsed = false),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: xi.soft,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: xi.line, width: 0.7),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.key_outlined,
+                      size: 13, color: XiBrand.warning),
+                  const SizedBox(width: 5),
+                  Text('钥匙还没连上 · 展开',
+                      style: TextStyle(fontSize: 11, color: xi.muted)),
+                ]),
+              ),
+            ),
+          );
+        }
         return TideCard(
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -79,6 +110,18 @@ class _KeyReminderBannerState extends State<KeyReminderBanner> {
                       fontSize: 12,
                       color: xi.primary,
                       fontWeight: FontWeight.w600)),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() {
+                _collapsed = true;
+                _collapsedFor = reminder;
+              }),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Icon(Icons.keyboard_arrow_up_rounded,
+                    size: 18, color: xi.muted),
+              ),
+            ),
           ]),
         );
       },

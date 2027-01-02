@@ -151,7 +151,15 @@ class _TasksPageState extends State<TasksPage> {
       e is XiApiException ? e.message : '引擎还没连上，稍等一下再试';
 
   Future<void> _new() async {
-    if (!_online) return;
+    if (!_online) {
+      // 没连上点了也要有回话，并顺手重试连接，不装没反应
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_checked
+              ? '引擎还没连上，连上就能建任务，正在重试连接'
+              : '正在确认引擎状态，稍等一下再点')));
+      _load();
+      return;
+    }
     final created = await showGlassDialog<bool>(
       context: context,
       builder: (_) => _NewTaskDialog(
@@ -413,7 +421,7 @@ class _TasksPageState extends State<TasksPage> {
                   Expanded(
                     child: TidePillButton(
                       label: '新建任务',
-                      onTap: _online ? _new : null,
+                      onTap: _new,
                     ),
                   ),
                   if (offline || (_online && _stale)) ...[

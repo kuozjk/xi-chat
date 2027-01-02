@@ -113,7 +113,7 @@ void main() {
     await tester.tap(find.text('英语 的结果'));
     await tester.pumpAndSettle();
     // 菜单：电脑版网页 / 页内查找 / 缩放
-    await tester.tap(find.byTooltip('更多'));
+    await tester.tap(find.byTooltip('浏览器菜单'));
     await tester.pumpAndSettle();
     expect(find.text('电脑版网页'), findsOneWidget);
     expect(find.text('页内查找'), findsOneWidget);

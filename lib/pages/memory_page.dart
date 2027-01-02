@@ -252,8 +252,9 @@ class _MemoryPageState extends State<MemoryPage> {
   /// 新增/编辑共用弹窗；引擎/缓存记忆也能改，改完转成本机记忆，
   /// 旧条同步删掉，不会出现新旧两条。
   Future<void> _edit({Map<String, dynamic>? editing}) async {
-    final ctl =
-        TextEditingController(text: (editing?['text'] ?? '').toString());
+    final initial = (editing?['text'] ?? '').toString();
+    final ctl = TextEditingController(text: initial)
+      ..selection = TextSelection.collapsed(offset: initial.length);
     var error = '';
     final res = await showGlassDialog<String>(
       context: context,
@@ -273,13 +274,15 @@ class _MemoryPageState extends State<MemoryPage> {
               TextField(
                 controller: ctl,
                 autofocus: true,
-                maxLines: 4,
-                maxLength: 500,
+                minLines: 3,
+                maxLines: 8,
+                // 原记忆超 500 字时上限跟着原文走，打开编辑不截断
+                maxLength: initial.length > 500 ? initial.length : 500,
                 onChanged: (_) {
                   if (error.isNotEmpty) setLocal(() => error = '');
                 },
                 decoration: InputDecoration(
-                  hintText: '比如：我喜欢喝热美式，不吃香菜',
+                  hintText: tr('比如：我喜欢喝热美式，不吃香菜'),
                   errorText: error.isEmpty ? null : error,
                 ),
               ),

@@ -186,10 +186,11 @@ final _voiceFileRe = RegExp(r'voice-[A-Za-z0-9._-]+\.(?:wav|m4a|mp3|webm)');
 
 String displayChatText(String text) {
   // 正则静态编译：每条气泡每次重建都调用，别现编译。
-  if (!text.contains('语音消息') && !text.contains('voice-')) {
-    return text.trim();
+  var t = stripHiddenTimeMarkers(text);
+  if (!t.contains('语音消息') && !t.contains('voice-')) {
+    return t.trim();
   }
-  var t = text.replaceAll(_voiceTagRe, '');
+  t = t.replaceAll(_voiceTagRe, '');
   t = t.replaceAll(_voiceFileRe, '');
   return t.trim();
 }
@@ -979,6 +980,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _loadingOlder = false;
   int? _olderBefore;
   final Set<String> _approvalSeen = {};
+  // 正在提交的审批 id：按钮置灰防连点，提交完/失败才放开，卡不假死。
+  final Set<String> _approvalAnswering = {};
   final Set<String> _approvalAnnounced = {};
   final Set<String> _blindReadIds = {};
   final Set<String> _voiceStripDone = {};
@@ -988,6 +991,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   _Msg? _quote;
   String? _perm;
   bool _offline = false;
+  // 顶部状态条（权限/心情/放行/目标/方案）可收起成一条，腾地方看聊天；
+  // 离线/记录没加载全这类要紧的横幅不收，照常显示。
+  bool _topBarsCollapsed = false;
   String? _patNotice;
   Timer? _patTimer;
   Timer? _liveTimer;
@@ -1007,6 +1013,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   bool _engineWaiting = false;
   ForegroundPoller? _engineRetry;
   bool _busy = false;
+  // 正在上传的附件名：上传期间输入框上方明说，不让用户以为没反应。
+  String? _uploadingName;
   bool _stopping = false;
   // 聊天内搜索定位：命中的气泡描边高亮几秒，key 只挂在每条消息最后一行。
   String? _highlightId;
@@ -1230,8 +1238,32 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _queueAction(Map<String, dynamic> q, String action) async {
+    final itemId = (q['itemId'] ?? '').toString();
     try {
-      await XiApi.I.queueAction((q['itemId'] ?? '').toString(), action);
+      await XiApi.I.queueAction(itemId, action);
+      if (action == 'remove' && mounted) {
+        // 撤回要撤干净：本地那条待发气泡一起撤、正在播的停掉，
+        // 不然撤回的语音在画面上还能点开听。
+        XiAudio.stop();
+        setState(() {
+          var idx = _msgs.indexWhere((m) => m.id == itemId);
+          if (idx < 0) {
+            final qText =
+                stripHiddenTimeMarkers((q['text'] ?? '').toString()).trim();
+            if (qText.isEmpty || qText.contains('[语音消息')) {
+              idx = _msgs.lastIndexWhere((m) =>
+                  m.pending &&
+                  m.attachments.any((a) => attachmentKind(a) == 'voice'));
+            }
+          }
+          if (idx >= 0) {
+            final removed = _msgs.removeAt(idx);
+            _parts.remove(removed.id);
+            _shown.remove(removed.id);
+            _transcriptOpen.remove(removed.id);
+          }
+        });
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -1266,14 +1298,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                        (q['text'] ?? '').toString().trim().isEmpty
+                        stripHiddenTimeMarkers((q['text'] ?? '').toString())
+                                .trim()
+                                .isEmpty
                             ? '（图片/文件）'
-                            : q['text'].toString(),
+                            : stripHiddenTimeMarkers(q['text'].toString())
+                                .trim(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: xi.text)),
                   ),
-                  if (q['steerable'] == true)
+                  // 直接发送常驻：不看 steerable/running 状态抖动，
+                  // 排队中的下一轮消息随时能直接发。
+                  if (q['steerable'] == true || q['target'] == 'next-turn')
                     GestureDetector(
                       onTap: () => _queueAction(q, 'steer'),
                       child: Padding(
@@ -2111,7 +2148,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         final fresh = items
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+            // 别的聊天的审批不进这个聊天（点了也对不上、卡一直挂着）
+            .where((a) {
+          final sid = (a['sessionId'] ?? '').toString();
+          return sid.isEmpty || sid == _sessionId;
+        }).toList();
         for (final a in fresh) {
           final id = (a['id'] ?? '').toString();
           if (id.isNotEmpty) _approvalSeen.add(id);
@@ -2361,9 +2402,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   _Msg _toMsg(Map<String, dynamic> m) => _Msg(
         id: (m['id'] ?? '').toString(),
         role: (m['role'] ?? 'assistant').toString(),
-        text: (m['text'] ?? '')
-            .toString()
-            .replaceFirst(RegExp(r'^\[\[time:[^\]]*\]\]\n?'), ''),
+        text: stripHiddenTimeMarkers((m['text'] ?? '').toString()),
         time: (m['time'] as num?)?.toInt() ?? 0,
         attachments: _atts(m['attachments']),
         voiceProposal: m['voiceProposal'] is Map
@@ -2729,6 +2768,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       _followSoon();
       return;
     }
+    if (type == 'approval/resolved') {
+      // 引擎那边已经定案（超时自动拒/被停下/别处点了）：卡立刻撤，
+      // 不再挂着等一个永远不会来的结果。
+      final id = (ev['id'] ?? '').toString();
+      if (id.isNotEmpty && _approvals.any((a) => a['id'] == id)) {
+        setState(() {
+          _approvals.removeWhere((a) => (a['id'] ?? '').toString() == id);
+          _approvalAnswering.remove(id);
+        });
+      }
+      return;
+    }
     if (type == 'approval') {
       final a = ev['approval'];
       if (a is Map) {
@@ -2789,11 +2840,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
       });
       _maybeFollow();
+      if (prev != 'thinking' && s == 'thinking') _loadQueue();
       if (prev != 'idle' && s == 'idle') {
         _reload();
         _loadMood();
         _loadQueue();
         _loadGoal();
+        // 一轮结束对一次审批表：超时/被停的审批卡别残留
+        _loadApprovals();
       }
       if (prev == 'idle' && s == 'idle') _reload();
       return;
@@ -2823,6 +2877,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (type == 'hello') {
       _reload();
       _loadGoal();
+      _loadApprovals();
+      _loadQueue();
     }
   }
 
@@ -2832,9 +2888,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     if (m is! Map) return;
     final id = (m['id'] ?? '').toString();
     final role = (m['role'] ?? 'assistant').toString();
-    final text = (m['text'] ?? '')
-        .toString()
-        .replaceFirst(RegExp(r'^\[\[time:[^\]]*\]\]\n?'), '');
+    final text = stripHiddenTimeMarkers((m['text'] ?? '').toString());
     if (id.isEmpty) return;
     // 落盘后迟到的流式帧：同一条已经显示/逐段发了，别再整段冒出来
     if (live && role == 'assistant' && _msgs.isNotEmpty) {
@@ -3069,6 +3123,27 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  /// 失败气泡点重试：附件和文字装回输入框走正常发送，
+  /// 忙时排队、空闲直发，和手打发送同一条路。
+  Future<void> _retryFailedMsg(_Msg m) async {
+    if (_busy) return;
+    setState(() {
+      _msgs.removeWhere((x) => x.id == m.id);
+      _parts.remove(m.id);
+      _shown.remove(m.id);
+      _pendingAtts
+        ..clear()
+        ..addAll(m.attachments.map((a) => Map<String, dynamic>.from(a)));
+    });
+    final cur = _controller.text;
+    final msgText = m.text == '语音' ? '' : m.text;
+    _controller.text = msgText.isEmpty || cur == msgText
+        ? (msgText.isEmpty ? cur : msgText)
+        : (cur.isEmpty ? msgText : '$msgText\n$cur');
+    await _send(
+        steer: (_status == 'thinking' || _approvals.isNotEmpty) ? false : null);
+  }
+
   Future<void> _send({bool? steer}) async {
     // 没切到当前角色会话时不发：发出去会落进旧角色的会话里
     if (_sessionBlocked || !_sessionReady) {
@@ -3110,15 +3185,33 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
       } catch (e) {
         if (mounted) {
-          setState(() {
-            if (sendGen == _sessionGen && _pendingAtts.isEmpty) {
-              _pendingAtts.addAll(atts);
-            }
-          });
-          _restoreDraftText(sendGen, sendSessionId, text);
           final fe = classifyModelError('$e');
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('没排上：${fe.title}')));
+          if (atts.isNotEmpty && sendGen == _sessionGen) {
+            // 带图片/视频没排上：留失败气泡可点重试，不无声消失
+            setState(() {
+              _msgs.add(_Msg(
+                  id: localId,
+                  role: 'user',
+                  text: text,
+                  time: now,
+                  failed: true,
+                  attachments: atts));
+              _parts[localId] = <String>[text];
+              _shown[localId] = 1;
+            });
+            _maybeFollow();
+            ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('没排上：${fe.title}。气泡留着，点它下面的重试')));
+          } else {
+            setState(() {
+              if (sendGen == _sessionGen && _pendingAtts.isEmpty) {
+                _pendingAtts.addAll(atts);
+              }
+            });
+            _restoreDraftText(sendGen, sendSessionId, text);
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text('没排上：${fe.title}')));
+          }
         }
       } finally {
         if (mounted) setState(() => _busy = false);
@@ -3198,13 +3291,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             'tries': 0,
           });
       if (mounted) {
+        final keepFailed = !queued && atts.isNotEmpty;
         setState(() {
-          if (!queued) {
+          if (!queued && !keepFailed) {
             _msgs.removeWhere((m) => m.id == localId);
             _parts.remove(localId);
             _shown.remove(localId);
             if (sendGen == _sessionGen && _pendingAtts.isEmpty) {
               _pendingAtts.addAll(atts);
+            }
+          } else if (keepFailed) {
+            final i = _msgs.indexWhere((m) => m.id == localId);
+            if (i >= 0) {
+              _msgs[i] = _msgs[i].copyWith(pending: false, failed: true);
             }
           }
           if (!keepProgress) _status = 'idle';
@@ -3214,6 +3313,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             content: const Text('没发出去，已排队——连上引擎就自动发，不用重打'),
             action: SnackBarAction(label: '现在重试', onPressed: _flushOutbox),
           ));
+        } else if (keepFailed) {
+          final fe = classifyModelError('$e');
+          ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('没发出去：${fe.title}。气泡留着，点它下面的重试')));
         } else {
           _restoreDraftText(sendGen, sendSessionId, text);
           final fe = classifyModelError('$e');
@@ -3330,6 +3433,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   Future<void> _answerApproval(String id, String decision) async {
+    if (id.isEmpty || _approvalAnswering.contains(id)) return;
+    setState(() => _approvalAnswering.add(id));
     try {
       await XiApi.I.answerApproval(id, decision);
       if (!mounted) return;
@@ -3338,12 +3443,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _approvals.removeWhere((a) => (a['id'] ?? '').toString() == id);
         if (decision == 'session') _autoAllow = true;
       });
+      _loadQueue();
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没传过去：${_humanErr(e)}')));
-        _loadApprovals();
+      if (!mounted) return;
+      // 404=这条确认已经过期/定案了：撤卡明说，别让它卡死在这儿
+      final expired = e is XiApiException && e.statusCode == 404;
+      if (expired) {
+        setState(() =>
+            _approvals.removeWhere((a) => (a['id'] ?? '').toString() == id));
       }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              expired ? '这个确认已经过期了，卡先撤掉；需要的话它会再问你' : '没传过去：${_humanErr(e)}')));
+      _loadApprovals();
+    } finally {
+      if (mounted) setState(() => _approvalAnswering.remove(id));
     }
   }
 
@@ -3429,9 +3543,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           children: [
             Expanded(
               child: TidePillButton(
-                label: '允许这一次',
+                label: _approvalAnswering.contains(id) ? '处理中…' : '允许这一次',
                 small: true,
-                onTap: id.isEmpty ? null : () => _answerApproval(id, 'once'),
+                onTap: id.isEmpty || _approvalAnswering.contains(id)
+                    ? null
+                    : () => _answerApproval(id, 'once'),
               ),
             ),
             const SizedBox(width: 8),
@@ -3440,13 +3556,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 label: '同类事30分钟内都行',
                 small: true,
                 primary: false,
-                onTap: id.isEmpty ? null : () => _answerApproval(id, 'session'),
+                onTap: id.isEmpty || _approvalAnswering.contains(id)
+                    ? null
+                    : () => _answerApproval(id, 'session'),
               ),
             ),
             const SizedBox(width: 4),
             TextButton(
-              onPressed:
-                  id.isEmpty ? null : () => _answerApproval(id, 'reject'),
+              onPressed: id.isEmpty || _approvalAnswering.contains(id)
+                  ? null
+                  : () => _answerApproval(id, 'reject'),
               child:
                   Text('不许', style: TextStyle(fontSize: 12, color: xi.danger)),
             ),
@@ -3809,6 +3928,58 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
   }
 
+  /// 顶部状态条组：展开时逐条显示 + 一行「收起」；收起后只剩
+  /// 一条摘要，点一下展开。没有状态条时什么都不占。
+  List<Widget> _topBars() {
+    final bars = <Widget>[
+      if (_perm != null && _perm!.isNotEmpty) _permBar(),
+      if (_mood != null && !AppPrefs.I.simpleMode) _moodPill(),
+      if (_autoAllow) _autoAllowBar(),
+      if (_goal != null && ((_goal!['phase'] ?? '').toString()) != 'cleared')
+        _goalBar(),
+      if (_planActive) _planBar(),
+    ];
+    if (bars.isEmpty) return const [];
+    final xi = context.xi;
+    if (_topBarsCollapsed) {
+      return [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _topBarsCollapsed = false),
+          child: Container(
+            width: double.infinity,
+            color: xi.soft,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+            child: Row(children: [
+              Icon(Icons.keyboard_arrow_down_rounded,
+                  size: 15, color: xi.muted),
+              const SizedBox(width: 4),
+              Text('状态条已收起 · 点展开',
+                  style: TextStyle(fontSize: 11, color: xi.muted)),
+            ]),
+          ),
+        ),
+      ];
+    }
+    return [
+      ...bars,
+      Align(
+        alignment: Alignment.centerRight,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _topBarsCollapsed = true),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 2, 12, 2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('收起状态条', style: TextStyle(fontSize: 11, color: xi.muted)),
+              Icon(Icons.keyboard_arrow_up_rounded, size: 15, color: xi.muted),
+            ]),
+          ),
+        ),
+      ),
+    ];
+  }
+
   Widget _permBar() {
     final p = _perm ?? '';
     final text = switch (p) {
@@ -4024,7 +4195,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       child: Row(
         children: [
           Expanded(
-            child: Text('引用：${q.text}',
+            child: Text('引用：${displayChatText(q.text)}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, color: context.xi.muted)),
@@ -4185,12 +4356,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             .showSnackBar(SnackBar(content: Text(e.message)));
       }
       return;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('没选上：${_humanErr(e)}')));
+      }
+      return;
     }
     if (f == null || !mounted) return;
     var name = (f['name'] ?? 'file').toString();
     var mime = (f['mime'] ?? 'application/octet-stream').toString();
     var b64 = (f['base64'] ?? '').toString();
-    if (b64.isEmpty) return;
+    if (b64.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('这个文件读不出来，没加上，换一个试试')));
+      return;
+    }
     if (_pendingAtts.length >= 8) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('一次最多带 8 个附件')));
@@ -4268,7 +4449,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       );
       if (!mounted || ok != true) return;
     }
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _uploadingName = name;
+    });
     try {
       final att = await XiApi.I.upload(name: name, mime: mime, base64Data: b64);
       if (!mounted) return;
@@ -4280,11 +4464,17 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('没加上：${_humanErr(e)}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+                '${kind == 'video' ? '视频' : kind == 'image' ? '图片' : '文件'}没加上：${_humanErr(e)}')));
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _uploadingName = null;
+        });
+      }
     }
   }
 
@@ -4477,9 +4667,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           ),
           IconButton(
             tooltip: '语音聊天',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const VoiceCallPage()),
-            ),
+            onPressed: () => VoiceCallSession.open(context),
             icon: const Icon(Icons.call_outlined),
           ),
           PopupMenuButton<String>(
@@ -4580,8 +4768,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ),
           Column(
             children: [
-              if (_perm != null && _perm!.isNotEmpty) _permBar(),
-              if (_mood != null) _moodPill(),
+              ..._topBars(),
               if (_offline) _offlineBar(),
               if (_historyLoadFailed && rows.isNotEmpty)
                 Container(
@@ -4607,11 +4794,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-              if (_autoAllow) _autoAllowBar(),
-              if (_goal != null &&
-                  ((_goal!['phase'] ?? '').toString()) != 'cleared')
-                _goalBar(),
-              if (_planActive) _planBar(),
               Expanded(
                 child: _sessionBlocked
                     ? Center(
@@ -4785,6 +4967,31 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (_queue.isNotEmpty) _queueBar(),
+                    if (_uploadingName != null)
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: context.xi.soft,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Row(children: [
+                          SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: context.xi.primary)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text('正在上传 $_uploadingName…',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 12, color: context.xi.text)),
+                          ),
+                        ]),
+                      ),
                     if (_pendingAtts.isNotEmpty) _pendingBar(),
                     if (_quote != null) _quoteBar(),
                     Padding(
@@ -5214,26 +5421,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                   .any((a) => attachmentKind(a) == 'voice') &&
                               !_transcriptOpen.contains(m.id)))
                         _msgText(shown, mine),
-                      if (showAttachments &&
-                          shown.isNotEmpty &&
-                          m.attachments
-                              .any((a) => attachmentKind(a) == 'voice'))
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => setState(() {
-                            if (!_transcriptOpen.remove(m.id)) {
-                              _transcriptOpen.add(m.id);
-                            }
-                          }),
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                                _transcriptOpen.contains(m.id) ? '收起文字' : '转文字',
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: mine ? xi.onMine : xi.muted)),
-                          ),
-                        ),
+                      // 转文字改长按：气泡下不再挂「转文字」小字，
+                      // 长按语音气泡在菜单里选（见 _showMsgMenu）。
                       if (showAttachments)
                         MediaAttachments(
                           attachments: m.attachments
@@ -5247,7 +5436,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                 ),
               ),
               if (!mine && m.voiceProposal != null) _voiceProposalCard(m),
-              if (mine && m.pending)
+              if (mine && m.failed)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4, bottom: 2),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _retryFailedMsg(m),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.error_rounded,
+                          size: 13, color: context.xi.danger),
+                      const SizedBox(width: 3),
+                      Text('发送失败 · 点这里重试',
+                          style: TextStyle(
+                              fontSize: 11, color: context.xi.danger)),
+                    ]),
+                  ),
+                ),
+              if (mine && m.pending && !m.failed)
                 Padding(
                   padding: const EdgeInsets.only(right: 4, bottom: 2),
                   child: Text(
@@ -5330,7 +5535,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   }
 
   void _showMsgMenu(_Msg m) {
-    final hasText = m.text.trim().isNotEmpty;
+    HapticFeedback.selectionClick();
+    // 复制/引用用界面上看到的文本，不带内部标记
+    final shownText = displayChatText(m.text).trim();
+    final hasText = shownText.isNotEmpty;
+    final voices = m.attachments
+        .where((a) =>
+            (a['kind'] ?? '').toString() == 'voice' ||
+            (a['mime'] ?? '').toString().startsWith('audio/'))
+        .toList();
+    final hasVoice = voices.isNotEmpty;
     final imgs = m.attachments
         .where((a) =>
             (a['kind'] ?? '').toString() == 'image' ||
@@ -5351,6 +5565,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (hasVoice && hasText && displayChatText(m.text) != '语音')
+                TideListTile(
+                  leading: TideIconCircle(
+                      size: 36,
+                      child: Icon(Icons.text_snippet_outlined,
+                          size: XiIconSize.md, color: context.xi.primary)),
+                  title: _transcriptOpen.contains(m.id) ? '收起文字' : '转文字',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    setState(() {
+                      if (!_transcriptOpen.remove(m.id)) {
+                        _transcriptOpen.add(m.id);
+                      }
+                    });
+                  },
+                ),
               if (hasText)
                 TideListTile(
                   leading: TideIconCircle(
@@ -5360,7 +5590,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   title: '复制',
                   onTap: () {
                     Navigator.pop(ctx);
-                    Clipboard.setData(ClipboardData(text: m.text));
+                    Clipboard.setData(ClipboardData(text: shownText));
                     ScaffoldMessenger.of(context)
                         .showSnackBar(const SnackBar(content: Text('已复制')));
                   },
@@ -5387,10 +5617,38 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   onTap: () {
                     Navigator.pop(ctx);
                     setState(() {
-                      _controller.text = m.text;
+                      _controller.text = shownText;
                       _controller.selection =
-                          TextSelection.collapsed(offset: m.text.length);
+                          TextSelection.collapsed(offset: shownText.length);
                     });
+                  },
+                ),
+              if (voices.isNotEmpty && hasText)
+                TideListTile(
+                  leading: TideIconCircle(
+                      size: 36,
+                      child: Icon(Icons.text_snippet_outlined,
+                          size: XiIconSize.md, color: context.xi.primary)),
+                  title: '复制转文字',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Clipboard.setData(ClipboardData(text: shownText));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('转文字已复制')));
+                  },
+                ),
+              if (voices.isNotEmpty)
+                TideListTile(
+                  leading: TideIconCircle(
+                      size: 36,
+                      child: Icon(Icons.download_rounded,
+                          size: XiIconSize.md, color: context.xi.primary)),
+                  title: voices.length > 1 ? '保存语音（${voices.length} 条）' : '保存语音',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    for (final a in voices) {
+                      _saveAttachment(a);
+                    }
                   },
                 ),
               if (imgs.isNotEmpty)
@@ -5399,10 +5657,12 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                       size: 36,
                       child: Icon(Icons.download_rounded,
                           size: XiIconSize.md, color: context.xi.primary)),
-                  title: '保存图片',
+                  title: imgs.length > 1 ? '保存图片（${imgs.length} 张）' : '保存图片',
                   onTap: () {
                     Navigator.pop(ctx);
-                    _saveAttachment(imgs.first);
+                    for (final a in imgs) {
+                      _saveAttachment(a);
+                    }
                   },
                 ),
               if (files.isNotEmpty)
@@ -5410,11 +5670,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                   leading: TideIconCircle(
                       size: 36,
                       child: Icon(Icons.download_rounded,
-                          size: XiIconSize.md, color: context.xi.primary)),
-                  title: '保存文件',
+                      size: XiIconSize.md, color: context.xi.primary)),
+                  title:
+                      files.length > 1 ? '保存文件（${files.length} 个）' : '保存文件',
                   onTap: () {
                     Navigator.pop(ctx);
-                    _saveAttachment(files.first);
+                    for (final a in files) {
+                      _saveAttachment(a);
+                    }
                   },
                 ),
               if (hasText && m.role != 'user')
@@ -5552,15 +5815,23 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             .showSnackBar(const SnackBar(content: Text('朗读没成')));
       }
     } catch (e) {
+      // DeepSeek/自定义合成没成（插件不在、服务连不上）不让朗读
+      // 整条死掉：落手机自带声音读出来，并明说换了哪种。
+      if (!mounted) return;
+      final ok = await XiAudio.speakSystem(m.text);
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('朗读没成：${_humanErr(e)}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(ok
+                ? '刚才那种声音用不了，先用手机自带声音读了'
+                : '朗读没成：${_humanErr(e)}')));
       }
     }
   }
 
   Future<void> _startRecord() async {
     if (!mounted || _recording) return;
+    // 插话先停掉正在播的朗读/语音条，别让它盖着录音说话
+    XiAudio.stop();
     setState(() => _recording = true);
     final ok = await XiAudio.startRecord();
     if (!ok && mounted) {
@@ -5668,26 +5939,46 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             if (gen == _sessionGen) _sessionBlockedHint();
             return;
           }
-          await XiApi.I.send(text, attachments: atts);
+          // 正在回复/等点头时语音也排队，不插话打断这一轮
+          // （以前没带 steer，引擎按插话处理，当前回复被顶掉）。
+          await XiApi.I.send(text,
+              attachments: atts,
+              steer: keepProgress ? false : null,
+              requestId: localId);
+          if (keepProgress && mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('语音已排队，等这轮说完就发')));
+          }
           await Future<void>.delayed(const Duration(milliseconds: 300));
           await _reload();
           await _loadQueue();
         } catch (e) {
           if (mounted) {
-            setState(() {
-              _msgs.removeWhere((m) => m.id == localId);
-              _parts.remove(localId);
-              _shown.remove(localId);
-              if (gen == _sessionGen && _pendingAtts.isEmpty) {
-                _pendingAtts.addAll(pendingSnapshot);
-              }
-              if (!keepProgress && gen == _sessionGen) _status = 'idle';
-            });
-            // 清输入框在发送之前，失败必须把草稿还回去，不能丢稿
-            _restoreDraftText(gen, sessionId, draftText);
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(
-                    '语音没发出去：${_humanErr(e)}${draftText.trim().isEmpty ? '' : '。输入框里的字已还回来'}')));
+            if (gen == _sessionGen) {
+              // 语音没发出去：气泡留着标失败可点重试，不无声消失；
+              // 草稿文字就在气泡里，重试会一起发，不另还输入框防重复。
+              setState(() {
+                final i = _msgs.indexWhere((m) => m.id == localId);
+                if (i >= 0) {
+                  _msgs[i] = _msgs[i].copyWith(pending: false, failed: true);
+                }
+                if (!keepProgress) _status = 'idle';
+              });
+              // 草稿也还回输入框（不丢稿），气泡留着可点重试一起发
+              _restoreDraftText(gen, sessionId, draftText);
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(
+                      '语音没发出去：${_humanErr(e)}。气泡留着点重试${draftText.trim().isEmpty ? '' : '，输入框里的字已还回来'}')));
+            } else {
+              setState(() {
+                _msgs.removeWhere((m) => m.id == localId);
+                _parts.remove(localId);
+                _shown.remove(localId);
+              });
+              _restoreDraftText(gen, sessionId, draftText);
+              ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('语音没发出去：${_humanErr(e)}')));
+            }
           }
         }
         return;
@@ -5891,6 +6182,10 @@ class _Msg {
   final List<Map<String, dynamic>> attachments;
   final bool pending;
 
+  /// 发送失败（图片/视频/语音）：气泡留着标红可点重试，
+  /// 不再删掉只剩一闪而过的提示，用户以为发没了。
+  final bool failed;
+
   /// 角色帮调声音的提议 {voice, model?}：用户点确认才真保存，不自动改。
   final Map<String, dynamic>? voiceProposal;
   _Msg({
@@ -5900,8 +6195,20 @@ class _Msg {
     required this.time,
     this.attachments = const [],
     this.pending = false,
+    this.failed = false,
     this.voiceProposal,
   });
+
+  _Msg copyWith({bool? pending, bool? failed}) => _Msg(
+        id: id,
+        role: role,
+        text: text,
+        time: time,
+        attachments: attachments,
+        pending: pending ?? this.pending,
+        failed: failed ?? this.failed,
+        voiceProposal: voiceProposal,
+      );
 }
 
 class _MiniWave extends CustomPainter {

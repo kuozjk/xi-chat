@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'tr_text.dart';
 import 'package:flutter/services.dart';
 
 import '../api/xi_api.dart';

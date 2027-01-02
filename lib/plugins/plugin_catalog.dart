@@ -187,4 +187,64 @@ class PluginCatalog {
     }
     return out;
   }
+
+  /// 常见英文标签 → 中文（市场里不再满屏英文标签）。
+  static const _tagZh = {
+    'memory': '记忆', 'context': '上下文', 'voice': '语音', 'tts': '朗读',
+    'asr': '识别', 'image': '图片', 'video': '视频', 'search': '搜索',
+    'browser': '浏览器', 'web': '联网', 'tool': '工具', 'tools': '工具',
+    'mcp': 'MCP 工具', 'chat': '聊天', 'message': '消息', 'wechat': '微信',
+    'telegram': 'Telegram', 'model': '模型', 'provider': '渠道',
+    'llm': '大模型', 'token': '用量', 'usage': '用量', 'cost': '费用',
+    'quota': '额度', 'file': '文件', 'files': '文件', 'code': '代码',
+    'git': 'Git', 'terminal': '终端', 'dev': '开发', 'plugin': '插件',
+    'agent': '智能体', 'ai': 'AI', 'automation': '自动化',
+    'notification': '通知', 'schedule': '定时', 'task': '任务',
+    'reminder': '提醒', 'weather': '天气', 'music': '音乐',
+    'translation': '翻译', 'translate': '翻译', 'summary': '摘要',
+    'knowledge': '知识库', 'database': '数据库', 'api': '接口',
+  };
+
+  static String tagZh(String tag) =>
+      _tagZh[tag.trim().toLowerCase()] ?? tag;
+
+  /// 中文说明：线上目录的简介大多是英文。原文已有中文就用原文；
+  /// 否则按名称/简介/标签里的关键词拼一句中文用途说明，
+  /// 明说这是按关键词整理的，不冒充作者原文（原文在详情里保留）。
+  static String chineseSummary(Map<String, dynamic> p) {
+    final desc = (p['description'] ?? '').toString().trim();
+    if (RegExp(r'[\u4e00-\u9fff]').hasMatch(desc)) return desc;
+    final hay =
+        '${p['name'] ?? ''} $desc ${((p['tags'] as List?) ?? const []).join(' ')}'
+            .toLowerCase();
+    const topics = <(List<String>, String)>[
+      (['memory', 'remember', 'recall'], '给角色加长期记忆，聊过的事能想起来'),
+      (['context', 'compress', 'summar'], '压缩和整理聊天上下文，长聊不丢重点'),
+      (['voice', 'tts', 'speech', 'speak'], '语音朗读相关，让角色开口说话'),
+      (['asr', 'transcri', 'recogn'], '语音识别相关，把说的话转成文字'),
+      (['image', 'picture', 'draw', 'photo'], '图片生成或处理相关'),
+      (['video'], '视频生成或处理相关'),
+      (['search', 'browser', 'web', 'browse', 'fetch'], '联网搜索/看网页相关'),
+      (['wechat', 'telegram', 'qq', 'message', 'bridge'], '把消息接到其他聊天软件'),
+      (['model', 'provider', 'llm', 'openai', 'claude', 'deepseek'], '模型渠道相关，接更多模型服务'),
+      (['token', 'usage', 'cost', 'quota', 'billing'], '统计用量和费用，额度心里有数'),
+      (['file', 'document', 'pdf', 'office'], '文件读写和文档处理相关'),
+      (['code', 'git', 'terminal', 'shell', 'dev'], '开发工具相关，写代码跑命令'),
+      (['schedule', 'cron', 'reminder', 'task'], '定时任务和提醒相关'),
+      (['weather'], '查天气相关'),
+      (['music', 'song'], '音乐相关'),
+      (['translat'], '翻译相关'),
+      (['knowledge', 'rag', 'database', 'note'], '知识库/笔记检索相关'),
+      (['mcp', 'tool'], '给角色加可调用的工具'),
+      (['persona', 'character', 'roleplay'], '角色人设相关'),
+      (['emotion', 'mood'], '情绪状态相关'),
+    ];
+    for (final (words, zh) in topics) {
+      if (words.any(hay.contains)) return zh;
+    }
+    final cat = (p['category'] ?? '').toString().trim();
+    return cat.isEmpty || cat == '其他'
+        ? '作者没写中文介绍，装之前先看详情里的原文'
+        : '$cat类插件，作者没写中文介绍，装之前先看详情里的原文';
+  }
 }

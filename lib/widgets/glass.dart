@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../theme/tokens.dart';
 import '../theme/app_prefs.dart';
 
@@ -526,7 +527,14 @@ class XiSwitch extends StatelessWidget {
             scale: XiControl.switchScale,
             child: Switch(
               value: value,
-              onChanged: onChanged,
+              // 点下立刻有触感反馈：保存/同步在后台慢慢走，
+              // 手上先知道这一下点到了，不像没反应。
+              onChanged: onChanged == null
+                  ? null
+                  : (v) {
+                      HapticFeedback.selectionClick();
+                      onChanged!(v);
+                    },
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
           ),

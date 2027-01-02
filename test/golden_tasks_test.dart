@@ -129,7 +129,7 @@ void main() {
     expect(find.text('删除'), findsWidgets);
     for (final b
         in tester.widgetList<TidePillButton>(find.byType(TidePillButton))) {
-      if (const {'新建任务', '跑一次', '暂停', '恢复', '删除'}.contains(b.label)) {
+      if (const {'跑一次', '暂停', '恢复', '删除'}.contains(b.label)) {
         expect(b.onTap, isNull, reason: '离线「${b.label}」应禁用');
       }
     }

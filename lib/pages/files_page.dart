@@ -516,19 +516,25 @@ class _FilesPageState extends State<FilesPage> {
                     ),
                   ),
                   const SizedBox(width: XiSpace.md),
-                  TideCapsuleTag(EngineStatus.I.label(offlineSuffix: '本机记录'),
-                      filled: _online),
+                  Flexible(
+                    child: TideCapsuleTag(
+                        EngineStatus.I.label(offlineSuffix: '本机记录'),
+                        filled: _online),
+                  ),
                 ]),
                 if (hasActions) ...[
                   const SizedBox(height: XiSpace.md),
-                  Row(children: [
+                  // 窄屏/大字号下按钮自动换行，不横向溢出
+                  Wrap(
+                      spacing: XiSpace.sm,
+                      runSpacing: XiSpace.sm,
+                      children: [
                     if (inFolder) ...[
                       TidePillButton(
                           label: '上一级',
                           small: true,
                           primary: false,
                           onTap: _busy ? null : _up),
-                      const SizedBox(width: XiSpace.sm),
                     ],
                     if (_online) ...[
                       TidePillButton(
@@ -536,7 +542,6 @@ class _FilesPageState extends State<FilesPage> {
                         small: true,
                         onTap: !_acting ? _upload : null,
                       ),
-                      const SizedBox(width: XiSpace.sm),
                       TidePillButton(
                         label: '新建文件夹',
                         small: true,
@@ -545,14 +550,13 @@ class _FilesPageState extends State<FilesPage> {
                       ),
                     ],
                     if (offline || (_online && _stale)) ...[
-                      if (inFolder) const SizedBox(width: XiSpace.sm),
                       TidePillButton(
                           label: _busy ? '重试中…' : '重试',
                           small: true,
                           primary: false,
                           onTap: _busy ? null : _load),
                     ],
-                  ]),
+                      ]),
                 ],
               ],
             ),

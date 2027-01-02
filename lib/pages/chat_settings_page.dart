@@ -197,7 +197,14 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
       _snackBlocked();
       return;
     }
-    setState(() => _busy = true);
+    // 点下立刻翻转给反馈，引擎确认在后台走；以前等接口回来
+    // （最长二十多秒）开关才动，中间还禁用，看着像没反应。
+    // 失败/引擎回的值对不上再退回并明说，不假报。
+    final before = _proactive;
+    setState(() {
+      _busy = true;
+      _proactive = v;
+    });
     try {
       final tz = await XiAudio.deviceTimeZone();
       final j = await XiApi.I
@@ -214,7 +221,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
           ProactiveCache.save(Map<String, dynamic>.from(p));
         }
         if (on != v) {
-          // 引擎回的开关对不上：不假报开/关成功，给重试。
+          // 引擎回的开关对不上：开关退回引擎确认的值，不假报成功，给重试。
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(v ? '还没打开，引擎没确认，点重试再试一次' : '还没关掉，引擎没确认，点重试再试一次'),
             action: SnackBarAction(label: '重试', onPressed: _tapProactive),
@@ -232,6 +239,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
       }
     } catch (e) {
       if (mounted) {
+        setState(() => _proactive = before);
         // 分清：聊天连着时是这一步接口失败，不说引擎没连上。
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(EngineStatus.I.isConnected
@@ -302,8 +310,10 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                     TideListTile(
                       leading: _ic(context, Icons.waving_hand_outlined),
                       title: '主动找你',
-                      subtitle: _proactive != null && _proactiveStale
-                          ? '这是本机上次的状态，正在和引擎对齐'
+                      subtitle: _busy
+                          ? '正在和引擎确认，马上就好'
+                          : _proactive != null && _proactiveStale
+                              ? '这是本机上次的状态，正在和引擎对齐'
                           : _proactive == null
                               ? _blockedReason
                               : KeyStatus.I.isMissing
@@ -314,8 +324,8 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                       showChevron: false,
                       trailing: XiSwitch(
                           value: _proactive == true,
-                          onChanged: _busy ? null : (_) => _tapProactive()),
-                      onTap: _busy ? null : _tapProactive,
+                          onChanged: (_) => _tapProactive()),
+                      onTap: _tapProactive,
                     ),
                     _line(context),
                     _nav(context, Icons.favorite_border_rounded, '关心我的日常',

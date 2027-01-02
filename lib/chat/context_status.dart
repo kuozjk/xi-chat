@@ -39,12 +39,15 @@ List<String> contextStatusLines(Map<String, dynamic>? st) {
   if (usage['source'] == 'real' && tokens > 0) {
     final input = (usage['input'] as num?)?.toInt() ?? 0;
     final output = (usage['output'] as num?)?.toInt() ?? 0;
+    final cacheRead = (usage['cacheRead'] as num?)?.toInt() ?? 0;
     lines.add('当前上下文约 ${_fmtNum(tokens)}（上一轮真实用量：'
-        '输入 ${_fmtNum(input)} + 回复 ${_fmtNum(output)}）');
+        '输入 ${_fmtNum(input)} + 回复 ${_fmtNum(output)}'
+        '${cacheRead > 0 ? '，其中缓存命中 ${_fmtNum(cacheRead)}' : ''}）');
     final cumIn = (usage['cumulativeInput'] as num?)?.toInt() ?? 0;
     final cumOut = (usage['cumulativeOutput'] as num?)?.toInt() ?? 0;
     if (cumIn > 0 || cumOut > 0) {
-      lines.add('这个聊天累计真实用量：输入 ${_fmtNum(cumIn)} + '
+      // 累计只算引擎真报过、且本机记下的轮次，不冒充全程总量
+      lines.add('这个聊天已记录的累计真实用量：输入 ${_fmtNum(cumIn)} + '
           '回复 ${_fmtNum(cumOut)}');
     }
   } else if (tokens > 0) {

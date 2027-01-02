@@ -65,7 +65,7 @@ void main() {
     await pump(tester, const AboutPage());
     expect(find.byType(TideXBadge), findsOneWidget);
     expect(find.text('XiCore'), findsOneWidget);
-    expect(find.text('版本 $kAppVersion'), findsOneWidget);
+    expect(find.text('版本 $kAppVersionFull'), findsOneWidget);
     expect(find.text('检查更新'), findsOneWidget);
     expect(find.text('检查'), findsOneWidget);
     expect(find.text('隐私说明'), findsOneWidget);

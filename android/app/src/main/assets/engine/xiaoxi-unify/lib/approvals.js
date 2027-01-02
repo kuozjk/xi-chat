@@ -59,6 +59,9 @@ export async function handleApprovalRequest(plugin, req, next) {
           plugin.approvals.log.push({ id, sessionId: info.sessionId, toolName: info.toolName, decision: out, at: Date.now(), auto: false, reason: info.reason, displayReason: info.displayReason })
           if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
           clearTimeout(timer); try { req?.signal?.removeEventListener?.('abort', onAbort) } catch { /* ignore */ }
+          // 定案立刻通知 App 撤卡（超时自动拒/被停下/别处点了都一样），
+          // 不然卡一直挂着像卡死。
+          try { plugin.approvals.broadcast({ type: 'approval/resolved', id, sessionId: info.sessionId, decision: out }) } catch { /* ignore */ }
           resolve(out)
         },
       }

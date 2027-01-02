@@ -82,18 +82,39 @@ class Text extends m.StatelessWidget {
     this.selectionColor,
   }) : data = null;
 
+  /// 富文本逐段翻译：以前 Text.rich 整段原样显示，选了英文/繁體
+  /// 混排的那几处还是简体。只翻纯文本段，样式/手势原样保留。
+  static m.InlineSpan _trSpan(m.InlineSpan span) {
+    if (span is m.TextSpan) {
+      return m.TextSpan(
+        text: span.text == null ? null : tr(span.text!),
+        children: span.children?.map(_trSpan).toList(),
+        style: span.style,
+        recognizer: span.recognizer,
+        mouseCursor: span.mouseCursor,
+        onEnter: span.onEnter,
+        onExit: span.onExit,
+        semanticsLabel:
+            span.semanticsLabel == null ? null : tr(span.semanticsLabel!),
+        locale: span.locale,
+        spellOut: span.spellOut,
+      );
+    }
+    return span;
+  }
+
   @override
   m.Widget build(m.BuildContext context) {
     if (textSpan != null) {
       return m.Text.rich(
-        textSpan!,
+        _trSpan(textSpan!),
         style: style,
         textAlign: textAlign,
         textDirection: textDirection,
         softWrap: softWrap,
         overflow: overflow,
         maxLines: maxLines,
-        semanticsLabel: semanticsLabel,
+        semanticsLabel: semanticsLabel == null ? null : tr(semanticsLabel!),
         locale: locale,
         textScaler: textScaler,
         textHeightBehavior: textHeightBehavior,
@@ -110,7 +131,7 @@ class Text extends m.StatelessWidget {
       softWrap: softWrap,
       overflow: overflow,
       maxLines: maxLines,
-      semanticsLabel: semanticsLabel,
+      semanticsLabel: semanticsLabel == null ? null : tr(semanticsLabel!),
       locale: locale,
       textScaler: textScaler,
       textHeightBehavior: textHeightBehavior,

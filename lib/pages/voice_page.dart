@@ -178,7 +178,12 @@ class _VoicePageState extends State<VoicePage> {
       try {
         await XiApi.I.voiceTest({'kind': 'tts', 'provider': 'deepseek'});
       } catch (e) {
-        _snack('DeepSeek 声音现在用不了，先没切：${_human(e)}');
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('DeepSeek 声音现在用不了，先没切：${_human(e)}'),
+          action: SnackBarAction(
+              label: '先用手机自带', onPressed: () => _selectVoice('system')),
+        ));
         return;
       }
     }
@@ -259,7 +264,18 @@ class _VoicePageState extends State<VoicePage> {
           cookie: XiApi.I.cookie);
       if (!ok) throw Exception('语音没播出来');
     } catch (e) {
-      if (mounted && gen == _previewGen) {
+      // DeepSeek 试听没成先用手机自带读一句听个响，并明说不是
+      // DeepSeek 的声音，不让试听点了没动静。
+      if (mounted && gen == _previewGen && p.ttsMode == 'deepseek') {
+        final ok = await XiAudio.speakSystem(
+            '你好呀，我是${CharacterStore.I.profile.name}～');
+        if (mounted && gen == _previewGen) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(ok
+                  ? 'DeepSeek 声音用不了，刚才听的是手机自带声音'
+                  : '试听没成：${_human(e)}')));
+        }
+      } else if (mounted && gen == _previewGen) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('试听没成：${_human(e)}')));
       }

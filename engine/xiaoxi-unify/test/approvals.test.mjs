@@ -78,3 +78,19 @@ test('autoAllow expired or other tool does not short-circuit', async () => {
   plugin.approvals.autoAllow.set('s1',{toolName:'other',expiresAt:Date.now()+60000})
   assert.equal(await handleApprovalRequest(plugin, makeReq('s1'), async () => 'rejected'), 'rejected')
 })
+
+test('settle broadcasts approval/resolved so app card can close', async () => {
+  const plugin = makePlugin('s1')
+  const got = []
+  plugin.approvals.listeners.add((p) => got.push(p))
+  const p = handleApprovalRequest(plugin, makeReq('s1'), async () => 'rejected')
+  await new Promise((r) => setTimeout(r, 0))
+  const entry = [...plugin.approvals.pending.values()][0]
+  entry.settle('rejected')
+  assert.equal(await p, 'rejected')
+  const resolved = got.find((g) => g.type === 'approval/resolved')
+  assert.ok(resolved)
+  assert.equal(resolved.id, got[0].approval.id)
+  assert.equal(resolved.sessionId, 's1')
+  assert.equal(resolved.decision, 'rejected')
+})

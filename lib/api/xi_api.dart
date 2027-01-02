@@ -656,9 +656,12 @@ class XiApi {
   Future<Map<String, dynamic>> tasks({bool force = false}) =>
       _get('/api/tasks', force: force);
 
+  // 建任务服务端最坏要等定时服务约 20 秒（查已有+创建+回查），
+  // 客户端超时留在这之上，别先放弃又误报没建成（重试不重复建）。
   Future<Map<String, dynamic>> taskNew(
           String title, String prompt, String time) =>
-      _post('/api/task/new', {'title': title, 'prompt': prompt, 'time': time});
+      _post('/api/task/new', {'title': title, 'prompt': prompt, 'time': time},
+          timeout: const Duration(seconds: 30));
 
   Future<Map<String, dynamic>> taskRun(String id) =>
       _post('/api/task/run', {'id': id});

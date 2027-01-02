@@ -23,17 +23,48 @@ export function normalizeUsage(raw) {
     }
     return null
   }
-  const input = num('inputTokens', 'promptTokens', 'input_tokens', 'prompt_tokens', 'input')
+  let input = num('inputTokens', 'promptTokens', 'input_tokens', 'prompt_tokens', 'input')
   const output = num('outputTokens', 'completionTokens', 'output_tokens', 'completion_tokens', 'output')
+  // DeepSeek 官方字段：prompt_cache_hit_tokens + prompt_cache_miss_tokens
+  // 才是全部输入，prompt_tokens 缺席时用两者之和，不能只算 miss。
+  const dsHit = num('prompt_cache_hit_tokens')
+  const dsMiss = num('prompt_cache_miss_tokens')
+  if (input === null && (dsHit !== null || dsMiss !== null)) {
+    input = (dsHit ?? 0) + (dsMiss ?? 0)
+  }
   if (input === null && output === null) return null
   const out = { input: input ?? 0, output: output ?? 0 }
   const total = num('totalTokens', 'total_tokens', 'total')
   if (total !== null) out.total = total
-  const cacheRead = num('cacheReadTokens', 'cache_read_input_tokens', 'cachedTokens', 'cacheRead')
-  if (cacheRead !== null) out.cacheRead = cacheRead
-  const cacheWrite = num('cacheWriteTokens', 'cache_creation_input_tokens', 'cacheWrite')
-  if (cacheWrite !== null) out.cacheWrite = cacheWrite
+  // 缓存口径分两家：Anthropic 的 cache_read/creation_input_tokens
+  // 不含在 input_tokens 里，要加回去才是真上下文；OpenAI cached_tokens
+  // 与 DeepSeek hit 都是输入的子集，加了就重复算。
+  const anthropicRead = num('cache_read_input_tokens')
+  const anthropicWrite = num('cache_creation_input_tokens')
+  if (anthropicRead !== null || anthropicWrite !== null) {
+    out.input += (anthropicRead ?? 0) + (anthropicWrite ?? 0)
+    if (anthropicRead !== null) out.cacheRead = anthropicRead
+    if (anthropicWrite !== null) out.cacheWrite = anthropicWrite
+  } else {
+    const cacheRead = num('cacheReadTokens', 'cachedTokens', 'cacheRead') ?? dsHit
+    if (cacheRead !== null) out.cacheRead = cacheRead
+    const cacheWrite = num('cacheWriteTokens', 'cacheWrite')
+    if (cacheWrite !== null) out.cacheWrite = cacheWrite
+  }
+  // total 比 input+output 还大时以 total 为准（有的服务商把缓存/推理
+  // token 只算进 total），界面报的当前上下文不能比真实总量小。
+  if (out.total !== undefined && out.total < out.input + out.output) {
+    out.total = out.input + out.output
+  }
   return out
+}
+
+/** 隐藏时间标记 [[time:...]] 只喂模型，任何位置都不许露给用户
+ *  （模型复述到回复中间、引用/排队预览里都一样）；流式残缺标记也藏。 */
+export function stripTimeMarkers(text) {
+  const t = String(text ?? '')
+  if (!t.includes('[[time:')) return t
+  return t.replace(/\[\[time:[^\]]*\]\]\s*/g, '').replace(/\[\[time:[^\]]*$/, '')
 }
 
 /** Real usage attached to an assistant/message event, or null. */
@@ -159,7 +190,7 @@ export function mapEvent(event, options = {}) {
       const rpcId = source && typeof source.rpcId === 'string' && source.rpcId ? source.rpcId : undefined
       const id = rpcId || (data?.id ? String(data.id) : undefined)
       if (!id) return null
-      const message = { id, role: 'user', text, time: Number(time) || Date.now() }
+      const message = { id, role: 'user', text: stripTimeMarkers(text), time: Number(time) || Date.now() }
       if (atts.length) message.attachments = atts
       return { type: 'message', message }
     }
@@ -172,7 +203,7 @@ export function mapEvent(event, options = {}) {
       const streamId = hooks.takeStreamId?.(Number(event.seq))
       const id = streamId || (msg.id ? String(msg.id) : undefined)
       if (!id) return null
-      const message = { id, role: 'assistant', text, time: Number(time) || Date.now() }
+      const message = { id, role: 'assistant', text: stripTimeMarkers(text), time: Number(time) || Date.now() }
       if (atts.length) message.attachments = atts
       const usage = usageFromEvent(event)
       if (usage) message.usage = usage

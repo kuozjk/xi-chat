@@ -66,3 +66,26 @@ test('tool/call maps to tool with sanitized arg', () => {
   assert.equal(out.callId, 'c3')
   assert.ok(!String(out.arg).includes('secret'))
 })
+
+test('hidden time markers never leak in mapped messages', () => {
+  const user = mapEvent({
+    type: 'user/message',
+    time: 1000,
+    data: {
+      source: { kind: 'user', rpcId: 'r2' },
+      content: [{ type: 'text', text: '[[time:2027-01-02]]\n你好' }],
+    },
+  })
+  assert.equal(user.message.text, '你好')
+  const asst = mapEvent({
+    type: 'assistant/message',
+    time: 1000,
+    data: {
+      message: {
+        id: 'a1',
+        content: [{ type: 'text', text: '回你 [[time:x]] 了' }],
+      },
+    },
+  })
+  assert.equal(asst.message.text, '回你 了')
+})

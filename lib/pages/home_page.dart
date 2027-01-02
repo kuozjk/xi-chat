@@ -33,6 +33,7 @@ import '../widgets/key_banner.dart';
 import '../chat/chat_delete.dart';
 import '../chat/chat_extras.dart';
 import '../chat/session_cache.dart';
+import '../chat/message_split.dart';
 import '../moments/moments_cache.dart';
 import '../our_days/our_days_cache.dart';
 
@@ -43,7 +44,11 @@ bool chatSearchMatches(Map<String, dynamic> item, String query) {
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return true;
   for (final k in const ['title', 'preview', 'lastText']) {
-    if ((item[k] ?? '').toString().toLowerCase().contains(q)) return true;
+    if (stripHiddenTimeMarkers((item[k] ?? '').toString())
+        .toLowerCase()
+        .contains(q)) {
+      return true;
+    }
   }
   return false;
 }
@@ -165,7 +170,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     if (m is! Map) return;
     if ((m['role'] ?? '') != 'assistant') return;
     if (m['live'] == true) return;
-    final text = (m['text'] ?? '').toString().trim();
+    final text = stripHiddenTimeMarkers((m['text'] ?? '').toString()).trim();
     if (text.isEmpty) return;
     // 未读记到它所属的聊天头上；正打开看的就是这个聊天时 markUnread
     // 自己会跳过。通知开关/勿扰只管弹不弹提醒，不影响未读数。
@@ -216,12 +221,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         children: [
           IndexedStack(
             index: idx,
-            children: [_ChatsTab(), _DiscoverTab(), _MeTab(visible: idx == 2)],
+            children: [
+              _ChatsTab(visible: idx == 0),
+              _DiscoverTab(visible: idx == 1),
+              _MeTab(visible: idx == 2)
+            ],
           ),
           if (_bannerText.isNotEmpty)
             HomeMessageBanner(
               text: '${CharacterStore.I.profile.name}：$_bannerText',
               onTap: _openChatFromBanner,
+              onClose: () {
+                _bannerTimer?.cancel();
+                setState(() => _bannerText = '');
+              },
             ),
         ],
       ),
@@ -241,7 +254,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 class HomeMessageBanner extends StatelessWidget {
   final String text;
   final VoidCallback onTap;
-  const HomeMessageBanner({super.key, required this.text, required this.onTap});
+  final VoidCallback? onClose;
+  const HomeMessageBanner(
+      {super.key, required this.text, required this.onTap, this.onClose});
 
   /// 距状态栏下沿的偏移：标题行占 6+36，再留 14 间距。
   static const topOffset = 56.0;
@@ -281,7 +296,17 @@ class HomeMessageBanner extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 12, color: xi.text)),
               ),
-              Icon(Icons.chevron_right, size: 16, color: xi.muted),
+              if (onClose != null)
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onClose,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Icon(Icons.close_rounded, size: 16, color: xi.muted),
+                  ),
+                )
+              else
+                Icon(Icons.chevron_right, size: 16, color: xi.muted),
             ],
           ),
         ),
@@ -370,15 +395,14 @@ class _TideNavBar extends StatelessWidget {
                                       color:
                                           index == i ? xi.primary : xi.muted),
                                   if (i == 0)
-                                    ValueListenableBuilder<int>(
-                                      valueListenable: XiNotify.unread,
-                                      builder: (_, n, __) => n <= 0
-                                          ? const SizedBox.shrink()
-                                          : Positioned(
-                                              right: -6,
-                                              top: -3,
-                                              child: UnreadBadge(count: n),
-                                            ),
+                                    Positioned(
+                                      right: -6,
+                                      top: -3,
+                                      child: ValueListenableBuilder<int>(
+                                        valueListenable: XiNotify.unread,
+                                        builder: (_, n, __) =>
+                                            UnreadBadge(count: n),
+                                      ),
                                     ),
                                 ],
                               ),
@@ -455,7 +479,10 @@ class _RoundIconButton extends StatelessWidget {
 }
 
 class _ChatsTab extends StatefulWidget {
-  const _ChatsTab();
+  const _ChatsTab({this.visible = true});
+
+  /// 是否是当前 tab：切回来立刻补拉，不看旧预览/旧未读。
+  final bool visible;
 
   @override
   State<_ChatsTab> createState() => _ChatsTabState();
@@ -581,6 +608,13 @@ class _ChatsTabState extends State<_ChatsTab> {
   }
 
   @override
+  void didUpdateWidget(_ChatsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 从别的 tab 切回来：预览/未读/排序可能已变，立刻补拉。
+    if (!oldWidget.visible && widget.visible && !_fetching) _load();
+  }
+
+  @override
   void dispose() {
     _loadGen++;
     CharacterStore.I.removeListener(_onCharacterChanged);
@@ -611,7 +645,7 @@ class _ChatsTabState extends State<_ChatsTab> {
       return _loadFuture ?? Future<void>.value();
     }
     _fetching = true;
-    final future = _loadLoop();
+    final future = Zone.root.run(_loadLoop);
     _loadFuture = future;
     return future;
   }
@@ -897,8 +931,9 @@ class _ChatsTabState extends State<_ChatsTab> {
         ? '新聊天'
         : item['title'].toString();
     final sid = item['sessionId'].toString();
-    final preview =
-        (item['preview'] ?? item['lastText'] ?? '').toString().trim();
+    final preview = stripHiddenTimeMarkers(
+            (item['preview'] ?? item['lastText'] ?? '').toString())
+        .trim();
     return TideCard(
       key: ValueKey('chat-$sid'),
       margin: const EdgeInsets.only(bottom: 10),
@@ -912,18 +947,13 @@ class _ChatsTabState extends State<_ChatsTab> {
             clipBehavior: Clip.none,
             children: [
               CharacterAvatar(character: ch, size: 40),
-              ValueListenableBuilder<Map<String, int>>(
-                valueListenable: XiNotify.unreadByChat,
-                builder: (_, map, __) {
-                  final n = map[sid] ?? 0;
-                  return n <= 0
-                      ? const SizedBox.shrink()
-                      : Positioned(
-                          right: -4,
-                          top: -4,
-                          child: UnreadBadge(count: n),
-                        );
-                },
+              Positioned(
+                right: -4,
+                top: -4,
+                child: ValueListenableBuilder<Map<String, int>>(
+                  valueListenable: XiNotify.unreadByChat,
+                  builder: (_, map, __) => UnreadBadge(count: map[sid] ?? 0),
+                ),
               ),
             ],
           ),
@@ -994,6 +1024,8 @@ class _ChatsTabState extends State<_ChatsTab> {
           // 第 0 项是头部（含空态），后面每行一个聊天、带 key 复用。
           child: ListView.builder(
             cacheExtent: 320,
+            // 聊天少时列表不满屏也要能下拉刷新（三页统一）
+            physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
             itemCount: 1 + visible.length,
             itemBuilder: (context, i) {
@@ -1314,7 +1346,10 @@ class _ChatsTabState extends State<_ChatsTab> {
 }
 
 class _DiscoverTab extends StatefulWidget {
-  const _DiscoverTab();
+  const _DiscoverTab({this.visible = true});
+
+  /// 是否是当前 tab：切回来立刻补拉，不看旧动态。
+  final bool visible;
 
   @override
   State<_DiscoverTab> createState() => _DiscoverTabState();
@@ -1392,6 +1427,13 @@ class _DiscoverTabState extends State<_DiscoverTab> {
   }
 
   @override
+  void didUpdateWidget(_DiscoverTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 从别的 tab 切回来：新动态/点赞评论可能已变，立刻补拉。
+    if (!oldWidget.visible && widget.visible && !_fetching) _load();
+  }
+
+  @override
   void dispose() {
     _loadGen++;
     _watchGen++;
@@ -1419,7 +1461,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       return _loadFuture ?? Future<void>.value();
     }
     _fetching = true;
-    final future = _loadLoop();
+    final future = Zone.root.run(_loadLoop);
     _loadFuture = future;
     return future;
   }
@@ -1710,7 +1752,9 @@ class _DiscoverTabState extends State<_DiscoverTab> {
 
   Future<void> _editMoment(Map<String, dynamic> m) async {
     // 离线也能改：先记本机待办，连上自动同步，不用等引擎。
-    final ctl = TextEditingController(text: (m['text'] ?? '').toString());
+    final initial = (m['text'] ?? '').toString();
+    final ctl = TextEditingController(text: initial)
+      ..selection = TextSelection.collapsed(offset: initial.length);
     var error = '';
     final res = await showGlassDialog<String>(
       context: context,
@@ -1721,8 +1765,10 @@ class _DiscoverTabState extends State<_DiscoverTab> {
           content: TextField(
             controller: ctl,
             autofocus: true,
-            maxLines: 4,
-            maxLength: 500,
+            minLines: 3,
+            maxLines: 8,
+            // 原动态超 500 字时上限跟着原文走，不打开编辑就被截断
+            maxLength: initial.length > 500 ? initial.length : 500,
             onChanged: (_) {
               if (error.isNotEmpty) setLocal(() => error = '');
             },
@@ -1933,26 +1979,45 @@ class _DiscoverTabState extends State<_DiscoverTab> {
       return;
     }
     final ctl = TextEditingController();
+    var error = '';
     final text = await showGlassDialog<String>(
       context: context,
-      builder: (ctx) => XiDialog(
-        icon: Icons.mode_comment_outlined,
-        title: const Text('说点什么'),
-        content: TextField(
-            controller: ctl,
-            autofocus: true,
-            maxLength: 200,
-            decoration: const InputDecoration(hintText: '说点什么…（最多 200 字）')),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('算了')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
-            child: const Text('评论'),
-          ),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => XiDialog(
+          icon: Icons.mode_comment_outlined,
+          title: const Text('说点什么'),
+          content: TextField(
+              controller: ctl,
+              autofocus: true,
+              minLines: 2,
+              maxLines: 5,
+              maxLength: 200,
+              onChanged: (_) {
+                if (error.isNotEmpty) setLocal(() => error = '');
+              },
+              decoration: InputDecoration(
+                  hintText: tr('说点什么…（最多 200 字）'),
+                  errorText: error.isEmpty ? null : error)),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('算了')),
+            FilledButton(
+              onPressed: () {
+                final v = ctl.text.trim();
+                if (v.isEmpty) {
+                  setLocal(() => error = '先写点内容');
+                  return;
+                }
+                Navigator.pop(ctx, v);
+              },
+              child: const Text('评论'),
+            ),
+          ],
+        ),
       ),
     );
+    Future<void>.delayed(const Duration(milliseconds: 500), ctl.dispose);
     if (text == null || text.isEmpty) return;
     try {
       await XiApi.I.momentComment((m['id'] ?? '').toString(), text,
@@ -2095,8 +2160,11 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                             style: TextStyle(fontSize: 12, color: xi.muted)),
                       ]),
                     )
-                  : ListView.builder(
+                  : RefreshIndicator(
+                      onRefresh: _load,
+                      child: ListView.builder(
                       cacheExtent: 320,
+                      physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                       itemCount: lead.length + _items.length,
                       itemBuilder: (context, i) {
@@ -2236,6 +2304,7 @@ class _DiscoverTabState extends State<_DiscoverTab> {
                           ),
                         );
                       },
+                      ),
                     ),
             ),
           ],
@@ -2258,8 +2327,23 @@ class _MomentComposerState extends State<_MomentComposer> {
   bool _busy = false;
   bool _recording = false;
 
+  bool get _canPost =>
+      !_busy && (_ctl.text.trim().isNotEmpty || _atts.isNotEmpty);
+
+  @override
+  void initState() {
+    super.initState();
+    // 输入变化要刷新「发」按钮可用态，空的不能发（以前点发直接关窗）
+    _ctl.addListener(_onText);
+  }
+
+  void _onText() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _ctl.removeListener(_onText);
     _ctl.dispose();
     super.dispose();
   }
@@ -2363,10 +2447,13 @@ class _MomentComposerState extends State<_MomentComposer> {
           TextField(
             controller: _ctl,
             autofocus: true,
-            maxLines: 3,
+            minLines: 3,
+            maxLines: 6,
+            textInputAction: TextInputAction.newline,
             // 上限明示：带计数，超了打不进去，不发出去才被引擎悄悄截断
             maxLength: 500,
-            decoration: const InputDecoration(hintText: '说点什么…（最多 500 字）'),
+            decoration: InputDecoration(
+                hintText: tr('说点什么…（最多 500 字）')),
           ),
           if (_atts.isNotEmpty) ...[
             const SizedBox(height: 10),
@@ -2424,10 +2511,10 @@ class _MomentComposerState extends State<_MomentComposer> {
             onPressed: _busy ? null : () => Navigator.pop(context),
             child: const Text('算了')),
         FilledButton(
-            onPressed: _busy
-                ? null
-                : () =>
-                    Navigator.pop(context, (_ctl.text.trim(), List.of(_atts))),
+            onPressed: _canPost
+                ? () =>
+                    Navigator.pop(context, (_ctl.text.trim(), List.of(_atts)))
+                : null,
             child: const Text('发')),
       ],
     );

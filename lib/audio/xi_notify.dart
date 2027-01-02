@@ -170,8 +170,12 @@ class XiNotify {
     }
     await loadUnread();
     // 正看着这个聊天：不计，但上面已经认领过了，离开后重放
-    // 这条已看过的消息也不会再冒红点。
-    if (_chatPageOpen && _openChatId == chatId) return false;
+    // 这条已看过的消息也不会再冒红点。会话还没解析出来
+    // （_openChatId 为空）时人已经在聊天页里，同样不计——
+    // 以前这时照计，红点涨上去又没人清，关掉聊天还挂着。
+    if (_chatPageOpen && (_openChatId.isEmpty || _openChatId == chatId)) {
+      return false;
+    }
     final map = Map<String, int>.of(unreadByChat.value);
     map[chatId] = (map[chatId] ?? 0) + 1;
     _publish(map);

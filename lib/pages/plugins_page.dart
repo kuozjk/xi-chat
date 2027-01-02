@@ -412,9 +412,10 @@ class _PluginsPageState extends State<PluginsPage> {
                 opacity: core || !_online ? 0.45 : 1,
                 child: XiSwitch(
                   value: p['enabled'] == true,
-                  onChanged: core || !_online || _toggling.contains(name)
-                      ? null
-                      : (v) => _toggle(p, v),
+                  // 同步中不禁用：禁用变灰看着像没反应；连点由
+                  // _toggle 内部防重入，开关已乐观翻转给反馈。
+                  onChanged:
+                      core || !_online ? null : (v) => _toggle(p, v),
                 ),
               ),
             ]),
@@ -442,9 +443,7 @@ class _PluginsPageState extends State<PluginsPage> {
               opacity: _online ? 1 : 0.45,
               child: XiSwitch(
                 value: enabled,
-                onChanged: !_online || _toggling.contains('skill:$name')
-                    ? null
-                    : (v) => _toggleSkill(sk, v),
+                onChanged: !_online ? null : (v) => _toggleSkill(sk, v),
               ),
             )
           : null,

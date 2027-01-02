@@ -261,16 +261,18 @@ void main() {
       aHits++;
       return {
         'ok': true,
-        'busy': aHits < 3,
-        'items': [_moment('m-a', 'char-a', aHits < 3 ? '甲写的旧一条' : '甲写的新一条')],
+        'busy': aHits < 4,
+        'items': [_moment('m-a', 'char-a', aHits < 4 ? '甲写的旧一条' : '甲写的新一条')],
       };
     };
 
     await pumpHome(tester);
     await tester.tap(find.text('动态').last);
-    await until(tester, () => aHits == 1, reason: '首次加载应拉到 busy');
-    await settleReal(tester, 300);
-    expect(find.textContaining('正在写一条新动态'), findsOneWidget);
+    await until(tester, () => aHits == 2, reason: '首次加载+切到动态页刷新应拉到 busy');
+    await until(
+        tester,
+        () => find.textContaining('正在写一条新动态').evaluate().isNotEmpty,
+        reason: 'busy 态应显示正在写');
 
     // 忙碌中手动刷新：又拉到 busy，不许再叠一条 watch 链。
     // 点击放 runAsync 里让这次加载真完成（fake 区会冻住 IO 完成，
@@ -280,16 +282,16 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 600));
     });
     await tester.pump();
-    expect(aHits, 2, reason: '手动刷新应真拉一次');
+    expect(aHits, greaterThanOrEqualTo(3), reason: '手动刷新应真拉一次');
 
-    // 一条链 3 秒后拉第 3 次并写完；叠链的话这里会多拉
+    // 写完后旧 watch 链作废；叠链的话 3 秒后还会多拉
     await settleReal(tester, 3600);
-    expect(aHits, 3, reason: 'watch 只许一条链');
+    expect(aHits, 4, reason: 'watch 只许一条链，写完即停');
     expect(find.text('甲写的新一条'), findsOneWidget);
     expect(find.textContaining('正在写一条新动态'), findsNothing);
 
     await settleReal(tester, 3300);
-    expect(aHits, 3, reason: '写完后 watch 应停，不再轮询');
+    expect(aHits, 4, reason: '写完后 watch 应停，不再轮询');
 
     await tester.pumpWidget(const SizedBox());
     tester.takeException();

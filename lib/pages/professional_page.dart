@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../widgets/tr_text.dart';
 import 'package:flutter/services.dart';
 
 import '../api/engine_status.dart';
@@ -205,7 +205,8 @@ class _ProfessionalPageState extends State<ProfessionalPage> {
                                 height: 1.4)),
                       ]),
                 ),
-                TideCapsuleTag(EngineStatus.I.label()),
+                const SizedBox(width: 8),
+                Flexible(child: TideCapsuleTag(EngineStatus.I.label())),
               ]),
             ),
             TideSectionTitle('工作区',

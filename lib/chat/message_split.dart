@@ -1,3 +1,16 @@
+/// 隐藏时间标记 [[time:...]] 是引擎喂给模型的上下文，任何位置
+/// （开头/中间/引用/排队预览里被模型复述）都不许露给用户。
+/// 流式生成到一半的残缺标记（还没闭合）也一并藏掉。
+final _timeMarkerRe = RegExp(r'\[\[time:[^\]]*\]\]\s*');
+final _timeMarkerPartialRe = RegExp(r'\[\[time:[^\]]*$');
+
+String stripHiddenTimeMarkers(String text) {
+  if (!text.contains('[[time:')) return text;
+  return text
+      .replaceAll(_timeMarkerRe, '')
+      .replaceAll(_timeMarkerPartialRe, '');
+}
+
 /// 把一条长回复按句子拆成几条“像真人聊天”的气泡。
 /// 规则：含 Markdown 结构（代码块/列表/标题/引用/表格/粗体/行内代码/链接）不拆，保证格式完整；
 /// 纯文字按句号/问号/叹号/换行拆句，合并成约 12–30 字一条；最多 6 条。

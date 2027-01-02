@@ -234,10 +234,13 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
   }
 
   List<String> _tags(Map<String, dynamic> p) => (p['tags'] as List? ?? const [])
-      .map((e) => e.toString().trim())
+      .map((e) => PluginCatalog.tagZh(e.toString().trim()))
       .where((e) => e.isNotEmpty)
       .take(4)
       .toList();
+
+  /// 卡片上先看中文说明；英文原文只在详情里保留并标注。
+  String _summary(Map<String, dynamic> p) => PluginCatalog.chineseSummary(p);
 
   double? _rating(Map<String, dynamic> p) {
     final v = p['rating'] ?? p['score'];
@@ -276,7 +279,7 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
       if (_category != '全部' && _categoryOf(p) != _category) return false;
       if (q.isEmpty) return true;
       final hay =
-          '${_title(p)} ${p['name'] ?? ''} ${p['description'] ?? ''} ${p['author'] ?? ''} ${_categoryOf(p)} ${_tags(p).join(' ')}'
+          '${_title(p)} ${p['name'] ?? ''} ${p['description'] ?? ''} ${_summary(p)} ${p['author'] ?? ''} ${_categoryOf(p)} ${_tags(p).join(' ')}'
               .toLowerCase();
       return hay.contains(q);
     }).toList();
@@ -563,15 +566,22 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
                     ]),
                   ])),
             ]),
-            if ((p['description'] ?? '').toString().isNotEmpty) ...[
-              const SizedBox(height: 14),
+            const SizedBox(height: 14),
+            Align(
+                alignment: Alignment.centerLeft,
+                child: Text(_summary(p),
+                    style: TextStyle(
+                        fontSize: XiType.body, height: 1.45, color: xi.text))),
+            if ((p['description'] ?? '').toString().trim().isNotEmpty &&
+                (p['description']).toString().trim() != _summary(p)) ...[
+              const SizedBox(height: 8),
               Align(
                   alignment: Alignment.centerLeft,
-                  child: Text((p['description']).toString(),
+                  child: Text('作者原文：${p['description']}',
                       style: TextStyle(
-                          fontSize: XiType.body,
+                          fontSize: XiType.caption,
                           height: 1.45,
-                          color: xi.text))),
+                          color: xi.muted))),
             ],
             const SizedBox(height: 14),
             for (final (k, v) in rows)
@@ -1036,7 +1046,7 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
                       ]),
                       const SizedBox(height: XiSpace.sm),
                       Expanded(
-                          child: Text((p['description'] ?? '').toString(),
+                          child: Text(_summary(p),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1150,14 +1160,14 @@ class _PluginMarketPageState extends State<PluginMarketPage> {
                 opacity: _online ? 1 : 0.45,
                 child: XiSwitch(
                   value: p['enabled'] == true,
-                  onChanged: !_online || working ? null : (v) => _toggle(p, v),
+                  onChanged: !_online ? null : (v) => _toggle(p, v), // 同步中不禁用变灰，连点内部防重入
                 ),
               ),
             ]),
         ]),
-        if ((p['description'] ?? '').toString().isNotEmpty) ...[
+        ...[
           const SizedBox(height: XiSpace.sm),
-          Text((p['description']).toString(),
+          Text(_summary(p),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

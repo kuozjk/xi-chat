@@ -82,6 +82,9 @@ class UpdateInfo {
   /// 安装包发布时间（资产更新时间优先，正式发布退回发布时间）。
   final DateTime? publishedAt;
 
+  /// 发布说明原文（可能为空）；界面清理后展示「这次更新了什么」。
+  final String notes;
+
   const UpdateInfo({
     required this.tag,
     required this.version,
@@ -90,6 +93,7 @@ class UpdateInfo {
     required this.isTestPackage,
     required this.fromTestChannel,
     required this.publishedAt,
+    this.notes = '',
   });
 
   String get packageLabel => isTestPackage ? '测试包' : '正式包';
@@ -145,6 +149,7 @@ UpdateInfo parseRelease(Map<String, dynamic> j,
         assetName.toLowerCase().contains('debug'),
     fromTestChannel: fromTestChannel,
     publishedAt: at,
+    notes: (j['body'] ?? '').toString(),
   );
 }
 
@@ -202,6 +207,27 @@ UpdateVerdict judgeUpdate(UpdateInfo info,
   return UpdateVerdict.possibleHotfix;
 }
 
+/// 发布说明清理成能看的几行：去掉 markdown 记号和只有版本号的行，
+/// 最多 6 行；清理完为空返回空，界面就不显示这一段。
+String cleanReleaseNotes(String raw) {
+  final lines = <String>[];
+  for (var line in raw.split('\n')) {
+    line = line
+        .replaceAll(RegExp(r'^[#>*\-\s]+'), '')
+        .replaceAll('**', '')
+        .replaceAll('`', '')
+        .trim();
+    if (line.isEmpty) continue;
+    if (RegExp(r'^(v?\d+\.\d+\.\d+(\+\d+)?|ci-latest)$')
+        .hasMatch(line)) {
+      continue;
+    }
+    lines.add(line);
+    if (lines.length >= 6) break;
+  }
+  return lines.join('\n');
+}
+
 String _fmtDate(DateTime? at) {
   if (at == null) return '时间不明';
   final l = at.toLocal();
@@ -238,11 +264,13 @@ Future<bool?> showUpdateDialog(BuildContext context,
           '写的还是旧版本 ${info.version}，比你现在的 $kAppVersionFull 旧，'
           '不会让你降级装回去。',
     UpdateVerdict.upToDate => '已经是最新版了，不用更新。',
-    UpdateVerdict.noPackage => '有新版，但这个发布没有带安装包，先不用更新。',
-    UpdateVerdict.newerVersion => '可以直接在 App 里下载安装，第一次要允许“安装未知应用”。',
+    UpdateVerdict.noPackage =>
+      '有新版 ${info?.version ?? ''}，但这个发布没有带安装包，暂时装不了。过段时间再检查。',
+    UpdateVerdict.newerVersion =>
+      '新版 ${info?.version ?? ''} 可以直接在 App 里下载安装，装好数据还在。第一次要允许“安装未知应用”。',
     UpdateVerdict.possibleHotfix =>
       '版本号和你现在的一样，但这个包是 ${_fmtDate(info?.publishedAt)} 发布的，'
-          '可能是同版本热修复。可以重新下载覆盖安装；点“算了”后这一包不再提醒。',
+          '可能是同版本热修复。可以重新下载覆盖安装；点“先不更新”后这一包不再提醒。',
   };
   // 标签行：左边名称、右边胶囊。胶囊必须 Flexible 有界——
   // 以前 Row+Spacer 里胶囊拿无界宽，长文本（测试包 · 测试通道
@@ -287,6 +315,20 @@ Future<bool?> showUpdateDialog(BuildContext context,
             style: TextStyle(
                 fontSize: XiType.bodySmall, color: xi.muted, height: 1.55),
           ),
+          if (canDownload &&
+              info != null &&
+              cleanReleaseNotes(info.notes).isNotEmpty) ...[
+            const SizedBox(height: XiSpace.md),
+            Text('这次更新了什么',
+                style: TextStyle(
+                    fontSize: XiType.bodySmall,
+                    fontWeight: FontWeight.w700,
+                    color: xi.text)),
+            const SizedBox(height: 4),
+            Text(cleanReleaseNotes(info.notes),
+                style: TextStyle(
+                    fontSize: XiType.bodySmall, color: xi.muted, height: 1.55)),
+          ],
           if (info != null && info.isTestPackage && canDownload) ...[
             const SizedBox(height: XiSpace.sm),
             Text(
@@ -300,7 +342,7 @@ Future<bool?> showUpdateDialog(BuildContext context,
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('算了')),
+            child: Text(canDownload ? '先不更新' : '知道了')),
         if (canDownload)
           FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
@@ -387,7 +429,7 @@ class _AboutPageState extends State<AboutPage> {
           fromTestChannel: true);
       if (!mounted) return;
       if (info == null) {
-        _snack('还没发布版本，或者网不通');
+        _snack('没查到发布信息：可能还没发正式版，或者网络不通，稍后再试');
         return;
       }
       final verdict = judgeUpdate(info, seenPublishedAt: _seenPublishedAt());
@@ -505,7 +547,7 @@ class _AboutPageState extends State<AboutPage> {
                         letterSpacing: 1.2,
                         color: xi.text)),
                 const SizedBox(height: XiSpace.sm),
-                const TideCapsuleTag('版本 $kAppVersion'),
+                TideCapsuleTag('版本 $kAppVersionFull'),
                 const SizedBox(height: XiSpace.md),
                 Text(
                   XiBrand.intro,
@@ -543,7 +585,7 @@ class _AboutPageState extends State<AboutPage> {
                             ? '正在下载新版本$pct…'
                             : _checking
                                 ? '正在检查…'
-                                : '当前 $kAppVersion，看看有没有新版',
+                                : '当前 $kAppVersionFull，看看有没有新版',
                         style: TextStyle(
                             fontSize: XiType.caption, color: xi.muted),
                       ),
