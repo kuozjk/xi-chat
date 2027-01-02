@@ -16,7 +16,7 @@
 import { resolveConfig } from './lib/config.js'
 import { JsonStore } from './lib/store.js'
 import { createAuth } from './lib/auth.js'
-import { createRoutes } from './lib/routes.js'
+import { createRoutes, ensureLocalTaskTimer } from './lib/routes.js'
 import { createApprovals, handleApprovalRequest } from './lib/approvals.js'
 import { moodPromptText } from './lib/mood.js'
 
@@ -42,6 +42,8 @@ export function apply(ctx, rawConfig = {}) {
       attachmentIndex: new Map(),
       approvals: createApprovals(),
     }
+    // 本地定时任务兜底的到点检查（本体 schedule 挂住时建的任务靠它发）
+    try { ensureLocalTaskTimer(plugin) } catch { /* ignore */ }
 
     webCtx.effect(() => {
       const disposers = []

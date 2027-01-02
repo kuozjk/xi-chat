@@ -235,6 +235,8 @@ class VoiceCallSession extends ChangeNotifier {
       XiAudio.stop();
     }
     _set(() => recording = true);
+    XiAudio.startSpeech(
+        lang: AppPrefs.I.asrLang.isEmpty ? 'zh-CN' : AppPrefs.I.asrLang);
     final ok = await XiAudio.startRecord();
     if (!ok && !_disposed) {
       _set(() => recording = false);
@@ -256,16 +258,25 @@ class VoiceCallSession extends ChangeNotifier {
         _notice('太短了，按住多说一会儿');
         return;
       }
-      final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
-      final am = AppPrefs.I.asrMode;
+      String? nativeText;
+      try {
+        nativeText = await XiAudio.stopSpeech()
+            .timeout(const Duration(seconds: 4), onTimeout: () => null);
+      } catch (_) {}
       final String text;
       try {
-        text = (await XiApi.I.asr(
-          dataUrl,
-          mode: am == 'auto' ? null : am,
-          lang: AppPrefs.I.asrLang,
-        ))
-            .trim();
+        if (nativeText != null && nativeText.isNotEmpty) {
+          text = nativeText;
+        } else {
+          final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
+          final am = AppPrefs.I.asrMode;
+          text = (await XiApi.I.asr(
+            dataUrl,
+            mode: am == 'auto' ? null : am,
+            lang: AppPrefs.I.asrLang,
+          ))
+              .trim();
+        }
       } catch (e) {
         // 识别失败和发送失败分开说；之前没发出去的文字还留着
         _notice('没听清，识别没成${pendingHeard.isEmpty ? '' : '。之前那句还在下面，可以重发'}');

@@ -1140,9 +1140,12 @@ async function handleSend(plugin, req, res) {
       continue
     }
     if (meta.kind === 'voice') {
-      const transcript = plugin.config.voiceTranscribe ? await transcribeVoice(plugin, meta, bytes) : null
-      if (transcript) notes.push(`[语音消息${meta.dur ? ` ${meta.dur} 秒` : ''}]\n${transcript}`)
-      else notes.push(`[语音消息${meta.dur ? ` ${meta.dur} 秒` : ''}：这条语音没能转成文字。不要用任何工具或命令去找语音文件，直接自然回应，并请对方打字或再发一次。]`)
+      // 客户端已用手机自带识别转好文字随消息发来时，不再重复转写，
+      // 更不能一边有文字一边报「没能转成文字」把角色带偏。
+      const clientTranscript = /\[语音消息\]\s*\n(.+)/s.exec(textOut)?.[1]?.trim()
+      const transcript = clientTranscript || (plugin.config.voiceTranscribe ? await transcribeVoice(plugin, meta, bytes) : null)
+      if (transcript && !clientTranscript) notes.push(`[语音消息${meta.dur ? ` ${meta.dur} 秒` : ''}]\n${transcript}`)
+      else if (!transcript) notes.push(`[语音消息${meta.dur ? ` ${meta.dur} 秒` : ''}：这条语音没能转成文字。不要用任何工具或命令去找语音文件，直接自然回应，并请对方打字或再发一次。]`)
       const voiceUploads = plugin.ctx.get?.('fileUploads')
       if (voiceUploads && typeof voiceUploads.uploadStream === 'function') {
         try {
@@ -2106,11 +2109,63 @@ async function handleSession(plugin, req, res, url) {
   sendJson(res, 200, { ok: true, sessionId: next })
 }
 
+
+/* 本地定时任务兜底：本体的 schedule 服务在真机上会挂住/回话太慢，
+   建任务一直失败。schedule 建不成时任务落到插件自己的 store 里，
+   引擎内定时器到点把 prompt 发进对应聊天，列表/暂停/删除/立即运行
+   都认本地任务，不让用户对着「回话太慢」反复点。 */
+function localTasks(plugin) {
+  if (!Array.isArray(plugin.store.state.localTasks)) plugin.store.state.localTasks = []
+  return plugin.store.state.localTasks
+}
+function localTaskView(t) {
+  return {
+    id: String(t.id || ''), title: String(t.title || ''), prompt: String(t.prompt || ''),
+    rrule: '', kind: 'daily', time: String(t.time || ''), timeZone: String(t.timeZone || ''),
+    status: t.active === false ? 'paused' : '', active: t.active !== false,
+    scheduledAt: null, local: true,
+  }
+}
+async function runLocalTask(plugin, t) {
+  const sessionId = String(t.sessionId || '')
+  if (!sessionId) return false
+  await plugin.ctx.sessionController.prompt({
+    requestId: `wx-task-${randomUUID()}`,
+    sessionId, mode: 'queue',
+    content: [{ type: 'text', text: String(t.prompt || '') }],
+  }, noSignal())
+  return true
+}
+export function ensureLocalTaskTimer(plugin) {
+  if (plugin._localTaskTimer) return
+  const tick = async () => {
+    try {
+      const tz = deviceTimeZone(plugin)
+      const now = new Date()
+      const hm = new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(now)
+      const today = todayIn(tz)
+      for (const t of localTasks(plugin)) {
+        if (t.active === false || String(t.time || '').slice(0, 5) !== hm) continue
+        if (t.lastRunDate === today) continue
+        t.lastRunDate = today
+        plugin.store.save()
+        try { await runLocalTask(plugin, t) } catch { /* 下一分钟不再重试，避免连发 */ }
+      }
+    } catch { /* ignore */ }
+  }
+  plugin._localTaskTimer = setInterval(tick, 20000)
+  plugin._localTaskTimer.unref?.()
+  tick()
+}
+
 async function handleTasks(plugin, req, res) {
   if (!ensureAuthed(plugin, req, res, new URL(req.url || '/', 'http://xiaoxi.invalid'))) return
+  ensureLocalTaskTimer(plugin)
   const schedule = plugin.ctx.get?.('schedule')
-  if (!schedule || typeof schedule.list !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
-  const page = await schedule.list({ limit: 500, offset: 0 })
+  let page = { items: [] }
+  if (schedule && typeof schedule.list === 'function') {
+    try { page = await withOpTimeout(schedule.list({ limit: 500, offset: 0 }), 3000, '定时任务服务没回话') } catch { page = { items: [] } }
+  }
   const items = (page?.items || []).map((task) => ({
     id: String(task.id || ''),
     title: String(task.title || ''),
@@ -2125,6 +2180,10 @@ async function handleTasks(plugin, req, res) {
     active: task.active !== false,
     scheduledAt: task.scheduledAt || null,
   }))
+  for (const t of localTasks(plugin)) {
+    const dup = items.some((i) => i.title === t.title && i.prompt === t.prompt && String(i.time || '').startsWith(String(t.time || '').slice(0, 5)))
+    if (!dup) items.push(localTaskView(t))
+  }
   sendJson(res, 200, { ok: true, items })
 }
 
@@ -2206,6 +2265,16 @@ async function handleTaskUpdate(plugin, req, res) {
   const prompt = String(body.prompt || '').trim()
   const time = String(body.time || '').trim()
   if (!id || !title || !prompt) throw new HttpError(400, '任务 id、名字和内容都要有')
+  if (id.startsWith('local-')) {
+    const t = localTasks(plugin).find((x) => String(x.id) === id)
+    if (!t) throw new HttpError(404, '这个任务不存在')
+    t.title = title; t.prompt = prompt
+    if (time && /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time)) t.time = time.length === 5 ? `${time}:00` : time
+    plugin.store.save()
+    ensureLocalTaskTimer(plugin)
+    sendJson(res, 200, { ok: true, local: true })
+    return
+  }
   const schedule = plugin.ctx.get?.('schedule')
   if (!schedule || typeof schedule.edit !== 'function' || typeof schedule.list !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
   const page = await schedule.list({ limit: 500, offset: 0 })
@@ -2275,6 +2344,13 @@ async function handleTaskRun(plugin, req, res) {
   const body = await readJson(req, 64 * 1024)
   const id = String(body.id || '').trim()
   if (!id) throw new HttpError(400, '需要任务 id')
+  if (id.startsWith('local-')) {
+    const t = localTasks(plugin).find((x) => String(x.id) === id)
+    if (!t) throw new HttpError(404, '这个任务不存在')
+    await runLocalTask(plugin, t)
+    sendJson(res, 200, { ok: true, local: true })
+    return
+  }
   const schedule = plugin.ctx.get?.('schedule')
   if (!schedule || typeof schedule.runNow !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
   const result = await schedule.runNow(id)
@@ -2291,7 +2367,6 @@ async function handleTaskNew(plugin, req, res) {
   if (!/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(time)) throw new HttpError(400, '时间要写成 HH:MM')
   const dailyTime = time.length === 5 ? `${time}:00` : time
   const schedule = plugin.ctx.get?.('schedule')
-  if (!schedule || typeof schedule.create !== 'function') throw new HttpError(503, '定时任务服务还没准备好，稍等一下再建')
   const sessionId = await optionalBoundSessionId(plugin)
   if (!sessionId) {
     throw new HttpError(409, '还没有聊天，任务没地方挂。先去聊天里发一条消息，再回来建任务')
@@ -2300,7 +2375,7 @@ async function handleTaskNew(plugin, req, res) {
   // 用户再点一次以前会建出两个一模一样的。先按名字+内容+时间
   // 查已有任务，有就直接回它（查不到/查失败不挡新建）。
   const findSame = async () => {
-    if (typeof schedule.list !== 'function') return null
+    if (!schedule || typeof schedule.list !== 'function') return null
     const page = await withOpTimeout(
       schedule.list({ limit: 500, offset: 0 }), 8000, '定时任务服务没回话')
     return (page?.items || []).find((t) =>
@@ -2317,14 +2392,13 @@ async function handleTaskNew(plugin, req, res) {
   } catch { /* 查已有失败不挡新建，下面 create 自己有超时 */ }
   let task
   try {
-    // 真机定时服务慢：给上限并在超时后回查一次——可能已经建好了，
-    // 查到就报建好，查不到才如实报错且重试不会重复（上面先查）。
+    if (!schedule || typeof schedule.create !== 'function') throw new Error('schedule missing')
     task = await withOpTimeout(schedule.create({
       title,
       prompt,
       timing: { kind: 'daily', daily: { time: dailyTime, time_zone: deviceTimeZone(plugin) } },
       target: { kind: 'session', sessionId },
-    }, sessionId), 12000, '定时任务服务没回话')
+    }, sessionId), 10000, '定时任务服务没回话')
   } catch (e) {
     try {
       const same = await findSame()
@@ -2332,11 +2406,23 @@ async function handleTaskNew(plugin, req, res) {
         sendJson(res, 200, { ok: true, existed: true, task: { id: String(same.id || ''), title } })
         return
       }
-    } catch { /* 回查也失败就报原错 */ }
-    if (e instanceof HttpError) {
-      throw new HttpError(503, '任务还没建上：定时服务回话太慢。再点一次建任务就行，不会重复建')
+    } catch { /* 回查失败走本地兜底 */ }
+    // 本体定时服务建不成/挂住：落本地任务，引擎定时器到点真发，
+    // 不再让用户反复点「建任务」还建不上。重复点不重复建。
+    const list = localTasks(plugin)
+    let local = list.find((t) => t.title === title && t.prompt === prompt && String(t.time || '').startsWith(time) && t.sessionId === sessionId)
+    if (!local) {
+      local = {
+        id: 'local-' + randomUUID(), title, prompt, time: dailyTime,
+        timeZone: deviceTimeZone(plugin), sessionId, active: true,
+        lastRunDate: '', createdAt: Date.now(),
+      }
+      list.push(local)
+      plugin.store.save()
     }
-    throw new HttpError(503, `任务没建上：${String(e?.message || '定时服务出错').slice(0, 120)}`)
+    ensureLocalTaskTimer(plugin)
+    sendJson(res, 200, { ok: true, local: true, task: { id: String(local.id), title } })
+    return
   }
   sendJson(res, 200, { ok: true, task: { id: String(task?.id || ''), title: String(task?.title || title) } })
 }
@@ -2347,6 +2433,16 @@ async function handleTaskEdit(plugin, req, res) {
   const id = String(body.id || '').trim()
   const action = String(body.action || '').trim()
   if (!id || !['pause', 'resume', 'delete'].includes(action)) throw new HttpError(400, '任务操作不对')
+  if (id.startsWith('local-')) {
+    const list = localTasks(plugin)
+    const t = list.find((x) => String(x.id) === id)
+    if (!t) throw new HttpError(404, '这个任务不存在')
+    if (action === 'delete') plugin.store.state.localTasks = list.filter((x) => String(x.id) !== id)
+    else t.active = action === 'resume'
+    plugin.store.save()
+    sendJson(res, 200, { ok: true, local: true })
+    return
+  }
   const schedule = plugin.ctx.get?.('schedule')
   if (!schedule || typeof schedule.edit !== 'function') throw new HttpError(503, '定时任务服务还没准备好')
   const sessionId = await boundSessionId(plugin)

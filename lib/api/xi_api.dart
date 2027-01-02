@@ -676,19 +676,24 @@ class XiApi {
       _post('/api/plugins/remove', {'name': name},
           timeout: const Duration(seconds: 120));
 
+  // 定时任务：引擎要先查已有+建任务+回查，慢时十几秒，
+  // 客户端默认 15 秒会先放弃误报失败，给足 45 秒。
   Future<Map<String, dynamic>> tasks({bool force = false}) =>
-      _get('/api/tasks', force: force);
+      _get('/api/tasks', timeout: const Duration(seconds: 20), force: force);
 
   Future<Map<String, dynamic>> taskNew(
           String title, String prompt, String time) =>
-      _post('/api/task/new', {'title': title, 'prompt': prompt, 'time': time});
+      _post('/api/task/new', {'title': title, 'prompt': prompt, 'time': time},
+          timeout: const Duration(seconds: 45));
 
   Future<Map<String, dynamic>> taskRun(String id) =>
-      _post('/api/task/run', {'id': id});
+      _post('/api/task/run', {'id': id},
+          timeout: const Duration(seconds: 45));
 
   /// 暂停 / 恢复 / 删除定时任务（引擎 POST /api/task，action 三选一）。
   Future<Map<String, dynamic>> taskEdit(String id, String action) =>
-      _post('/api/task', {'id': id, 'action': action});
+      _post('/api/task', {'id': id, 'action': action},
+          timeout: const Duration(seconds: 45));
 
   // 主动状态：引擎读状态最多等定时服务 3 秒、开关最多等 8 秒就先回
   // 「正在生效」，客户端超时要留在这之上，别先于引擎放弃又误报离线。

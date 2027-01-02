@@ -25,6 +25,10 @@
         <package android:name="com.unionpay"/>
         <package android:name="com.icbc"/>
         <package android:name="com.chinamworld.main"/>
+        <!-- 手机自带语音识别兜底：不声明就看不见系统的识别服务 -->
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
+        </intent>
     </queries>
     <application
         android:name="${applicationName}"

@@ -34,8 +34,10 @@ export async function handleApprovalRequest(plugin, req, next) {
   try {
     const sessionId = String(req?.agent?.session?.id || '')
     if (!sessionId) return next()
-    const bound = plugin.config.sessionId || plugin.store?.state?.sessionId || ''
-    if (!bound || sessionId !== String(bound)) return next()
+    // 不再要求 sessionId 等于 store 里绑定的那一个：多角色/多聊天时
+    // 绑定值经常是上一个聊天的，审批被 next() 交给不存在的其它应答者，
+    // 卡永远不出现、工具一直挂着（真机审批卡没用）。所有聊天的审批
+    // 都进 pending，App 按 sessionId 过滤显示，点了按 id 定案。
     const grant = plugin.approvals.autoAllow.get(sessionId)
     if (grant && grant.expiresAt > Date.now() && grant.toolName === String(req?.toolName || '')) {
       const toolName = String(req?.toolName || '')
@@ -43,7 +45,8 @@ export async function handleApprovalRequest(plugin, req, next) {
       if (plugin.approvals.log.length > 100) plugin.approvals.log.shift()
       return 'allowed-once'
     }
-    if (plugin.approvals.listeners.size === 0) return next()
+    // 没有 SSE 连着也进 pending：App 会轮询 /api/approvals 拉卡，
+    // 不能因为实时通道没连上就把审批交没了。5 分钟没人点自动拒。
     const id = 'ap-' + (++plugin.approvals.seq) + '-' + Date.now()
     const info = approvalInfo(req, id, sessionId)
     const outcome = await new Promise((resolve) => {

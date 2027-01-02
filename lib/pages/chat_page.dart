@@ -997,6 +997,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   String? _patNotice;
   Timer? _patTimer;
   Timer? _liveTimer;
+  // 审批轮询兜底：SSE 事件丢了/没连上时，正在处理期间每 2 秒拉一次
+  // 待审批，卡不会因为实时通道问题永远不出现。
+  Timer? _approvalTimer;
   Map<String, dynamic>? _pendingLive;
   // 角色隔离：本页绑定的角色/会话代次。切角色或重连时 +1，
   // 旧代次的异步结果（切会话、拉历史、事件）一律丢弃，不串话。
@@ -1178,6 +1181,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     _patTimer?.cancel();
     _highlightTimer?.cancel();
     _liveTimer?.cancel();
+    _approvalTimer?.cancel();
     _draftTimer?.cancel();
     _engineRetry?.dispose();
     if (_draftReady) {
@@ -2135,11 +2139,29 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  void _syncApprovalPolling() {
+    final want = _status == 'thinking' || _approvals.isNotEmpty;
+    if (want && _approvalTimer == null) {
+      _approvalTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (!mounted) return;
+        if (_status != 'thinking' && _approvals.isEmpty) {
+          _approvalTimer?.cancel();
+          _approvalTimer = null;
+          return;
+        }
+        _loadApprovals();
+      });
+    } else if (!want) {
+      _approvalTimer?.cancel();
+      _approvalTimer = null;
+    }
+  }
+
   Future<void> _loadApprovals() async {
     final gen = _sessionGen;
     final characterId = _boundCharacterId;
     try {
-      final j = await XiApi.I.approvals();
+      final j = await XiApi.I.approvals(force: true);
       // 切角色后旧角色的待审批/自动放行不能残留，也不能替旧角色出声
       if (!_isCurrentSession(gen, characterId)) return;
       setState(() => _autoAllow = j['autoAllow'] == true);
@@ -2169,6 +2191,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
             ..clear()
             ..addAll(fresh);
         });
+        _syncApprovalPolling();
       }
     } catch (_) {}
   }
@@ -2840,7 +2863,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
       });
       _maybeFollow();
-      if (prev != 'thinking' && s == 'thinking') _loadQueue();
+      _syncApprovalPolling();
+      if (prev != 'thinking' && s == 'thinking') {
+        _loadQueue();
+        _loadApprovals();
+      }
       if (prev != 'idle' && s == 'idle') {
         _reload();
         _loadMood();
@@ -3380,6 +3407,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Future<void> _voiceApproval(String id) async {
     if (!_voiceApprovalRec) {
+      XiAudio.startSpeech(
+          lang: AppPrefs.I.asrLang.isEmpty ? 'zh-CN' : AppPrefs.I.asrLang);
       final ok = await XiAudio.startRecord();
       if (ok && mounted) {
         setState(() {
@@ -3401,11 +3430,21 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       final path = await XiAudio.stopRecord();
       if (path == null) return;
       final bytes = await File(path).readAsBytes();
-      final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
-      final am = AppPrefs.I.asrMode;
-      final text = (await XiApi.I.asr(dataUrl,
-              mode: am == 'auto' ? null : am, lang: AppPrefs.I.asrLang))
-          .trim();
+      String? nativeText;
+      try {
+        nativeText = await XiAudio.stopSpeech()
+            .timeout(const Duration(seconds: 4), onTimeout: () => null);
+      } catch (_) {}
+      final String text;
+      if (nativeText != null && nativeText.isNotEmpty) {
+        text = nativeText;
+      } else {
+        final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
+        final am = AppPrefs.I.asrMode;
+        text = (await XiApi.I.asr(dataUrl,
+                mode: am == 'auto' ? null : am, lang: AppPrefs.I.asrLang))
+            .trim();
+      }
       // 解析在 voice_approval.dart：双重否定/「不用问了」不能被
       // 裸「不」误判成拒绝，听不出明确决定就请重说，不猜。
       final decision = parseVoiceApproval(text);
@@ -5833,8 +5872,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     // 插话先停掉正在播的朗读/语音条，别让它盖着录音说话
     XiAudio.stop();
     setState(() => _recording = true);
+    // 手机自带识别并行听：引擎识别插件不在/没配自定义识别时，
+    // 语音条也能带上转好的文字，角色不再回「没转成文字」。
+    XiAudio.startSpeech(
+        lang: AppPrefs.I.asrLang.isEmpty ? 'zh-CN' : AppPrefs.I.asrLang);
     final ok = await XiAudio.startRecord();
     if (!ok && mounted) {
+      XiAudio.cancelSpeech();
       setState(() => _recording = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: const Text('麦克风没允许，说不了话'),
@@ -5872,12 +5916,19 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
       }
       final bytes = await File(path).readAsBytes();
       if (bytes.length < 2000) {
+        XiAudio.cancelSpeech();
         if (mounted) {
           ScaffoldMessenger.of(context)
               .showSnackBar(const SnackBar(content: Text('太短了，按住多说一会儿')));
         }
         return;
       }
+      // 手机自带识别的结果（最多等 4 秒，拿不到就走引擎识别/原样发）
+      String? nativeText;
+      try {
+        nativeText = await XiAudio.stopSpeech()
+            .timeout(const Duration(seconds: 4), onTimeout: () => null);
+      } catch (_) {}
       if (AppPrefs.I.voiceAsMessage) {
         final name = 'voice-${DateTime.now().millisecondsSinceEpoch}.wav';
         final att = await XiApi.I.upload(
@@ -5894,7 +5945,14 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         final pendingSnapshot =
             _pendingAtts.map((a) => Map<String, dynamic>.from(a)).toList();
         final atts = <Map<String, dynamic>>[..._pendingAtts, att];
-        final text = _controller.text.trim();
+        final typed = _controller.text.trim();
+        // 转好的文字随语音一起发：引擎转写失败时角色也能看懂说了啥；
+        // 气泡里有语音条，文字只是给角色看的，不重复显示成长文。
+        final text = typed.isNotEmpty
+            ? typed
+            : (nativeText != null && nativeText.isNotEmpty
+                ? '[语音消息]\n$nativeText'
+                : '');
         final draftText = _controller.text;
         _controller.clear();
         final now = DateTime.now().millisecondsSinceEpoch;
@@ -5909,11 +5967,11 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
           _msgs.add(_Msg(
               id: localId,
               role: 'user',
-              text: text.isEmpty ? '语音' : text,
+              text: typed.isEmpty ? '语音' : typed,
               time: now,
               pending: true,
               attachments: atts));
-          _parts[localId] = <String>[text.isEmpty ? '语音' : text];
+          _parts[localId] = <String>[typed.isEmpty ? '语音' : typed];
           _shown[localId] = 1;
           _status = 'thinking';
         });
@@ -5983,13 +6041,18 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         }
         return;
       }
-      final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
-      final am = AppPrefs.I.asrMode;
-      final text = await XiApi.I.asr(
-        dataUrl,
-        mode: am == 'auto' ? null : am,
-        lang: AppPrefs.I.asrLang,
-      );
+      final String text;
+      if (nativeText != null && nativeText.isNotEmpty) {
+        text = nativeText;
+      } else {
+        final dataUrl = 'data:audio/wav;base64,${base64Encode(bytes)}';
+        final am = AppPrefs.I.asrMode;
+        text = await XiApi.I.asr(
+          dataUrl,
+          mode: am == 'auto' ? null : am,
+          lang: AppPrefs.I.asrLang,
+        );
+      }
       if (!mounted) return;
       if (text.trim().isEmpty) {
         // 没听清不碰输入框：已输入的草稿原样留着

@@ -111,6 +111,40 @@ class XiAudio {
     }
   }
 
+  /// 手机自带语音识别（引擎识别插件不在、没配自定义识别时的兜底，
+  /// 不用钥匙）。start 后松手调 stopSpeech 拿文字，拿不到回 null。
+  static Future<bool> speechAvailable() async {
+    try {
+      return await _ch.invokeMethod<bool>('speechAvailable') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> startSpeech({String lang = 'zh-CN'}) async {
+    try {
+      return await _ch.invokeMethod<bool>('startSpeech', {'lang': lang}) ==
+          true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> stopSpeech() async {
+    try {
+      final t = await _ch.invokeMethod<String>('stopSpeech');
+      return (t == null || t.trim().isEmpty) ? null : t.trim();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> cancelSpeech() async {
+    try {
+      await _ch.invokeMethod('cancelSpeech');
+    } catch (_) {}
+  }
+
   static Future<String?> stopRecord() async {
     try {
       return await _ch.invokeMethod<String>('stopRecord');

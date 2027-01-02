@@ -150,3 +150,29 @@ test('task new: retry returns existing instead of duplicating', async () => {
     assert.equal(items.length, 1)
   } finally { srv.close() }
 })
+
+test('task new: schedule hangs/fails -> local fallback, listed, deletable', async () => {
+  const schedule = {
+    async list() { return { items: [] } },
+    async create() { throw new Error('schedule boom') },
+    async edit() { return {} },
+  }
+  const { srv, call, plugin } = await mount({ schedule })
+  try {
+    const r = await call('POST', '/api/task/new', { title: '提醒', prompt: '发消息给我', time: '16:08' })
+    assert.equal(r.status, 200)
+    assert.equal(r.j.local, true)
+    assert.ok(String(r.j.task.id).startsWith('local-'))
+    // 重复点不重复建
+    const r2 = await call('POST', '/api/task/new', { title: '提醒', prompt: '发消息给我', time: '16:08' })
+    assert.equal(r2.j.task.id, r.j.task.id)
+    const list = await call('GET', '/api/tasks')
+    assert.equal(list.j.items.length, 1)
+    assert.equal(list.j.items[0].title, '提醒')
+    const del = await call('POST', '/api/task', { id: r.j.task.id, action: 'delete' })
+    assert.equal(del.status, 200)
+    const list2 = await call('GET', '/api/tasks')
+    assert.equal(list2.j.items.length, 0)
+    assert.equal(plugin.store.state.localTasks.length, 0)
+  } finally { srv.close() }
+})

@@ -25,6 +25,11 @@ class MainActivity : FlutterActivity() {
     private var recOut: ByteArrayOutputStream? = null
     private var recRunning = false
     private var pendingPermResult: MethodChannel.Result? = null
+    // 手机自带语音识别兜底（引擎识别插件不在/没配自定义识别时用）
+    private var speechRec: android.speech.SpeechRecognizer? = null
+    private var pendingSpeechResult: MethodChannel.Result? = null
+    private var speechPartial: String = ""
+    private var speechDone = false
     private var pendingNotifyPermResult: MethodChannel.Result? = null
     private var tts: android.speech.tts.TextToSpeech? = null
     private var ttsReady = false
@@ -283,6 +288,65 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+
+    private fun finishSpeech(text: String?) {
+        if (speechDone) return
+        speechDone = true
+        val r = pendingSpeechResult
+        pendingSpeechResult = null
+        try { speechRec?.destroy() } catch (_: Exception) {}
+        speechRec = null
+        runOnUiThread { r?.success(text) }
+    }
+
+    private fun startSpeech(lang: String): Boolean {
+        if (!hasMic()) return false
+        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) return false
+        try { speechRec?.destroy() } catch (_: Exception) {}
+        speechPartial = ""
+        speechDone = false
+        val rec = android.speech.SpeechRecognizer.createSpeechRecognizer(this)
+        speechRec = rec
+        rec.setRecognitionListener(object : android.speech.RecognitionListener {
+            override fun onReadyForSpeech(params: android.os.Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                // 停录后常见的 NO_MATCH/SPEECH_TIMEOUT：有部分结果就用它
+                finishSpeech(speechPartial.ifBlank { null })
+            }
+            override fun onResults(results: android.os.Bundle?) {
+                val list = results?.getStringArrayList(
+                    android.speech.SpeechRecognizer.RESULTS_RECOGNITION)
+                finishSpeech(list?.firstOrNull()?.ifBlank { null } ?: speechPartial.ifBlank { null })
+            }
+            override fun onPartialResults(partialResults: android.os.Bundle?) {
+                val list = partialResults?.getStringArrayList(
+                    android.speech.SpeechRecognizer.RESULTS_RECOGNITION)
+                val t = list?.firstOrNull()
+                if (!t.isNullOrBlank()) speechPartial = t
+            }
+            override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+        })
+        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, lang.ifBlank { "zh-CN" })
+            putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        return try {
+            rec.startListening(intent)
+            true
+        } catch (_: Exception) {
+            try { rec.destroy() } catch (_: Exception) {}
+            speechRec = null
+            false
+        }
+    }
+
     private fun wavHeader(dataLen: Int): ByteArray {
         val h = ByteArray(44)
         fun str(off: Int, s: String) { for (i in s.indices) h[off + i] = s[i].code.toByte() }
@@ -432,6 +496,34 @@ class MainActivity : FlutterActivity() {
                         val path = stopRecording()
                         runOnUiThread { result.success(path) }
                     }.start()
+                    "speechAvailable" -> {
+                        result.success(hasMic() &&
+                            android.speech.SpeechRecognizer.isRecognitionAvailable(this))
+                    }
+                    "startSpeech" -> {
+                        val lang = call.argument<String>("lang") ?: "zh-CN"
+                        runOnUiThread { result.success(startSpeech(lang)) }
+                    }
+                    "stopSpeech" -> {
+                        // 松手：停听，等最终结果回；8 秒没回就用部分结果收尾
+                        val rec = speechRec
+                        if (rec == null || speechDone) {
+                            result.success(speechPartial.ifBlank { null })
+                        } else {
+                            pendingSpeechResult = result
+                            try { rec.stopListening() } catch (_: Exception) {
+                                finishSpeech(speechPartial.ifBlank { null })
+                            }
+                            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                                finishSpeech(speechPartial.ifBlank { null })
+                            }, 8000)
+                        }
+                    }
+                    "cancelSpeech" -> {
+                        try { speechRec?.cancel() } catch (_: Exception) {}
+                        finishSpeech(null)
+                        result.success(true)
+                    }
                     "setSpeaker" -> {
                         val on = call.argument<Boolean>("on") ?: false
                         try {

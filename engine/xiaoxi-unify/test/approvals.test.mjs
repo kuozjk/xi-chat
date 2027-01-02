@@ -9,28 +9,29 @@ function makeReq(sessionId, toolName = 'bash') {
   return { agent: { session: { id: sessionId } }, toolName, reason: 'run', displayReason: '想跑命令' }
 }
 
-test('no listener -> delegates to next()', async () => {
+test('no listener -> still pending for app polling', async () => {
   const plugin = makePlugin('s1')
   let called = 0
-  const out = await handleApprovalRequest(plugin, makeReq('s1'), async () => {
+  const p = handleApprovalRequest(plugin, makeReq('s1'), async () => {
     called++
     return 'rejected'
   })
-  assert.equal(called, 1)
-  assert.equal(out, 'rejected')
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(called, 0)
+  assert.equal(plugin.approvals.pending.size, 1)
+  ;[...plugin.approvals.pending.values()][0].settle('allowed-once')
+  assert.equal(await p, 'allowed-once')
 })
 
-test('other session -> next()', async () => {
+test('other session -> pending too (multi-character)', async () => {
   const plugin = makePlugin('s1')
-  plugin.approvals.listeners.add(() => {})
-  let called = 0
-  const out = await handleApprovalRequest(plugin, makeReq('s2'), async () => {
-    called++
-    return 'rejected'
-  })
-  assert.equal(called, 1)
-  assert.equal(out, 'rejected')
-  assert.equal(plugin.approvals.pending.size, 0)
+  const p = handleApprovalRequest(plugin, makeReq('s2'), async () => 'rejected')
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(plugin.approvals.pending.size, 1)
+  const entry = [...plugin.approvals.pending.values()][0]
+  assert.equal(entry.info.sessionId, 's2')
+  entry.settle('rejected')
+  assert.equal(await p, 'rejected')
 })
 
 test('broadcasts to listener and resolves with decision', async () => {
@@ -74,9 +75,17 @@ test('signal abort settles cancelled', async () => {
 test('autoAllow expired or other tool does not short-circuit', async () => {
   const plugin = makePlugin('s1')
   plugin.approvals.autoAllow.set('s1',{toolName:'bash',expiresAt:Date.now()-1})
-  assert.equal(await handleApprovalRequest(plugin, makeReq('s1'), async () => 'rejected'), 'rejected')
+  const p1 = handleApprovalRequest(plugin, makeReq('s1'), async () => 'allowed-once')
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(plugin.approvals.pending.size, 1)
+  ;[...plugin.approvals.pending.values()][0].settle('rejected')
+  assert.equal(await p1, 'rejected')
   plugin.approvals.autoAllow.set('s1',{toolName:'other',expiresAt:Date.now()+60000})
-  assert.equal(await handleApprovalRequest(plugin, makeReq('s1'), async () => 'rejected'), 'rejected')
+  const p2 = handleApprovalRequest(plugin, makeReq('s1'), async () => 'allowed-once')
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(plugin.approvals.pending.size, 1)
+  ;[...plugin.approvals.pending.values()][0].settle('rejected')
+  assert.equal(await p2, 'rejected')
 })
 
 test('settle broadcasts approval/resolved so app card can close', async () => {
