@@ -479,6 +479,31 @@ class _ChatsTabState extends State<_ChatsTab> {
   String _query = '';
   final _searchCtl = TextEditingController();
   Timer? _retry;
+  // 自动登录等待的超时定时器：Future.timeout 的定时器取消不掉，
+  // 页面卸载后还挂着（测试 Pending timers、真机白等）。自己管，
+  // dispose 时取消并放行等待，_loadInner 随即因代次不符退出。
+  Timer? _ensureTimer;
+  Completer<void>? _ensureWait;
+
+  Future<void> _ensureWithTimeout() async {
+    final done = Completer<void>();
+    _ensureWait = done;
+    _ensureTimer = Timer(const Duration(seconds: 2), () {
+      if (!done.isCompleted) done.complete();
+    });
+    XiAutoLogin.ensure().then((_) {
+      if (!done.isCompleted) done.complete();
+    }, onError: (_) {
+      if (!done.isCompleted) done.complete();
+    });
+    try {
+      await done.future;
+    } finally {
+      _ensureTimer?.cancel();
+      _ensureTimer = null;
+      if (identical(_ensureWait, done)) _ensureWait = null;
+    }
+  }
 
   void _closeSearch() {
     _searchCtl.clear();
@@ -562,6 +587,10 @@ class _ChatsTabState extends State<_ChatsTab> {
     EngineStatus.I.removeListener(_onEngineStatus);
     SessionCache.deletedIds.removeListener(_onDeletedChanged);
     _retry?.cancel();
+    _ensureTimer?.cancel();
+    if (_ensureWait != null && !_ensureWait!.isCompleted) {
+      _ensureWait!.complete();
+    }
     _searchCtl.dispose();
     super.dispose();
   }
@@ -624,7 +653,7 @@ class _ChatsTabState extends State<_ChatsTab> {
       });
     }
     try {
-      await XiAutoLogin.ensure().timeout(const Duration(seconds: 2));
+      await _ensureWithTimeout();
     } catch (_) {}
     if (!_isCurrent(gen, cid)) return;
     try {
